@@ -28,7 +28,10 @@ from camp_cite.coerce import (
 )
 from camp_cite.model import SourceType, TextRun
 from camp_cite.pages import page_label, page_prefix
-from camp_cite.styles._shared_helpers import jurisdiction_is_obvious
+from camp_cite.styles._field_common import (
+    EXTENDED_SOURCE_TYPES as EXTENDED_SOURCE_TYPES,
+)
+from camp_cite.styles._shared_helpers import collect_bracket_labels, jurisdiction_is_obvious
 from camp_cite.styles.harvard_ctr._authors import (
     clean_genre_key,
     clean_str,
@@ -60,19 +63,6 @@ from camp_cite.styles.harvard_ctr._common import (
     volume_label,
 )
 
-EXTENDED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
-    {
-        SourceType.SOFTWARE,
-        SourceType.SOCIAL_MEDIA,
-        SourceType.AUDIOVISUAL,
-        SourceType.LEGISLATION,
-        SourceType.CASE_LAW,
-        SourceType.CONFERENCE_PAPER,
-        SourceType.DATASET,
-        SourceType.STANDARD,
-    }
-)
-
 _UK_ACT_CHAPTER_RE: Final[re.Pattern[str]] = re.compile(r"^c\.\s*+\d+", re.IGNORECASE)
 _HK_CAP_RE: Final[re.Pattern[str]] = re.compile(r"^\(?Cap\.\s*+\d+", re.IGNORECASE)
 _MISSING_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
@@ -102,44 +92,78 @@ def _stacked_brackets_ctr(
     default_label: str = "",
     normalize_map: Mapping[str, str] | None = None,
 ) -> str:
-    labels: list[str] = []
-    seen: set[str] = set()
-    for desc in normalize_descriptors(source.get("descriptors")):
-        mapped = normalize_map.get(desc.casefold(), desc) if normalize_map else desc
-        if mapped and mapped.casefold() not in seen:
-            seen.add(mapped.casefold())
-            labels.append(mapped)
-    genre = sanitize_text_field(clean_str(source.get("genre")), max_len=120).strip("[]").strip()
-    if genre:
-        mapped = normalize_map.get(genre.casefold(), genre) if normalize_map else genre
-        if mapped and mapped.casefold() not in seen:
-            seen.add(mapped.casefold())
-            labels.append(mapped)
-    if not labels and default_label:
-        labels.append(default_label)
-    out: list[str] = []
-    for lbl in labels:
-        if not lbl:
-            continue
-        formatted = lbl[0].upper() + lbl[1:] if lbl[0].islower() else lbl
-        out.append(f"[{formatted}]")
-    return " ".join(out)
+    labels = collect_bracket_labels(
+        normalize_descriptors(source.get("descriptors")),
+        source.get("genre"),
+        default_label=default_label,
+        normalize_map=normalize_map,
+        clean_fn=clean_str,
+    )
+    return " ".join(f"[{lbl}]" for lbl in labels)
 
 
-def _append_locator(
+def _append_ctr_author_year(parts: list[tuple[str, bool]], author: str, year: str) -> None:
+    if author and year:
+        parts.append((f"{author} ({year})", False))
+    elif author:
+        parts.append((author, False))
+
+
+def _append_ctr_title(
     parts: list[tuple[str, bool]],
+    title: str,
     *,
-    doi: str | None,
-    url: str | None,
-    accessed: str | None,
-    web: bool,
+    author: str,
+    year: str,
+    italic: bool = False,
+    quoted: bool = False,
+    trailing_comma: bool = False,
 ) -> None:
+    if not title:
+        return
+    if parts:
+        parts.append((" ", False))
+    if quoted:
+        suffix = "," if trailing_comma else ""
+        if not author and year:
+            parts.append((f"'{title}' ({year}){suffix}", False))
+        else:
+            parts.append((f"'{title}'{suffix}", False))
+    else:
+        parts.append((title, italic))
+        if not author and year:
+            parts.append((f" ({year})", False))
+
+
+def _finish_ctr_locator(
+    parts: list[tuple[str, bool]],
+    source: Mapping[str, Any],
+    *,
+    use_needs_accessed: bool = False,
+) -> StyledLine:
+    doi = doi_label(source.get("doi"))
+    url = clean_text(source.get("url"))
+    accessed = clean_text(source.get("accessed"))
+    web = (
+        needs_accessed_date(
+            source,
+            container=None,
+            volume=None,
+            issue=None,
+            article_number=None,
+            doi=doi,
+            url=url,
+        )
+        if use_needs_accessed
+        else (not bool(doi) and bool(url))
+    )
     locator = format_ctr_locator(doi, url, accessed, web=web)
     if locator:
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{locator}", False))
     elif parts and not ends_terminal(parts):
         parts.append((".", False))
+    return finish_styled_line(parts)
 
 
 def _resolve_year(
@@ -226,7 +250,6 @@ def _format_software_ctr(
     )
     doi = doi_label(source.get("doi"))
     url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
     day_month = published_day_month(source, year)
     genre_key = clean_genre_key(source.get("genre"))
 
@@ -237,29 +260,11 @@ def _format_software_ctr(
     )
     if is_ai_response:
         parts_ai: list[tuple[str, bool]] = []
-        if author and year:
-            parts_ai.append((f"{author} ({year})", False))
-        elif author:
-            parts_ai.append((author, False))
-        if title:
-            if parts_ai:
-                parts_ai.append((" ", False))
-            parts_ai.append((title, False))
-            if not author and year:
-                parts_ai.append((f" ({year})", False))
+        _append_ctr_author_year(parts_ai, author, year)
+        _append_ctr_title(parts_ai, title, author=author, year=year, italic=False)
         if day_month:
             parts_ai.append((f", {day_month}", False))
-        web_ai = needs_accessed_date(
-            source,
-            container=None,
-            volume=None,
-            issue=None,
-            article_number=None,
-            doi=doi,
-            url=url,
-        )
-        _append_locator(parts_ai, doi=doi, url=url, accessed=accessed, web=web_ai)
-        return finish_styled_line(parts_ai)
+        return _finish_ctr_locator(parts_ai, source, use_needs_accessed=True)
 
     raw_sw = (
         clean_str(source.get("raw_source_type") or source.get("type"))
@@ -287,39 +292,16 @@ def _format_software_ctr(
     )
 
     parts: list[tuple[str, bool]] = []
-    if author and year:
-        parts.append((f"{author} ({year})", False))
-    elif author:
-        parts.append((author, False))
-
-    if title:
-        if parts:
-            parts.append((" ", False))
-        parts.append((title, True))
-        if not author and year:
-            parts.append((f" ({year})", False))
-
+    _append_ctr_author_year(parts, author, year)
+    _append_ctr_title(parts, title, author=author, year=year, italic=True)
     if ver:
         parts.append((f" ({ver})", False))
     if brackets:
         parts.append((f" {brackets}", False))
-
-    # CTR 13th omits place of publication; emit publisher ONLY when offline and distinct.
     if not url and not doi and publisher:
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{publisher}", False))
-
-    web = needs_accessed_date(
-        source,
-        container=None,
-        volume=None,
-        issue=None,
-        article_number=None,
-        doi=doi,
-        url=url,
-    )
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source, use_needs_accessed=True)
 
 
 def _format_social_media_ctr(
@@ -337,9 +319,6 @@ def _format_social_media_ctr(
         clean_str(source.get("container")) or clean_str(source.get("publisher")), max_len=120
     )
     day_month = published_day_month(source, year)
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     parts: list[tuple[str, bool]] = []
     if author:
@@ -354,16 +333,11 @@ def _format_social_media_ctr(
         if parts:
             parts.append((" ", False))
         parts.append((f"'{title}'", False))
-
-    # CTR G26.2: Platform in roman square brackets, NOT italicized!
     if platform:
         parts.append((f" [{platform}]", False))
     if day_month:
         parts.append((f" {day_month}", False))
-
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def _format_audiovisual_ctr(
@@ -389,11 +363,9 @@ def _format_audiovisual_ctr(
     day_month = published_day_month(source, year)
     doi = doi_label(source.get("doi"))
     url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     parts: list[tuple[str, bool]] = []
 
-    # 1. TV programme / episode / broadcast
     if is_ctr_tv_source(source):
         same_tv_title = bool(container and title and container.casefold() == title.casefold())
         if container and title and not same_tv_title:
@@ -413,11 +385,8 @@ def _format_audiovisual_ctr(
         if publisher:
             sep = " " if ends_terminal(parts) else ". "
             parts.append((f"{sep}{publisher}", False))
-        web = not bool(doi) and bool(url)
-        _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-        return finish_styled_line(parts)
+        return _finish_ctr_locator(parts, source)
 
-    # 2. Film (title-led!)
     if is_ctr_film_or_tv_title_led(source):
         if title:
             parts.append((title, True))
@@ -426,24 +395,15 @@ def _format_audiovisual_ctr(
         if year:
             parts.append((f" ({year})", False))
         directors = _contributors_by_role(source, frozenset({"director"}))
-        if not directors:
-            raw_authors = source.get("authors") or source.get("author")
-            if raw_authors:
-                dir_str, _cnt = format_natural_initials_list(raw_authors, style)
-            else:
-                dir_str = ""
-        else:
-            dir_str, _cnt = format_natural_initials_list(directors, style)
+        dir_src = directors or source.get("authors") or source.get("author")
+        dir_str, _cnt = format_natural_initials_list(dir_src, style) if dir_src else ("", 0)
         if dir_str:
             parts.append((f" Directed by {dir_str}", False))
         parts.append((" [Film]", False))
         if publisher and not url:
             parts.append((f". {publisher}", False))
-        web = not bool(doi) and bool(url)
-        _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-        return finish_styled_line(parts)
+        return _finish_ctr_locator(parts, source)
 
-    # 3. Podcast
     is_podcast = (
         "podcast" in genre_low
         or raw_type == "podcast"
@@ -451,10 +411,7 @@ def _format_audiovisual_ctr(
     )
     if is_podcast:
         presenter = _promote_other_contributors_author(source, style)
-        if presenter and year:
-            parts.append((f"{presenter} ({year})", False))
-        elif presenter:
-            parts.append((presenter, False))
+        _append_ctr_author_year(parts, presenter, year)
         if container and title:
             if title.casefold() == container.casefold() or title.casefold().startswith(
                 container.casefold() + ":"
@@ -464,41 +421,23 @@ def _format_audiovisual_ctr(
                 combined = f"{container}: {title}"
         else:
             combined = title or container
-        if combined:
-            if parts:
-                parts.append((" ", False))
-            parts.append((combined, True))
-            if not presenter and year:
-                parts.append((f" ({year})", False))
+        _append_ctr_title(parts, combined, author=presenter, year=year, italic=True)
         parts.append((" [Podcast]", False))
         if day_month:
             parts.append((f". {day_month}", False))
         if publisher and not url and not doi:
             parts.append((f". {publisher}", False))
-        web = not bool(doi) and bool(url)
-        _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-        return finish_styled_line(parts)
+        return _finish_ctr_locator(parts, source)
 
-    # 4. Online video (YouTube / TED / Vimeo / Webinar)
     creator = _promote_other_contributors_author(source, style)
-    if creator and year:
-        parts.append((f"{creator} ({year})", False))
-    elif creator:
-        parts.append((creator, False))
-    if title:
-        if parts:
-            parts.append((" ", False))
-        parts.append((title, True))
-        if not creator and year:
-            parts.append((f" ({year})", False))
+    _append_ctr_author_year(parts, creator, year)
+    _append_ctr_title(parts, title, author=creator, year=year, italic=True)
     if "webinar" in genre_low or raw_type == "webinar":
         parts.append((" [Webinar]", False))
     if day_month:
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{day_month}", False))
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
@@ -509,23 +448,18 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
 
     translated = _strip_end_dot(sanitize_text_field(clean_str(source.get("translated_title"))))
     jurisdiction = normalize_jurisdiction(clean_str(source.get("jurisdiction")))
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     combined = f"{title} {legal_cit}".strip()
     eff_year = year if _is_explicit_year(year) else ""
     if not eff_year and not legal_cit and not extract_embedded_year(title):
-        eff_year = year  # keep "no date" only if no legal_citation and no year in title
+        eff_year = year
     if eff_year and not _has_year_suffix(eff_year) and text_contains_year(combined, eff_year):
         eff_year = ""
 
     show_juris = bool(jurisdiction) and not jurisdiction_is_obvious(jurisdiction, combined)
 
     parts: list[tuple[str, bool]] = []
-    # UK Act pattern: *Equality Act 2010, c. 15*.
     is_uk_act = bool(title and legal_cit and _UK_ACT_CHAPTER_RE.match(legal_cit))
-    # HK Ordinance pattern: *Personal Data (Privacy) Ordinance* (Cap. 486).
     is_hk_ord = bool(title and legal_cit and (jurisdiction == "HK" or _HK_CAP_RE.match(legal_cit)))
 
     if is_uk_act:
@@ -551,19 +485,15 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
             parts.append((f"{' ' if parts else ''}({eff_year})", False))
         if legal_cit:
             if parts:
-                if legal_cit[0] in "([（":
-                    parts.append((f" {legal_cit}", False))
-                else:
-                    parts.append((f", {legal_cit}", False))
+                parts.append(
+                    (f" {legal_cit}" if legal_cit[0] in "([（" else f", {legal_cit}", False)
+                )
             else:
                 parts.append((legal_cit, False))
 
     if show_juris:
         parts.append((f"{' ' if parts else ''}({jurisdiction})", False))
-
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
@@ -577,9 +507,6 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
     container = _strip_end_dot(sanitize_text_field(clean_str(source.get("container"))))
     vol = volume_label(source.get("volume"))
     pages = normalize_ctr_pages(page_label(source.get("pages")))
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     eff_year = year if _is_explicit_year(year) else ""
     if eff_year and not _has_year_suffix(eff_year) and text_contains_year(legal_cit, eff_year):
@@ -589,8 +516,7 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
 
     parts: list[tuple[str, bool]] = []
     if case_name:
-        clean_case = _strip_balanced_single_quotes(case_name)
-        parts.append((f"'{clean_case}'", False))
+        parts.append((f"'{_strip_balanced_single_quotes(case_name)}'", False))
     if translated:
         parts.append((f"{' ' if parts else ''}[{translated}]", False))
     if eff_year:
@@ -598,10 +524,9 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
 
     lead_sp = " " if parts else ""
     if legal_cit:
-        if show_court:
-            parts.append((f"{lead_sp}{court}, {legal_cit}", False))
-        else:
-            parts.append((f"{lead_sp}{legal_cit}", False))
+        parts.append(
+            (f"{lead_sp}{court}, {legal_cit}" if show_court else f"{lead_sp}{legal_cit}", False)
+        )
         if container:
             parts.append((". ", False))
             parts.append((container, True))
@@ -612,19 +537,12 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
         elif lead_sp:
             parts.append((lead_sp, False))
         parts.append((container, True))
-        detail = ""
-        if vol:
-            detail += f", {vol}"
-        if pages:
-            detail += f", {page_prefix(pages)} {pages}"
+        detail = (f", {vol}" if vol else "") + (f", {page_prefix(pages)} {pages}" if pages else "")
         if detail:
             parts.append((detail, False))
     elif show_court:
         parts.append((f"{lead_sp}{court}", False))
-
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def _format_conference_paper_ctr(
@@ -650,67 +568,44 @@ def _format_conference_paper_ctr(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
     pages = normalize_ctr_pages(page_label(source.get("pages")))
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     parts: list[tuple[str, bool]] = []
-    if author and year:
-        parts.append((f"{author} ({year})", False))
-    elif author:
-        parts.append((author, False))
+    _append_ctr_author_year(parts, author, year)
 
     if container:
-        # Published in proceedings
-        if title:
-            if parts:
-                parts.append((" ", False))
-            if not author and year:
-                parts.append((f"'{title}' ({year}),", False))
-            else:
-                parts.append((f"'{title}',", False))
+        _append_ctr_title(parts, title, author=author, year=year, quoted=True, trailing_comma=True)
         ch_prefix = editor_prefix(source, style)
         italic_container = container
         if not ch_prefix:
             ch_prefix, italic_container = split_chapter_container(container)
         if parts:
             parts.append((" ", False))
-        if ch_prefix:
-            parts.append((ch_prefix, False))
-        else:
-            parts.append(("in ", False))
+        parts.append((ch_prefix or "in ", False))
         italic_container = format_ctr_work_title(
             source, italic_container, provenance_key="container_title"
         )
         parts.append((italic_container, True))
 
-        conf_meta: list[str] = []
-        if conf_name and conf_name.casefold() not in italic_container.casefold():
-            conf_meta.append(conf_name)
-        if conf_loc:
-            conf_meta.append(conf_loc)
-        if conf_day_month:
-            conf_meta.append(conf_day_month)
+        conf_meta = [
+            m
+            for m in (
+                conf_name
+                if (conf_name and conf_name.casefold() not in italic_container.casefold())
+                else "",
+                conf_loc,
+                conf_day_month,
+            )
+            if m
+        ]
         if conf_meta:
             parts.append((". " + ", ".join(conf_meta), False))
-
         if publisher:
             parts.append((f". {publisher}", False))
         if pages:
             parts.append((f", {page_prefix(pages)} {pages}", False))
+        return _finish_ctr_locator(parts, source)
 
-        web = not bool(doi) and bool(url)
-        _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-        return finish_styled_line(parts)
-
-    # Unpublished presentation / poster / keynote
-    if title:
-        if parts:
-            parts.append((" ", False))
-        if not author and year:
-            parts.append((f"'{title}' ({year})", False))
-        else:
-            parts.append((f"'{title}'", False))
+    _append_ctr_title(parts, title, author=author, year=year, quoted=True)
     raw_cp = (
         clean_str(source.get("raw_source_type") or source.get("type"))
         .casefold()
@@ -727,18 +622,11 @@ def _format_conference_paper_ctr(
         if parts:
             parts.append((", ", False))
         parts.append((conf_name, True))
-    loc_date: list[str] = []
-    if conf_loc:
-        loc_date.append(conf_loc)
-    if conf_day_month:
-        loc_date.append(conf_day_month)
+    loc_date = [p for p in (conf_loc, conf_day_month) if p]
     if loc_date:
         sep = " " if ends_terminal(parts) else ". "
         parts.append((sep + ", ".join(loc_date), False))
-
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def _format_dataset_ctr(
@@ -759,38 +647,20 @@ def _format_dataset_ctr(
         or clean_str(source.get("institution")),
         max_len=300,
     )
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
     genre_key = clean_genre_key(source.get("genre"))
     has_explicit_qual = bool(normalize_descriptors(source.get("descriptors"))) or (
         bool(genre_key) and genre_key not in {"dataset", "data set"}
     )
     brackets = (
-        _stacked_brackets_ctr(
-            source,
-            default_label="",
-            normalize_map={"data set": "Dataset"},
-        )
+        _stacked_brackets_ctr(source, default_label="", normalize_map={"data set": "Dataset"})
         if has_explicit_qual
         else ""
     )
 
     parts: list[tuple[str, bool]] = []
-    if author and year:
-        parts.append((f"{author} ({year})", False))
-    elif author:
-        parts.append((author, False))
-
-    if title:
-        if parts:
-            parts.append((" ", False))
-        # CTR 13th G17.3: dataset titles are single-quoted and roman (not italicized).
-        parts.append((f"'{title}'", False))
-        if not author and year:
-            parts.append((f" ({year})", False))
-
+    _append_ctr_author_year(parts, author, year)
+    _append_ctr_title(parts, title, author=author, year=year, quoted=True)
     if ver:
         parts.append((f" ({ver})", False))
     if brackets:
@@ -798,18 +668,7 @@ def _format_dataset_ctr(
     if archive_or_pub and not (author and archive_or_pub.casefold() == author.casefold()):
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{archive_or_pub}", False))
-
-    web = needs_accessed_date(
-        source,
-        container=None,
-        volume=None,
-        issue=None,
-        article_number=None,
-        doi=doi,
-        url=url,
-    )
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source, use_needs_accessed=True)
 
 
 def _format_standard_ctr(
@@ -830,40 +689,21 @@ def _format_standard_ctr(
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
-    doi = doi_label(source.get("doi"))
-    url = clean_text(source.get("url"))
-    accessed = clean_text(source.get("accessed"))
 
-    # Avoid double standard code when title already begins with it
     if std_code and title:
-        if title.casefold().startswith(std_code.casefold()):
-            full_italic = title
-        else:
-            full_italic = f"{std_code}: {title}"
+        full_italic = (
+            title if title.casefold().startswith(std_code.casefold()) else f"{std_code}: {title}"
+        )
     else:
         full_italic = title or std_code
 
     parts: list[tuple[str, bool]] = []
-    if author and year:
-        parts.append((f"{author} ({year})", False))
-    elif author:
-        parts.append((author, False))
-
-    if full_italic:
-        if parts:
-            parts.append((" ", False))
-        parts.append((full_italic, True))
-        if not author and year:
-            parts.append((f" ({year})", False))
-
-    # CTR 13th omits place of publication; emit publisher only when supplied and distinct.
+    _append_ctr_author_year(parts, author, year)
+    _append_ctr_title(parts, full_italic, author=author, year=year, italic=True)
     if publisher and not (author and publisher.casefold() == author.casefold()):
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{publisher}", False))
-
-    web = not bool(doi) and bool(url)
-    _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
-    return finish_styled_line(parts)
+    return _finish_ctr_locator(parts, source)
 
 
 def format_extended_reference_ctr(

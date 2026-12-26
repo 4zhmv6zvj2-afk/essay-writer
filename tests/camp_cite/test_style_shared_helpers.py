@@ -5,7 +5,17 @@ from typing import cast
 import pytest
 
 from camp_cite.model import Contributor, DocumentCitationPlan, PartialDate, SourceCard, TextRun
-from camp_cite.styles import _shared_helpers, _style_common, apa7, harvard_au, harvard_ctr
+from camp_cite.styles import (
+    _audit_common,
+    _author_common,
+    _field_common,
+    _parse_ref_common,
+    _shared_helpers,
+    _style_common,
+    apa7,
+    harvard_au,
+    harvard_ctr,
+)
 from camp_cite.styles.apa7 import _authors as apa_authors
 from camp_cite.styles.apa7 import _common as apa_common
 from camp_cite.styles.apa7 import _extended as apa_ext
@@ -499,3 +509,77 @@ def test_render_bibliography_entries_preserves_order_and_skips_missing() -> None
     assert entries[0].source_id == "A"
     assert entries[0].text == "Alpha (b)"
     assert entries[0].year_display == "n.d.-b"
+
+
+def test_field_common_helpers_and_reexports() -> None:
+    assert apa_common.EN_DASH == _field_common.EN_DASH
+    assert ctr_common.EN_DASH == _field_common.EN_DASH
+    assert _field_common.format_edition_value("2", suffix="ed.") == "2nd ed."
+    assert _field_common.format_edition_value("1st", suffix="edn", omit_first=True) == ""
+    assert _field_common.format_edition_value("3rd", suffix="edn") == "3rd edn"
+    assert _field_common.format_version_value("2.1", prefix_word="Version") == "Version 2.1"
+    assert _field_common.format_version_value("v3.0", prefix_word="version") == "version 3.0"
+    assert (
+        _field_common.normalize_page_ranges("12-15", dash=_field_common.EN_DASH, expand=False)
+        == "12\u201315"
+    )
+    assert _field_common.normalize_page_ranges("123-7", dash="-", expand=True) == "123-127"
+    assert _field_common.format_day_month_span(5, 12, None, None, dash="\u2013") == "12 May"
+    assert _field_common.format_day_month_span(5, 12, 5, 14, dash="\u2013") == "12\u201314 May"
+    assert _field_common.same_entity("World Bank.", "world bank")
+    assert _field_common.text_contains_year("Equality Act 2010", "2010")
+
+
+def test_author_common_helpers_and_reexports() -> None:
+    assert au_authors.strip_leading_article is _author_common.strip_leading_article
+    assert au_authors.group_display_name is _author_common.group_display_name
+    assert au_authors.normalize_role is _author_common.normalize_role
+    alice = Contributor(family="Smith", given="Alice Jane")
+    bob = Contributor(family="Jones", given="Bob")
+    assert _author_common.extract_initial_tokens(
+        "Alice Jane", dotted=False, expand_stacked=False
+    ) == ["A", "J"]
+    assert _author_common.extract_initial_tokens(
+        "Jean-Paul", dotted=True, expand_stacked=False
+    ) == ["J.-P."]
+    assert (
+        _author_common.format_reference_contributor_common(
+            alice, initials_fn=apa_authors.format_initials
+        )
+        == "Smith, A. J."
+    )
+    assert (
+        _author_common.format_reference_contributor_common(
+            alice, initials_fn=au_authors.format_initials_stacked
+        )
+        == "Smith, AJ"
+    )
+    assert _author_common.join_contributors(["Smith, AJ", "Jones, B"], conj="&") == (
+        "Smith, AJ & Jones, B"
+    )
+    assert (
+        _author_common.format_in_text_authors_common(
+            [alice, bob],
+            name_at_fn=lambda i: [alice, bob][i].family,
+            shown_count=2,
+            parenthetical=False,
+            oxford_comma=False,
+        )
+        == "Smith and Jones"
+    )
+
+
+def test_audit_and_parse_ref_common_helpers() -> None:
+    cleaned, contribs, has_et_al = _audit_common.parse_sort_author_slot("Smith, J. and Jones, B.")
+    assert cleaned == "Smith, J. and Jones, B."
+    assert len(contribs) == 2
+    assert not has_et_al
+    assert _parse_ref_common.extract_single_quoted_title("'Sample article', Journal, 1(2)") == (
+        "Sample article",
+        "Journal, 1(2)",
+    )
+    pub = PartialDate(year=2024)
+    assert _parse_ref_common.parse_uk_day_month_exact("12 May", pub) == PartialDate(
+        year=2024, month=5, day=12
+    )
+    assert _parse_ref_common.parse_uk_day_month_exact("not a date", pub) is None

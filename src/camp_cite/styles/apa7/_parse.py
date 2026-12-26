@@ -8,16 +8,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from typing import Final, Literal
+from dataclasses import replace
+from typing import Final
 
 from camp_cite._audit_helpers import BOOK_PUBLISHER_CUES as _BOOK_PUBLISHER_CUES
-from camp_cite._legal_detect import parse_neutral_case_ref, parse_statute_chapter_ref
 from camp_cite.model import (
-    Contributor,
     ParseCandidate,
     PartialDate,
-    SourceCard,
     SourceType,
 )
 from camp_cite.styles._parse_common import (
@@ -32,77 +29,54 @@ from camp_cite.styles._parse_common import (
     parse_author_date_citations,
     parse_date_paren_content,
     parse_natural_editors,
-    parse_reference_author_slot,
     split_reference_sentences,
     strip_doi_and_urls_common,
-    tag_parsed_provenance,
+)
+from camp_cite.styles._parse_ref_common import (
+    CORE_NEWS_CUES,
+    EDITION_TOKEN_RE,
+    PAGES_TOKEN_RE,
+    RETRIEVED_FROM_RE,
+    ParsedRefBody,
+    build_reference_candidate,
+    card_from_parsed_body,
+    parse_author_slot_roles,
+    parse_legal_fallback_candidate,
+    parse_translators_natural,
 )
 
 _ORIGINAL_WORK_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+Original\s++work\s++published\s++(?:(ca\.)\s++)?(\d{4})\s*+\)\.?$",
     re.IGNORECASE,
 )
-_RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>\"']{4,300})\.?$",
-    re.IGNORECASE,
-)
 _ADVANCE_ONLINE_RE: Final[re.Pattern[str]] = re.compile(
     r"\bAdvance\s++online\s++publication\.?",
     re.IGNORECASE,
 )
-_THESIS_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*+\[([^\[\]]{4,120})\]\s*+$",
-)
+_THESIS_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\s*+\[([^\[\]]{4,120})\]\s*+$")
 _PUB_NO_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*+\(\s*+Publication\s++No\.\s*+([^()]{1,40})\s*+\)\s*+$",
     re.IGNORECASE,
 )
-_TRAILING_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*+\(([^()]{2,120})\)\s*+$",
-)
+_TRAILING_PAREN_RE: Final[re.Pattern[str]] = re.compile(r"\s*+\(([^()]{2,120})\)\s*+$")
 _REPORT_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"^(Report|Technical\s++Report|Working\s++Paper|Policy\s++Paper|Policy\s++Brief|Brief|Publication|Issue)\s++(?:No\.\s*+)?([A-Za-z0-9./-]{1,32})$",
-    re.IGNORECASE,
-)
-_EDITION_APA_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:ed\.?|edn\.?|edition)$",
     re.IGNORECASE,
 )
 _VOL_APA_RE: Final[re.Pattern[str]] = re.compile(
     r"^Vols?\.\s*+([A-Za-z0-9\u2013-]{1,16})$", re.IGNORECASE
 )
-_PAGES_APA_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    rf"^pp?\.\s*+({PAGE_SPAN_PATTERN})$",
-    re.IGNORECASE,
-)
-_PAGE_SPAN_ONLY_RE: Final[re.Pattern[str]] = re.compile(
-    rf"^{PAGE_SPAN_PATTERN}$",
-    re.IGNORECASE,
-)
-_VOL_ISSUE_EXPLICIT_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,5})\(\s*+([^()]{1,24})\s*+\)$",
-)
-_VOL_OPT_ISSUE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,5})(?:\(\s*+([^()]{1,24})\s*+\))?$",
-)
+_PAGE_SPAN_ONLY_RE: Final[re.Pattern[str]] = re.compile(rf"^{PAGE_SPAN_PATTERN}$", re.IGNORECASE)
+_VOL_ISSUE_EXPLICIT_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{1,5})\(\s*+([^()]{1,24})\s*+\)$")
+_VOL_OPT_ISSUE_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{1,5})(?:\(\s*+([^()]{1,24})\s*+\))?$")
 _ARTICLE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"^Article\s++([A-Za-z0-9.-]{1,32})$",
-    re.IGNORECASE,
+    r"^Article\s++([A-Za-z0-9.-]{1,32})$", re.IGNORECASE
 )
 _CHAPTER_IN_APA_RE: Final[re.Pattern[str]] = re.compile(
     r"^In\s++(?:([^()]{2,140})\(\s*+Eds?\.?\s*+\),\s*+)?(.+)$",
 )
 _NEWS_CUES: Final[tuple[str, ...]] = (
-    "guardian",
-    "times",
-    "economist",
-    "telegraph",
-    "post",
-    "news",
-    "bbc",
-    "reuters",
-    "herald",
-    "observer",
+    *CORE_NEWS_CUES,
     "tribune",
     "chronicle",
     "independent",
@@ -167,25 +141,6 @@ def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     return parse_author_date_citations(text, style_id="apa7")
 
 
-@dataclass(frozen=True, slots=True)
-class _ApaBody:
-    title: str
-    editors: tuple[Contributor, ...] = ()
-    source_type: SourceType = SourceType.OTHER
-    container_title: str = ""
-    volume: str = ""
-    issue: str = ""
-    pages: str = ""
-    article_number: str = ""
-    edition: str = ""
-    publisher: str = ""
-    institution: str = ""
-    genre: str = ""
-    report_number: str = ""
-    archive: str = ""
-    translators: tuple[Contributor, ...] = ()
-
-
 def _strip_apa_tails(
     after_date: str,
     pub_date: PartialDate,
@@ -202,7 +157,7 @@ def _strip_apa_tails(
 
     accessed_date: PartialDate | None = None
     is_dynamic_web = False
-    ret_m = _RETRIEVED_FROM_RE.search(after_date)
+    ret_m = RETRIEVED_FROM_RE.search(after_date)
     if ret_m is not None:
         accessed_date = parse_accessed_date(ret_m.group(1))
         is_dynamic_web = True
@@ -218,17 +173,6 @@ def _strip_apa_tails(
     return (after_date, pub_date, original_date, accessed_date, is_dynamic_web, doi, url, arxiv_id)
 
 
-def _parse_apa_author_slot(
-    author_slot: str,
-) -> tuple[tuple[Contributor, ...], tuple[Contributor, ...], bool, list[str]]:
-    if not author_slot:
-        return ((), (), False, [])
-    contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
-    if is_ed:
-        return ((), contribs, has_et_al, list(a_warns))
-    return (contribs, (), has_et_al, list(a_warns))
-
-
 def _split_apa_title_and_rest(sents: list[str]) -> tuple[str, list[str]]:
     first = sents[0].strip()
     if (
@@ -241,7 +185,7 @@ def _split_apa_title_and_rest(sents: list[str]) -> tuple[str, list[str]]:
     return (first, [s.strip() for s in sents[1:] if s.strip()])
 
 
-def _extract_apa_title_bracket(body: _ApaBody, rest_sents: list[str]) -> _ApaBody:
+def _extract_apa_title_bracket(body: ParsedRefBody, rest_sents: list[str]) -> ParsedRefBody:
     br_m = _THESIS_BRACKET_RE.search(body.title)
     if br_m is None:
         return body
@@ -283,7 +227,7 @@ def _extract_apa_title_bracket(body: _ApaBody, rest_sents: list[str]) -> _ApaBod
     return body
 
 
-def _extract_apa_title_paren(body: _ApaBody) -> _ApaBody:
+def _extract_apa_title_paren(body: ParsedRefBody) -> ParsedRefBody:
     tp_m = _TRAILING_PAREN_RE.search(body.title)
     if tp_m is None:
         return body
@@ -305,13 +249,11 @@ def _extract_apa_title_paren(body: _ApaBody) -> _ApaBody:
         g = grp.strip()
         if g.endswith(", Trans."):
             tr_raw = g[: -len(", Trans.")].strip()
-            translators = tuple(
-                replace(c, role="translator") for c in parse_natural_editors(tr_raw)
-            )
+            translators = parse_translators_natural(tr_raw)
             matched_meta = True
             continue
         for piece in (p.strip() for p in g.split(",") if p.strip()):
-            ed_m = _EDITION_APA_RE.fullmatch(piece)
+            ed_m = EDITION_TOKEN_RE.fullmatch(piece)
             vol_m = _VOL_APA_RE.fullmatch(piece)
             if ed_m is not None:
                 edition = ed_m.group(1)
@@ -342,9 +284,9 @@ def _parse_apa_chapter_book_chunk(
         return (book_chunk, edition, volume, pages)
     book_chunk = book_chunk[: bp_m.start()].strip()
     for part in (p.strip() for p in bp_m.group(1).split(",") if p.strip()):
-        ed_m = _EDITION_APA_RE.fullmatch(part)
+        ed_m = EDITION_TOKEN_RE.fullmatch(part)
         vol_m = _VOL_APA_RE.fullmatch(part)
-        pg_m = _PAGES_APA_TOKEN_RE.fullmatch(part)
+        pg_m = PAGES_TOKEN_RE.fullmatch(part)
         if ed_m is not None:
             edition = ed_m.group(1)
         elif vol_m is not None:
@@ -355,14 +297,14 @@ def _parse_apa_chapter_book_chunk(
 
 
 def _resolve_apa_container_and_type(
-    body: _ApaBody,
+    body: ParsedRefBody,
     rest_sents: list[str],
     *,
     pub_date: PartialDate,
     doi: str,
     url: str,
     arxiv_id: str,
-) -> _ApaBody:
+) -> ParsedRefBody:
     first_rest = rest_sents[0] if rest_sents else ""
     tail_after_first = rest_sents[1:] if len(rest_sents) > 1 else []
 
@@ -465,26 +407,18 @@ def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
     legal_core, _pd, _od, legal_acc, _dyn, legal_doi, legal_url, legal_ax = _strip_apa_tails(
         line, PartialDate(status="published")
     )
-    legal_cand = parse_statute_chapter_ref(
+    legal_cand = parse_legal_fallback_candidate(
         legal_core,
         index,
         raw_text=raw_line.strip(),
-        accessed_date=legal_acc,
-        doi=legal_doi,
-        url=legal_url,
-        arxiv_id=legal_ax,
-    ) or parse_neutral_case_ref(
-        legal_core,
-        index,
-        require_quoted=False,
-        raw_text=raw_line.strip(),
+        require_quoted_case=False,
         accessed_date=legal_acc,
         doi=legal_doi,
         url=legal_url,
         arxiv_id=legal_ax,
     )
-    if legal_cand is not None and legal_cand.card is not None:
-        return replace(legal_cand, card=tag_parsed_provenance(legal_cand.card))
+    if legal_cand is not None:
+        return legal_cand
 
     date_m = _REF_DATE_PAREN_RE.search(line)
     if date_m is None:
@@ -502,14 +436,14 @@ def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
     after_date, pub_date, original_date, accessed_date, is_dynamic_web, doi, url, arxiv_id = (
         _strip_apa_tails(after_date, pub_date)
     )
-    authors, editors, has_et_al, warnings = _parse_apa_author_slot(author_slot)
+    authors, editors, _is_ed, has_et_al, warnings = parse_author_slot_roles(author_slot)
 
     sents = split_reference_sentences(after_date)
     if not sents:
         return make_unparsed_reference(raw_line)
 
     title_seg, rest_sents = _split_apa_title_and_rest(sents)
-    body = _extract_apa_title_bracket(_ApaBody(title=title_seg, editors=editors), rest_sents)
+    body = _extract_apa_title_bracket(ParsedRefBody(title=title_seg, editors=editors), rest_sents)
     if body.source_type != SourceType.THESIS:
         body = _extract_apa_title_paren(body)
         body = _resolve_apa_container_and_type(
@@ -524,47 +458,25 @@ def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
     if not body.title or (not authors and not body.editors):
         return make_unparsed_reference(raw_line)
 
-    card = SourceCard(
-        source_id=f"R{index + 1}",
-        source_type=body.source_type,
-        authors=authors,
-        editors=body.editors,
-        translators=body.translators,
+    card = card_from_parsed_body(
+        body,
+        index=index,
+        pub_date=pub_date,
         has_et_al=has_et_al,
-        published_date=pub_date,
         accessed_date=accessed_date,
         original_date=original_date,
         is_dynamic_web=is_dynamic_web,
-        title=body.title,
-        container_title=body.container_title,
-        volume=body.volume,
-        issue=body.issue,
-        pages=body.pages,
-        article_number=body.article_number,
-        edition=body.edition,
-        publisher=body.publisher,
-        institution=body.institution,
-        genre=body.genre,
-        report_number=body.report_number,
-        archive=body.archive,
+        authors=authors,
         doi=doi,
         url=url,
         arxiv_id=arxiv_id,
     )
-    card = tag_parsed_provenance(card)
-    conf: Literal["high", "medium", "low"] = (
-        "medium" if (warnings or body.source_type == SourceType.OTHER) else "high"
-    )
-    raw_stripped = raw_line.strip()
-    return ParseCandidate(
-        raw_text=raw_stripped,
-        kind="reference",
-        confidence=conf,
-        start=0,
-        end=len(raw_stripped),
-        card=card,
-        warnings=tuple(warnings),
-        extra={"year_suffix": year_suffix, "year_norm": year_norm},
+    return build_reference_candidate(
+        card,
+        raw_line,
+        warnings=warnings,
+        year_suffix=year_suffix,
+        year_norm=year_norm,
     )
 
 

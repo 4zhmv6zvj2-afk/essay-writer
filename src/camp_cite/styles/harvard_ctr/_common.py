@@ -14,20 +14,37 @@ from typing import Any, Final
 from camp_cite.casing import format_title
 from camp_cite.coerce import (
     normalize_source_type,
-    sanitize_text_field,
     strip_control_and_bidi,
 )
 from camp_cite.model import FieldProvenance, Locator, SourceType, TextRun, TitleCasing
 from camp_cite.names import split_trailing_editor_paren
 from camp_cite.pages import format_locator
+from camp_cite.styles._field_common import (
+    EN_DASH as EN_DASH,
+)
+from camp_cite.styles._field_common import (
+    MONTH_NAMES as MONTH_NAMES,
+)
+from camp_cite.styles._field_common import (
+    ONGOING_YEAR_RANGE_RE as _ONGOING_YEAR_RANGE_RE,
+)
+from camp_cite.styles._field_common import (
+    format_day_month_span,
+    format_edition_value,
+    format_version_value,
+    normalize_page_ranges,
+)
+from camp_cite.styles._field_common import (
+    text_contains_year as text_contains_year,
+)
+from camp_cite.styles._shared_helpers import (
+    extract_embedded_year as extract_embedded_year,
+)
 from camp_cite.styles._style_common import (
     expand_numeric_page_range as expand_numeric_page_range,
 )
 from camp_cite.styles._style_common import (
     merge_runs as merge_runs,
-)
-from camp_cite.styles._style_common import (
-    ordinal_suffix,
 )
 from camp_cite.styles.harvard_ctr._authors import (
     clean_genre_key,
@@ -39,31 +56,6 @@ from camp_cite.styles.harvard_ctr._authors import (
     structured_author_text,
 )
 
-EN_DASH: Final[str] = "\u2013"
-
-MONTH_NAMES: Final[tuple[str, ...]] = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
-_ORDINAL_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d+)(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE,
-)
-_NUMERIC_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE,
-)
 _CHAPTER_CONTAINER: Final[re.Pattern[str]] = re.compile(
     r"^(in\s++[^\s()][^()]*+\(\s*+eds?\.?\s*+\)\s++)(.+)$",
     re.IGNORECASE,
@@ -73,24 +65,6 @@ _ISO_DATE_RANGE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(?:(\d{2})-)?(\d{2})$"
 )
 _ET_AL_RUN: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.")
-_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
-_V_PREFIX_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[Vv](\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?)$",
-    re.ASCII,
-)
-_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?$",
-    re.ASCII,
-)
-_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
-    re.IGNORECASE,
-)
-_LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
-_PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
-    re.ASCII,
-)
 _ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s<>()\"']+$",
     re.IGNORECASE,
@@ -127,15 +101,7 @@ def edition_label(value: object) -> str | None:
     text = clean_text(value)
     if text is None:
         return None
-    ordinal = _ORDINAL_EDITION.fullmatch(text)
-    if ordinal is not None:
-        return f"{ordinal.group(1)}{ordinal.group(2).lower()} edn."
-    numeric = _NUMERIC_EDITION.fullmatch(text)
-    if numeric is not None:
-        num = int(numeric.group(1))
-        if num >= 1:
-            return f"{num}{ordinal_suffix(num)} edn."
-    return text
+    return format_edition_value(text, suffix="edn.", clean_fn=clean_str) or text
 
 
 def volume_label(value: object) -> str | None:
@@ -330,20 +296,15 @@ def format_day_month_from_date_obj(date_obj: object, year: str | None) -> str:
         d = date_obj.get("day")
         em = date_obj.get("end_month")
         ed = date_obj.get("end_day")
-        if isinstance(m, int) and 1 <= m <= 12:
-            m_name = MONTH_NAMES[m - 1]
-            if isinstance(d, int) and 1 <= d <= 31:
-                if isinstance(em, int) and 1 <= em <= 12 and em != m:
-                    em_name = MONTH_NAMES[em - 1]
-                    if isinstance(ed, int) and 1 <= ed <= 31:
-                        return f"{d} {m_name}{EN_DASH}{ed} {em_name}"
-                    return f"{d} {m_name}{EN_DASH}{em_name}"
-                if isinstance(ed, int) and 1 <= ed <= 31 and ed != d:
-                    return f"{d}{EN_DASH}{ed} {m_name}"
-                return f"{d} {m_name}"
-            if isinstance(em, int) and 1 <= em <= 12 and em != m:
-                return f"{m_name}{EN_DASH}{MONTH_NAMES[em - 1]}"
-            return m_name
+        span = format_day_month_span(
+            m if isinstance(m, int) else None,
+            d if isinstance(d, int) else None,
+            em if isinstance(em, int) else None,
+            ed if isinstance(ed, int) else None,
+            dash=EN_DASH,
+        )
+        if span:
+            return span
         raw = clean_text(date_obj.get("raw"))
         if raw and (not year or raw != year):
             return format_day_month_str(raw, year)
@@ -472,33 +433,12 @@ def resolve_author_string(source: Mapping[str, Any], style: Mapping[str, Any] | 
 
 def format_version_ctr(value: object) -> str:
     """Format a software/dataset version label for CTR (``Version 29`` or verbatim)."""
-    cleaned = sanitize_text_field(clean_str(value), max_len=120)
-    if not cleaned:
-        return ""
-    if _LEADING_VERSION_WORD_RE.match(cleaned):
-        return cleaned[0].upper() + cleaned[1:]
-    v_pref = _V_PREFIX_SEMVER_RE.fullmatch(cleaned)
-    if v_pref is not None:
-        return f"Version {v_pref.group(1)}"
-    if _NUMERIC_VERSION_RE.fullmatch(cleaned):
-        return f"Version {cleaned}"
-    return cleaned
-
-
-def text_contains_year(text: str, year_str: str) -> bool:
-    """True when the 4-digit year in ``year_str`` already appears in ``text``."""
-    m = _EMBEDDED_YEAR_RE.search(year_str)
-    if m is None or not text:
-        return False
-    year_digits = m.group(1)
-    return re.search(rf"(?<!\d){re.escape(year_digits)}(?!\d)", text) is not None
-
-
-def extract_embedded_year(text: str) -> str:
-    if not text:
-        return ""
-    m = _EMBEDDED_YEAR_RE.search(text)
-    return m.group(1) if m is not None else ""
+    return format_version_value(
+        value,
+        prefix_word="Version",
+        strip_upper_v=True,
+        clean_fn=clean_str,
+    )
 
 
 def resolve_mapping_source_type(source: Mapping[str, Any]) -> SourceType:
@@ -513,12 +453,7 @@ def normalize_ctr_pages(raw_pages: str | None) -> str | None:
     cleaned = raw_pages.strip()
     if not cleaned:
         return None
-
-    def _replace_range(match: re.Match[str]) -> str:
-        start, end = match.group(1), match.group(2)
-        return f"{start}{EN_DASH}{expand_numeric_page_range(start, end)}"
-
-    return _PAGE_RANGE_SEP.sub(_replace_range, cleaned)
+    return normalize_page_ranges(cleaned, dash=EN_DASH, expand=True)
 
 
 def format_locator_ctr(

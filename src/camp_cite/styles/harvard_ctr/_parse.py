@@ -8,21 +8,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from typing import Final, Literal
+from typing import Final
 
-from camp_cite._legal_detect import parse_neutral_case_ref, parse_statute_chapter_ref
 from camp_cite.model import (
     Contributor,
     ParseCandidate,
     PartialDate,
-    SourceCard,
     SourceType,
 )
 from camp_cite.names import KNOWN_ORGANISATIONS, is_organisation_name
 from camp_cite.styles._parse_common import (
-    _DAY_MONTH_UK_RE,
-    _MONTH_MAP,
     _REF_DATE_PAREN_RE,
     PAGE_SPAN_PATTERN,
     extract_doi_or_url,
@@ -34,10 +29,27 @@ from camp_cite.styles._parse_common import (
     parse_author_date_citations,
     parse_date_paren_content,
     parse_natural_editors,
-    parse_reference_author_slot,
     split_reference_sentences,
     strip_doi_and_urls_common,
-    tag_parsed_provenance,
+)
+from camp_cite.styles._parse_ref_common import (
+    CORE_NEWS_CUES as _NEWS_CUES,
+)
+from camp_cite.styles._parse_ref_common import (
+    EDITION_TOKEN_RE as _EDITION_RE,
+)
+from camp_cite.styles._parse_ref_common import (
+    THESIS_GENRE_RE as _THESIS_GENRE_RE,
+)
+from camp_cite.styles._parse_ref_common import (
+    ParsedRefBody,
+    build_reference_candidate,
+    card_from_parsed_body,
+    extract_single_quoted_title,
+    parse_author_slot_roles,
+    parse_legal_fallback_candidate,
+    parse_translators_natural,
+    parse_uk_day_month_exact,
 )
 
 _ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
@@ -72,16 +84,8 @@ _TRAILING_VOL_ONLY_RE: Final[re.Pattern[str]] = re.compile(
 _TRAILING_ISSUE_ONLY_RE: Final[re.Pattern[str]] = re.compile(
     r",\s*+\(\s*+([^()]{1,24})\s*+\)\s*+$",
 )
-_EDITION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:edn\.?|ed\.?|edition)\.?$",
-    re.IGNORECASE,
-)
 _TRANSLATED_BY_RE: Final[re.Pattern[str]] = re.compile(
     r"^Translated\s++by\s++(.+)$",
-    re.IGNORECASE,
-)
-_THESIS_GENRE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:Unpublished\s++)?(?:PhD|DPhil|Doctoral|Master'?s|MA|MSc|MPhil|Undergraduate)\s++(?:thesis|dissertation)\.?$",
     re.IGNORECASE,
 )
 _REPORT_NUM_RE: Final[re.Pattern[str]] = re.compile(
@@ -91,71 +95,11 @@ _REPORT_NUM_RE: Final[re.Pattern[str]] = re.compile(
 _PLACE_PUBLISHER_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Z][A-Za-z.\s,'-]{1,45})\s*+:\s++([A-Za-z0-9][^:]{1,90})$",
 )
-_NEWS_CUES: Final[tuple[str, ...]] = (
-    "guardian",
-    "times",
-    "economist",
-    "telegraph",
-    "post",
-    "news",
-    "bbc",
-    "reuters",
-    "herald",
-    "observer",
-)
-
-
-@dataclass(frozen=True, slots=True)
-class _HarvardBody:
-    pub_date: PartialDate
-    source_type: SourceType = SourceType.OTHER
-    title: str = ""
-    container_title: str = ""
-    volume: str = ""
-    issue: str = ""
-    pages: str = ""
-    article_number: str = ""
-    edition: str = ""
-    publisher: str = ""
-    publisher_place: str = ""
-    institution: str = ""
-    genre: str = ""
-    report_number: str = ""
-    archive: str = ""
-    translators: tuple[Contributor, ...] = ()
-    authors: tuple[Contributor, ...] = ()
-    editors: tuple[Contributor, ...] = ()
 
 
 def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     """Parse UK Cite Them Right Harvard parenthetical and narrative in-text citations."""
     return parse_author_date_citations(text, style_id="harvard_ctr")
-
-
-def _extract_single_quoted_title(text: str) -> tuple[str, str] | None:
-    """Linear-time parser for Harvard single-quoted titles (allowing plural possessives like ``Teachers' ``)."""
-    if not text or text[0] not in {"'", "\u2018"}:
-        return None
-    n = len(text)
-    limit = min(n, 500)
-    for i in range(1, limit):
-        if text[i] not in {"'", "\u2019"}:
-            continue
-        j = i + 1
-        while j < n and text[j] == " ":
-            j += 1
-        if j == n:
-            title_val = text[1:i].strip()
-            return (title_val, "") if title_val else None
-        if text[j] in ",.":
-            title_val = text[1:i].strip()
-            if title_val:
-                return (title_val, text[j + 1 :].strip())
-        if text[i - 1] in "?!" and text[j].isupper():
-            title_val = text[1:i].strip()
-            if title_val:
-                return (title_val, text[j:].strip())
-    return None
 
 
 def _split_place_publisher(segment: str) -> tuple[str, str]:
@@ -196,25 +140,13 @@ def _strip_harvard_tails(
     return (after_date, accessed_date, doi, url, arxiv_id, is_preprint_tag)
 
 
-def _parse_harvard_author_slot(
-    author_slot: str,
-) -> tuple[tuple[Contributor, ...], tuple[Contributor, ...], bool, bool, list[str]]:
-    if not author_slot:
-        return ((), (), False, False, [])
-    contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
-    warnings = list(a_warns)
-    if is_ed:
-        return ((), contribs, is_ed, has_et_al, warnings)
-    return (contribs, (), is_ed, has_et_al, warnings)
-
-
 def _parse_harvard_chapter_body(
     title: str,
     chap_m: re.Match[str],
     *,
     authors: tuple[Contributor, ...],
     pub_date: PartialDate,
-) -> _HarvardBody:
+) -> ParsedRefBody:
     editors = parse_natural_editors(chap_m.group(1))
     chap_body = chap_m.group(2).strip()
     pages = ""
@@ -244,9 +176,7 @@ def _parse_harvard_chapter_body(
             if ed_m is not None:
                 edition = ed_m.group(1)
             elif tr_m is not None:
-                translators = tuple(
-                    replace(c, role="translator") for c in parse_natural_editors(tr_m.group(1))
-                )
+                translators = parse_translators_natural(tr_m.group(1))
             else:
                 pl, pb = _split_place_publisher(seg)
                 if pl:
@@ -255,7 +185,7 @@ def _parse_harvard_chapter_body(
                 elif pb and not publisher:
                     publisher = pb
 
-    return _HarvardBody(
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=SourceType.BOOK_CHAPTER,
         title=title,
@@ -292,13 +222,9 @@ def _strip_harvard_trailing_day_month(text: str, pub_date: PartialDate) -> tuple
     else:
         candidate = text.strip()
         remaining = ""
-    dm_m = _DAY_MONTH_UK_RE.fullmatch(candidate)
-    if dm_m is None:
-        return (text, pub_date)
-    dy = int(dm_m.group(1))
-    mo = _MONTH_MAP.get(dm_m.group(2).casefold())
-    if mo is not None and 1 <= dy <= 31:
-        return (remaining, replace(pub_date, month=mo, day=dy))
+    updated = parse_uk_day_month_exact(candidate, pub_date)
+    if updated is not None:
+        return (remaining, updated)
     return (text, pub_date)
 
 
@@ -339,7 +265,7 @@ def _parse_harvard_quoted_work(
     doi: str,
     url: str,
     arxiv_id: str,
-) -> _HarvardBody:
+) -> ParsedRefBody:
     title = quoted_title[0]
     rest = quoted_title[1].strip(" .,")
     chap_m = _CHAPTER_IN_RE.match(rest) if rest else None
@@ -383,7 +309,7 @@ def _parse_harvard_quoted_work(
         url=url,
         arxiv_id=arxiv_id,
     )
-    return _HarvardBody(
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=source_type,
         title=title,
@@ -465,7 +391,7 @@ def _parse_harvard_standalone_work(
     url: str,
     arxiv_id: str,
     accessed_date: PartialDate | None,
-) -> _HarvardBody | None:
+) -> ParsedRefBody | None:
     sents = split_reference_sentences(after_date)
     if not sents:
         return None
@@ -498,9 +424,7 @@ def _parse_harvard_standalone_work(
             continue
         tr_m = _TRANSLATED_BY_RE.fullmatch(seg_clean)
         if tr_m is not None:
-            translators = tuple(
-                replace(c, role="translator") for c in parse_natural_editors(tr_m.group(1))
-            )
+            translators = parse_translators_natural(tr_m.group(1))
             continue
         if _THESIS_GENRE_RE.fullmatch(seg_clean) is not None:
             genre = seg_clean.rstrip(".")
@@ -534,7 +458,7 @@ def _parse_harvard_standalone_work(
         report_number=report_number,
         accessed_date=accessed_date,
     )
-    return _HarvardBody(
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=source_type,
         title=title,
@@ -558,26 +482,18 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
         return make_unparsed_reference(raw_line)
 
     legal_core, legal_acc, legal_doi, legal_url, legal_ax, _is_pre = _strip_harvard_tails(line)
-    legal_cand = parse_statute_chapter_ref(
+    legal_cand = parse_legal_fallback_candidate(
         legal_core,
         index,
         raw_text=raw_line.strip(),
-        accessed_date=legal_acc,
-        doi=legal_doi,
-        url=legal_url,
-        arxiv_id=legal_ax,
-    ) or parse_neutral_case_ref(
-        legal_core,
-        index,
-        require_quoted=True,
-        raw_text=raw_line.strip(),
+        require_quoted_case=True,
         accessed_date=legal_acc,
         doi=legal_doi,
         url=legal_url,
         arxiv_id=legal_ax,
     )
-    if legal_cand is not None and legal_cand.card is not None:
-        return replace(legal_cand, card=tag_parsed_provenance(legal_cand.card))
+    if legal_cand is not None:
+        return legal_cand
 
     date_m = _REF_DATE_PAREN_RE.search(line)
     if date_m is None:
@@ -595,11 +511,11 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
     after_date, accessed_date, doi, url, arxiv_id, is_preprint_tag = _strip_harvard_tails(
         after_date
     )
-    authors, editors, is_ed, has_et_al, warnings = _parse_harvard_author_slot(author_slot)
+    authors, editors, is_ed, has_et_al, warnings = parse_author_slot_roles(author_slot)
 
-    quoted_title = _extract_single_quoted_title(after_date)
+    quoted_title = extract_single_quoted_title(after_date, allow_sentence_break=True)
     if quoted_title is not None:
-        body: _HarvardBody | None = _parse_harvard_quoted_work(
+        body: ParsedRefBody | None = _parse_harvard_quoted_work(
             quoted_title,
             authors=authors,
             editors=editors,
@@ -635,46 +551,22 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
     ):
         return make_unparsed_reference(raw_line)
 
-    card = SourceCard(
-        source_id=f"R{index + 1}",
-        source_type=body.source_type,
-        authors=body.authors,
-        editors=body.editors,
-        translators=body.translators,
+    card = card_from_parsed_body(
+        body,
+        index=index,
+        pub_date=pub_date,
         has_et_al=has_et_al,
-        published_date=body.pub_date,
         accessed_date=accessed_date,
-        title=body.title,
-        container_title=body.container_title,
-        volume=body.volume,
-        issue=body.issue,
-        pages=body.pages,
-        article_number=body.article_number,
-        edition=body.edition,
-        publisher=body.publisher,
-        publisher_place=body.publisher_place,
-        institution=body.institution,
-        genre=body.genre,
-        report_number=body.report_number,
-        archive=body.archive,
         doi=doi,
         url=url,
         arxiv_id=arxiv_id,
     )
-    card = tag_parsed_provenance(card)
-    conf: Literal["high", "medium", "low"] = (
-        "medium" if (warnings or body.source_type == SourceType.OTHER) else "high"
-    )
-    raw_stripped = raw_line.strip()
-    return ParseCandidate(
-        raw_text=raw_stripped,
-        kind="reference",
-        confidence=conf,
-        start=0,
-        end=len(raw_stripped),
-        card=card,
-        warnings=tuple(warnings),
-        extra={"year_suffix": year_suffix, "year_norm": year_norm},
+    return build_reference_candidate(
+        card,
+        raw_line,
+        warnings=warnings,
+        year_suffix=year_suffix,
+        year_norm=year_norm,
     )
 
 

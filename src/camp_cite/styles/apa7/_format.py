@@ -17,12 +17,16 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._field_common import (
+    VOLUME_PREFIX_RE as _VOLUME_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    format_locator_common,
+)
 from camp_cite.styles.apa7._authors import (
     apa_sort_text,
     clean_str,
     format_natural_contributors_list,
-    format_reference_authors,
-    primary_creators,
     single_author_sort_key,
     strip_leading_article,
 )
@@ -36,18 +40,13 @@ from camp_cite.styles.apa7._common import (
     append_book_chapter_source as _append_book_chapter_source,
 )
 from camp_cite.styles.apa7._common import (
-    append_journal_source as _append_journal_source,
-)
-from camp_cite.styles.apa7._common import (
-    append_publisher as _append_publisher,
-)
-from camp_cite.styles.apa7._common import (
+    append_doi_or_url_apa,
     append_stacked_brackets,
+    append_standard_author_and_date,
     attach_year_suffix,
     base_year_label,
     date_sort_key,
     effective_bib_date_obj,
-    expand_numeric_page_range,
     format_bib_date,
     format_book_volume_apa,
     format_container_title,
@@ -60,12 +59,17 @@ from camp_cite.styles.apa7._common import (
     is_blog_post,
     is_manuscript,
     merge_runs,
-    normalize_dashes_apa,
     parent_organisation_name,
     same_entity,
     sole_org_author_name,
     strip_stray_trailing_period,
     title_provenance,
+)
+from camp_cite.styles.apa7._common import (
+    append_journal_source as _append_journal_source,
+)
+from camp_cite.styles.apa7._common import (
+    append_publisher as _append_publisher,
 )
 from camp_cite.styles.apa7._common import (
     display_doi as _display_doi,
@@ -77,8 +81,6 @@ from camp_cite.styles.apa7._extended import (
     is_legal_source,
 )
 
-_HAS_RANGE_DASH = re.compile(r"[-\u2010\u2011\u2012\u2013\u2014]")
-_VOLUME_PREFIX = re.compile(r"^(?:volumes?|vols?)(?:\.\s*+|\s++)", re.IGNORECASE)
 _REPORT_FULL_PREFIX = re.compile(
     r"^(?:report|technical|working|policy|publication|brief|issue)\b",
     re.IGNORECASE,
@@ -86,13 +88,14 @@ _REPORT_FULL_PREFIX = re.compile(
 _REPORT_NO_PREFIX = re.compile(r"^(?:no\.?|number)\s*+", re.IGNORECASE)
 _PUB_NO_PREFIX = re.compile(r"^(?:publication\s++)?(?:no\.?|number)\s*+", re.IGNORECASE)
 _LEADING_INT_RE = re.compile(r"^(\d{1,12})(?!\d)", re.ASCII)
-_STATUTE_LOCATOR_PREFIX_RE = re.compile(
-    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
-    re.IGNORECASE,
-)
-_TIMESTAMP_RANGE_SEP = re.compile(
-    r"(\d{1,2}:\d{2}(?::\d{2})?)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+(\d{1,2}:\d{2}(?::\d{2})?)"
-)
+_APA_LOCATOR_LABELS: dict[str, tuple[str, str]] = {
+    "paragraph": ("para.", "paras."),
+    "chapter": ("Chapter", "Chapters"),
+    "section": ("Section", "Sections"),
+    "table": ("Table", "Tables"),
+    "figure": ("Figure", "Figures"),
+    "line": ("line", "lines"),
+}
 
 CORE_SUPPORTED_SOURCE_TYPES: frozenset[SourceType] = frozenset(SourceType)
 
@@ -121,70 +124,14 @@ def is_supported_source_type(raw_type: SourceType | str) -> bool:
 
 def format_locator_apa(locator: Locator | None) -> str:
     """Format an in-text locator per APA 7th (en-dashes in ranges, preserves statute prefixes)."""
-    if locator is None:
-        return ""
-    val = clean_str(locator.value)
-    end = clean_str(locator.end_value) if locator.end_value is not None else ""
-    raw = clean_str(locator.raw)
-
-    if locator.kind == "page":
-        if end:
-            return f"pp. {val}{_EN_DASH}{expand_numeric_page_range(val, end)}" if val else ""
-        if not val:
-            return ""
-        formatted_val = format_pages_apa(val)
-        is_plural = ("," in formatted_val) or (_EN_DASH in formatted_val)
-        return f"{'pp.' if is_plural else 'p.'} {formatted_val}"
-
-    if locator.kind == "page_range":
-        if end:
-            return f"pp. {val}{_EN_DASH}{expand_numeric_page_range(val, end)}" if val else ""
-        if raw:
-            body = format_pages_apa(raw)
-            return f"pp. {body}" if body else ""
-        return f"pp. {format_pages_apa(val)}" if val else ""
-
-    if locator.kind == "timestamp":
-        if end:
-            return f"{val}{_EN_DASH}{end}"
-        return _TIMESTAMP_RANGE_SEP.sub(rf"\1{_EN_DASH}\2", val)
-
-    if locator.kind == "other":
-        return raw or val
-
-    if locator.kind == "statute_section":
-        raw_match = _STATUTE_LOCATOR_PREFIX_RE.match(raw) if raw else None
-        if raw_match is not None:
-            prefix_lbl = raw_match.group(1)
-            body_raw = raw_match.group(2).strip()
-            body = f"{val}{_EN_DASH}{end}" if end else normalize_dashes_apa(body_raw)
-            return f"{prefix_lbl} {body}".strip() if body else ""
-        val_match = _STATUTE_LOCATOR_PREFIX_RE.match(val) if val else None
-        if val_match is not None:
-            prefix_lbl = val_match.group(1)
-            body_raw = val_match.group(2).strip()
-            body = f"{body_raw}{_EN_DASH}{end}" if end else normalize_dashes_apa(body_raw)
-            return f"{prefix_lbl} {body}".strip() if body else ""
-        is_plural = bool(end) or ("," in val) or bool(_HAS_RANGE_DASH.search(val))
-        label = "\u00a7\u00a7" if is_plural else "\u00a7"
-        body = f"{val}{_EN_DASH}{end}" if end else normalize_dashes_apa(val)
-        return f"{label} {body}".strip() if body else ""
-
-    labels: dict[str, tuple[str, str]] = {
-        "paragraph": ("para.", "paras."),
-        "chapter": ("Chapter", "Chapters"),
-        "section": ("Section", "Sections"),
-        "table": ("Table", "Tables"),
-        "figure": ("Figure", "Figures"),
-        "line": ("line", "lines"),
-    }
-    single_lbl, plural_lbl = labels.get(locator.kind, ("", ""))
-    is_plural = bool(end) or ("," in val) or bool(_HAS_RANGE_DASH.search(val))
-    label = plural_lbl if is_plural else single_lbl
-    body = f"{val}{_EN_DASH}{end}" if end else normalize_dashes_apa(val)
-    if not body:
-        return ""
-    return f"{label} {body}".strip()
+    return format_locator_common(
+        locator,
+        dash=_EN_DASH,
+        expand_pages=True,
+        default_statute_labels=("\u00a7", "\u00a7\u00a7"),
+        kind_labels=_APA_LOCATOR_LABELS,
+        clean_fn=clean_str,
+    )
 
 
 def format_in_text_date(
@@ -428,21 +375,7 @@ def _append_author_and_date(
     style: Mapping[str, Any],
 ) -> bool:
     """Append Author + (Date). Returns True when the title substituted into author position."""
-    creators, role_label = primary_creators(card)
-    if creators:
-        author_text = format_reference_authors(
-            creators,
-            max_authors=int(style.get("max_reference_authors", 20)),
-            use_first=int(style.get("reference_ellipsis_use_first", 19)),
-            ellipsis=str(style.get("reference_ellipsis", ", ... ")),
-            has_et_al=card.has_et_al,
-        )
-        if role_label:
-            builder.append(f"{author_text} ({role_label}).")
-        else:
-            builder.append(author_text)
-            builder.ensure_period()
-        builder.append(f" ({date_display}).")
+    if append_standard_author_and_date(builder, card, date_display=date_display, style=style):
         return False
 
     # Anonymous / no-author work: title moves before (Date). (apa.csl author-title-substitute)
@@ -690,12 +623,7 @@ def format_reference_styled(
         else:
             _append_publisher(builder, card, card.publisher or card.institution)
 
-    doi_or_url = format_doi_or_url_apa(card)
-    if doi_or_url:
-        builder.space_if_needed()
-        # NEVER add a trailing period after a DOI or URL in APA 7th (apa.csl lines 2240-2246)
-        builder.append(doi_or_url)
-
+    append_doi_or_url_apa(builder, card)
     _append_original_work_history(builder, card)
     return builder.build()
 

@@ -22,11 +22,13 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._field_common import EN_DASH, normalize_ongoing_year_str
 from camp_cite.styles._style_common import (
-    validate_citation_form as validate_citation_form,
+    collect_cited_cards,
+    year_suffix_letter,
 )
 from camp_cite.styles._style_common import (
-    year_suffix_letter,
+    validate_citation_form as validate_citation_form,
 )
 from camp_cite.styles.base import (
     BaseStylePlugin,
@@ -130,26 +132,17 @@ __all__ = [
 ]
 
 _YEAR_NUMBER = re.compile(r"(\d{4})")
-_ONGOING_YEAR_RE = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
-    re.IGNORECASE,
-)
 
 
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     yr = clean_text(source.get("year"))
     if yr:
-        ongoing = _ONGOING_YEAR_RE.fullmatch(yr)
-        if ongoing is not None:
-            prefix = "ca. " if yr.casefold().startswith("ca.") else ""
-            return f"{prefix}{int(ongoing.group(1))}\u2013{ongoing.group(2).lower()}"
-        return yr
+        return normalize_ongoing_year_str(yr, dash=EN_DASH) or yr
     raw_pub = clean_text(source.get("published_date")) or clean_text(source.get("date"))
     if raw_pub:
-        ongoing_pub = _ONGOING_YEAR_RE.fullmatch(raw_pub)
+        ongoing_pub = normalize_ongoing_year_str(raw_pub, dash=EN_DASH)
         if ongoing_pub is not None:
-            prefix = "ca. " if raw_pub.casefold().startswith("ca.") else ""
-            return f"{prefix}{int(ongoing_pub.group(1))}\u2013{ongoing_pub.group(2).lower()}"
+            return ongoing_pub
     stype = resolve_mapping_source_type(source)
     if stype in {SourceType.CASE_LAW, SourceType.LEGISLATION}:
         embedded = extract_embedded_year(
@@ -188,19 +181,13 @@ def _compute_harvard_disambiguation(
     ordered_pairs: Sequence[tuple[str, Mapping[str, Any]]],
     style: Mapping[str, Any],
 ) -> tuple[dict[str, str], frozenset[str], dict[str, str]]:
-    """Compute Cite Them Right in-text initial, name-expansion, and year-suffix disambiguation.
-
-    Follows ``harvard-cite-them-right.csl`` (``disambiguate-add-givenname="true"``,
-    ``disambiguate-add-names="true"``, ``disambiguate-add-year-suffix="true"``) so distinct
-    same-year works never emit identical colliding in-text citations.
-    """
+    """Compute Cite Them Right in-text initial and year-suffix disambiguation."""
     et_al_from = int(style.get("et_al_from", 4))
     base_names: dict[str, str] = {}
     base_years: dict[str, str] = {}
     slots_by_id: dict[str, tuple[tuple[str, str], ...]] = {}
     et_al_by_id: dict[str, bool] = {}
     shown_by_id: dict[str, int] = {}
-    initial_shown_by_id: dict[str, int] = {}
     init_pos_by_id: dict[str, set[int]] = {}
     ident_by_id: dict[str, str] = {}
 
@@ -210,15 +197,13 @@ def _compute_harvard_disambiguation(
         slots, has_et_al = cite_author_slots(source, style)
         slots_by_id[sid] = slots
         et_al_by_id[sid] = has_et_al
-        init_shown = 1 if (slots and (has_et_al or len(slots) >= et_al_from)) else len(slots)
-        shown_by_id[sid] = init_shown
-        initial_shown_by_id[sid] = init_shown
+        shown_by_id[sid] = 1 if (slots and (has_et_al or len(slots) >= et_al_from)) else len(slots)
         init_pos_by_id[sid] = set()
         ident_by_id[sid] = author_identity_key(source)
 
     def _rendered_name(sid: str) -> str:
         slots = slots_by_id[sid]
-        if not slots or (not init_pos_by_id[sid] and shown_by_id[sid] == initial_shown_by_id[sid]):
+        if not slots or not init_pos_by_id[sid]:
             return base_names[sid]
         return format_cite_slots(
             slots,
@@ -228,9 +213,13 @@ def _compute_harvard_disambiguation(
             style=style,
         )
 
-    def _apply_initial_disambiguation(group: Sequence[str]) -> bool:
-        """Add initials at any visible author slot where surnames collide with distinct initials."""
-        changed = False
+    ordered_ids = [sid for sid, _src in ordered_pairs]
+    buckets: dict[tuple[str, str], list[str]] = {}
+    for sid in ordered_ids:
+        buckets.setdefault((fold_sort_text(base_names[sid]), base_years[sid]), []).append(sid)
+    for group in buckets.values():
+        if len(group) < 2 or len({ident_by_id[sid] for sid in group}) < 2:
+            continue
         max_shown = max((shown_by_id[sid] for sid in group), default=0)
         for pos in range(max_shown):
             inits_seen = {
@@ -244,27 +233,9 @@ def _compute_harvard_disambiguation(
                         pos < shown_by_id[sid]
                         and pos < len(slots_by_id[sid])
                         and slots_by_id[sid][pos][1]
-                        and pos not in init_pos_by_id[sid]
                     ):
                         init_pos_by_id[sid].add(pos)
-                        changed = True
-        return changed
 
-    # Resolve colliding (rendered_name, base_year) groups via initials (disambiguate-add-givenname).
-    # Per docs/referencing-harvard.md, 4+ authors always keep "First et al." and disambiguate
-    # residual collisions via year suffixes (2022a / 2022b) below.
-    ordered_ids = [sid for sid, _src in ordered_pairs]
-    buckets: dict[tuple[str, str], list[str]] = {}
-    for sid in ordered_ids:
-        buckets.setdefault((fold_sort_text(_rendered_name(sid)), base_years[sid]), []).append(sid)
-    for group in buckets.values():
-        if len(group) < 2:
-            continue
-        if len({ident_by_id[sid] for sid in group}) < 2:
-            continue
-        _apply_initial_disambiguation(group)
-
-    # Final pass: assign a/b/... suffixes to any still-colliding (rendered_name, base_year) groups.
     final_buckets: dict[tuple[str, str], list[str]] = {}
     cite_overrides: dict[str, str] = {}
     initial_ids: set[str] = set()
@@ -332,41 +303,26 @@ class HarvardCtrPlugin(BaseStylePlugin):
     def metadata(self) -> StyleMetadata:
         return self._metadata
 
+    def _sort_key_for_pair(self, pair: tuple[str, Mapping[str, Any]]) -> tuple[Any, ...]:
+        return (
+            reference_sort_key(pair[1], self._style),
+            year_sort_key(_base_year(pair[1], self._style)),
+            fold_sort_text(clean_text(pair[1].get("title")) or ""),
+            pair[0],
+        )
+
     def plan_document(
         self,
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
     ) -> DocumentCitationPlan:
-        card_map: dict[str, SourceCard] = {}
-        mapping_by_id: dict[str, dict[str, Any]] = {}
-        for card in cards:
-            if not card.source_id or card.source_id in card_map:
-                continue
-            card_map[card.source_id] = card
-            mapping_by_id[card.source_id] = source_card_to_mapping(card)
-
-        if clusters:
-            cited_ids: list[str] = []
-            seen: set[str] = set()
-            for cluster in sorted(clusters, key=lambda c: c.position_index):
-                for item in cluster.items:
-                    if item.source_id not in card_map:
-                        raise ValueError(f"{item.source_id} is not in the list.")
-                    if item.source_id not in seen:
-                        seen.add(item.source_id)
-                        cited_ids.append(item.source_id)
-        else:
-            cited_ids = list(card_map.keys())
-
-        chosen_pairs = [(sid, mapping_by_id[sid]) for sid in cited_ids]
+        card_map, cited_ids = collect_cited_cards(cards, clusters)
+        mapping_by_id: dict[str, dict[str, Any]] = {
+            sid: source_card_to_mapping(card) for sid, card in card_map.items()
+        }
         ordered_pairs = sorted(
-            chosen_pairs,
-            key=lambda pair: (
-                reference_sort_key(pair[1], self._style),
-                year_sort_key(_base_year(pair[1], self._style)),
-                fold_sort_text(clean_text(pair[1].get("title")) or ""),
-                pair[0],
-            ),
+            ((sid, mapping_by_id[sid]) for sid in cited_ids),
+            key=self._sort_key_for_pair,
         )
         cite_overrides, initial_ids, letters = _compute_harvard_disambiguation(
             ordered_pairs, self._style
@@ -404,15 +360,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
             chosen_pairs.append(
                 (sid, mapping if isinstance(mapping, Mapping) else source_card_to_mapping(card))
             )
-        ordered_pairs = sorted(
-            chosen_pairs,
-            key=lambda pair: (
-                reference_sort_key(pair[1], self._style),
-                year_sort_key(_base_year(pair[1], self._style)),
-                fold_sort_text(clean_text(pair[1].get("title")) or ""),
-                pair[0],
-            ),
-        )
+        ordered_pairs = sorted(chosen_pairs, key=self._sort_key_for_pair)
         return DocumentCitationPlan(
             style_id=plan.style_id,
             cards=plan.cards,
@@ -513,6 +461,28 @@ class HarvardCtrPlugin(BaseStylePlugin):
             sep_s = "" if suffix[0] in ",;:" else ", "
             out.append(TextRun(f"{sep_s}{suffix}"))
 
+        def _append_name_year_loc(
+            out: list[TextRun],
+            name_runs: tuple[TextRun, ...],
+            year: str,
+            loc: str,
+            *,
+            suppress_author: bool = False,
+        ) -> None:
+            if suppress_author:
+                core = f"{year}, {loc}" if (year and loc) else (year or loc)
+                if core:
+                    out.append(TextRun(core))
+                return
+            if name_runs:
+                out.extend(name_runs)
+                if year:
+                    out.append(TextRun(f", {year}"))
+            elif year:
+                out.append(TextRun(year))
+            if loc:
+                out.append(TextRun(f", {loc}" if (out and not out[-1].text.endswith(" ")) else loc))
+
         def _inside_runs(
             name_runs: tuple[TextRun, ...],
             year: str,
@@ -524,30 +494,17 @@ class HarvardCtrPlugin(BaseStylePlugin):
             *,
             suppress_author: bool,
         ) -> list[TextRun]:
-            out: list[TextRun] = []
-            if prefix:
-                out.append(TextRun(f"{prefix} "))
+            out: list[TextRun] = [TextRun(f"{prefix} ")] if prefix else []
             if prim_author:
-                if prim_year:
-                    out.append(TextRun(f"{prim_author}, {prim_year}, cited in "))
-                else:
-                    out.append(TextRun(f"{prim_author}, cited in "))
-            if suppress_author and not prim_author:
-                core = f"{year}, {loc}" if (year and loc) else (year or loc)
-                if core:
-                    out.append(TextRun(core))
-            else:
-                if name_runs:
-                    out.extend(name_runs)
-                    if year:
-                        out.append(TextRun(f", {year}"))
-                elif year:
-                    out.append(TextRun(year))
-                if loc:
-                    if out and not out[-1].text.endswith(" "):
-                        out.append(TextRun(f", {loc}"))
-                    else:
-                        out.append(TextRun(loc))
+                prim_lead = (
+                    f"{prim_author}, {prim_year}, cited in "
+                    if prim_year
+                    else f"{prim_author}, cited in "
+                )
+                out.append(TextRun(prim_lead))
+            _append_name_year_loc(
+                out, name_runs, year, loc, suppress_author=suppress_author and not prim_author
+            )
             _append_suffix_run(out, suffix)
             return out
 
@@ -570,18 +527,8 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 final_runs.append(TextRun(f"{prim_author} ("))
                 if prefix:
                     final_runs.append(TextRun(f"{prefix} "))
-                if prim_year:
-                    final_runs.append(TextRun(f"{prim_year}, cited in "))
-                else:
-                    final_runs.append(TextRun("cited in "))
-                if name_runs:
-                    final_runs.extend(name_runs)
-                    if year:
-                        final_runs.append(TextRun(f", {year}"))
-                elif year:
-                    final_runs.append(TextRun(year))
-                if loc:
-                    final_runs.append(TextRun(f", {loc}"))
+                final_runs.append(TextRun(f"{prim_year}, cited in " if prim_year else "cited in "))
+                _append_name_year_loc(final_runs, name_runs, year, loc)
                 _append_suffix_run(final_runs, suffix)
                 final_runs.append(TextRun(")"))
             elif form == "narrative" and not cluster.suppress_author and name_runs:

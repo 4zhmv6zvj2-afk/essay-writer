@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from typing import Final, Literal
+from dataclasses import replace
+from typing import Final
 
 from camp_cite._legal_detect import parse_statute_chapter_ref
 from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT, strip_control_and_bidi
@@ -23,9 +23,7 @@ from camp_cite.model import (
     SourceType,
 )
 from camp_cite.styles._parse_common import (
-    _DAY_MONTH_UK_RE,
     _MONTH_MAP,
-    PAGE_SPAN_PATTERN,
     extract_doi_or_url,
     has_placeholder_brackets,
     is_preprint_url_or_repo,
@@ -35,17 +33,35 @@ from camp_cite.styles._parse_common import (
     parse_author_date_citations,
     parse_date_paren_content,
     parse_natural_editors,
-    parse_reference_author_slot,
     strip_doi_and_urls_common,
     tag_parsed_provenance,
 )
+from camp_cite.styles._parse_ref_common import (
+    CORE_NEWS_CUES,
+    ParsedRefBody,
+    build_reference_candidate,
+    card_from_parsed_body,
+    extract_single_quoted_title,
+    parse_author_slot_roles,
+    parse_translators_natural,
+    parse_uk_day_month_exact,
+)
+from camp_cite.styles._parse_ref_common import (
+    EDITION_TOKEN_RE as _EDITION_UNSW_RE,
+)
+from camp_cite.styles._parse_ref_common import (
+    PAGES_TOKEN_RE as _PAGES_UNSW_RE,
+)
+from camp_cite.styles._parse_ref_common import (
+    RETRIEVED_FROM_RE as _UNSW_AI_RETRIEVED_RE,
+)
+from camp_cite.styles._parse_ref_common import (
+    THESIS_GENRE_RE as _THESIS_UNSW_RE,
+)
+from camp_cite.styles._shared_helpers import EMBEDDED_YEAR_RE as _EMBEDDED_YEAR_SIMPLE_RE
 
 _UNSW_REF_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<=\s)((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:[-\s]?[a-z])?|in\s++press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=,\s++)",
-    re.IGNORECASE,
-)
-_UNSW_AI_RETRIEVED_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>\"']{4,300})\.?$",
     re.IGNORECASE,
 )
 _UNSW_ACCESSED_URL_RE: Final[re.Pattern[str]] = re.compile(
@@ -76,16 +92,8 @@ _NO_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     r"^no\.\s*+([A-Za-z0-9\u2013/-]{1,24})$",
     re.IGNORECASE,
 )
-_PAGES_UNSW_RE: Final[re.Pattern[str]] = re.compile(
-    rf"^pp?\.\s*+({PAGE_SPAN_PATTERN})$",
-    re.IGNORECASE,
-)
 _ARTICLE_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:art\.|article)\s++([A-Za-z0-9.-]{1,32})$",
-    re.IGNORECASE,
-)
-_EDITION_UNSW_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:edn\.?|ed\.?|edition)$",
     re.IGNORECASE,
 )
 _TRANS_UNSW_RE: Final[re.Pattern[str]] = re.compile(
@@ -127,11 +135,6 @@ _LEGAL_CONCAT_REJECT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:\bdoi:\s*+10\.|\bvol\.\s*+\d|\bpp?\.\s*+\d|(?:^|[\s,])['\u2018][^'\u2018\u2019]{1,200}['\u2019])",
     re.IGNORECASE,
 )
-_EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
-_THESIS_UNSW_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:unpublished\s++)?(?:phd|dphil|doctoral|master'?s|masters|honours|ma|msc|mphil|undergraduate)\s++(?:thesis|dissertation)$",
-    re.IGNORECASE,
-)
 _REPORT_NUM_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:cat\.?\s*+no\.?|publication\s++no\.?|issue\s++no\.?|(?:report|technical\s++report|working\s++paper|policy\s++paper|discussion\s++paper|briefing\s++paper|research\s++report)(?:\s++no\.?)?)\s*+[A-Za-z0-9./-]{1,40}$",
     re.IGNORECASE,
@@ -163,19 +166,10 @@ _SOCIAL_POST_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Za-z0-9/\s.-]{1,40})\s++(?-i:post|tweet|status\s++update|reel|video)$",
 )
 _NEWS_CUES: Final[tuple[str, ...]] = (
-    "guardian",
-    "times",
-    "herald",
+    *CORE_NEWS_CUES,
     "age",
     "australian",
-    "economist",
-    "telegraph",
-    "post",
-    "news",
     "abc",
-    "bbc",
-    "reuters",
-    "observer",
     "tribune",
     "chronicle",
     "financial review",
@@ -264,28 +258,6 @@ def split_unsw_author_year(line: str) -> tuple[str, str, str] | None:
     if not author_slot or not after_date:
         return None
     return (author_slot, year_token, after_date)
-
-
-def _extract_single_quoted_title(text: str) -> tuple[str, str] | None:
-    """Linear-time parser for single-quoted UNSW titles (allowing possessives like ``Teachers' ``)."""
-    if not text or text[0] not in {"'", "\u2018"}:
-        return None
-    n = len(text)
-    limit = min(n, 500)
-    for i in range(1, limit):
-        if text[i] not in {"'", "\u2019"}:
-            continue
-        j = i + 1
-        while j < n and text[j] == " ":
-            j += 1
-        if j == n:
-            title_val = text[1:i].strip()
-            return (title_val, "") if title_val else None
-        if text[j] in ",.":
-            title_val = text[1:i].strip()
-            if title_val:
-                return (title_val, text[j + 1 :].strip())
-    return None
 
 
 def _split_top_level_commas(text: str) -> list[str]:
@@ -408,16 +380,8 @@ def _parse_unsw_legal_reference(
             arxiv_id=arxiv_id,
             archive=archive,
         )
-        card = tag_parsed_provenance(card)
-        return ParseCandidate(
-            raw_text=display_raw,
-            kind="reference",
-            confidence="high",
-            start=0,
-            end=len(display_raw),
-            card=card,
-            warnings=(),
-            extra={"year_suffix": "", "year_norm": yr_str},
+        return build_reference_candidate(
+            card, display_raw, year_norm=yr_str, force_high_confidence=True
         )
 
     leg_m = _UNSW_AU_LEG_RE.fullmatch(line)
@@ -445,16 +409,8 @@ def _parse_unsw_legal_reference(
             arxiv_id=arxiv_id,
             archive=archive,
         )
-        card = tag_parsed_provenance(card)
-        return ParseCandidate(
-            raw_text=display_raw,
-            kind="reference",
-            confidence="high",
-            start=0,
-            end=len(display_raw),
-            card=card,
-            warnings=(),
-            extra={"year_suffix": "", "year_norm": yr_str},
+        return build_reference_candidate(
+            card, display_raw, year_norm=yr_str, force_high_confidence=True
         )
     statute_cand = parse_statute_chapter_ref(
         line,
@@ -469,33 +425,6 @@ def _parse_unsw_legal_reference(
     if statute_cand is not None and statute_cand.card is not None:
         return replace(statute_cand, card=tag_parsed_provenance(statute_cand.card))
     return None
-
-
-@dataclass(frozen=True, slots=True)
-class _UnswBody:
-    pub_date: PartialDate
-    source_type: SourceType = SourceType.OTHER
-    raw_source_type: str = ""
-    is_authorless: bool = False
-    title: str = ""
-    container_title: str = ""
-    volume: str = ""
-    issue: str = ""
-    pages: str = ""
-    article_number: str = ""
-    edition: str = ""
-    publisher: str = ""
-    publisher_place: str = ""
-    institution: str = ""
-    genre: str = ""
-    report_number: str = ""
-    version: str = ""
-    archive: str = ""
-    translators: tuple[Contributor, ...] = ()
-    authors: tuple[Contributor, ...] = ()
-    editors: tuple[Contributor, ...] = ()
-    conference_name: str = ""
-    conference_location: str = ""
 
 
 def _classify_unsw_av_raw_type(descriptor_low: str) -> str:
@@ -525,22 +454,16 @@ def _parse_unsw_author_slot(
         and author_slot[-1] in {"'", "\u2019"}
     ):
         return ((), (), False, True, author_slot[1:-1].strip(), [])
-    if not author_slot:
-        return ((), (), False, False, "", [])
-    contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
-    expanded_contribs = tuple(_expand_contributor_initials(c) for c in contribs)
-    if is_ed:
-        return ((), expanded_contribs, has_et_al, False, "", list(a_warns))
-    return (expanded_contribs, (), has_et_al, False, "", list(a_warns))
+    authors, editors, _is_ed, has_et_al, warnings = parse_author_slot_roles(
+        author_slot, transform_fn=_expand_contributor_initials
+    )
+    return (authors, editors, has_et_al, False, "", warnings)
 
 
 def _try_parse_unsw_day_date(seg_clean: str, pub_date: PartialDate) -> PartialDate | None:
-    dm_m = _DAY_MONTH_UK_RE.fullmatch(seg_clean)
-    if dm_m is not None and not dm_m.group(3):
-        dy = int(dm_m.group(1))
-        mo = _MONTH_MAP.get(dm_m.group(2).casefold())
-        if mo is not None and 1 <= dy <= 31:
-            return replace(pub_date, month=mo, day=dy)
+    exact = parse_uk_day_month_exact(seg_clean, pub_date, require_no_year=True)
+    if exact is not None:
+        return exact
     dm_rng = _DAY_RANGE_MONTH_UK_RE.fullmatch(seg_clean)
     if dm_rng is not None:
         dy1, dy2 = int(dm_rng.group(1)), int(dm_rng.group(2))
@@ -566,7 +489,7 @@ def _parse_unsw_chapter_body(
     pub_date: PartialDate,
     is_authorless: bool,
     archive: str,
-) -> _UnswBody:
+) -> ParsedRefBody:
     if chap_m.group(1):
         ed_raw = _expand_natural_editor_initials(chap_m.group(1).strip())
         editors = tuple(_expand_contributor_initials(c) for c in parse_natural_editors(ed_raw))
@@ -590,7 +513,7 @@ def _parse_unsw_chapter_body(
                 tail_plain.append(seg)
         publisher, publisher_place = _assign_publisher_and_place(tail_plain)
 
-    return _UnswBody(
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=SourceType.BOOK_CHAPTER,
         is_authorless=is_authorless,
@@ -606,129 +529,6 @@ def _parse_unsw_chapter_body(
     )
 
 
-def _classify_unsw_quoted_work(
-    source_type: SourceType,
-    plain_segs: list[str],
-    *,
-    pub_date: PartialDate,
-    saw_preprint: bool,
-    saw_paper_presented: bool,
-    volume: str,
-    issue: str,
-    article_number: str,
-    doi: str,
-    url: str,
-    arxiv_id: str,
-    container_title: str,
-    institution: str,
-    publisher_place: str,
-    conference_location: str,
-    archive: str,
-) -> tuple[SourceType, str, str, str, str, str]:
-    if source_type == SourceType.THESIS:
-        if plain_segs:
-            institution = plain_segs[0]
-        if len(plain_segs) >= 2:
-            publisher_place = plain_segs[1]
-        return (
-            source_type,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if saw_paper_presented:
-        if plain_segs:
-            institution = plain_segs[0]
-        if len(plain_segs) >= 2:
-            conference_location = plain_segs[1]
-        return (
-            SourceType.CONFERENCE_PAPER,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if source_type == SourceType.SOCIAL_MEDIA:
-        return (
-            source_type,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if (
-        saw_preprint
-        or is_preprint_url_or_repo(url, plain_segs[0] if plain_segs else "")
-        or arxiv_id
-    ):
-        if plain_segs:
-            archive = plain_segs[0]
-        elif arxiv_id:
-            archive = "arXiv"
-        return (
-            SourceType.PREPRINT,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if volume or issue or article_number or doi:
-        if plain_segs:
-            container_title = plain_segs[0]
-        return (
-            SourceType.JOURNAL_ARTICLE,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if pub_date.month is not None or (
-        plain_segs and any(cue in plain_segs[0].casefold() for cue in _NEWS_CUES)
-    ):
-        if plain_segs:
-            container_title = plain_segs[0]
-        return (
-            SourceType.NEWS_ARTICLE,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if plain_segs:
-        return (
-            SourceType.JOURNAL_ARTICLE,
-            plain_segs[0],
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    if url:
-        return (
-            SourceType.WEBPAGE,
-            container_title,
-            institution,
-            publisher_place,
-            conference_location,
-            archive,
-        )
-    return (
-        source_type,
-        container_title,
-        institution,
-        publisher_place,
-        conference_location,
-        archive,
-    )
-
-
 def _parse_unsw_quoted_work(
     quoted: tuple[str, str],
     *,
@@ -740,7 +540,7 @@ def _parse_unsw_quoted_work(
     url: str,
     arxiv_id: str,
     archive: str,
-) -> _UnswBody:
+) -> ParsedRefBody:
     title = quoted[0]
     rest = quoted[1].strip(" .,")
     chap_m = _CHAPTER_IN_UNSW_RE.match(rest) if rest else None
@@ -811,32 +611,39 @@ def _parse_unsw_quoted_work(
             continue
         plain_segs.append(seg_clean)
 
-    (
-        source_type,
-        container_title,
-        institution,
-        publisher_place,
-        conference_location,
-        archive,
-    ) = _classify_unsw_quoted_work(
-        source_type,
-        plain_segs,
-        pub_date=pub_date,
-        saw_preprint=saw_preprint,
-        saw_paper_presented=saw_paper_presented,
-        volume=volume,
-        issue=issue,
-        article_number=article_number,
-        doi=doi,
-        url=url,
-        arxiv_id=arxiv_id,
-        container_title=container_title,
-        institution="",
-        publisher_place="",
-        conference_location="",
-        archive=archive,
-    )
-    return _UnswBody(
+    institution = ""
+    publisher_place = ""
+    conference_location = ""
+    first_plain = plain_segs[0] if plain_segs else ""
+    second_plain = plain_segs[1] if len(plain_segs) >= 2 else ""
+
+    if source_type == SourceType.THESIS:
+        institution, publisher_place = first_plain, second_plain
+    elif saw_paper_presented:
+        source_type = SourceType.CONFERENCE_PAPER
+        institution, conference_location = first_plain, second_plain
+    elif source_type == SourceType.SOCIAL_MEDIA:
+        pass
+    elif saw_preprint or is_preprint_url_or_repo(url, first_plain) or arxiv_id:
+        source_type = SourceType.PREPRINT
+        archive = first_plain or ("arXiv" if arxiv_id else archive)
+    elif volume or issue or article_number or doi:
+        source_type = SourceType.JOURNAL_ARTICLE
+        if first_plain:
+            container_title = first_plain
+    elif pub_date.month is not None or (
+        first_plain and any(cue in first_plain.casefold() for cue in _NEWS_CUES)
+    ):
+        source_type = SourceType.NEWS_ARTICLE
+        if first_plain:
+            container_title = first_plain
+    elif first_plain:
+        source_type = SourceType.JOURNAL_ARTICLE
+        container_title = first_plain
+    elif url:
+        source_type = SourceType.WEBPAGE
+
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=source_type,
         is_authorless=is_authorless,
@@ -891,7 +698,7 @@ def _parse_unsw_standalone_body(
     doi: str,
     url: str,
     archive: str,
-) -> _UnswBody | None:
+) -> ParsedRefBody | None:
     segs = _split_top_level_commas(after_date)
     if not segs:
         return None
@@ -938,12 +745,10 @@ def _parse_unsw_standalone_body(
             genre = seg_clean
             raw_source_type = _classify_unsw_av_raw_type(seg_low)
             continue
-        dm_m = _DAY_MONTH_UK_RE.fullmatch(seg_clean)
-        if dm_m is not None and not dm_m.group(3) and source_type == SourceType.AUDIOVISUAL:
-            dy = int(dm_m.group(1))
-            mo = _MONTH_MAP.get(dm_m.group(2).casefold())
-            if mo is not None and 1 <= dy <= 31:
-                pub_date = replace(pub_date, month=mo, day=dy)
+        if source_type == SourceType.AUDIOVISUAL:
+            updated_dm = parse_uk_day_month_exact(seg_clean, pub_date, require_no_year=True)
+            if updated_dm is not None:
+                pub_date = updated_dm
                 continue
         ed_m = _EDITION_UNSW_RE.fullmatch(seg_clean)
         if ed_m is not None:
@@ -952,9 +757,10 @@ def _parse_unsw_standalone_body(
         tr_m = _TRANS_UNSW_RE.fullmatch(seg_clean)
         if tr_m is not None:
             tr_raw = _expand_natural_editor_initials(tr_m.group(1).strip())
-            translators = tuple(
-                replace(_expand_contributor_initials(c), role="translator")
-                for c in parse_natural_editors(tr_raw)[:MAX_CONTRIBUTOR_COUNT]
+            translators = parse_translators_natural(
+                tr_raw,
+                transform_fn=_expand_contributor_initials,
+                max_count=MAX_CONTRIBUTOR_COUNT,
             )
             continue
         if _REPORT_NUM_UNSW_RE.fullmatch(seg_clean) is not None:
@@ -987,7 +793,7 @@ def _parse_unsw_standalone_body(
     else:
         publisher, publisher_place = _assign_publisher_and_place(tail_plain)
 
-    return _UnswBody(
+    return ParsedRefBody(
         pub_date=pub_date,
         source_type=source_type,
         raw_source_type=raw_source_type,
@@ -1044,10 +850,10 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     quoted = (
         (authorless_quoted_title, after_date)
         if authorless_quoted_title
-        else _extract_single_quoted_title(after_date)
+        else extract_single_quoted_title(after_date, allow_sentence_break=False)
     )
     if quoted is not None:
-        body: _UnswBody | None = _parse_unsw_quoted_work(
+        body: ParsedRefBody | None = _parse_unsw_quoted_work(
             quoted,
             authors=authors,
             editors=editors,
@@ -1081,51 +887,22 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     ):
         return make_unparsed_reference(scrubbed_raw)
 
-    card = SourceCard(
-        source_id=f"R{index + 1}",
-        source_type=body.source_type,
-        raw_source_type=body.raw_source_type if body.source_type == SourceType.AUDIOVISUAL else "",
-        authors=body.authors,
-        editors=body.editors,
-        translators=body.translators,
+    card = card_from_parsed_body(
+        body,
+        index=index,
+        pub_date=pub_date,
         has_et_al=has_et_al,
-        published_date=body.pub_date,
         accessed_date=accessed_date,
-        is_dynamic_web=False,
-        title=body.title,
-        container_title=body.container_title,
-        volume=body.volume,
-        issue=body.issue,
-        pages=body.pages,
-        article_number=body.article_number,
-        edition=body.edition,
-        publisher=body.publisher,
-        publisher_place=body.publisher_place,
-        institution=body.institution,
-        genre=body.genre,
-        report_number=body.report_number,
-        version=body.version,
-        archive=body.archive,
-        conference_name=body.conference_name,
-        conference_location=body.conference_location,
         doi=doi,
         url=url,
         arxiv_id=arxiv_id,
     )
-    card = tag_parsed_provenance(card)
-    conf: Literal["high", "medium", "low"] = (
-        "medium" if (warnings or body.source_type == SourceType.OTHER) else "high"
-    )
-    raw_stripped = scrubbed_raw.strip()
-    return ParseCandidate(
-        raw_text=raw_stripped,
-        kind="reference",
-        confidence=conf,
-        start=0,
-        end=len(raw_stripped),
-        card=card,
-        warnings=tuple(warnings),
-        extra={"year_suffix": year_suffix, "year_norm": year_norm},
+    return build_reference_candidate(
+        card,
+        scrubbed_raw,
+        warnings=warnings,
+        year_suffix=year_suffix,
+        year_norm=year_norm,
     )
 
 
