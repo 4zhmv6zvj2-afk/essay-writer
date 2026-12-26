@@ -113,7 +113,6 @@ def test_signing_is_followed_by_cosign_verification() -> None:
     assert "--bundle" in verify
     assert f'--certificate-identity "{CERTIFICATE_IDENTITY}"' in verify
     assert f'--certificate-oidc-issuer "{CERTIFICATE_OIDC_ISSUER}"' in verify
-    # The wheel, the sdist, desktop-compat.json, and the checksum file are all verified.
     for artifact in (
         '"dist/*.whl"',
         '"dist/*.tar.gz"',

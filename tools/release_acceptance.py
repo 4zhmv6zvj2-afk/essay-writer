@@ -144,13 +144,8 @@ def download_assets(tag: str, repo: str, folder: Path) -> tuple[Path, Path, Path
         print(f"  got {name} sha256={digest}")
         paths[name] = target
     compat_name = "desktop-compat.json"
-    sums_text = paths[sums_name].read_text(encoding="utf-8")
-    lists_compat = any(
-        len(parts) == 2 and parts[1].strip().lstrip("*") == compat_name
-        for raw in sums_text.splitlines()
-        if (parts := raw.strip().split(maxsplit=1))
-    )
-    if lists_compat:
+    sums_entries = parse_sha256sums(paths[sums_name])
+    if compat_name in sums_entries:
         if gh is not None:
             subprocess.run(
                 [
@@ -173,21 +168,15 @@ def download_assets(tag: str, repo: str, folder: Path) -> tuple[Path, Path, Path
             print(f"download {url}")
             _download_one(url, folder / compat_name)
         compat_target = folder / compat_name
-        if not compat_target.is_file():
-            fail(f"download left {compat_name} missing", code=2)
+        if compat_target.is_symlink() or not compat_target.is_file():
+            fail(f"download left {compat_name} missing or unsafe", code=2)
         compat_digest = hashlib.sha256(compat_target.read_bytes()).hexdigest()
         print(f"  got {compat_name} sha256={compat_digest}")
     return paths[wheel_name], paths[sdist_name], paths[sums_name]
 
 
-def verify_sha256sums(
-    folder: Path,
-    sums_path: Path,
-    *,
-    expected_names: tuple[str, ...] | list[str] | set[str] | frozenset[str] = (),
-) -> dict[str, str]:
-    checked: dict[str, str] = {}
-    folder_resolved = folder.resolve()
+def parse_sha256sums(sums_path: Path) -> dict[str, str]:
+    entries: dict[str, str] = {}
     for raw in sums_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -209,8 +198,23 @@ def verify_sha256sums(
             or Path(name).name != name
         ):
             fail(f"unsafe SHA256SUMS entry name: {name!r}")
-        if name in checked:
+        if name in entries:
             fail(f"SHA256SUMS has duplicate entry for {name}")
+        entries[name] = expected
+    if not entries:
+        fail("SHA256SUMS listed no files")
+    return entries
+
+
+def verify_sha256sums(
+    folder: Path,
+    sums_path: Path,
+    *,
+    expected_names: tuple[str, ...] | list[str] | set[str] | frozenset[str] = (),
+) -> dict[str, str]:
+    checked: dict[str, str] = {}
+    folder_resolved = folder.resolve()
+    for name, expected in parse_sha256sums(sums_path).items():
         path = folder / name
         if path.is_symlink() or path.resolve().parent != folder_resolved:
             fail(f"unsafe SHA256SUMS path for {name}")
@@ -221,8 +225,6 @@ def verify_sha256sums(
             fail(f"{name}: expected {expected}, got {actual}")
         checked[name] = actual
         ok(f"hash {name} = {actual}")
-    if not checked:
-        fail("SHA256SUMS listed no files")
     for required in expected_names:
         if required not in checked:
             fail(f"SHA256SUMS did not verify expected asset {required}")

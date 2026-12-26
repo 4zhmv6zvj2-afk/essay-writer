@@ -294,6 +294,8 @@ jobs:
                 tools/reproducible_build.py|\
                 tools/generate_desktop_compat.py|\
                 ui/sources/src/styles.css|\
+                tests/snapshots/mcp_schemas.json|\
+                requirements-runtime.txt|\
                 docs/*|\
                 contracts/*|\
                 src/essay_writer/FIRST-RUN.txt|\

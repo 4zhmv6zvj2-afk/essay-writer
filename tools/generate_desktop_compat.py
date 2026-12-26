@@ -5,11 +5,24 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _TOOLS_DIR.parent
+_SRC_DIR = _REPO_ROOT / "src"
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from check_release_version import pyproject_version  # noqa: E402
+
+from essay_writer.workspace.paths import has_symlink_ancestor, is_link  # noqa: E402
 
 SCHEMA_VERSION = 1
 SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
@@ -62,13 +75,26 @@ REQUIRED_SEMANTIC_TOKENS: tuple[str, ...] = (
     "--ui-ring-primary",
 )
 
-_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
-_UI_DECL_RE = re.compile(r"(--ui-[a-z0-9-]+)\s*:\s*([^;]+);")
+_UI_DECL_NAME_RE = re.compile(r"^(--ui-[a-z0-9-]+)\s*:\s*([\s\S]+)$")
+_OUTSIDE_UI_DECL_RE = re.compile(r"--ui-[a-z0-9-]+\s*:")
 _VAR_FALLBACK_RE = re.compile(r"^var\(\s*--(?:color|font)-[a-z0-9-]+\s*,\s*([\s\S]+)\)$")
 
 
 def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _assert_no_symlink(label: str, path: Path) -> Path:
+    expanded = Path(path).expanduser()
+    abs_path = Path(os.path.abspath(str(expanded)))
+    if (
+        is_link(expanded)
+        or has_symlink_ancestor(expanded)
+        or has_symlink_ancestor(abs_path)
+        or (not expanded.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
+        raise ValueError(f"Refused symlink or symlink ancestor for {label}: {path}")
+    return expanded
 
 
 def _read_safe_repo_file(root: Path, rel_path: str) -> bytes:
@@ -77,13 +103,14 @@ def _read_safe_repo_file(root: Path, rel_path: str) -> bytes:
     parts = rel_path.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise ValueError(f"Invalid relative repository path: {rel_path!r}")
-    if root.is_symlink():
-        raise ValueError(f"Refused symlink repository root: {root}")
-    root_resolved = root.resolve()
-    cursor = root
+    safe_root = _assert_no_symlink("repository root", root)
+    if not safe_root.is_dir():
+        raise ValueError(f"Repository root does not exist: {root}")
+    root_resolved = safe_root.resolve()
+    cursor = safe_root
     for index, part in enumerate(parts):
         cursor = cursor / part
-        if cursor.is_symlink():
+        if is_link(cursor):
             raise ValueError(f"Refused symlink inside repository: {rel_path}")
         if index < len(parts) - 1:
             if not cursor.is_dir():
@@ -99,18 +126,142 @@ def _read_safe_repo_file(root: Path, rel_path: str) -> bytes:
 
 
 def _read_safe_wheel(wheel_path: Path) -> bytes:
-    if wheel_path.is_symlink():
-        raise ValueError(f"Refused symlink wheel path: {wheel_path}")
-    if not wheel_path.is_file():
+    safe_wheel = _assert_no_symlink("wheel", wheel_path)
+    if not safe_wheel.is_file():
         raise ValueError(f"Wheel file does not exist: {wheel_path}")
-    return wheel_path.read_bytes()
+    return safe_wheel.read_bytes()
 
 
-def _extract_css_block(css_text: str, selector: str) -> str:
-    match = re.search(rf"{re.escape(selector)}\s*\{{([\s\S]*?)\}}", css_text)
-    if match is None:
-        raise ValueError(f"Could not find CSS block for {selector}")
-    return match.group(1)
+def _strip_css_comments(css_text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(css_text)
+    quote: str | None = None
+    while i < n:
+        ch = css_text[i]
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(css_text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and css_text[i + 1] == "*":
+            end = css_text.find("*/", i + 2)
+            if end == -1:
+                raise ValueError("Unterminated CSS comment")
+            i = end + 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_css_strings(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    quote: str | None = None
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+                out.append(ch)
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _iter_top_level_css_rules(css_text: str) -> list[tuple[str, str]]:
+    rules: list[tuple[str, str]] = []
+    i = 0
+    n = len(css_text)
+    depth = 0
+    quote: str | None = None
+    sel_start = 0
+    body_start = 0
+    selector = ""
+    while i < n:
+        ch = css_text[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+            i += 1
+            continue
+        if ch == ";" and depth == 0:
+            sel_start = i + 1
+        elif ch == "{":
+            if depth == 0:
+                selector = css_text[sel_start:i]
+                body_start = i + 1
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                raise ValueError("Unbalanced closing brace in CSS")
+            depth -= 1
+            if depth == 0:
+                rules.append((selector, css_text[body_start:i]))
+                sel_start = i + 1
+        i += 1
+    if depth != 0:
+        raise ValueError("Unbalanced opening brace in CSS")
+    return rules
+
+
+def _split_declarations(body: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    i = 0
+    n = len(body)
+    quote: str | None = None
+    paren_depth = 0
+    while i < n:
+        ch = body[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")" and paren_depth > 0:
+            paren_depth -= 1
+        elif ch == ";" and paren_depth == 0:
+            parts.append(body[start:i])
+            start = i + 1
+        i += 1
+    tail = body[start:]
+    if tail.strip():
+        parts.append(tail)
+    return parts
 
 
 def _unwrap_fallback(raw_value: str) -> str:
@@ -121,10 +272,12 @@ def _unwrap_fallback(raw_value: str) -> str:
     return trimmed
 
 
-def _parse_ui_tokens_block(block: str, theme: str) -> dict[str, str]:
+def _parse_ui_tokens_block(body: str, theme: str) -> dict[str, str]:
     tokens: dict[str, str] = {}
-    for match in _UI_DECL_RE.finditer(block):
-        tokens[match.group(1)] = _unwrap_fallback(match.group(2))
+    for decl in _split_declarations(body):
+        match = _UI_DECL_NAME_RE.match(decl.strip())
+        if match is not None:
+            tokens[match.group(1)] = _unwrap_fallback(match.group(2))
     for required in REQUIRED_SEMANTIC_TOKENS:
         if not tokens.get(required):
             raise ValueError(f"Missing required {theme} semantic token: {required}")
@@ -136,11 +289,27 @@ def extract_ui_tokens(style_guide_text: str, stylesheet_text: str) -> dict[str, 
     for needle in REQUIRED_STYLE_GUIDE_MENTIONS:
         if needle not in style_guide_text:
             raise ValueError(f"{UI_STYLE_GUIDE_REL} is missing required reference: {needle}")
-    css_no_comments = _CSS_COMMENT_RE.sub("", stylesheet_text)
-    light = _parse_ui_tokens_block(_extract_css_block(css_no_comments, ":root"), "light")
-    dark = _parse_ui_tokens_block(
-        _extract_css_block(css_no_comments, '[data-theme="dark"]'), "dark"
-    )
+    css_no_comments = _strip_css_comments(stylesheet_text)
+    light_body: str | None = None
+    dark_body: str | None = None
+    for raw_selector, body in _iter_top_level_css_rules(css_no_comments):
+        selector = " ".join(raw_selector.strip().split())
+        if selector == ":root":
+            if light_body is not None:
+                raise ValueError("Duplicate :root CSS rule block")
+            light_body = body
+        elif selector == '[data-theme="dark"]':
+            if dark_body is not None:
+                raise ValueError('Duplicate [data-theme="dark"] CSS rule block')
+            dark_body = body
+        elif _OUTSIDE_UI_DECL_RE.search(_strip_css_strings(body)):
+            raise ValueError(f"Unexpected --ui-* declaration outside token block: {selector}")
+    if light_body is None:
+        raise ValueError("Could not find CSS block for :root")
+    if dark_body is None:
+        raise ValueError('Could not find CSS block for [data-theme="dark"]')
+    light = _parse_ui_tokens_block(light_body, "light")
+    dark = _parse_ui_tokens_block(dark_body, "dark")
     return {"dark": dark, "light": light}
 
 
@@ -181,8 +350,8 @@ def compute_ui_tokens_sha256(style_guide_text: str, stylesheet_text: str) -> str
 
 def _project_version(root: Path) -> str:
     raw = _read_safe_repo_file(root, "pyproject.toml").decode("utf-8")
-    version = tomllib.loads(raw)["project"]["version"]
-    if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
+    version = pyproject_version(raw)
+    if not SEMVER_RE.fullmatch(version):
         raise ValueError(f"Invalid pyproject.toml [project].version: {version!r}")
     return version
 
@@ -242,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path(__file__).resolve().parents[1],
+        default=_REPO_ROOT,
         help="Repository root containing pyproject.toml and contract inputs.",
     )
     parser.add_argument(
@@ -267,10 +436,10 @@ def main(argv: list[str] | None = None) -> int:
         manifest = build_manifest(root=args.root, wheel_path=args.wheel, tag=args.tag)
         rendered = render_manifest(manifest)
         if args.output is not None:
-            if args.output.is_symlink():
-                raise ValueError(f"Refused symlink output path: {args.output}")
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(rendered, encoding="utf-8")
+            safe_output = _assert_no_symlink("--output", args.output)
+            _assert_no_symlink("--output parent", safe_output.parent)
+            safe_output.parent.mkdir(parents=True, exist_ok=True)
+            safe_output.write_text(rendered, encoding="utf-8")
         else:
             sys.stdout.write(rendered)
     except (OSError, KeyError, TypeError, ValueError, tomllib.TOMLDecodeError) as exc:

@@ -54,8 +54,14 @@ jobs:
             echo "::error::Release ${tag} is not a published release (draft=${is_draft})."
             exit 1
           fi
+          is_prerelease="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.prerelease')"
+          if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then
+            echo "::error::Could not determine prerelease status for ${tag} (got '${is_prerelease}')."
+            exit 1
+          fi
           echo "Reproducing release ${tag}"
           echo "TAG=${tag}" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Check out the tagged tree
@@ -137,7 +143,7 @@ jobs:
       - name: Rebuild desktop-compat.json when present in the tag
         run: |
           set -euo pipefail
-          if [ -f tools/generate_desktop_compat.py ] && [ -f "${PUBLISHED}/desktop-compat.json" ]; then
+          if [ -f tools/generate_desktop_compat.py ] && [ "${IS_PRERELEASE:-false}" != "true" ]; then
             shopt -s nullglob
             wheels=(rebuilt/*.whl)
             if [ "${#wheels[@]}" -ne 1 ]; then

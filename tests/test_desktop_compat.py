@@ -247,6 +247,42 @@ def test_extract_ui_tokens_fails_closed_on_missing_mentions_or_tokens() -> None:
         tool.extract_ui_tokens(sheet["style_guide"], no_dark)
 
 
+def test_css_parser_rejects_duplicates_outside_tokens_and_preserves_quoted_braces() -> None:
+    tool = _load_tool()
+    golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+    sheet = golden["stylesheet_extraction_golden"]
+    guide = sheet["style_guide"]
+    base_css = sheet["stylesheet"]
+
+    with pytest.raises(ValueError, match="Duplicate :root"):
+        tool.extract_ui_tokens(guide, base_css + "\n:root { --ui-bg-primary: #123456; }\n")
+
+    with pytest.raises(ValueError, match=r'Duplicate \[data-theme="dark"\]'):
+        tool.extract_ui_tokens(
+            guide, base_css + '\n[data-theme="dark"] { --ui-bg-primary: #123456; }\n'
+        )
+
+    with pytest.raises(ValueError, match="Unexpected --ui-\\* declaration"):
+        tool.extract_ui_tokens(guide, base_css + "\nbody { --ui-bg-primary: #000; }\n")
+
+    with pytest.raises(ValueError, match="Unexpected --ui-\\* declaration"):
+        tool.extract_ui_tokens(
+            guide, base_css + "\n@media (min-width: 1px) { :root { --ui-bg-primary: #000; } }\n"
+        )
+
+    with pytest.raises(ValueError, match="Unexpected --ui-\\* declaration"):
+        tool.extract_ui_tokens(guide, base_css + "\n.x:root { --ui-bg-primary: #000; }\n")
+
+    tricky_font = '"Font } /* not a comment */", sans-serif'
+    tricky_css = base_css.replace(
+        '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+        tricky_font,
+    )
+    assert tricky_css != base_css
+    extracted = tool.extract_ui_tokens(guide, tricky_css)
+    assert extracted["light"]["--ui-font-sans"] == tricky_font
+
+
 def test_live_repo_manifest_shape_digests_and_determinism(tmp_path: Path) -> None:
     tool = _load_tool()
     from essay_writer import __version__
@@ -291,21 +327,82 @@ def test_cli_rejects_bad_tag_wheel_prerelease_and_symlinks(tmp_path: Path) -> No
     bad_wheel = tmp_path / "essay_writer-1.2.2-py3-none-any.whl"
     bad_wheel.write_bytes(b"old")
 
-    assert (
-        _run_cli("--root", str(repo), "--wheel", str(good_wheel), "--tag", "v1.2.2").returncode == 1
-    )
-    assert (
-        _run_cli("--root", str(repo), "--wheel", str(good_wheel), "--tag", "v1.2.3-rc1").returncode
-        == 1
-    )
-    assert (
-        _run_cli("--root", str(repo), "--wheel", str(bad_wheel), "--tag", "v1.2.3").returncode == 1
-    )
+    mismatch = _run_cli("--root", str(repo), "--wheel", str(good_wheel), "--tag", "v1.2.2")
+    assert mismatch.returncode == 1
+    assert "does not match" in mismatch.stderr
+
+    pre_mismatch = _run_cli("--root", str(repo), "--wheel", str(good_wheel), "--tag", "v1.2.3-rc1")
+    assert pre_mismatch.returncode == 1
+    assert "Invalid non-prerelease release tag" in pre_mismatch.stderr
+
+    pre_repo = _make_fake_repo(tmp_path / "pre-repo", version="1.2.3-rc1")
+    pre_wheel = tmp_path / "essay_writer-1.2.3-rc1-py3-none-any.whl"
+    pre_wheel.write_bytes(b"pre")
+    pre_match = _run_cli("--root", str(pre_repo), "--wheel", str(pre_wheel), "--tag", "v1.2.3-rc1")
+    assert pre_match.returncode == 1
+    assert "Invalid pyproject.toml [project].version" in pre_match.stderr
+
+    bad_name = _run_cli("--root", str(repo), "--wheel", str(bad_wheel), "--tag", "v1.2.3")
+    assert bad_name.returncode == 1
+    assert "Wheel filename" in bad_name.stderr
 
     symlink_wheel = tmp_path / "symlink" / "essay_writer-1.2.3-py3-none-any.whl"
     symlink_wheel.parent.mkdir()
     symlink_wheel.symlink_to(good_wheel)
     assert _run_cli("--root", str(repo), "--wheel", str(symlink_wheel)).returncode == 1
+
+    real_wheel_dir = tmp_path / "real-wheels"
+    real_wheel_dir.mkdir()
+    nested_wheel = real_wheel_dir / good_wheel.name
+    nested_wheel.write_bytes(b"ok")
+    wheel_dir_link = tmp_path / "wheel-dir-link"
+    wheel_dir_link.symlink_to(real_wheel_dir)
+    assert (
+        _run_cli("--root", str(repo), "--wheel", str(wheel_dir_link / good_wheel.name)).returncode
+        == 1
+    )
+
+    repo_link = tmp_path / "repo-link"
+    repo_link.symlink_to(repo)
+    assert _run_cli("--root", str(repo_link), "--wheel", str(good_wheel)).returncode == 1
+
+    repo_ancestor_target = tmp_path / "repo-parent-real"
+    nested_repo = _make_fake_repo(repo_ancestor_target / "inner", version="1.2.3")
+    repo_ancestor_link = tmp_path / "repo-parent-link"
+    repo_ancestor_link.symlink_to(repo_ancestor_target)
+    assert (
+        _run_cli(
+            "--root", str(repo_ancestor_link / nested_repo.name), "--wheel", str(good_wheel)
+        ).returncode
+        == 1
+    )
+
+    output_target = tmp_path / "untouched.json"
+    output_target.write_text("KEEP", encoding="utf-8")
+    output_symlink = tmp_path / "desktop-compat.json"
+    output_symlink.symlink_to(output_target)
+    out_link_res = _run_cli(
+        "--root", str(repo), "--wheel", str(good_wheel), "--output", str(output_symlink)
+    )
+    assert out_link_res.returncode == 1
+    assert "Refused symlink" in out_link_res.stderr
+    assert output_target.read_text(encoding="utf-8") == "KEEP"
+
+    out_dir_real = tmp_path / "out-real"
+    out_dir_real.mkdir()
+    out_dir_link = tmp_path / "out-link"
+    out_dir_link.symlink_to(out_dir_real)
+    out_anc_res = _run_cli(
+        "--root",
+        str(repo),
+        "--wheel",
+        str(good_wheel),
+        "--output",
+        str(out_dir_link / "desktop-compat.json"),
+    )
+    assert out_anc_res.returncode == 1
+    assert "Refused symlink" in out_anc_res.stderr
+    assert not (out_dir_real / "desktop-compat.json").exists()
 
     outside = tmp_path / "outside.json"
     outside.write_text("{}", encoding="utf-8")
@@ -315,8 +412,86 @@ def test_cli_rejects_bad_tag_wheel_prerelease_and_symlinks(tmp_path: Path) -> No
     assert _run_cli("--root", str(repo), "--wheel", str(good_wheel)).returncode == 1
 
 
+def test_release_acceptance_downloads_and_verifies_desktop_compat_strictly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acceptance_path = ROOT / "tools" / "release_acceptance.py"
+    spec = importlib.util.spec_from_file_location("release_acceptance_compat_mod", acceptance_path)
+    assert spec is not None and spec.loader is not None
+    acceptance = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = acceptance
+    spec.loader.exec_module(acceptance)
+
+    wheel_name = "essay_writer-1.2.3-py3-none-any.whl"
+    sdist_name = "essay_writer-1.2.3.tar.gz"
+    compat_name = "desktop-compat.json"
+    wheel_bytes = b"wheel-data"
+    sdist_bytes = b"sdist-data"
+    compat_bytes = b'{"schema_version":1}\n'
+    wheel_sha = hashlib.sha256(wheel_bytes).hexdigest()
+    sdist_sha = hashlib.sha256(sdist_bytes).hexdigest()
+    compat_sha = hashlib.sha256(compat_bytes).hexdigest()
+
+    sums_with_compat = (
+        f"{wheel_sha}  {wheel_name}\n{sdist_sha}  {sdist_name}\n{compat_sha}  {compat_name}\n"
+    )
+    sums_pre_manifest_with_comment = (
+        f"# {compat_sha}  {compat_name}\n"
+        f"# {compat_name}\n"
+        f"{wheel_sha}  {wheel_name}\n"
+        f"{sdist_sha}  {sdist_name}\n"
+    )
+
+    def _run_case(name: str, sums_text: str) -> tuple[list[list[str]], dict[str, str]]:
+        calls: list[list[str]] = []
+        folder = tmp_path / name
+        payloads = {
+            wheel_name: wheel_bytes,
+            sdist_name: sdist_bytes,
+            compat_name: compat_bytes,
+            "SHA256SUMS": sums_text.encode("utf-8"),
+        }
+
+        def fake_run(argv: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            assert "--clobber" in argv
+            dir_idx = argv.index("--dir")
+            out_dir = Path(argv[dir_idx + 1])
+            for idx, arg in enumerate(argv):
+                if arg == "--pattern":
+                    asset = argv[idx + 1]
+                    (out_dir / asset).write_bytes(payloads[asset])
+            return subprocess.CompletedProcess(argv, 0)
+
+        monkeypatch.setattr(acceptance.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(acceptance.subprocess, "run", fake_run)
+        wheel, sdist, sums = acceptance.download_assets("v1.2.3", "example/repo", folder)
+        verified = acceptance.verify_sha256sums(
+            folder, sums, expected_names=(wheel.name, sdist.name)
+        )
+        return calls, verified
+
+    compat_calls, compat_verified = _run_case("with-compat", sums_with_compat)
+    assert len(compat_calls) == 2
+    assert compat_name in compat_calls[1]
+    assert "--clobber" in compat_calls[1]
+    assert set(compat_verified.keys()) == {wheel_name, sdist_name, compat_name}
+
+    legacy_calls, legacy_verified = _run_case("pre-manifest", sums_pre_manifest_with_comment)
+    assert len(legacy_calls) == 1
+    assert set(legacy_verified.keys()) == {wheel_name, sdist_name}
+
+
 def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     release_job = _job(RELEASE_WORKFLOW.read_text(encoding="utf-8"), "release")
+    prep_step = _step(release_job, "Prepare packaging files for tags cut before this workflow")
+    assert "fetch_from_default tools/generate_desktop_compat.py" not in prep_step
+    draft_step = _step(release_job, "Verify the release is a draft")
+    assert (
+        'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
+        in draft_step
+    )
+    assert "IS_PRERELEASE=${is_prerelease}" in draft_step
     assert _step_index(release_job, "Build twice and require identical hashes") < _step_index(
         release_job, "Generate desktop-compat.json"
     )
@@ -346,8 +521,18 @@ def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     assert 'verify_attestation "dist/desktop-compat.json"' in provenance_step
 
     repro_job = _job(REPRODUCE_WORKFLOW.read_text(encoding="utf-8"), "reproduce")
+    resolve_step = _step(repro_job, "Resolve the release tag")
+    assert "--jq '.prerelease'" in resolve_step
+    assert (
+        'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
+        in resolve_step
+    )
+    assert "IS_PRERELEASE=${is_prerelease}" in resolve_step
     repro_compat = _step(repro_job, "Rebuild desktop-compat.json when present in the tag")
-    assert "tools/generate_desktop_compat.py" in repro_compat
+    assert (
+        '[ -f tools/generate_desktop_compat.py ] && [ "${IS_PRERELEASE:-false}" != "true" ]'
+        in repro_compat
+    )
     assert "rebuilt/desktop-compat.json" in repro_compat
     repro_compare = _step(repro_job, "Compare the rebuilt hashes with the published SHA256SUMS")
     assert 'path.name == "desktop-compat.json"' in repro_compare
@@ -356,6 +541,8 @@ def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     changes_job = _job(ci_text, "changes")
     assert "tools/generate_desktop_compat.py" in changes_job
     assert "ui/sources/src/styles.css" in changes_job
+    assert "tests/snapshots/mcp_schemas.json" in changes_job
+    assert "requirements-runtime.txt" in changes_job
     artifacts_job = _job(ci_text, "artifacts")
     assert "python tools/generate_desktop_compat.py" in artifacts_job
     assert "sha256sum *.whl *.tar.gz desktop-compat.json | tee SHA256SUMS" in artifacts_job
