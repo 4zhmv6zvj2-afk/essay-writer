@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from essay_writer.diagnostics import redaction
 
 REPO = Path(__file__).resolve().parents[1]
@@ -464,3 +466,11 @@ def test_scrub_json_value_scans_stored_secrets_once_per_call(
     assert "/Users/alice" not in rendered
     assert scrubbed["entry_0"]["api_key"] == redaction.REDACTED
     assert "<home>" in scrubbed["entry_0"]["text"]
+
+
+def test_scrub_mcp_data_value_requires_stored_pattern() -> None:
+    from essay_writer.mcp import common as mcp_common
+
+    scrub_fn: Any = mcp_common._scrub_mcp_data_value
+    with pytest.raises(TypeError, match="stored_pattern"):
+        scrub_fn({"k": "v"})
