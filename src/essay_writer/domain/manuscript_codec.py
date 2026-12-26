@@ -67,6 +67,7 @@ from essay_writer.domain.quote_grounding import (
     has_preceding_negation_cue,
     is_word_boundary_match,
     iter_kmp_boundary_matches,
+    preserves_interrogative_framing,
 )
 
 _MAX_PRINTED_PAGE_RANGE_SPAN: Final[int] = 512
@@ -280,15 +281,10 @@ def _find_boundary(haystack: str, needle: str, start: int, end: int | None = Non
 def _find_unnegated_boundary(
     haystack: str, needle: str, norm_quote: str, *, reject_question_flip: bool = False
 ) -> int:
-    for pos in _iter_boundary_matches(haystack, needle, 0, len(haystack)):
-        if reject_question_flip and ends_with_question_polarity_flip(
-            haystack, pos + len(needle), norm_quote
-        ):
-            continue
-        if has_preceding_negation_cue(haystack, pos, norm_quote):
-            continue
-        return pos
-    return -1
+    span = _find_unnegated_boundary_span(
+        haystack, needle, norm_quote, reject_question_flip=reject_question_flip
+    )
+    return span[0] if span is not None else -1
 
 
 def _match_normalized_segments(
@@ -301,15 +297,10 @@ def _match_normalized_segments(
     if not norm_source or not norm_quote:
         return False
     check_quote = orig_quote if orig_quote is not None else norm_quote
-    if (
-        _find_unnegated_boundary(
-            norm_source,
-            norm_quote,
-            check_quote,
-            reject_question_flip=reject_question_flip,
-        )
-        >= 0
-    ):
+    direct_pos = _find_unnegated_boundary(
+        norm_source, norm_quote, check_quote, reject_question_flip=reject_question_flip
+    )
+    if direct_pos >= 0:
         return True
     if _ELLIPSIS_SPLIT_RE.search(norm_quote) is None:
         return False
@@ -332,6 +323,7 @@ def _match_normalized_segments(
             )
             >= 0
         )
+    preserves_q = not reject_question_flip or preserves_interrogative_framing(check_quote)
     first = segments[0]
     search_start = 0
     for _ in range(_MAX_ELLIPSIS_STARTS):
@@ -352,8 +344,10 @@ def _match_normalized_segments(
                 gap_excises_negation(norm_source[cursor:pos], check_quote)
                 or (
                     is_last
-                    and reject_question_flip
-                    and ends_with_question_polarity_flip(norm_source, pos + len(seg), check_quote)
+                    and not preserves_q
+                    and ends_with_question_polarity_flip(
+                        norm_source, pos + len(seg), check_quote, preserves_interrogative=False
+                    )
                 )
             ):
                 pos = _find_boundary(norm_source, seg, pos + 1, seg_end_limit)
@@ -434,13 +428,16 @@ def _find_unnegated_boundary_span(
     max_start: int | None = None,
 ) -> tuple[int, int] | None:
     limit_start = len(haystack) if max_start is None else min(len(haystack), max_start)
+    preserves_q = not reject_question_flip or preserves_interrogative_framing(norm_quote)
     for pos in _iter_boundary_matches(haystack, needle, 0, len(haystack)):
         if pos >= limit_start:
             return None
         end = pos + len(needle)
         if min_end is not None and end <= min_end:
             continue
-        if reject_question_flip and ends_with_question_polarity_flip(haystack, end, norm_quote):
+        if not preserves_q and ends_with_question_polarity_flip(
+            haystack, end, norm_quote, preserves_interrogative=False
+        ):
             continue
         if has_preceding_negation_cue(haystack, pos, norm_quote):
             continue
@@ -479,6 +476,7 @@ def _match_seam_crossing(
             or len(_WORD_RE.findall(seg)) < _MIN_ELLIPSIS_SEG_WORDS
         ):
             return False
+    preserves_q = not reject_question_flip or preserves_interrogative_framing(check_quote)
     first = segments[0]
     search_start = 0
     for _ in range(_MAX_ELLIPSIS_STARTS):
@@ -500,8 +498,10 @@ def _match_seam_crossing(
                 gap_excises_negation(norm_combined[cursor:pos], check_quote)
                 or (
                     is_last
-                    and reject_question_flip
-                    and ends_with_question_polarity_flip(norm_combined, pos + len(seg), check_quote)
+                    and not preserves_q
+                    and ends_with_question_polarity_flip(
+                        norm_combined, pos + len(seg), check_quote, preserves_interrogative=False
+                    )
                 )
                 or (is_last and pos + len(seg) <= right_start)
             ):

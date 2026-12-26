@@ -1033,3 +1033,110 @@ def test_footnote_superscripts_unicode_percent_lists_and_page_seam_combos() -> N
         "The trial improved retention.1",
         "Next, costs fell.",
     )
+
+
+def test_question_polarity_kmp_scan_stays_linear_time() -> None:
+    """Periodic question haystacks must not trigger O(N*M) framing rescans per KMP match."""
+    from essay_writer.domain.quote_grounding import (
+        ends_with_question_polarity_flip,
+        preserves_interrogative_framing,
+    )
+
+    t0 = time.process_time()
+    assert quote_appears_in_text(("a? " * 2_000) + "a", "a? " * 50_000) is False
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Question-polarity KMP scan took {elapsed:.3f}s"
+
+    q_src = "does carbon pricing reduce emissions?"
+    assert ends_with_question_polarity_flip(q_src, 36, "carbon pricing reduce emissions") is True
+    assert (
+        ends_with_question_polarity_flip(q_src, 36, "does carbon pricing reduce emissions") is False
+    )
+    assert preserves_interrogative_framing("does carbon pricing reduce emissions") is True
+    assert preserves_interrogative_framing("carbon pricing reduce emissions") is False
+    assert preserves_interrogative_framing("does carbon pricing reduce emissions.") is False
+
+
+def test_biblio_no_regex_blocks_roman_letter_prose_words() -> None:
+    """Only numeric 'no. 4' / 'no.4' bypasses negation; 'No. I' and 'No. ill' stay negated."""
+    from essay_writer.domain.quote_grounding import contains_negation_cue
+
+    assert contains_negation_cue("Does this therapy work? No. I observed large gains.") is True
+    assert contains_negation_cue("No. ill effects were observed.") is True
+    assert (
+        quote_appears_in_text(
+            "Does this therapy work? ... observed large gains.",
+            "Does this therapy work? No. I observed large gains.",
+        )
+        is False
+    )
+    assert (
+        quote_appears_in_text(
+            "The trial reported ... effects were observed.",
+            "The trial reported No. ill effects were observed.",
+        )
+        is False
+    )
+
+    assert quote_appears_in_text(
+        "lease invalidation reduced latency.",
+        "In Case no.4, lease invalidation reduced latency.",
+    )
+    assert quote_appears_in_text(
+        "lease invalidation reduced latency.",
+        "In Case No. 4, lease invalidation reduced latency.",
+    )
+    assert contains_negation_cue("Journal of Policy, Vol. 12, No. 4") is False
+
+
+def test_negated_framing_clause_before_colon_blocks_but_contrastive_colon_passes() -> None:
+    """Negated framing clauses preserve negation across ':'; independent contrastive clauses reset."""
+    blocked_colon_cases = [
+        (
+            "early intervention improved test scores.",
+            "We found no evidence for the claim: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "The results did not support the hypothesis: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "The study did not support the hypothesis: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "The data contradict the conclusion: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "Later trials failed to confirm the finding: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "There is little evidence for the view: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "The study did not show: early intervention improved test scores.",
+        ),
+    ]
+    for quote, src in blocked_colon_cases:
+        assert quote_appears_in_text(quote, src) is False, (quote, src)
+
+    allowed_colon_cases = [
+        ("costs rose by 12%.", "No savings occurred: costs rose by 12%."),
+        ("adherence remained 98%.", "No patients withdrew: adherence remained 98%."),
+        ("they rose by 12%.", "Costs did not fall: they rose by 12%."),
+        (
+            "scores remained flat across sites.",
+            "Neither group improved: scores remained flat across sites.",
+        ),
+        (
+            "attendance rose.",
+            "We found no evidence for the claim: early intervention improved test scores. "
+            "However, attendance rose.",
+        ),
+    ]
+    for quote, src in allowed_colon_cases:
+        assert quote_appears_in_text(quote, src) is True, (quote, src)
