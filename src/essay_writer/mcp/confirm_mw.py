@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import threading
 from collections.abc import Callable, Mapping
@@ -21,6 +20,7 @@ from typing import Any, Final, Literal
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.mcp.tx_snapshots import cleanup_delete_preview_ledger
 from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.chat_fallback import is_valid_tx_id as is_valid_tx_id
 from essay_writer.workspace.durable import atomic_replace, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
     essay_id_error,
@@ -35,12 +35,6 @@ ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
 MODULE_DELETE_STAGED_ACTIONS: Final[frozenset[str]] = frozenset({"delete_module"})
 _ROLL_FORWARD_PENDING_DIRNAME: Final[str] = ".pending-rollforward"
 _MODULE_DELETE_PENDING_DIRNAME: Final[str] = ".pending-module-delete"
-_TX_ID_RE: Final[re.Pattern[str]] = re.compile(r"^tx-[0-9a-f]{16}$")
-
-
-def is_valid_tx_id(tx_id: Any) -> bool:
-    """Return True when ``tx_id`` matches the strict ``tx-<16 hex>`` transaction format."""
-    return isinstance(tx_id, str) and _TX_ID_RE.fullmatch(tx_id.strip()) is not None
 
 
 ConfirmDecision = Literal["confirm", "discard"]
@@ -427,7 +421,7 @@ def _load_workspace_action(
     if not isinstance(raw_tx_id, str):
         return None
     cleaned = raw_tx_id.strip()
-    if not _TX_ID_RE.fullmatch(cleaned):
+    if not is_valid_tx_id(cleaned):
         return None
     ws_root = workspace_root()
     pending_dir = _workspace_pending_dir(dirname)
@@ -459,7 +453,7 @@ def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
     if not isinstance(raw_tx_id, str):
         return False
     cleaned = raw_tx_id.strip()
-    if not _TX_ID_RE.fullmatch(cleaned):
+    if not is_valid_tx_id(cleaned):
         return False
     ws_root = workspace_root()
     pending_dir = _workspace_pending_dir(dirname)

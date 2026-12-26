@@ -16,6 +16,8 @@ from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.store.sequence_db_recovery import (
     is_sqlite_database_bytes,
     is_wal_mode_sqlite_bytes,
+    refuse_symlink_sidecars,
+    refuse_symlinks_on_db_path,
     unlink_sqlite_sidecars,
 )
 from essay_writer.workspace.durable import replace_bytes
@@ -114,14 +116,15 @@ def install_restored_db_bytes(
     configure_write: Callable[[Any], None],
     replace_bytes_fn: Callable[[Path, bytes], None],
 ) -> None:
-    """Sanitize ``raw`` in staging, clear stale sidecars, and atomically replace ``db_path``."""
+    """Sanitize ``raw`` in staging, atomically replace ``db_path``, then clear stale sidecars."""
     sanitized = sanitize_restored_db_bytes(
         raw,
         forged_meta_keys=forged_meta_keys,
         sqlite_mod=sqlite_mod,
         configure_write=configure_write,
     )
-    unlink_sqlite_sidecars(db_path)
+    refuse_symlinks_on_db_path(db_path)
+    refuse_symlink_sidecars(db_path)
     try:
         replace_bytes_fn(db_path, sanitized)
     except PermissionError as exc:

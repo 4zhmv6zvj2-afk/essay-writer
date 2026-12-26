@@ -473,7 +473,8 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
         real_open = os.open
 
         def spy_open(path, flags, mode=0o777):
-            modes.append(mode)
+            if flags & os.O_CREAT:
+                modes.append(mode)
             return real_open(path, flags, mode)
 
         monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
