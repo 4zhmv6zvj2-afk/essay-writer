@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from camp_cite.model import FieldProvenance, TitleCasing
+from camp_cite.proper_nouns import geographic_phrase_word_indices, is_geographic_proper_noun
 
 _WORD_CHUNK = re.compile(r"(\s+)")
 _HYPHEN_SPLIT = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
@@ -13,6 +14,9 @@ _ROMAN_UPPER = re.compile(
     r"|(?:CM|CD|DC{0,3}|C{1,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
     r"|(?:XC|XL|LX{0,3}|X{1,3})(?:IX|IV|V?I{0,3})"
     r"|(?:IX|IV|VI{0,3}|I{1,3}))$"
+)
+_MULTI_CHAR_ROMAN = frozenset(
+    "II III IV VI VII VIII IX XI XII XIII XIV XV XVI XVII XVIII XIX XX".split()
 )
 _KNOWN_ACRONYMS = frozenset(
     {
@@ -332,39 +336,17 @@ def _is_protected_segment(
 ) -> bool:
     if not core:
         return False
-    # Mixed-case or alphanumeric tokens: pH, iPhone, McDonald, COVID-19, 3D, CO2, mRNA
     if any(ch.isdigit() for ch in core):
         return True
     if any(ch.isupper() for ch in core[1:]) and any(ch.islower() for ch in core):
         return True
-    # Single-letter pronoun "I"
     if core == "I":
         return True
-    # Uppercase Roman numerals (II, III, IV, VIII, or single V/X/L/C/D/M after a Roman cue)
     if _ROMAN_UPPER.fullmatch(core) is not None:
-        if len(core) >= 2 and core in {
-            "II",
-            "III",
-            "IV",
-            "VI",
-            "VII",
-            "VIII",
-            "IX",
-            "XI",
-            "XII",
-            "XIII",
-            "XIV",
-            "XV",
-            "XVI",
-            "XVII",
-            "XVIII",
-            "XIX",
-            "XX",
-        }:
+        if core in _MULTI_CHAR_ROMAN:
             return True
         if prev_core.casefold() in _ROMAN_LEAD_WORDS:
             return True
-    # Acronyms
     letters = [ch for ch in core if ch.isalpha()]
     if len(letters) >= 2 and all(ch.isupper() for ch in letters):
         if not all_caps_input:
@@ -392,11 +374,11 @@ def _should_skip_recasing(
     title_casing: TitleCasing | None,
     target: TitleCasing,
 ) -> bool:
-    if provenance == FieldProvenance.PARSED_REFERENCE or provenance == "parsed_reference":
-        return True
-    if title_casing is not None and title_casing == target:
-        return True
-    return False
+    return (
+        provenance == FieldProvenance.PARSED_REFERENCE
+        or provenance == "parsed_reference"
+        or (title_casing is not None and title_casing == target)
+    )
 
 
 def _transform_segment_sentence(
@@ -410,7 +392,9 @@ def _transform_segment_sentence(
     lead, core, trail = _split_affixes(seg)
     if not core:
         return seg
-    if _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
+    if (not all_caps_input and is_geographic_proper_noun(core)) or _is_protected_segment(
+        core, prev_core=prev_core, all_caps_input=all_caps_input
+    ):
         return f"{lead}{core}{trail}"
     if capitalize:
         if preserve_internal_caps:
@@ -485,7 +469,13 @@ def to_sentence_case(
     chunks = _WORD_CHUNK.split(title)
     range_protected = _single_letter_range_word_indices(chunks)
     phrase_protected = (
-        range_protected if all_caps else (_protected_phrase_word_indices(chunks) | range_protected)
+        range_protected
+        if all_caps
+        else (
+            _protected_phrase_word_indices(chunks)
+            | geographic_phrase_word_indices(chunks, _split_affixes)
+            | range_protected
+        )
     )
     already_sentence = _is_already_sentence_case(
         chunks,

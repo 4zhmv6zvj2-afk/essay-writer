@@ -22,7 +22,7 @@ MAX_TOTAL_SRC_LINES: int = 161_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
-    "src/camp_cite/casing.py": 669,
+    "src/camp_cite/casing.py": 659,
     "src/camp_cite/coerce.py": 1477,
     "src/camp_cite/docx_io.py": 1732,
     "src/camp_cite/engine.py": 1805,
@@ -97,7 +97,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/mcp/tool_camp_cite.py": 661,
     "src/essay_writer/mcp/tool_draft.py": 551,
     "src/essay_writer/mcp/tool_intake.py": 699,
-    "src/essay_writer/mcp/tool_research.py": 869,
+    "src/essay_writer/mcp/tool_research.py": 868,
     "src/essay_writer/mcp/tool_system.py": 666,
     "src/essay_writer/mcp/transactions.py": 738,
     "src/essay_writer/research/download_state.py": 558,

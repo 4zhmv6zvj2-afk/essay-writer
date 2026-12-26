@@ -172,6 +172,31 @@ def test_study_quality_sample_size_extraction_and_negative_guards() -> None:
     assert weird["cited_by_count"] is None
 
 
+def test_study_quality_rejects_author_affiliation_and_singular_unit_false_positives() -> None:
+    for affiliation in (
+        "7 School of Built Environment, UNSW Sydney",
+        "3 Vocational School of Technical Sciences, Ankara University",
+        "7 Schools of Built Environment, UNSW Sydney",
+        "5 hospital administrative division",
+        "n = 7 school of engineering",
+    ):
+        res = assess_study_quality(title="Concrete Durability Study", text=affiliation)
+        assert res["sample_size"] is None, affiliation
+        assert res["sample_size_label"] is None, affiliation
+
+    valid_cases = (
+        ("We reviewed 61 peer-reviewed articles on recycled concrete.", 61, "61 articles"),
+        ("Fieldwork covered 12 schools across the metropolitan region.", 12, "12 schools"),
+        ("The final sample included n = 7 schools in the district.", 7, "n = 7 schools"),
+        ("An online survey recruited 240 participants.", 240, "240 participants"),
+        ("We interviewed 12 school children about cycling routes.", 12, "12 children"),
+    )
+    for text, expected_size, expected_label in valid_cases:
+        res = assess_study_quality(title="Empirical Study", text=text)
+        assert res["sample_size"] == expected_size, text
+        assert res["sample_size_label"] == expected_label, text
+
+
 def test_study_quality_redos_linear_on_50k_chars() -> None:
     adversarial_inputs = [
         ("n = " * 12_500) + "!",
