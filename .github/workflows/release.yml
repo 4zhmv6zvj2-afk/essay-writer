@@ -181,7 +181,7 @@ jobs:
           git init -q .
           git add -A
           git -c user.name=ci -c user.email=ci@example.invalid commit -qm "extracted sdist"
-          python -m pytest -q
+          python -m pytest -q -n 4 --dist=worksteal
 
       - name: Require the sdist to carry every tracked file and rebuild its wheel
         run: |

@@ -310,10 +310,13 @@ def test_run_gates_uses_xdist_only_when_installed(
     assert pytest_cmd_serial[3:] == ["-q"]
 
 
-def test_run_coverage_uses_xdist_worksteal_and_skips_duplicate_lint(
-    tmp_path: Path,
+def test_run_gates_full_runs_single_pass_coverage_and_sdist(
+    git_box: dict[str, object],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert "coverage312" not in run_gates.FULL_STEPS
+    assert run_gates.FULL_STEPS == run_gates.FAST_STEPS + ("sdist",)
+
     recorded: list[tuple[list[str], dict[str, str] | None]] = []
 
     def fake(
@@ -321,13 +324,26 @@ def test_run_coverage_uses_xdist_worksteal_and_skips_duplicate_lint(
     ) -> tuple[int, str]:
         del cwd
         recorded.append((list(args), env))
+        if args == ["git", "rev-parse", "--show-toplevel"]:
+            return 0, f"{git_box['repo']}\n"
+        if args == ["git", "rev-parse", "--git-dir"]:
+            return 0, f"{git_box['git_dir']}\n"
+        if args == ["git", "rev-parse", "HEAD"]:
+            return 0, f"{HEAD}\n"
+        if args == ["git", "rev-parse", "--abbrev-ref", "HEAD"]:
+            return 0, "main\n"
+        if args == ["git", "status", "--porcelain"]:
+            return 0, " M src/essay_writer/dig.py\n" if git_box["dirty"] else ""
         return 0, "ok\n"
 
+    git_box["dirty"] = True
     monkeypatch.setenv("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS", "0")
     monkeypatch.setattr(run_gates, "command", fake)
-    code, _out = run_gates._run_coverage(tmp_path)
-    assert code == 0
-    pytest_calls = [(args, env) for args, env in recorded if "-m" in args and "pytest" in args]
+    monkeypatch.setattr(run_gates, "_run_sdist", lambda root: (0, "sdist ok\n"))
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
+    assert run_gates.main(["--full", "--allow-dirty"]) == 0
+    assert not _stamp_path(git_box).exists()
+    pytest_calls = [(args, env) for args, env in recorded if args[1:3] == ["-m", "pytest"]]
     assert len(pytest_calls) == 1
     args, env = pytest_calls[0]
     assert args[1:] == [
@@ -346,6 +362,46 @@ def test_run_coverage_uses_xdist_worksteal_and_skips_duplicate_lint(
     ]
     assert env is not None
     assert env.get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1"
+    assert not any(cmd[0] == "uv" for cmd, _env in recorded)
+
+    recorded.clear()
+    git_box["dirty"] = False
+    monkeypatch.setattr(
+        run_gates.importlib.util,
+        "find_spec",
+        lambda name: None if name == "xdist" else object(),
+    )
+    assert run_gates.main(["--full"]) == 0
+    pytest_serial = [args for args, _env in recorded if args[1:3] == ["-m", "pytest"]]
+    assert len(pytest_serial) == 1
+    assert pytest_serial[0][3:] == ["-q", *run_gates.COVERAGE_ARGS]
+    stamp = json.loads(_stamp_path(git_box).read_text(encoding="utf-8"))
+    assert stamp["mode"] == "full"
+    assert list(stamp["steps"]) == list(run_gates.FULL_STEPS)
+    assert all(state == "pass" for state in stamp["steps"].values())
+
+
+def test_run_gates_full_exits_2_without_coverage_plugin(
+    git_box: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del git_box
+    monkeypatch.setattr(
+        run_gates.importlib.util,
+        "find_spec",
+        lambda name: None if name == "coverage" else object(),
+    )
+    assert run_gates.main(["--full", "--allow-dirty"]) == 2
+    assert "coverage" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        run_gates.importlib.util,
+        "find_spec",
+        lambda name: None if name == "pytest_cov" else object(),
+    )
+    assert run_gates.main(["--full", "--allow-dirty"]) == 2
+    assert "pytest-cov" in capsys.readouterr().out
 
 
 def test_run_sdist_uses_xdist_only_when_installed_and_skips_duplicate_lint(
