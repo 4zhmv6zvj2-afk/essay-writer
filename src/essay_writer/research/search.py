@@ -31,6 +31,7 @@ from essay_writer.domain.source_relevance import (
     RelevanceContext,
     find_uncovered_terms,
     is_placeholder_abstract,
+    is_preprint_doi,
     normalized_title_key,
     rank_and_filter_candidates,
     score_candidate_relevance,
@@ -102,7 +103,7 @@ from essay_writer.research.search_helpers import (
     provided_details,
 )
 from essay_writer.research.search_state import (
-    enrich_candidate_rows,
+    assign_candidate_urls,
     is_retracted_in_index,
     load_prior_abstract_files,
     load_prior_pdf_files,
@@ -119,7 +120,6 @@ from essay_writer.research.sources import (
     is_retracted_source,
     parse_calendar_year,
 )
-from essay_writer.research.sources import text as _text
 from essay_writer.student_voice import say
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.confirm import (
@@ -221,19 +221,28 @@ def _clean_remote_url(value: object) -> str | None:
     return valid_lookup_url(value, extra_secrets=_active_lookup_secrets())
 
 
+def _clean_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _extract_error_strings(payload: dict[str, Any]) -> list[str]:
     found: list[str] = []
     for name in ("detail", "message"):
-        if val := _text(payload.get(name)):
+        val = _clean_str(payload.get(name))
+        if val:
             found.append(val)
     error_val = payload.get("error")
     if isinstance(error_val, dict):
-        found.extend(
-            val for name in ("message", "detail", "code") if (val := _text(error_val.get(name)))
-        )
-    elif val := _text(error_val):
-        found.append(val)
-    if code := _text(payload.get("code")):
+        for name in ("message", "detail", "code"):
+            val = _clean_str(error_val.get(name))
+            if val:
+                found.append(val)
+    else:
+        val = _clean_str(error_val)
+        if val:
+            found.append(val)
+    code = _clean_str(payload.get("code"))
+    if code:
         found.append(code)
     return found
 
@@ -514,10 +523,12 @@ def _index_lookup_hit(
     keys: list[str] = []
     if doi := details.get("doi"):
         keys.append("doi:" + doi)
-    for field in ("locator", "path", "pdf_url", "oa_url", "url"):
+    for field in ("locator", "path"):
         if norm := normalize_locator(hit.get(field)):
-            kind = "locator" if field in {"locator", "path"} else "url"
-            keys.append(f"{kind}:{norm}")
+            keys.append(f"locator:{norm}")
+    for field in ("pdf_url", "oa_url", "url"):
+        if raw_url := _clean_str(hit.get(field)):
+            keys.append(f"url:{raw_url}")
     if (title := details.get("title")) and (writer := details.get("author")):
         keys.append(f"work:{fold_lookup(title)}|{fold_lookup(writer)}")
     for key in keys:
@@ -542,16 +553,16 @@ def _paper_lookup_keys(paper: dict[str, Any]) -> list[str]:
     keys: list[str] = []
     if doi := canonical_doi(paper.get("doi")):
         keys.append("doi:" + doi)
-    if url := _text(paper.get("url")):
+    if url := _clean_str(paper.get("url")):
         keys.append("url:" + url)
     if path := normalize_locator(paper.get("path")):
         keys.append("locator:" + path)
     author = (
         lookup_author(paper)
         if isinstance(paper.get("author"), list)
-        else _text(paper.get("author"))
+        else _clean_str(paper.get("author"))
     )
-    if (title := _text(paper.get("title"))) and author:
+    if (title := _clean_str(paper.get("title"))) and author:
         keys.append(f"work:{fold_lookup(title)}|{fold_lookup(author)}")
     return keys
 
@@ -594,7 +605,7 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
             hit, retracted_dois, retracted_titles
         ):
             continue
-        if (doi_key := canonical_doi(hit.get("doi"))) and (title := _text(hit.get("title"))):
+        if (doi_key := canonical_doi(hit.get("doi"))) and (title := _clean_str(hit.get("title"))):
             titles[doi_key] = title
 
     unpaywall_mirrors: dict[str, list[str]] = {}
@@ -615,13 +626,13 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
         if url is None or url in seen:
             return
         doi_key = canonical_doi(doi)
-        named = _text(title) or (titles.get(doi_key, "") if doi_key else "")
+        named = _clean_str(title) or (titles.get(doi_key, "") if doi_key else "")
         probe = {k: v for k, v in (("doi", doi_key), ("title", named)) if v}
         if is_retracted_in_index(probe, retracted_dois, retracted_titles):
             return
         seen.add(url)
         candidate: dict[str, Any] = {"url": url}
-        if doi_val := (doi_key or _text(doi)):
+        if doi_val := (doi_key or _clean_str(doi)):
             candidate["doi"] = doi_val
         if named:
             candidate["title"] = named
@@ -678,7 +689,7 @@ def _refresh_gaps(slot: dict[str, Any]) -> None:
         if not is_gap(hit):
             continue
         gap: dict[str, Any] = {
-            field: val for field in ("title", "year", "doi") if (val := _text(hit.get(field)))
+            field: val for field in ("title", "year", "doi") if (val := _clean_str(hit.get(field)))
         }
         if isinstance((authors := hit.get("authors")), list):
             if names := [
@@ -837,7 +848,7 @@ def _take_openalex(slot: dict[str, Any], body: dict[str, Any], *, extend: bool) 
     if not _apply_provider_hits(slot, "openalex", body, cursor_key="next_cursor", extend=extend):
         return
     current = slot["openalex"]
-    if cursor := _text(body.get("next_cursor")):
+    if cursor := _clean_str(body.get("next_cursor")):
         current["next_cursor"] = cursor
     else:
         current.pop("next_cursor", None)
@@ -861,7 +872,7 @@ def _take_consensus(
     )
     if not _apply_provider_hits(slot, "consensus", body, cursor_key="next_page", extend=extend):
         return
-    if pagination := _text(body.get("pagination")):
+    if pagination := _clean_str(body.get("pagination")):
         current["pagination"] = pagination
         current.pop("next_page", None)
     elif isinstance((nxt := body.get("next_page")), int) and not isinstance(nxt, bool) and nxt > 0:
@@ -914,7 +925,7 @@ def _resume_cursor(essay_id: str, question: str) -> str | None:
     if not same_question(saved_q, question):
         return None
     gather = stored.get("gather")
-    if isinstance(gather, dict) and (cursor := _text(gather.get("openalex_cursor"))):
+    if isinstance(gather, dict) and (cursor := _clean_str(gather.get("openalex_cursor"))):
         return cursor
     return None
 
@@ -1116,18 +1127,158 @@ def _stored_dig_card(record: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+_MERGEABLE_HIT_FIELDS: tuple[str, ...] = (
+    "abstract",
+    "abstract_snippet",
+    "primary_topic",
+    "cited_by_count",
+    "decision",
+)
+
+
+def _has_hit_field(record: dict[str, Any], field: str) -> bool:
+    val = record.get(field)
+    if field in {"abstract", "abstract_snippet"}:
+        return isinstance(val, str) and bool(val.strip()) and not is_placeholder_abstract(val)
+    if field == "title":
+        return isinstance(val, str) and bool(val.strip())
+    if field == "primary_topic":
+        if isinstance(val, str):
+            return bool(val.strip())
+        if isinstance(val, dict):
+            display = val.get("display_name")
+            return isinstance(display, str) and bool(display.strip())
+        return False
+    if field == "cited_by_count":
+        return isinstance(val, int) and not isinstance(val, bool)
+    if field == "decision":
+        return isinstance(val, dict) and bool(val)
+    return val is not None
+
+
+def _copy_missing_hit_fields(target: dict[str, Any], source: dict[str, Any]) -> None:
+    for field in _MERGEABLE_HIT_FIELDS:
+        if not _has_hit_field(target, field) and _has_hit_field(source, field):
+            val = source[field]
+            target[field] = (
+                dict(val)
+                if field in {"decision", "primary_topic"} and isinstance(val, dict)
+                else val
+            )
+
+
+def _merge_missing_hit_fields(target: dict[str, Any], source: dict[str, Any]) -> None:
+    _copy_missing_hit_fields(target, source)
+    if not _has_hit_field(target, "title") and _has_hit_field(source, "title"):
+        target["title"] = source["title"].strip()
+    source_pdf = http_url(source.get("pdf_url"))
+    source_oa = http_url(source.get("oa_url"))
+    if source_pdf and not http_url(target.get("pdf_url")):
+        target["pdf_url"] = source_pdf
+    if source_oa and not http_url(target.get("oa_url")):
+        target["oa_url"] = source_oa
+
+
+def _can_share_preprint_title(left_doi: str, right_doi: str) -> bool:
+    return (
+        not left_doi
+        or not right_doi
+        or left_doi == right_doi
+        or (is_preprint_doi(left_doi) != is_preprint_doi(right_doi))
+    )
+
+
 def _filter_candidates_for_relevance(
     card: dict[str, Any],
     candidates: list[dict[str, Any]],
     relevance_context: RelevanceContext,
 ) -> list[dict[str, Any]]:
-    enriched = enrich_candidate_rows(
-        card,
-        candidates,
-        buckets=("openalex", "consensus"),
-        include_decision=True,
-        share_preprint_titles=True,
-    )
+    retracted_dois = retracted_dois_in_search_card(card)
+    retracted_titles = retracted_titles_in_search_card(card)
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_url: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    pdf_urls: set[str] = set()
+    oa_urls: set[str] = set()
+
+    for bucket in ("openalex", "consensus"):
+        block = card.get(bucket)
+        if not isinstance(block, dict):
+            continue
+        for hit in slot_hits(block):
+            if is_retracted_in_index(hit, retracted_dois, retracted_titles):
+                continue
+            doi_key = canonical_doi(hit.get("doi"))
+            title_key = normalized_title_key(hit.get("title"))
+            if doi_key:
+                existing = by_doi.get(doi_key)
+                if existing is None:
+                    merged_hit = dict(hit)
+                    by_doi[doi_key] = merged_hit
+                else:
+                    _merge_missing_hit_fields(existing, hit)
+                    merged_hit = existing
+            else:
+                merged_hit = dict(hit)
+            if title_key:
+                existing_title = by_title.get(title_key)
+                if existing_title is None:
+                    by_title[title_key] = merged_hit
+                elif _can_share_preprint_title(doi_key, canonical_doi(existing_title.get("doi"))):
+                    _merge_missing_hit_fields(existing_title, merged_hit)
+                    _merge_missing_hit_fields(merged_hit, existing_title)
+            pdf_url = http_url(hit.get("pdf_url"))
+            oa_url = http_url(hit.get("oa_url"))
+            if pdf_url:
+                pdf_urls.add(pdf_url)
+                by_url.setdefault(pdf_url, merged_hit)
+            if oa_url:
+                oa_urls.add(oa_url)
+                by_url.setdefault(oa_url, merged_hit)
+
+    enriched: list[dict[str, Any]] = []
+    for row in candidates:
+        if is_retracted_in_index(row, retracted_dois, retracted_titles):
+            continue
+        item = dict(row)
+        doi_key = canonical_doi(row.get("doi"))
+        row_url = row.get("url")
+        title_key = normalized_title_key(row.get("title"))
+        matched_hit: dict[str, Any] | None = by_doi.get(doi_key) if doi_key else None
+        if matched_hit is None and isinstance(row_url, str):
+            matched_hit = by_url.get(row_url)
+        if matched_hit is None and title_key:
+            matched_hit = by_title.get(title_key)
+        title_hit = by_title.get(title_key) if title_key else None
+        if matched_hit is not None:
+            _copy_missing_hit_fields(item, matched_hit)
+            if not _has_hit_field(item, "abstract") and _has_hit_field(item, "abstract_snippet"):
+                item["abstract"] = item["abstract_snippet"]
+            hit_title = matched_hit.get("title")
+            if not item.get("title") and isinstance(hit_title, str) and hit_title.strip():
+                item["title"] = hit_title.strip()
+        if (
+            title_hit is not None
+            and title_hit is not matched_hit
+            and _can_share_preprint_title(doi_key, canonical_doi(title_hit.get("doi")))
+        ):
+            _copy_missing_hit_fields(item, title_hit)
+            if not _has_hit_field(item, "abstract") and _has_hit_field(item, "abstract_snippet"):
+                item["abstract"] = item["abstract_snippet"]
+        hit_pdf_url = http_url(matched_hit.get("pdf_url")) if matched_hit is not None else None
+        hit_oa_url = http_url(matched_hit.get("oa_url")) if matched_hit is not None else None
+        has_row_url = isinstance(row_url, str) and bool(row_url.strip())
+        assign_candidate_urls(
+            item,
+            row_url if isinstance(row_url, str) else "",
+            hit_pdf_url,
+            hit_oa_url,
+            pdf_urls,
+            oa_urls,
+            has_row_url=has_row_url,
+        )
+        enriched.append(item)
+
     ranked = rank_and_filter_candidates(
         enriched,
         relevance_context,

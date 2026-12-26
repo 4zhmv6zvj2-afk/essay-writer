@@ -668,14 +668,15 @@ def _empty_sentence(
 
 
 def _unpaywall_missing(questions: list[dict[str, Any]]) -> bool:
-    return any(
-        item.get("unpaywall_skipped") == "no-email"
-        or (
-            isinstance((rows := item.get("unpaywall")), list)
-            and any(isinstance(row, dict) and row.get("skipped") == "no-email" for row in rows)
-        )
-        for item in questions
-    )
+    for item in questions:
+        rows = item.get("unpaywall")
+        if not isinstance(rows, list):
+            continue
+        if item.get("unpaywall_skipped") == "no-email" or any(
+            isinstance(row, dict) and row.get("skipped") == "no-email" for row in rows
+        ):
+            return True
+    return False
 
 
 def _is_brief_locator(locator: str) -> bool:

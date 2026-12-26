@@ -518,10 +518,8 @@ def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
         url = row_url(item)
         cite = say(cite_text(item)) or cite_text(item)
         title_raw = item.get("title")
-        title = (
-            say(title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite)
-            or cite
-        )
+        title = title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite
+        title = say(title) or title
         key = (url or cite).casefold()
         if not key or key in seen:
             continue

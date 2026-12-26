@@ -455,7 +455,7 @@ def stable_source_id(record: Mapping[str, Any]) -> str:
         return "doi:" + doi
     title = fold_piece(text(record.get("title")))
     year = year_text(record)
-    author = fold_piece(author_text(record))
+    author = fold_piece(author_text(record) or text(record.get("author")))
     if title and year and author:
         return _fit_work(author, title, year)
     if locator := text(record.get("locator")).replace("\\", "/"):
