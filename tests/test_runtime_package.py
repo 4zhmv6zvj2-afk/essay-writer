@@ -100,3 +100,71 @@ def test_packaged_popup_copy_json_loads_and_matches_all_locales() -> None:
         "plan_label_pairs",
         "draft_label_pairs",
     }
+
+
+def test_packaged_mcp_schemas_json_loads_and_matches_live_specs() -> None:
+    import json
+    from importlib.resources import files
+
+    import pytest
+
+    from essay_ui import UI_SOURCES_URI
+    from essay_writer.mcp import schemas
+
+    raw = files("essay_writer.runtime").joinpath("mcp_schemas.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
+    assert set(data) == {"writer_tools", "writer_app_tools", "reviewer_tools"}
+
+    groups = (
+        ("writer_tools", schemas.WRITER_TOOL_NAMES, schemas.WRITER_TOOL_SPECS),
+        ("writer_app_tools", schemas.WRITER_APP_TOOL_NAMES, schemas.WRITER_APP_TOOL_SPECS),
+        ("reviewer_tools", schemas.REVIEWER_TOOL_NAMES, schemas.REVIEWER_TOOL_SPECS),
+    )
+    allowed_keys = {
+        "name",
+        "title",
+        "description",
+        "annotations",
+        "input_schema",
+        "output_schema_extra",
+        "meta",
+    }
+    required_keys = {"name", "title", "description", "annotations", "input_schema"}
+    sentinel_tools: list[str] = []
+
+    for group_key, expected_names, live_specs in groups:
+        entries = data[group_key]
+        assert tuple(entry["name"] for entry in entries) == expected_names
+        assert tuple(spec.name for spec in live_specs) == expected_names
+        for entry, live in zip(entries, live_specs, strict=True):
+            assert required_keys <= set(entry) <= allowed_keys
+            assert entry["title"] == live.title
+            assert entry["description"] == live.description
+            assert live.annotations is not None
+            assert entry["annotations"] == live.annotations.model_dump(exclude_none=True)
+            assert entry["input_schema"] == live.input_schema
+            assert (
+                schemas.base_output_schema(entry.get("output_schema_extra")) == live.output_schema
+            )
+            raw_meta = entry.get("meta")
+            if isinstance(raw_meta, dict) and isinstance(raw_meta.get("ui"), dict):
+                uri = raw_meta["ui"].get("resourceUri")
+                if uri is not None:
+                    assert uri == "$UI_SOURCES_URI"
+                    assert live.meta is not None
+                    assert live.meta["ui"]["resourceUri"] == UI_SOURCES_URI
+                    sentinel_tools.append(entry["name"])
+            else:
+                assert raw_meta == live.meta
+
+    assert sentinel_tools == ["essay_research", "essay_draft"]
+    assert schemas.ALL_WRITER_TOOL_NAMES == (
+        *schemas.WRITER_TOOL_NAMES,
+        *schemas.WRITER_APP_TOOL_NAMES,
+    )
+    assert schemas.ALL_WRITER_TOOL_SPECS == (
+        *schemas.WRITER_TOOL_SPECS,
+        *schemas.WRITER_APP_TOOL_SPECS,
+    )
+    with pytest.raises(ValueError, match="Unknown MCP schema resourceUri sentinel"):
+        schemas._resolve_meta({"ui": {"resourceUri": "$UNKNOWN_URI"}})
