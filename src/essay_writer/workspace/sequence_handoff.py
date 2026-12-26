@@ -8,7 +8,6 @@ overwriting existing sequences or differing shared module files.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import io
 import json
@@ -44,7 +43,13 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.lexical_guards import (
+    PRIVATE_DIAGNOSTIC_FILENAMES,
+    has_hidden_segment,
+    validate_lexical_path_text,
+)
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     BRIEF_NAMES,
     SCHEME_NAMES,
     SEQUENCE_ID,
@@ -57,6 +62,7 @@ from essay_writer.workspace.paths import (
     kb1_module_dir,
     module_code,
     refuse_absolute_symlink_chain,
+    refuse_internal_volume,
     refuse_symlink_chain,
     relative,
     sequence_dir,
@@ -67,6 +73,18 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
     write_last_saved,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    fresh_export_refusal as _fresh_export_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_os_error_refusal as _handoff_os_error_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_zip_error_refusal as _handoff_zip_error_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_zip_policy as _handoff_zip_policy_fn,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_BASENAMES
 from essay_writer.workspace.state import (
@@ -79,10 +97,10 @@ from essay_writer.workspace.state import (
     state_file_refusal,
     write_staged_state,
 )
+from essay_writer.workspace.system_paths import refuse_system_source_path
 from essay_writer.workspace.vnext_projects import rewrite_sequence_tree, stage_name
 from essay_writer.workspace.zip_guard import (
     ZipGuardError,
-    ZipPolicy,
     ZipReadBudget,
     open_regular_file_nofollow,
     open_zip_file_bounded,
@@ -102,7 +120,13 @@ MIN_COMPRESSION_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 
 _ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
 
-_EXCLUDED_INTERNAL_FILES = frozenset({"debug.log", "ml-events.jsonl", "incident.jsonl"})
+_EXCLUDED_INTERNAL_FILES = PRIVATE_DIAGNOSTIC_FILENAMES | frozenset(
+    {
+        "mac-deliverables.json",
+        "download-run.json",
+        ARCHIVED_NAME.casefold(),
+    }
+)
 _EMBEDDED_PATH_KEYS = frozenset({"path", "locator", "file", "note"})
 _LOCAL_MACHINE_PATH_RE = re.compile(
     r"(?:^|(?<=[\s\"'(]))(?:"
@@ -124,6 +148,8 @@ _JSON_PATH_CHECK_ENTRIES = frozenset(
     }
 )
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_STAGE_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
+_MAX_JSON_DEPTH = 64
 _DEFAULT_FILE_SHA256 = file_sha256
 _FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 _CHUNK_BYTES = 65_536
@@ -131,26 +157,18 @@ _CHUNK_BYTES = 65_536
 
 def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
     root = work_dir(essay_id)
-    pointer_file = root / STAGE_POINTER_REL
-    commit_file = root / STAGE_COMMIT
+    pointer_file, commit_file = root / STAGE_POINTER_REL, root / STAGE_COMMIT
     if pointer_file.is_file() or commit_file.is_file():
         raise_if_journal_damaged(root)
-        current: object = None
-        if commit_file.is_file():
-            try:
-                commit_data = json.loads(commit_file.read_text(encoding="utf-8"))
-                ptr = commit_data.get("pointer") if isinstance(commit_data, dict) else None
-                if isinstance(ptr, dict):
-                    current = ptr.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
-        elif pointer_file.is_file():
-            try:
-                ptr_data = json.loads(pointer_file.read_text(encoding="utf-8"))
-                if isinstance(ptr_data, dict):
-                    current = ptr_data.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
+        src = commit_file if commit_file.is_file() else pointer_file
+        try:
+            loaded = json.loads(src.read_text(encoding="utf-8"))
+            ptr = (
+                loaded.get("pointer") if src is commit_file and isinstance(loaded, dict) else loaded
+            )
+            current = ptr.get("current") if isinstance(ptr, dict) else None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            current = None
         if isinstance(current, str) and current.strip():
             return current.strip()
     return stage_name(load_state(essay_id))
@@ -383,14 +401,6 @@ def _read_export_payloads(
         payload_files.append((arcname, data))
         manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
     return payload_files, manifest_files, total_bytes, None
-
-
-def _fresh_export_refusal(reason: str) -> dict[str, Any]:
-    return refuse(
-        "handoff",
-        reason,
-        next="Export a fresh handoff zip from the source app and try again.",
-    )
 
 
 def _validate_export_preconditions(
@@ -656,22 +666,29 @@ def _validate_embedded_json_paths(
     if not folded.endswith(".json"):
         return None
     strict_entry = check_strict_keys and folded in _JSON_PATH_CHECK_ENTRIES
-    if folded == "sequence/state.json":
-        parsed: Any = parse_state_bytes(data, module)
-    else:
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            if strict_entry:
-                return f"The handoff archive contains an unreadable JSON file ({arcname})."
-            return None
-
-    def walk(value: object) -> str | None:
+    try:
+        parsed: Any = (
+            parse_state_bytes(data, module)
+            if folded == "sequence/state.json"
+            else json.loads(data.decode("utf-8"))
+        )
+    except RecursionError:
+        return f"The handoff archive contains an excessively nested JSON file ({arcname})."
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        if strict_entry:
+            return f"The handoff archive contains an unreadable JSON file ({arcname})."
+        return None
+    except ValueError:
+        return f"The handoff archive contains an unreadable JSON file ({arcname})."
+    stack: list[tuple[object, int]] = [(parsed, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > _MAX_JSON_DEPTH:
+            return f"The handoff archive contains an excessively nested JSON file ({arcname})."
         if isinstance(value, str):
             if _has_embedded_local_path(value):
                 return "The handoff archive contains an embedded local machine path."
-            return None
-        if isinstance(value, dict):
+        elif isinstance(value, dict):
             for key, item in value.items():
                 if isinstance(key, str) and _has_embedded_local_path(key):
                     return "The handoff archive contains an embedded local machine path."
@@ -684,101 +701,11 @@ def _validate_embedded_json_paths(
                     err = _embedded_path_error(item, module)
                     if err is not None:
                         return err
-                err = walk(item)
-                if err is not None:
-                    return err
+                stack.append((item, depth + 1))
         elif isinstance(value, list):
             for item in value:
-                err = walk(item)
-                if err is not None:
-                    return err
-        return None
-
-    return walk(parsed)
-
-
-def _handoff_zip_policy() -> ZipPolicy:
-    return ZipPolicy(
-        max_archive_bytes=MAX_ARCHIVE_BYTES,
-        max_entries=MAX_ARCHIVE_FILES + 1,
-        max_total_uncompressed=MAX_ARCHIVE_BYTES,
-        max_compression_ratio=MAX_COMPRESSION_RATIO,
-        min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
-        allow_directories=True,
-        check_symlink_ancestors=True,
-        enforce_windows_safe_names=True,
-        forbid_hidden_segments=True,
-        verify_declared_size=True,
-        chunk_bytes=_CHUNK_BYTES,
-    )
-
-
-def _handoff_zip_error_refusal(exc: ZipGuardError) -> dict[str, Any]:
-    if exc.code == "symlink":
-        return refuse(
-            "handoff",
-            "That handoff path is a link, not a regular zip file.",
-            next="Choose the regular .zip handoff archive file itself.",
-        )
-    if exc.code == "directory":
-        return refuse(
-            "handoff",
-            "That handoff path is a folder, not a zip file.",
-            next="Choose a .zip handoff archive file, not a folder.",
-        )
-    if exc.code == "not-regular":
-        return refuse(
-            "handoff",
-            "That handoff path is not a regular zip file.",
-            next="Choose a regular .zip handoff archive file.",
-        )
-    if exc.code in {"archive-too-large", "uncompressed-too-large"}:
-        return refuse(
-            "handoff",
-            "The handoff archive exceeds the maximum allowed size.",
-            next="Use a smaller handoff archive.",
-        )
-    if exc.code == "too-many-entries":
-        return refuse(
-            "handoff",
-            f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
-            next="Use a smaller handoff archive with fewer files.",
-        )
-    if exc.code == "mismatched-name":
-        return _fresh_export_refusal("The handoff archive contains a mismatched entry name.")
-    if exc.code == "duplicate-member":
-        return _fresh_export_refusal("The handoff archive contains duplicate entries.")
-    if exc.code == "symlink-member":
-        return _fresh_export_refusal("The handoff archive contains a symbolic link.")
-    if exc.code == "invalid-compression-header":
-        return _fresh_export_refusal("The handoff archive contains an invalid compression header.")
-    if exc.code == "compression-ratio":
-        return _fresh_export_refusal("The handoff archive has an unsafe compression ratio.")
-    if exc.code == "member-too-large":
-        return _fresh_export_refusal("The handoff archive exceeds the maximum allowed size.")
-    if exc.code == "invalid-size":
-        return _fresh_export_refusal("The handoff archive entry size does not match its header.")
-    return _fresh_export_refusal(str(exc))
-
-
-def _handoff_os_error_refusal(exc: OSError) -> dict[str, Any]:
-    if isinstance(exc, FileNotFoundError) or exc.errno in {errno.ENOENT, errno.ENOTDIR}:
-        return refuse(
-            "handoff",
-            "I could not find that handoff zip file.",
-            next="Check the zip file path and try importing again.",
-        )
-    if exc.errno == errno.EISDIR:
-        return refuse(
-            "handoff",
-            "That handoff path is a folder, not a zip file.",
-            next="Choose a .zip handoff archive file, not a folder.",
-        )
-    return refuse(
-        "handoff",
-        "I could not read that handoff zip file.",
-        next="Check permissions on the zip file and try importing again.",
-    )
+                stack.append((item, depth + 1))
+    return None
 
 
 def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -788,7 +715,28 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Provide the path to the handoff zip file to import.",
             next="Send the path to a handoff .zip file to import.",
         )
-    raw_path = Path(archive_path.strip()).expanduser()
+    try:
+        raw_path = validate_lexical_path_text(
+            archive_path.strip(),
+            label="handoff zip path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        if has_hidden_segment(raw_path):
+            raise ValueError("Hidden or dot-directory handoff paths are not allowed.")
+        refuse_system_source_path(raw_path)
+    except ValueError as exc:
+        return None, refuse(
+            "handoff",
+            str(exc),
+            next="Choose a regular .zip handoff archive file.",
+        )
+    if refuse_internal_volume(raw_path):
+        return None, refuse(
+            "handoff",
+            "Handoff archives on protected volumes cannot be imported.",
+            next="Copy the handoff zip to a regular folder and try again.",
+        )
     if raw_path.suffix.casefold() != ".zip":
         return None, refuse(
             "handoff",
@@ -796,7 +744,13 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             next="Choose a .zip handoff archive file.",
         )
 
-    policy = _handoff_zip_policy()
+    policy = _handoff_zip_policy_fn(
+        max_archive_bytes=MAX_ARCHIVE_BYTES,
+        max_archive_files=MAX_ARCHIVE_FILES,
+        max_compression_ratio=MAX_COMPRESSION_RATIO,
+        min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
+        chunk_bytes=_CHUNK_BYTES,
+    )
     use_inline_sha = file_sha256 is _DEFAULT_FILE_SHA256
     entries: dict[str, tuple[bytes, str, int]] = {}
     manifest_bytes: bytes | None = None
@@ -840,7 +794,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                 else:
                     entries[item.name] = (data, hashlib.sha256(data).hexdigest(), len(data))
     except ZipGuardError as exc:
-        return None, _handoff_zip_error_refusal(exc)
+        return None, _handoff_zip_error_refusal(exc, max_archive_files=MAX_ARCHIVE_FILES)
     except (zipfile.BadZipFile, RuntimeError):
         return None, refuse(
             "handoff",
@@ -854,7 +808,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, _fresh_export_refusal("The handoff archive is missing manifest.json.")
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return None, _fresh_export_refusal("The handoff archive manifest could not be read.")
     if not isinstance(manifest, dict):
         return None, _fresh_export_refusal("The handoff archive manifest is invalid.")
@@ -902,7 +856,8 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, entry_err
 
     raw_stage = manifest.get("stage")
-    stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "open"
+    cand_stage = raw_stage.strip() if isinstance(raw_stage, str) else ""
+    stage = cand_stage if _STAGE_RE.fullmatch(cand_stage) else "open"
     return (
         {
             "raw_path": raw_path,

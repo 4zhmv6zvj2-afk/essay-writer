@@ -31,6 +31,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     monkeypatch.setattr("essay_writer.install.host_env.on_windows", lambda: False)
     monkeypatch.setattr("essay_writer.install.mac_handoff._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.install.mac_handoff._one_mounted_mac_home", lambda: None)
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))

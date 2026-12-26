@@ -467,6 +467,7 @@ def test_download_worker_errors_and_safe_url_refusals_do_not_abort_valid_pdfs(
             raise TimeoutError("socket timed out")
         return safe_url.Response(200, {"Content-Type": "application/pdf"}, PDF)
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(downloads.safe_url, "open_url", fake_open_url)
     result = run_downloads(seq, candidates, now=T0)
     assert result["ok"] is True

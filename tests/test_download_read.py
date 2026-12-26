@@ -280,6 +280,7 @@ def test_pdf_read_chop_keeps_bytes_on_machine(workspace, monkeypatch):
         opened_kwargs.update(kwargs)
         return _StubResponse()
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
     status, content_type, body = fetch_url("https://example.test/big.pdf")
     assert (status, content_type, body) == (200, "application/pdf", payload)

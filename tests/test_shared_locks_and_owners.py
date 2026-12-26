@@ -381,8 +381,10 @@ def test_paths_read_last_saved_handles_corrupt_utf8_and_adopt_legacy_is_0600(
         json.dumps({"OPENALEX_API_KEY": "oa-123"}) + "\n",
         encoding="utf-8",
     )
+    from essay_writer.workspace import setup_adoption
+
     dest = tmp_path / "dest_home" / ".essay-writer" / "setup.json"
-    paths._adopt_legacy_setup(legacy_rec, dest)
+    setup_adoption.adopt_legacy_setup(legacy_rec, dest, secret_filename=paths._SETUP_SECRETS_NAME)
     dest_secret = dest.parent / "setup.secrets.json"
     if sys.platform != "win32":
         assert stat.S_IMODE(dest_secret.stat().st_mode) == 0o600

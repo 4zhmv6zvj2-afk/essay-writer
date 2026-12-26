@@ -273,6 +273,7 @@ def test_crossref_without_a_citation_accepts_only_one_exact_title():
 def test_crossref_sends_the_contact_email_and_openalex_does_not(monkeypatch):
     from essay_writer.research import resolvers
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     seen: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
     monkeypatch.setattr(resolvers, "_lookup_json", lambda url: seen.append(url) or {})
@@ -398,6 +399,8 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 ) -> None:
     from essay_writer.research import resolvers
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+
     class _BadBytesResp:
         status = 200
 
@@ -423,7 +426,9 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 def test_lookup_json_and_snowball_fetch_handle_recursion_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import resolvers, snowball
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
     class _DeepJsonResp:
         status = 200
@@ -439,7 +444,7 @@ def test_lookup_json_and_snowball_fetch_handle_recursion_error(
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", lambda *_a, **_k: _DeepJsonResp())
     assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
-    payload, err = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    payload, err = snowball._snowball_fetch_json("https://api.openalex.org/works/W1")
     assert payload is None
     assert isinstance(err, str) and err
 
@@ -449,7 +454,7 @@ def test_lookup_json_and_snowball_fetch_handle_recursion_error(
 
     monkeypatch.setattr(resolvers.json, "loads", _raise_recursion)
     assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
-    payload2, err2 = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    payload2, err2 = snowball._snowball_fetch_json("https://api.openalex.org/works/W1")
     assert payload2 is None
     assert isinstance(err2, str) and "recursion" in err2.casefold()
 
@@ -490,7 +495,9 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
             {"raw_author_name": "Grace Hopper"},
         ],
     }
-    oa_rec = resolvers._record_from_openalex_work(oa_work)
+    from essay_writer.research import openalex_parse
+
+    oa_rec = openalex_parse.record_from_openalex_work(oa_work)
     assert oa_rec["title"] == "Deep Learning in Practice"
     assert oa_rec["authors"] == ["Ada Lovelace", "Grace Hopper"]
     assert oa_rec["year"] == "2022"
@@ -500,9 +507,9 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
     assert "title" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
     assert "authors" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
     assert "edition" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
-    assert "title" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
-    assert "authors" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
-    assert "year" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "title" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "authors" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "year" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
 
     # apply_lookup_fields still never injects title/authors/year onto Essay Writer gathered sources
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -528,7 +535,7 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
 
 
 def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import openalex_parse, resolvers
 
     for bad_year in ("9" * 10000, "\u00b2", "\u0662\u0660\u0662\u0660", "12345", True, False):
         assert resolvers._year_int(bad_year) is None, repr(bad_year)
@@ -537,9 +544,9 @@ def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
     assert resolvers._year_int(" 6 ") == 6
     assert resolvers._year_int(2020) == 2020
 
-    oa_huge = resolvers._record_from_openalex_work({"publication_year": "9" * 10000})
+    oa_huge = openalex_parse.record_from_openalex_work({"publication_year": "9" * 10000})
     assert "year" not in oa_huge
-    oa_unicode = resolvers._record_from_openalex_work({"publication_year": "\u00b2"})
+    oa_unicode = openalex_parse.record_from_openalex_work({"publication_year": "\u00b2"})
     assert "year" not in oa_unicode
     cr_huge = resolvers._record_from_crossref_message({"issued": {"date-parts": [["9" * 10000]]}})
     assert "published_date" not in cr_huge
@@ -548,7 +555,7 @@ def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
 
 
 def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_lengths() -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import openalex_parse, resolvers
 
     cr_dirty = {
         "DOI": "10.1000/clean\x00doi\u202e",
@@ -614,7 +621,7 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
             }
         },
     }
-    oa_rec = resolvers._record_from_openalex_work(oa_dirty)
+    oa_rec = openalex_parse.record_from_openalex_work(oa_dirty)
     assert len(oa_rec["title"]) == 2000
     assert oa_rec["title"].startswith("OATitle")
     assert "\x00" not in oa_rec["title"] and "\u202e" not in oa_rec["title"]
@@ -626,14 +633,14 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
 
 
 def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch):
-    from essay_writer.research import resolvers, search
+    from essay_writer.research import openalex_parse, resolvers, search, snowball
     from essay_writer.research.oa_links import (
         extract_openalex_oa_urls,
         extract_unpaywall_oa_urls,
     )
 
-    assert "locations" in resolvers._SNOWBALL_SEED_SELECT.split(",")
-    assert "locations" in resolvers._SNOWBALL_WORK_SELECT.split(",")
+    assert "locations" in snowball._SNOWBALL_SEED_SELECT.split(",")
+    assert "locations" in snowball._SNOWBALL_WORK_SELECT.split(",")
 
     work = {
         "best_oa_location": {
@@ -698,7 +705,7 @@ def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch)
     ]
 
     hit: dict[str, Any] = {}
-    search._copy_openalex_urls(hit, work)
+    hit.update(openalex_parse.openalex_oa_urls(work, limit=5))
     assert hit["oa_url"] == "https://publisher.example/oa-entry"
     assert hit["pdf_url"] == "https://publisher.example/article.pdf"
     assert hit["oa_urls"][0] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/main.pdf"
@@ -737,3 +744,401 @@ def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch)
     assert rec is not None
     assert rec["url"] == "https://publisher.example/up"
     assert rec["oa_urls"][0] == "https://europepmc.org/articles/PMC99/pdf/x.pdf"
+
+
+def test_openalex_parse_canonical_helpers_and_security_guards() -> None:
+    from essay_writer.research import openalex_parse
+
+    index = {
+        "bad": [-1, True],
+        "Hello": [0],
+        "<jats:italic>world</jats:italic>": [1],
+        "oa-tok-12345": [2],
+        "&amp;": [3],
+        "friends": [4],
+    }
+    rebuilt = openalex_parse.openalex_abstract_from_index(
+        index,
+        extra_secrets=("oa-tok-12345",),
+    )
+    assert "<jats:" not in rebuilt
+    assert "oa-tok-12345" not in rebuilt
+    assert "Hello world" in rebuilt and "& friends" in rebuilt
+
+    entity_secret = {"&#111;a-tok-99999": [0], "summary": [1]}
+    assert "oa-tok-99999" not in openalex_parse.openalex_abstract_from_index(
+        entity_secret,
+        extra_secrets=("oa-tok-99999",),
+    )
+
+    placeholder_idx = {"No": [0], "abstract": [1], "available.": [2]}
+    assert openalex_parse.openalex_abstract_from_index(placeholder_idx, drop_placeholder=True) == ""
+
+    assert (
+        len(
+            openalex_parse.openalex_abstract_from_index(
+                {"word": list(range(10))},
+                max_words=3,
+                max_chars=12,
+            )
+        )
+        <= 12
+    )
+
+    secret = "oa+key/secret=99"
+    encoded_secret = "oa%2Bkey%2Fsecret%3D99"
+    oa_work: dict[str, Any] = {
+        "best_oa_location": {
+            "pdf_url": f"https://publisher.example/p.pdf?api_key={encoded_secret}",
+            "is_oa": True,
+        },
+        "locations": [
+            {
+                "pdf_url": "https://arxiv.org/pdf/2501.00001.pdf",
+                "is_oa": True,
+            },
+            {
+                "pdf_url": "https://evil.example/u.pdf?contact=alice@example.org",
+                "is_oa": True,
+            },
+        ],
+        "open_access": {
+            "is_oa": True,
+            "oa_url": "https://example.org/clean-oa",
+        },
+    }
+    assert (
+        openalex_parse.openalex_oa_pdf_url(oa_work, extra_secrets=(secret,))
+        == "https://arxiv.org/pdf/2501.00001.pdf"
+    )
+    oa_links = openalex_parse.openalex_oa_urls(oa_work, extra_secrets=(secret,))
+    assert "pdf_url" not in oa_links
+    assert oa_links["oa_url"] == "https://example.org/clean-oa"
+    assert oa_links["oa_urls"] == [
+        "https://arxiv.org/pdf/2501.00001.pdf",
+        "https://example.org/clean-oa",
+    ]
+
+    assert openalex_parse.is_pinned_openalex_url("https://api.openalex.org/works?filter=cites:W1")
+    for hostile in (
+        "http://api.openalex.org/works?filter=cites:W1",
+        "https://api.openalex.org:8443/works?filter=cites:W1",
+        "https://api.openalex.org.evil.example/works?filter=cites:W1",
+        "https://:@api.openalex.org/works?filter=cites:W1",
+        "https://api.openalex.org@example.invalid/works?filter=cites:W1",
+        "https://api.openalex.org/works/..%2fsecret?filter=cites:W1",
+        "https://api.openalex.org/works\\bad?filter=cites:W1",
+        "https://api.openalex.org/works?filter=cites:W1#frag",
+        "https://api.openalex.org/authors?filter=cites:W1",
+    ):
+        assert not openalex_parse.is_pinned_openalex_url(hostile), hostile
+        assert (
+            openalex_parse.validated_openalex_cited_by_url(hostile, per_page=5, api_key=None)
+            is None
+        ), hostile
+    rebuilt_url = openalex_parse.validated_openalex_cited_by_url(
+        "https://api.openalex.org/works?filter=cites:W42&api_key=attacker",
+        per_page=10,
+        api_key="real-key",
+    )
+    assert rebuilt_url is not None
+    assert "attacker" not in rebuilt_url
+    assert "api_key=real-key" in rebuilt_url
+    assert "per-page=10" in rebuilt_url
+
+    meta_work: dict[str, Any] = {
+        "cited_by_count": 42,
+        "primary_topic": {"display_name": "<jats:b>Transit Equity</jats:b>\x00"},
+        "primary_location": {"source": {"display_name": "<i>Journal of Policy</i>"}},
+        "biblio": {"volume": 12, "issue": "3", "first_page": "10", "last_page": "25"},
+        "authorships": [
+            {"author": {"display_name": "Ada Lovelace"}},
+            {"author": {"display_name": "Grace Hopper"}},
+            {"author": {"display_name": "Alan Turing"}},
+        ],
+    }
+    assert openalex_parse.openalex_cited_by_count(meta_work) == 42
+    assert openalex_parse.openalex_cited_by_count({"cited_by_count": True}) is None
+    assert openalex_parse.openalex_cited_by_count({"cited_by_count": -1}) is None
+    assert openalex_parse.openalex_primary_topic(meta_work) == "Transit Equity"
+    assert (
+        openalex_parse.openalex_primary_topic({"primary_topic": "Policy <jats:i>Design</jats:i>"})
+        == "Policy Design"
+    )
+    assert openalex_parse.openalex_journal(meta_work) == "Journal of Policy"
+    assert openalex_parse.openalex_biblio_fields(meta_work) == {
+        "journal": "Journal of Policy",
+        "volume": "12",
+        "issue": "3",
+        "pages": "10-25",
+    }
+    assert openalex_parse.openalex_biblio_fields({"biblio": {"last_page": "7"}}) == {"pages": "7"}
+    assert openalex_parse.openalex_authors(meta_work, limit=2, preserve_last=False) == [
+        "Ada Lovelace",
+        "Grace Hopper",
+    ]
+    assert openalex_parse.openalex_authors(meta_work, limit=2, preserve_last=True) == [
+        "Ada Lovelace",
+        "Alan Turing",
+    ]
+
+
+def test_openalex_parse_carryover_security_hardening_and_bounds() -> None:
+    from essay_writer.research import openalex_parse
+
+    # 1. openalex_oa_url & record_from_openalex_work validate landing_page_url and extra_secrets.
+    secret = "oa-landing-secret-8888"
+    for bad_landing in (
+        "javascript:alert(1)",
+        "https://user:pass@example.org/landing",
+        "https://example.org/landing\nheader",
+        f"https://example.org/landing?api_key={secret}",
+        "https://example.org/landing?contact=alice@example.org",
+    ):
+        work = {"primary_location": {"landing_page_url": bad_landing}}
+        assert openalex_parse.openalex_oa_url(work, extra_secrets=(secret,)) is None, bad_landing
+        rec = openalex_parse.record_from_openalex_work(work, extra_secrets=(secret,))
+        assert "url" not in rec, bad_landing
+
+    # Safe fallback landing page still returned, and unsafe primary OA candidate falls through.
+    fallback_work = {
+        "best_oa_location": {
+            "pdf_url": f"https://example.org/leak.pdf?k={secret}",
+            "is_oa": True,
+        },
+        "primary_location": {"landing_page_url": "https://example.org/clean-landing"},
+    }
+    assert (
+        openalex_parse.openalex_oa_url(fallback_work, extra_secrets=(secret,))
+        == "https://example.org/clean-landing"
+    )
+    assert (
+        openalex_parse.record_from_openalex_work(fallback_work, extra_secrets=(secret,))["url"]
+        == "https://example.org/clean-landing"
+    )
+
+    # 2. openalex_abstract_from_index early returns for non-positive limits.
+    sample_idx = {"Hello": [0], "world": [1]}
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_words=0) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_words=-1) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_word_len=0) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_chars=0) == ""
+
+    # 3. openalex_abstract_from_index strips C1 controls, bidi, zero-width, and Unicode Tag chars.
+    dirty_idx = {"Alpha\x85\u200b\u202e\U000e0001beta": [0], "gamma\x7f": [1]}
+    cleaned = openalex_parse.openalex_abstract_from_index(dirty_idx)
+    assert cleaned == "Alpha beta gamma"
+    assert all(ch not in cleaned for ch in ("\x85", "\u200b", "\u202e", "\U000e0001", "\x7f"))
+
+    # 4. Scrub-before-truncate across max_chars, max_word_len, author, journal, and biblio.
+    straddle_secret = "tokSECRETvalue999"
+    idx_straddle = {"a": [0], "b": [1], "c": [2], f"zz{straddle_secret}": [3]}
+    res_abs = openalex_parse.openalex_abstract_from_index(
+        idx_straddle, max_chars=14, extra_secrets=(straddle_secret,)
+    )
+    assert "tokSEC" not in res_abs and straddle_secret not in res_abs
+
+    res_word = openalex_parse.openalex_abstract_from_index(
+        {f"xx{straddle_secret}": [0]}, max_word_len=8, extra_secrets=(straddle_secret,)
+    )
+    assert "tokSEC" not in res_word and straddle_secret not in res_word
+
+    long_author = "A" * 195 + straddle_secret
+    res_author = openalex_parse.openalex_author_entry(
+        {"author": {"display_name": long_author}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_author and straddle_secret not in res_author
+    assert len(res_author) <= 200
+
+    res_given_family = openalex_parse.openalex_author_entry(
+        {"author": {"given": "G" * 195, "family": straddle_secret}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_given_family and straddle_secret not in res_given_family
+
+    long_journal = "J" * 495 + straddle_secret
+    res_journal = openalex_parse.openalex_journal(
+        {"primary_location": {"source": {"display_name": long_journal}}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert res_journal is not None
+    assert "tokSEC" not in res_journal and straddle_secret not in res_journal
+    assert len(res_journal) <= 500
+
+    long_biblio = "V" * 195 + straddle_secret
+    res_biblio = openalex_parse.openalex_biblio_fields(
+        {"biblio": {"volume": long_biblio}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_biblio["volume"] and straddle_secret not in res_biblio["volume"]
+    assert len(res_biblio["volume"]) <= 200
+
+    # 5. validated_openalex_cited_by_url enforces OpenAlex cites:W... syntax.
+    multi_valid = openalex_parse.validated_openalex_cited_by_url(
+        "https://api.openalex.org/works?filter=cites:W1|W23",
+        per_page=10,
+        api_key=None,
+    )
+    assert multi_valid is not None and "cites%3AW1%7CW23" in multi_valid
+    for bad_filter_url in (
+        "https://api.openalex.org/works?filter=cites:W1,is_retracted:false",
+        "https://api.openalex.org/works?filter=doi:10.1000/abc",
+        "https://api.openalex.org/works?filter=cites:w1",
+        "https://api.openalex.org/works?filter=cites:W1234567890123456",
+        "https://api.openalex.org/works?filter=cites:W1|bad",
+    ):
+        assert (
+            openalex_parse.validated_openalex_cited_by_url(
+                bad_filter_url, per_page=10, api_key=None
+            )
+            is None
+        ), bad_filter_url
+
+    # 6. openalex_primary_topic and oversized openalex_abstract_from_index words sanitize before scrubbing.
+    split_tag_secret = "oa-<jats:i>SPLIT</jats:i>\u200b-9999"
+    topic_res = openalex_parse.openalex_primary_topic(
+        {"primary_topic": {"display_name": f"Transit {split_tag_secret}"}},
+        extra_secrets=("oa-SPLIT-9999",),
+    )
+    assert "oa-SPLIT-9999" not in topic_res and "SPLIT" not in topic_res
+
+    oversized_word = "pp" + split_tag_secret
+    abs_split = openalex_parse.openalex_abstract_from_index(
+        {oversized_word: [0]},
+        max_word_len=24,
+        extra_secrets=("oa-SPLIT-9999",),
+    )
+    assert "oa-SPLIT-9999" not in abs_split and "SPLIT" not in abs_split
+    assert "oa-" not in abs_split and "<jats:" not in abs_split
+
+
+def test_no_inspect_signature_reflection_in_research_or_research_ops() -> None:
+    import ast
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    targets = [
+        *sorted((repo / "src" / "essay_writer" / "research").glob("*.py")),
+        repo / "src" / "essay_writer" / "engine" / "research_ops.py",
+    ]
+    offenders: list[str] = []
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(repo).as_posix()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == "signature"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "inspect"
+            ):
+                offenders.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and node.module == "inspect":
+                if any(alias.name == "signature" for alias in node.names):
+                    offenders.append(f"{rel}:{node.lineno}")
+    assert offenders == [], f"Found forbidden inspect.signature reflection: {offenders}"
+
+
+@pytest.mark.parametrize("mode", ["off", "fixture", "weird"])
+def test_resolvers_fail_closed_on_non_live_modes(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from essay_writer.research import resolvers
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
+
+    def _forbid(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError(f"open_url must not be called in mode={mode!r}")
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _forbid)
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/a") is None
+    assert resolvers.crossref_doi_lookup("10.1000/a") is None
+    assert resolvers.crossref_lookup("Deep learning") is None
+    assert resolvers.openalex_lookup("Deep learning") is None
+    # Injected fetch= callable continues to work in non-live modes.
+    assert resolvers.crossref_lookup(FIXTURE_TITLE, fetch=fixture_crossref_fetch) is not None
+    if mode == "fixture":
+        assert resolvers.doi_org_lookup(resolvers.FIXTURE_SAMPLE["doi"]) == dict(
+            resolvers.FIXTURE_SAMPLE
+        )
+        assert resolvers.unpaywall_lookup(resolvers.FIXTURE_SAMPLE["doi"], "student@example.org")
+    else:
+        assert resolvers.doi_org_lookup(resolvers.FIXTURE_SAMPLE["doi"]) is None
+        assert (
+            resolvers.unpaywall_lookup(resolvers.FIXTURE_SAMPLE["doi"], "student@example.org")
+            is None
+        )
+        assert resolvers._lookup_chain(FIXTURE_TITLE, resolvers.FIXTURE_SAMPLE["doi"]) == (None, [])
+
+
+def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-secret-token-42")
+    captured: dict[str, Any] = {}
+
+    class _OkResp:
+        status = 200
+
+        def __enter__(self) -> _OkResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+    def _spy_open_url(url: str, **kwargs: Any) -> _OkResp:
+        captured["url"] = url
+        captured.update(kwargs)
+        return _OkResp()
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _spy_open_url)
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/x") == {"ok": True}
+    assert captured["deadline_seconds"] == resolvers.LOOKUP_TIMEOUT
+    assert captured["max_attempts"] == 1
+
+    # doi_org_lookup skips invalid, userinfo, BiDi, control-char, and secret-bearing URLs.
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda _url: {
+            "values": [
+                {"type": "URL", "data": {"value": "javascript:alert(1)"}},
+                {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
+                {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
+                {"type": "URL", "data": {"value": "https://example.org/a?k=oa-secret-token-42"}},
+                {"type": "URL", "data": {"value": "https://example.org/a?e=reader@example.com"}},
+                {"type": "URL", "data": {"value": "https://example.org/clean"}},
+            ]
+        },
+    )
+    assert resolvers.doi_org_lookup("10.1000/test") == {
+        "doi": "10.1000/test",
+        "url": "https://example.org/clean",
+    }
+
+    # unpaywall_lookup rejects bad landing URL and falls back to validated mirror.
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda _url: {
+            "best_oa_location": {
+                "url_for_landing_page": "https://example.org/\u202ebad?email=student@example.org"
+            },
+            "oa_locations": [
+                {"url_for_pdf": "https://example.org/leak?email=student%40example.org"},
+                {"url_for_pdf": "https://europepmc.org/articles/PMC1/pdf/clean.pdf"},
+            ],
+        },
+    )
+    rec = resolvers.unpaywall_lookup("10.1000/test", "student@example.org")
+    assert rec == {
+        "url": "https://europepmc.org/articles/PMC1/pdf/clean.pdf",
+        "oa_urls": ["https://europepmc.org/articles/PMC1/pdf/clean.pdf"],
+    }

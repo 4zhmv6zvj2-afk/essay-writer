@@ -9,7 +9,13 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_four_criteria_contract,
@@ -87,6 +93,7 @@ def test_stop1_semantic_plan_warnings_separate_key_and_plan_sha_untouched(
                         "choice": "partial_or_weak",
                         "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -425,6 +432,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
                             "contradicts_claim": 0.10,
                         },
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -773,6 +781,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
                         "choice": "contradicts_claim",
                         "probabilities": {"contradicts_claim": 0.74, "supports_claim": 0.26},
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -1170,7 +1179,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     assert verdicts_refused == {"C1::S1": "supports_claim", "C2::S2": "partial_or_weak"}
     assert "prompt_injection_detected" in refused_qids[0]
     assert sentinel_map_refused == {}
-    assert (refused_cache / audit_cache.AUDIT_CACHE_FILENAME).is_file()
+    assert not (refused_cache / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     audit_cache.reset_audit_cache_for_tests()
 
@@ -1650,7 +1659,7 @@ def test_plan_audit_records_provenance_run_and_fallback_hops(
         is_live=lambda: True,
     )
     assert verdicts is not None
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["plan_audit"] == [
         {

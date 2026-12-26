@@ -20,7 +20,7 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer.research import downloads, safe_url, search
+from essay_writer.research import downloads, openalex_parse, safe_url, search
 from essay_writer.research.downloads import leftover_addresses, run_downloads
 from essay_writer.research.search import essay_dig
 from essay_writer.workspace.confirm import card_digest
@@ -914,7 +914,10 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
     bad_yr = search._hit("Bad Year", "²⁰²³", None, "Alice Smith", "consensus")
     assert bad_yr is not None and "year" not in bad_yr and bad_yr["authors"] == ["Alice Smith"]
     assert "year" not in (search._hit("Zero Year", 0, None, "Alice Smith", "consensus") or {})
-    assert search._abstract_from_index({"bad": [-1], "Alpha": [0], "beta": [1]}) == "Alpha beta"
+    assert (
+        openalex_parse.openalex_abstract_from_index({"bad": [-1], "Alpha": [0], "beta": [1]})
+        == "Alpha beta"
+    )
 
     cr_prefixed = resolvers._record_from_crossref_message(
         {"DOI": "https://doi.org/10.1038/ABC.", "title": [None, "JATS <scp>RNA</scp> &amp; Study"]}
@@ -997,7 +1000,6 @@ def test_search_cards_reexports_and_card_formatting_invariants(
 
     del workspace
     assert search._card_markdown is search_cards.card_markdown
-    assert search._compact_question_slot is search_cards.compact_question_slot
     assert search._build_floor_card is search_cards.build_floor_card
     assert search._dig_reply is search_cards.dig_reply
     assert search._card_hits_for_summary is search_cards.card_hits_for_summary
@@ -1141,3 +1143,113 @@ def test_search_cards_reexports_and_card_formatting_invariants(
     assert built["gather"]["met"] is True
     assert built["openalex"]["hits"][0]["doi"] == "10.1000/port-trade"
     assert "abstract" not in built["questions"][0]["openalex"]["hits"][0]
+
+
+@pytest.mark.parametrize("mode", ["off", "fixture", "weird"])
+def test_search_fails_closed_on_all_non_live_modes(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
+    monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "1")
+    monkeypatch.setenv("CONSENSUS_API_KEY", "cs-secret-12345")
+    monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
+
+    def _forbid(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError(f"open_url must not run in mode={mode!r}")
+
+    monkeypatch.setattr(search.safe_url, "open_url", _forbid)
+    assert search.openalex_search("ports")["skipped"] == "resolvers-off"
+    assert search.consensus_search("ports")["skipped"] == "resolvers-off"
+    assert search.unpaywall_lookup("10.1000/a")["skipped"] == "resolvers-off"
+    with pytest.raises(search.LookupRefused):
+        search._get_json("https://api.openalex.org/works?search=ports")
+    slot = search._new_question_slot("ports", "confirmed")
+    slot["openalex"]["hits"] = [{"title": "Port", "doi": "10.1000/a"}]
+    search._remember_unpaywall_slots([slot], set())
+    assert slot["unpaywall"] == [{"called": False, "skipped": "resolvers-off", "doi": "10.1000/a"}]
+
+
+def test_search_url_hardening_boundary_redaction_title_cap_and_unpaywall_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from essay_writer.research import safe_url
+    from essay_writer.research.registry_parse import MAX_REGISTRY_TITLE_CHARS
+    from essay_writer.research.search_helpers import MAX_ABSTRACT_CHARS
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "1")
+    monkeypatch.setenv("CONSENSUS_API_KEY", "cs+key/998877")
+    monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
+
+    # _clean_remote_url matches openalex_parse._is_safe_oa_url (+ BiDi).
+    for bad in (
+        "javascript:alert(1)",
+        "ftp://example.org/file.pdf",
+        "https://user:pass@example.org/file.pdf",
+        "https://example.org/\nfile.pdf",
+        "https://example.org/\u202efile.pdf",
+        "https://example.org/" + ("a" * safe_url.MAX_URL_LENGTH),
+        "https://example.org/p?k=cs%2Bkey%2F998877",
+        "https://example.org/p?k=cs+key/998877",
+        "https://example.org/p?contact=alice@example.org",
+    ):
+        assert search._clean_remote_url(bad) is None, bad
+    assert search._clean_remote_url("https://example.org/paper.pdf") == (
+        "https://example.org/paper.pdf"
+    )
+
+    # _refusal_detail passes the full untruncated error string to _redact_remote_detail.
+    secret = "cs+key/998877"
+    error_text = ("x" * 4092) + secret + " tail"
+    seen_redact: list[str] = []
+    real_redact = search._redact_remote_detail
+
+    def _spy_redact(text: str) -> str:
+        seen_redact.append(text)
+        return real_redact(text)
+
+    monkeypatch.setattr(search, "_redact_remote_detail", _spy_redact)
+    detail = search._refusal_detail(400, json.dumps({"detail": error_text}).encode("utf-8"))
+    assert seen_redact == [error_text]
+    assert "cs+key" not in detail and len(detail) <= 200
+
+    # consensus_search redacts secrets straddling MAX_ABSTRACT_CHARS BEFORE slicing.
+    boundary_abs = ("a" * (MAX_ABSTRACT_CHARS - 5)) + secret + " tail"
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda _url, _hdrs=None: {
+            "plan": "free",
+            "results": [
+                {
+                    "title": "Boundary Paper",
+                    "publish_year": 2024,
+                    "doi": "10.1000/bound",
+                    "authors": ["Ada"],
+                    "abstract": boundary_abs,
+                }
+            ],
+        },
+    )
+    cs_res = search.consensus_search("boundary")
+    got_abs = cs_res["hits"][0]["abstract"]
+    assert "cs+" not in got_abs
+    assert len(got_abs) == MAX_ABSTRACT_CHARS
+
+    # unpaywall_lookup caps title to MAX_REGISTRY_TITLE_CHARS after redaction.
+    long_title = ("T" * (MAX_REGISTRY_TITLE_CHARS - 4)) + secret + " end"
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda _url, _hdrs=None: {"title": long_title, "year": 2024},
+    )
+    up_res = search.unpaywall_lookup("10.1000/bound")
+    assert len(up_res["title"]) == MAX_REGISTRY_TITLE_CHARS
+    assert "cs+" not in up_res["title"]
+
+    # _slots_over_budget includes item_slot["unpaywall"] string/list sizes.
+    slot = search._new_question_slot("budget", "confirmed")
+    slot["unpaywall"] = [{"oa_urls": ["x" * (search.MAX_FLOOR_CARD_BYTES + 1)]}]
+    assert search._slots_over_budget([slot]) is True

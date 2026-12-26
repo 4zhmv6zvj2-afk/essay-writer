@@ -11,19 +11,32 @@ import contextlib
 import json
 import ntpath
 import os
-import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
-from typing import Any, Final
+from typing import Any
 
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace import paths as _paths
+from essay_writer.workspace.path_case import (
+    is_relative_to_folded,
+    relative_parts_folded,
+)
+from essay_writer.workspace.setup_adoption import (
+    IGNORE_SETUP_SECRETS_ENV,
+    beside_app_setup,
+)
+from essay_writer.workspace.system_paths import (
+    is_in_shared_temp_dir,
+    is_unc_or_non_drive_device_path,
+    is_windows_drive_prefix,
+    is_world_writable_dir,
+    strip_win_device_prefix,
+)
 
 SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
-IGNORE_SETUP_SECRETS_ENV: Final[str] = "ESSAY_WRITER_IGNORE_SETUP_SECRETS"
 _SETUP_LOCK = ".setup.lock"
 
 
@@ -32,16 +45,20 @@ def secrets_path(record_path: Path) -> Path:
 
 
 def canonical_record_path() -> Path:
-    """Resolve canonical setup.json path across saved setup, ESSAY_WRITER_ROOT, cloud, and home."""
+    """Resolve canonical setup.json path across ESSAY_WRITER_ROOT, saved setup, cloud, and home."""
+    env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
+    if env_root:
+        beside = beside_app_setup(
+            Path(env_root),
+            has_symlink_ancestor_fn=_paths.has_symlink_ancestor,
+            is_roam_root_fn=_paths.is_roam_root,
+        )
+        if beside is not None:
+            return beside
+        return Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     record = _paths.saved_setup_path()
     if record is not None:
         return record
-    run_record = _paths.setup_record_for_run()
-    if run_record is not None:
-        return run_record
-    env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
-    if env_root:
-        return Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     if _paths.has_cloud_workspace():
         return _paths.CLOUD_WORKSPACE / _paths.SETUP_DIRNAME / "setup.json"
     return _paths.local_setup_record()
@@ -313,27 +330,10 @@ def candidate_secret_files() -> list[Path]:
     return secret_files
 
 
-def _has_private_user_ancestor(resolved: Path, shared_root: Path) -> bool:
-    """True when an existing non-symlink directory strictly under shared_root is owner-only (0700)."""
-    geteuid = getattr(os, "geteuid", None)
-    if geteuid is None:
-        return False
-    uid = geteuid()
-    candidate = resolved
-    while candidate != shared_root and candidate.is_relative_to(shared_root):
-        try:
-            st = os.lstat(candidate)
-        except OSError:
-            candidate = candidate.parent
-            continue
-        if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and (st.st_mode & 0o077) == 0:
-            return True
-        candidate = candidate.parent
-    return False
-
-
 def safe_beside_mirror_dir(app_parent: Path) -> bool:
     """True only when mirroring setup files into app_parent stays off shared, home, or workspace trees."""
+    if is_unc_or_non_drive_device_path(str(app_parent)):
+        return False
     if (
         _paths.is_link(app_parent)
         or _paths.is_link(app_parent / "setup.json")
@@ -348,44 +348,21 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         resolved = app_parent.expanduser().resolve()
     except OSError:
         return False
+    if is_unc_or_non_drive_device_path(str(resolved)):
+        return False
     if (
         _durable.repo_save_refused(resolved / "setup.secrets.json")
         or _paths.is_roam_root(resolved)
         or _paths.refuse_internal_volume(resolved)
+        or is_world_writable_dir(resolved)
     ):
         return False
-    tempdir = Path(tempfile.gettempdir()).resolve()
-    shared_temp_roots: list[Path] = []
-    raw_temp_roots: list[Path] = [
-        Path("/", "tmp"),
-        Path("/", "private", "tmp"),
-        Path("/", "var", "tmp"),
-        Path("/", "private", "var", "tmp"),
-    ]
-    if sys.platform == "win32":
-        sys_root = Path((os.environ.get("SystemRoot") or "").strip() or "C:\\Windows")
-        sys_drive = (os.environ.get("SystemDrive") or "").strip() or "C:"
-        win_temp_dir = sys_root / "Temp"
-        drive_temp_dir = Path(f"{sys_drive}\\Temp")
-        raw_temp_roots.extend((win_temp_dir, drive_temp_dir))
-    for raw_root in raw_temp_roots:
-        try:
-            resolved_root = raw_root.resolve()
-        except OSError:
-            resolved_root = raw_root
-        if resolved_root not in shared_temp_roots:
-            shared_temp_roots.append(resolved_root)
-    if resolved == tempdir or resolved in shared_temp_roots:
+    active_platform = sys.platform
+    if is_in_shared_temp_dir(
+        resolved, tempdir=Path(tempfile.gettempdir()), platform=active_platform
+    ):
         return False
-    if sys.platform == "win32":
-        try:
-            home_resolved = Path.home().resolve()
-        except (OSError, RuntimeError):
-            home_resolved = None
-        # Reject ALL subdirectories when tempdir itself is shared (outside Path.home()).
-        if home_resolved is None or not tempdir.is_relative_to(home_resolved):
-            if resolved.is_relative_to(tempdir):
-                return False
+    if active_platform == "win32":
         sys_root = Path((os.environ.get("SystemRoot") or "").strip() or "C:\\Windows")
         sys_drive = (os.environ.get("SystemDrive") or "").strip() or "C:"
         public_dir = Path((os.environ.get("PUBLIC") or "").strip() or f"{sys_drive}\\Users\\Public")
@@ -403,63 +380,45 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
                 tree_resolved = win_tree.resolve()
             except OSError:
                 tree_resolved = win_tree
-            if resolved == tree_resolved or resolved.is_relative_to(tree_resolved):
+            if is_relative_to_folded(resolved, tree_resolved):
                 return False
         for od_root in _paths.onedrive_roots():
             try:
                 od_resolved = od_root.resolve()
             except OSError:
                 od_resolved = od_root
-            if resolved == od_resolved or resolved.is_relative_to(od_resolved):
+            if is_relative_to_folded(resolved, od_resolved):
                 return False
-    else:
-        try:
-            if (
-                tempdir not in shared_temp_roots
-                and tempdir.is_dir()
-                and (tempdir.stat().st_mode & 0o002) != 0
-            ):
-                shared_temp_roots.append(tempdir)
-        except OSError:
-            pass
-    for root in shared_temp_roots:
-        if resolved.is_relative_to(root) and not _has_private_user_ancestor(resolved, root):
-            return False
     try:
         home_docs = (Path.home() / "Documents").resolve()
-        if resolved == home_docs or resolved.is_relative_to(home_docs):
+        if is_relative_to_folded(resolved, home_docs):
             return False
         user_docs_raw = _paths.user_documents_dir().expanduser()
         blocked_roots: list[Path] = [user_docs_raw]
         parent_name = user_docs_raw.parent.name.casefold()
         if parent_name == "onedrive" or parent_name.startswith("onedrive - "):
             blocked_roots.append(user_docs_raw.parent)
-        cand_stripped, cand_unc = _paths._strip_win_device_prefix(str(app_parent.expanduser()))
+
+        def _is_win(wp: PureWindowsPath, unc: bool) -> bool:
+            return unc or wp.drive.startswith("\\\\") or is_windows_drive_prefix(wp.drive)
+
+        cand_stripped, cand_unc = strip_win_device_prefix(str(app_parent.expanduser()))
         cand_win = PureWindowsPath(ntpath.normpath(cand_stripped))
-        cand_is_win = (
-            cand_unc
-            or cand_win.drive.startswith("\\\\")
-            or (len(cand_win.drive) == 2 and cand_win.drive[1] == ":")
-        )
+        cand_is_win = _is_win(cand_win, cand_unc)
         for blocked_raw in blocked_roots:
             blocked_resolved = blocked_raw.resolve()
-            if resolved == blocked_resolved or resolved.is_relative_to(blocked_resolved):
+            if is_relative_to_folded(resolved, blocked_resolved):
                 return False
-            if sys.platform == "win32" and cand_is_win:
-                root_stripped, root_unc = _paths._strip_win_device_prefix(str(blocked_raw))
+            if active_platform == "win32" and cand_is_win:
+                root_stripped, root_unc = strip_win_device_prefix(str(blocked_raw))
                 root_win = PureWindowsPath(ntpath.normpath(root_stripped))
-                root_is_win = (
-                    root_unc
-                    or root_win.drive.startswith("\\\\")
-                    or (len(root_win.drive) == 2 and root_win.drive[1] == ":")
-                )
-                if root_is_win and (cand_win == root_win or cand_win.is_relative_to(root_win)):
+                if _is_win(root_win, root_unc) and is_relative_to_folded(cand_win, root_win):
                     return False
     except OSError:
         return False
     try:
-        if _paths.has_cloud_workspace() and resolved.is_relative_to(
-            _paths.CLOUD_WORKSPACE.resolve()
+        if _paths.has_cloud_workspace() and is_relative_to_folded(
+            resolved, _paths.CLOUD_WORKSPACE.resolve()
         ):
             return False
     except OSError:
@@ -468,10 +427,9 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         return False
     try:
         ws = _paths.workspace_root().resolve()
-        if resolved.is_relative_to(ws) and resolved != ws:
-            rel = resolved.relative_to(ws).parts
-            if rel and rel[0].casefold() in {"essay-writer", "uploads", "kb1", "loose"}:
-                return False
+        rel = relative_parts_folded(resolved, ws)
+        if rel and rel[0] in {"essay-writer", "uploads", "kb1", "loose"}:
+            return False
     except OSError:
         return False
     return True

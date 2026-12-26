@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer.mcp.common import make_result
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.tx_snapshots import (
     _sha256_file_bytes,
     _tree_digest_entries,
     module_delete_snapshot_sha256,
@@ -55,7 +55,7 @@ def test_tree_digest_entries_fails_closed_on_walk_error(
 def test_module_delete_snapshot_refuses_toctou_wal_symlink(
     workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Inner confirm_mw WAL-symlink guard fails closed if sequence.db-wal becomes a symlink mid-snapshot."""
+    """Inner tx_snapshots WAL-symlink guard fails closed if sequence.db-wal becomes a symlink mid-snapshot."""
     del workspace
     mod = "SNAP6218"
     seq = f"{mod}-1"

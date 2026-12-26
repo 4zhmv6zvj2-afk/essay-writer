@@ -29,8 +29,9 @@ import socket
 import threading
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,7 @@ USER_AGENT = f"essay-writer/{__version__} (+https://github.com/4zhmv6zvj2-afk/es
 DOWNLOAD_ACCEPT = "application/pdf,application/octet-stream;q=0.9,text/html;q=0.8,*/*;q=0.5"
 
 _HOST_LOCKS_GUARD = threading.Lock()
-_HOST_LOCKS: dict[str, threading.Lock] = {}
+_HOST_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
 _FETCH_ERRORS = (
     safe_url.Refused,
     urllib.error.URLError,
@@ -175,14 +176,17 @@ def _looks_like_html(body: bytes) -> bool:
     return b"<html" in sample or b"<!doctype html" in sample
 
 
-def _paywall_text(body: bytes) -> bool:
+def _body_has_marker(body: bytes, markers: tuple[str, ...]) -> bool:
     text = body[:8192].decode("utf-8", errors="ignore").casefold()
-    return any(marker in text for marker in _PAYWALL_MARKERS)
+    return any(marker in text for marker in markers)
+
+
+def _paywall_text(body: bytes) -> bool:
+    return _body_has_marker(body, _PAYWALL_MARKERS)
 
 
 def _bot_blocked_text(body: bytes) -> bool:
-    text = body[:8192].decode("utf-8", errors="ignore").casefold()
-    return any(marker in text for marker in _BOT_BLOCKED_MARKERS)
+    return _body_has_marker(body, _BOT_BLOCKED_MARKERS)
 
 
 def _has_valid_pdf_structure(raw: bytes) -> bool:
@@ -247,39 +251,28 @@ def _classify_fetch_error(exc: BaseException) -> tuple[str, int]:
     if isinstance(exc, safe_url.TooLarge):
         return "too-large", 0
     if isinstance(exc, safe_url.BlockedURL):
-        text = str(exc)
-        if text == safe_url.REDIRECT_COPY:
-            return "redirect-limit", 0
-        if text == safe_url.DNS_COPY:
-            return "dns", 0
-        return "blocked-url", 0
-    if isinstance(exc, safe_url.GaveUp):
-        status = exc.status or 0
-        if status == 429:
-            return "http-429", 429
-        if 500 <= status <= 599:
-            return "http-5xx", status
-        text = str(exc)
-        if text == safe_url.TIMEOUT_COPY:
-            return "timeout", status
-        if text == safe_url.DNS_COPY:
-            return "dns", status
-        if text == safe_url.RATE_COPY:
+        reason = {safe_url.REDIRECT_COPY: "redirect-limit", safe_url.DNS_COPY: "dns"}.get(
+            str(exc), "blocked-url"
+        )
+        return reason, 0
+    if isinstance(exc, (safe_url.GaveUp, urllib.error.HTTPError)):
+        status = int((exc.status if isinstance(exc, safe_url.GaveUp) else exc.code) or 0)
+        if status == 429 or 500 <= status <= 599:
+            return ("http-429", 429) if status == 429 else ("http-5xx", status)
+        if isinstance(exc, urllib.error.HTTPError):
+            return (f"http-{status}" if status else "network-error"), status
+        if str(exc) == safe_url.RATE_COPY:
             return "http-429", status or 429
-        if text == safe_url.SERVER_COPY:
-            return "http-5xx", status
-        return "network-error", status
+        reason = {
+            safe_url.TIMEOUT_COPY: "timeout",
+            safe_url.DNS_COPY: "dns",
+            safe_url.SERVER_COPY: "http-5xx",
+        }.get(str(exc), "network-error")
+        return reason, status
     if isinstance(exc, (TimeoutError, socket.timeout)):
         return "timeout", 0
     if isinstance(exc, socket.gaierror):
         return "dns", 0
-    if isinstance(exc, urllib.error.HTTPError):
-        status = int(exc.code or 0)
-        if status == 429:
-            return "http-429", 429
-        if 500 <= status <= 599:
-            return "http-5xx", status
-        return (f"http-{status}" if status else "network-error"), status
     if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException):
         return _classify_fetch_error(exc.reason)
     return "network-error", 0
@@ -295,6 +288,8 @@ def _fetch_url_rich(
     Uses ephemeral per-call cookies, bounded retries with deadline, and
     scrubbed structured failure reasons.
     """
+    if safe_url.resolver_mode() != "live":
+        return 0, None, b"", url, "resolvers-off"
     cap = MAX_PAPER_BYTES if max_bytes is None else min(MAX_PAPER_BYTES, max(1, int(max_bytes)))
     try:
         with safe_url.open_url(
@@ -304,20 +299,15 @@ def _fetch_url_rich(
             max_attempts=3,
             deadline_seconds=PAPER_TIMEOUT * 2,
             use_ephemeral_cookies=True,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept": DOWNLOAD_ACCEPT,
-            },
+            headers={"User-Agent": USER_AGENT, "Accept": DOWNLOAD_ACCEPT},
         ) as response:
             header = response.headers.get("Content-Type") if response.headers is not None else None
             status = int(response.status or 200)
             body = response.read()
             final_url = str(getattr(response, "url", "") or url)
             reason: str | None = None
-            if status == 429:
-                reason = "http-429"
-            elif 500 <= status <= 599:
-                reason = "http-5xx"
+            if status == 429 or 500 <= status <= 599:
+                reason = "http-429" if status == 429 else "http-5xx"
             elif 400 <= status <= 499:
                 reason = f"http-{status}"
             return status, header, body, final_url, _scrub_reason(reason)
@@ -364,10 +354,6 @@ def _clock(now: datetime | None) -> datetime:
     return moment
 
 
-def _http_url(url: str) -> bool:
-    return http_url(url)
-
-
 def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
     stem = pdf_stem(doi, url)
     taken_folded = {item.casefold() for item in taken}
@@ -399,13 +385,18 @@ def _sibling_pdfs(folder: Path, stem: str) -> list[Path]:
 
 def _matching_sibling_pdf(folder: Path, stem: str, body: bytes) -> Path | None:
     """Return an existing sibling PDF for ``stem`` with byte-identical SHA-256 content."""
-    target_digest = hashlib.sha256(body).digest()
+    body_len, target_digest = len(body), hashlib.sha256(body).digest()
     for sibling in _sibling_pdfs(folder, stem):
         try:
-            existing_bytes = sibling.read_bytes()
+            if sibling.stat().st_size != body_len:
+                continue
+            digest = hashlib.sha256()
+            with sibling.open("rb") as handle:
+                while chunk := handle.read(65536):
+                    digest.update(chunk)
         except OSError:
             continue
-        if hashlib.sha256(existing_bytes).digest() == target_digest:
+        if digest.digest() == target_digest:
             return sibling
     return None
 
@@ -665,6 +656,19 @@ def _finish_run(
     )
 
 
+def _clean_fallbacks(raw_fallbacks: object, primary_url: str) -> list[str]:
+    if not isinstance(raw_fallbacks, Sequence) or isinstance(raw_fallbacks, (str, bytes)):
+        return []
+    out: list[str] = []
+    for entry in raw_fallbacks:
+        fb = web_address(entry)
+        if fb and fb != primary_url and fb not in out:
+            out.append(fb)
+            if len(out) >= MAX_FALLBACK_URLS:
+                break
+    return out
+
+
 def _normalise_candidates(candidates: Sequence[Mapping[str, object]]) -> list[DownloadCandidate]:
     chosen: list[DownloadCandidate] = []
     seen: set[str] = set()
@@ -685,17 +689,8 @@ def _normalise_candidates(candidates: Sequence[Mapping[str, object]]) -> list[Do
             item["doi"] = doi.strip()
         if isinstance(title, str) and title.strip():
             item["title"] = title.strip()
-        raw_fallbacks = raw.get("fallback_urls")
-        if isinstance(raw_fallbacks, Sequence) and not isinstance(raw_fallbacks, (str, bytes)):
-            clean_fallbacks: list[str] = []
-            for entry in raw_fallbacks:
-                fb = web_address(entry)
-                if fb and fb != url and fb not in clean_fallbacks:
-                    clean_fallbacks.append(fb)
-                if len(clean_fallbacks) >= MAX_FALLBACK_URLS:
-                    break
-            if clean_fallbacks:
-                item["fallback_urls"] = clean_fallbacks
+        if clean_fallbacks := _clean_fallbacks(raw.get("fallback_urls"), url):
+            item["fallback_urls"] = clean_fallbacks
         chosen.append(item)
     return chosen
 
@@ -710,13 +705,24 @@ def _url_host(url: str) -> str:
     return url.casefold()
 
 
-def _host_lock(host: str) -> threading.Lock:
+@contextmanager
+def _host_lock(host: str) -> Iterator[None]:
     with _HOST_LOCKS_GUARD:
-        lock = _HOST_LOCKS.get(host)
-        if lock is None:
-            lock = threading.Lock()
-            _HOST_LOCKS[host] = lock
-        return lock
+        lock, waiters = _HOST_LOCKS.get(host) or (threading.Lock(), 0)
+        _HOST_LOCKS[host] = (lock, waiters + 1)
+    acquired = False
+    try:
+        acquired = lock.acquire()
+        yield
+    finally:
+        if acquired:
+            lock.release()
+        with _HOST_LOCKS_GUARD:
+            cur_lock, cur_waiters = _HOST_LOCKS[host]
+            if cur_waiters <= 1:
+                _HOST_LOCKS.pop(host, None)
+            else:
+                _HOST_LOCKS[host] = (cur_lock, cur_waiters - 1)
 
 
 def call_in_context[T](
@@ -857,7 +863,7 @@ def _run_work_loop(
         for item in work
         if item["url"] not in paper_urls
         and attempts.get(item["url"], 0) < MAX_ATTEMPTS
-        and _http_url(item["url"])
+        and http_url(item["url"])
     }
     workers = max(1, min(int(MAX_DOWNLOAD_WORKERS), len(fetchable_hosts)))
     if workers <= 1:
@@ -938,7 +944,7 @@ def _run_work_loop(
 
     def _needs_fetch(idx: int) -> bool:
         url = work[idx]["url"]
-        return url not in paper_urls and attempts.get(url, 0) < MAX_ATTEMPTS and _http_url(url)
+        return url not in paper_urls and attempts.get(url, 0) < MAX_ATTEMPTS and http_url(url)
 
     def _drain_ready() -> None:
         nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop
@@ -967,7 +973,7 @@ def _run_work_loop(
                 _emit_checked(next_idx)
                 continue
             reason: str | None
-            if not _http_url(url):
+            if not http_url(url):
                 bucket, body, reason, http_status, bytes_read = "empty", b"", "blocked-url", 0, 0
             else:
                 if next_idx not in results:
@@ -1095,6 +1101,8 @@ def run_downloads(
     state["papers"] = _live_papers(essay_id, state["papers"])
     fetched: list[str] = []
     skipped: list[DownloadCandidate] = []
+    if use_rich and safe_url.resolver_mode() != "live":
+        return _finish_run(essay_id, state, fetched=fetched, skipped=rows)
     seen = set(state["seen_urls"])
     fresh = [item for item in rows if item["url"] not in seen]
     if retry_known:
@@ -1192,7 +1200,7 @@ def _invoke_fetch(
 ) -> tuple[str, bytes, str, str | None, int]:
     if remaining_bytes is not None and remaining_bytes <= 0:
         return "empty", b"", url, "budget", 0
-    if not _http_url(url):
+    if not http_url(url):
         return "empty", b"", url, "blocked-url", 0
     try:
         with _host_lock(_url_host(url)):
@@ -1235,7 +1243,7 @@ def _fetch_with_html_hop(
     if bucket == "paper" or bucket != "html-abstract" or total_bytes >= remaining_bytes:
         return bucket, body, reason, http_status, total_bytes
     pdf_link = extract_html_pdf_url(body, resolved_url)
-    if not pdf_link or pdf_link in attempted_urls or not _http_url(pdf_link):
+    if not pdf_link or pdf_link in attempted_urls or not http_url(pdf_link):
         return bucket, body, reason, http_status, total_bytes
     attempted_urls.add(pdf_link)
     hop_bucket, hop_body, _hop_url, hop_reason, hop_status = _invoke_fetch(
@@ -1274,15 +1282,7 @@ def _fetch_candidate_with_fallbacks(
     bucket, body, reason, http_status, total_bytes = outcome
     if bucket == "paper" or total_bytes >= remaining_bytes:
         return outcome
-    raw_fallbacks = candidate.get("fallback_urls") or ()
-    fallbacks: list[str] = []
-    for entry in raw_fallbacks:
-        fb = web_address(entry)
-        if fb and fb != primary_url and fb not in fallbacks:
-            fallbacks.append(fb)
-        if len(fallbacks) >= MAX_FALLBACK_URLS:
-            break
-    for fb_url in fallbacks:
+    for fb_url in _clean_fallbacks(candidate.get("fallback_urls"), primary_url):
         if total_bytes >= remaining_bytes:
             break
         if fb_url in attempted_urls:

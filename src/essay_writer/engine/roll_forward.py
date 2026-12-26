@@ -16,7 +16,6 @@ import hashlib
 import os
 import re
 import shutil
-import stat
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,20 +24,22 @@ from typing import Any, Final
 
 from essay_writer.domain.ir import EvidenceCatalog
 from essay_writer.engine.fsm import compute_phase
+from essay_writer.engine.roll_forward_copy import (
+    copy_parent_for_roll_forward,
+    read_regular_file_nofollow,
+    refuse_lexical_roll_forward_source,
+)
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import (
-    DRAFT_JSON_NAME,
     SEQUENCE_DB_NAME,
-    SOURCES_NAME,
     SequenceStore,
     run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
+from essay_writer.workspace.lexical_guards import is_private_source_file, replace_preserving_privacy
 from essay_writer.workspace.paths import (
-    STAGE_POINTER_REL,
-    STATE_FILENAME,
     archived_path,
     essay_dir,
     essay_id_error,
@@ -401,39 +402,6 @@ _FRESH_START_STAGE_NEXT_STEP: Final[str] = (
     "or omit fresh_start for Stage 3 or Stage 4."
 )
 
-_EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
-_EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
-    {
-        SEQUENCE_DB_NAME,
-        f"{SEQUENCE_DB_NAME}-journal",
-        f"{SEQUENCE_DB_NAME}-wal",
-        f"{SEQUENCE_DB_NAME}-shm",
-        "debug.log",
-        "debug.log.1",
-        "ml-events.jsonl",
-        "ml-events.jsonl.1",
-        ".decision-audit-cache.json",
-        ".decision-audit-provenance.json",
-    }
-)
-_EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
-    {
-        "writing-sheet.docx",
-        "imported-edits.docx",
-        STATE_FILENAME,
-        DRAFT_JSON_NAME,
-        SOURCES_NAME,
-        Path(STAGE_POINTER_REL).name,
-    }
-)
-_EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
-    "-final.docx",
-    "-findings.docx",
-    "-comments.docx",
-    "-provenance.json",
-    "-evidence-map.html",
-)
-
 
 class RollForwardStageError(ValueError):
     """Plain-English refusal raised when a roll-forward stage choice is invalid or blocked."""
@@ -729,54 +697,8 @@ def _coerce_bool_arg(raw: object) -> bool:
     raise ValueError("fresh_start must be a boolean.")
 
 
-def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False) -> bool:
-    lowered = name.casefold()
-    if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
-        return True
-    if lowered in _EXCLUDED_COPY_ALL_DEPTH_FILES:
-        return True
-    if rel_dir == Path("."):
-        if lowered in _EXCLUDED_COPY_ROOT_FILES:
-            return True
-        if any(lowered.endswith(suffix) for suffix in _EXCLUDED_DELIVERABLE_SUFFIXES):
-            return True
-        if fresh_start:
-            if lowered == "first-draft.md":
-                return True
-            if "-track-changes-" in lowered and lowered.endswith(".docx"):
-                return True
-    if (rel_dir / name).as_posix().casefold() == STAGE_POINTER_REL.casefold():
-        return True
-    return False
-
-
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
-    """Read a regular file without following symlinks, returning ``None`` on errors or non-regular files."""
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    fd = -1
-    try:
-        if is_link(path):
-            return None
-        lstat_res = path.lstat()
-        if stat.S_ISLNK(lstat_res.st_mode) or not stat.S_ISREG(lstat_res.st_mode):
-            return None
-        fd = os.open(path, flags)
-        fstat_res = os.fstat(fd)
-        if not stat.S_ISREG(fstat_res.st_mode) or not os.path.samestat(lstat_res, fstat_res):
-            return None
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            return handle.read()
-    except OSError:
-        return None
-    finally:
-        if fd >= 0:
-            os.close(fd)
+    return read_regular_file_nofollow(path, is_link_fn=is_link)
 
 
 def _copy_parent_for_roll_forward(
@@ -786,25 +708,9 @@ def _copy_parent_for_roll_forward(
     fresh_start: bool = False,
 ) -> None:
     """Symlink-safe copy of a parent version folder excluding compiled deliverables and legacy files."""
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    for dirpath, dirnames, filenames in os.walk(src_dir, followlinks=False):
-        current = Path(dirpath)
-        rel = current.relative_to(src_dir)
-        dirnames[:] = [
-            name
-            for name in sorted(dirnames)
-            if name.casefold() not in _EXCLUDED_COPY_DIRS and not is_link(current / name)
-        ]
-        target_dir = staging_dir / rel
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for name in sorted(filenames):
-            if _should_exclude_file(name, rel, fresh_start=fresh_start):
-                continue
-            src_file = current / name
-            data = _read_regular_file_nofollow(src_file)
-            if data is None:
-                continue
-            replace_bytes(target_dir / name, data)
+    copy_parent_for_roll_forward(
+        src_dir, staging_dir, fresh_start=fresh_start, read_fn=_read_regular_file_nofollow
+    )
 
 
 def roll_forward_sequence(
@@ -960,7 +866,11 @@ def roll_forward_sequence(
                     parent_manuscript=parent_ms,
                     docx_bytes=edited_bytes,
                 )
-                replace_bytes(staging / "imported-edits.docx", edited_bytes)
+                replace_preserving_privacy(
+                    staging / "imported-edits.docx",
+                    edited_bytes,
+                    is_private=is_private_source_file(edited_path_obj),
+                )
 
             imported_tutor_comments = (
                 [comment.to_dict() for comment in word_result.tutor_comments]
@@ -990,8 +900,8 @@ def roll_forward_sequence(
     warnings: list[str] = []
     try:
         write_last_saved(module, child_num)
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not update last-saved version pointer: {exc}")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append("Could not update last-saved version pointer.")
 
     child_phase = "unknown"
     persisted_tutor_comments: list[dict[str, Any]] = list(imported_tutor_comments)
@@ -999,21 +909,21 @@ def roll_forward_sequence(
         ro_child = SequenceStore.open_readonly(child_id)
         try:
             child_phase = run_readonly_safe(lambda: compute_phase(ro_child).value)
-        except (OSError, ValueError, RuntimeError) as exc:
-            warnings.append(f"Could not compute phase for {child_id}: {exc}")
+        except (OSError, ValueError, RuntimeError):
+            warnings.append(f"Could not compute phase for {child_id}.")
         try:
             persisted_tutor_comments = run_readonly_safe(ro_child.load_tutor_comments)
-        except (OSError, ValueError, RuntimeError) as exc:
-            warnings.append(f"Could not read tutor comments for {child_id}: {exc}")
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not reopen {child_id} read-only: {exc}")
+        except (OSError, ValueError, RuntimeError):
+            warnings.append(f"Could not read tutor comments for {child_id}.")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append(f"Could not reopen {child_id} read-only.")
 
     parent_archived = False
     try:
         ro_parent = SequenceStore.open_readonly(parent_id)
         parent_archived = run_readonly_safe(ro_parent.is_version_archived)
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not read archive status for {parent_id}: {exc}")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append(f"Could not read archive status for {parent_id}.")
 
     result: dict[str, Any] = {
         "parent_id": parent_id,
@@ -1070,6 +980,9 @@ def resolve_roll_forward_source_docx(
 
     if name is not None and Path(name).suffix.lower() != ".docx":
         raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+
+    if source_raw is not None:
+        refuse_lexical_roll_forward_source(source_raw)
 
     src = resolve_upload_source_path(
         source_path=source_raw,
@@ -1349,7 +1262,7 @@ def execute_roll_forward_payload(
     ):
         raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
     if isinstance(raw_edited, str) and raw_edited.strip():
-        edited_path = Path(raw_edited)
+        edited_path = refuse_lexical_roll_forward_source(raw_edited.strip())
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")

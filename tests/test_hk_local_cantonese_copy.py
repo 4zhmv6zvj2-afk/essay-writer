@@ -10,7 +10,7 @@ from helpers import setup_workspace
 
 from essay_writer.domain.ir import PendingAction
 from essay_writer.domain.stylometry_cleaning import contains_cjk
-from essay_writer.mcp.confirm_mw import build_elicitation_request
+from essay_writer.mcp.elicitation import build_elicitation_request
 from essay_writer.mcp.popup_copy import (
     CheckpointPopupCopy,
     PopupLanguage,

@@ -529,7 +529,9 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         qids = list(body["questions"].keys())
         answers: dict[str, Any] = {}
         for qid in qids:
-            if qid.endswith("_rev"):
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif qid.endswith("_rev"):
                 answers[qid] = {"probability": 0.88 if qid == "c02_rev" else 0.05}
             elif qid == "c01":
                 answers[qid] = {
@@ -940,6 +942,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
                             "probabilities": {"extrapolatory": 0.82, "supported": 0.18},
                         },
                         "c03_rev": {"probability": 0.08},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )
@@ -1454,6 +1457,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
                             },
                         },
                         "c01_rev": {"probability": 0.05},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )
@@ -2145,7 +2149,7 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
     from helpers import make_standard_pdf
 
     from essay_writer.decisions import adapter as decision_client
-    from essay_writer.decisions import provenance_store
+    from essay_writer.decisions import provenance_summary
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
@@ -2222,7 +2226,7 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
         enable_text_lane=False,
     )
     assert len(res.verdicts) == 1
-    summary = provenance_store.summarize_decision_audit_provenance(seq_folder)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_folder)
     assert summary is not None
     assert summary["lanes"]["claim_audit_visual"] == [
         {
@@ -2240,7 +2244,9 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
             "fallback_to_local": False,
         }
     ]
-    details = provenance_store.summarize_decision_check_details(seq_folder, ir_sha256=ms.ir_sha256)
+    details = provenance_summary.summarize_decision_check_details(
+        seq_folder, ir_sha256=ms.ir_sha256
+    )
     assert details is not None
     assert len(details["draft_items"]) == 1
     assert details["draft_items"][0]["lane"] == "visual"

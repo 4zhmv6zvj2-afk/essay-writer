@@ -7,7 +7,6 @@ port so ``mcp/tool_research.py`` stays a thin transport adapter with zero direct
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -54,10 +53,7 @@ from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import (
-    check_two_registry_existence,
-    openalex_snowball,
-)
+from essay_writer.research.resolvers import check_two_registry_existence
 from essay_writer.research.search import essay_dig
 from essay_writer.research.search_state import (
     index_search_card_metadata,
@@ -65,6 +61,7 @@ from essay_writer.research.search_state import (
     retracted_dois_in_search_card,
     retracted_titles_in_search_card,
 )
+from essay_writer.research.snowball import openalex_snowball
 from essay_writer.research.sources import canonical_doi, valid_doi
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -145,6 +142,7 @@ class SnowballFn(Protocol):
         relevance_context: RelevanceContext | None = None,
         exclude_dois: Collection[str] = (),
         exclude_titles: Collection[str] = (),
+        provenance_out: dict[str, Any] | None = None,
     ) -> Mapping[str, Any]: ...
 
 
@@ -481,6 +479,7 @@ def _run_semantic_plan_audit_best_effort(
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog | None,
     existing_loaded: LoadedEvidenceTexts | None,
+    persist_provenance: bool = True,
 ) -> tuple[tuple[GateFinding, ...], tuple[str, ...], dict[str, Any] | None]:
     if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
         return (), (), None
@@ -520,11 +519,7 @@ def _run_semantic_plan_audit_best_effort(
             raw_abs = meta.get("abstract")
             if isinstance(raw_abs, str) and raw_abs.strip():
                 abstracts_by_id[rec.source_id] = raw_abs.strip()
-        files_fp = evidence_files_fingerprint(
-            store.essay_id,
-            cited_catalog,
-            base_dir=base_dir,
-        )
+        files_fp = evidence_files_fingerprint(store.essay_id, cited_catalog, base_dir=base_dir)
         verdicts = audit_plan_evidence(
             store.essay_id,
             graph,
@@ -536,6 +531,7 @@ def _run_semantic_plan_audit_best_effort(
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
             is_archived=store.is_version_archived(),
+            persist_provenance=persist_provenance,
             sentinel_out=sentinel_out,
             fallback_out=fallback_out,
         )
@@ -566,12 +562,11 @@ def audit_claim_graph(
 ) -> ClaimGraphAuditResult:
     """Run structural lint, evidence audit (with best-effort quote texts), and disagreement extraction."""
     store_exists = store.exists()
-    resolved_graph = graph
+    saved_graph = store.load_claim_graph() if store_exists else None
+    resolved_graph = graph if graph is not None else saved_graph
     if resolved_graph is None:
-        loaded = store.load_claim_graph() if store_exists else None
-        if loaded is None:
-            raise ValueError("No argument plan is saved yet. Save your section plan first.")
-        resolved_graph = loaded
+        raise ValueError("No argument plan is saved yet. Save your section plan first.")
+    persist_prov = graph is None or (saved_graph is not None and graph == saved_graph)
 
     resolved_evidence = (
         evidence if evidence is not None else (store.load_evidence() if store_exists else None)
@@ -602,6 +597,7 @@ def audit_claim_graph(
         contract=resolved_contract,
         evidence=resolved_evidence,
         existing_loaded=loaded_sources,
+        persist_provenance=persist_prov,
     )
     return ClaimGraphAuditResult(
         graph=resolved_graph,
@@ -1026,25 +1022,19 @@ def run_snowball_for_sequence(
             if isinstance(paper_title, str) and paper_title.strip():
                 exclude_titles.add(paper_title.strip())
 
-    snowball_kwargs: dict[str, Any] = {
-        "max_prior": max_prior,
-        "max_later": max_later,
-        "seed_titles": resolved_titles or None,
-        "relevance_context": relevance_context,
-        "exclude_dois": exclude_dois,
-        "exclude_titles": exclude_titles,
-    }
     provenance_out: dict[str, Any] = {}
-    snowball_fn = active_providers.openalex_snowball
-    if snowball_fn is openalex_snowball:
-        snowball_kwargs["provenance_out"] = provenance_out
-    else:
-        sig = inspect.signature(snowball_fn)
-        if "provenance_out" in sig.parameters or any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        ):
-            snowball_kwargs["provenance_out"] = provenance_out
-    snowball_res = dict(snowball_fn(resolved_dois, **snowball_kwargs))
+    snowball_res = dict(
+        active_providers.openalex_snowball(
+            resolved_dois,
+            max_prior=max_prior,
+            max_later=max_later,
+            seed_titles=resolved_titles or None,
+            relevance_context=relevance_context,
+            exclude_dois=exclude_dois,
+            exclude_titles=exclude_titles,
+            provenance_out=provenance_out,
+        )
+    )
     if provenance_out:
         try:
             record_decision_provenance_run(

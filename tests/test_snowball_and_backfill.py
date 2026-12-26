@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 import urllib.error
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import store_confirmed_question
+from helpers import json_url_response, store_confirmed_question
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -33,17 +32,13 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.research import abstract_backfill, resolvers, safe_url, snowball
 from essay_writer.research import downloads as downloads_mod
-from essay_writer.research import resolvers, safe_url
 from essay_writer.research import search as search_mod
 from essay_writer.research.download_state import empty_download_state, save_download_state
 from essay_writer.research.search import essay_dig
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _fake_response(payload: dict[str, Any], status: int = 200) -> safe_url.Response:
-    return safe_url.Response(status, {}, json.dumps(payload).encode("utf-8"))
 
 
 def _make_contract(question: str = "Evaluate urban transit fare policy.") -> AssignmentContract:
@@ -211,7 +206,8 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
         recorded_queries.append((parsed.path, qs, kwargs.get("allowed_hosts")))
 
         if parsed.path.endswith("/10.1000/s1"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W1",
                     "doi": "https://doi.org/10.1000/s1",
@@ -221,10 +217,11 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed1_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W1",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/s2"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W2",
                     "doi": "https://doi.org/10.1000/s2",
@@ -234,10 +231,11 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed2_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W2",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/s3"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W3",
                     "doi": "https://doi.org/10.1000/s3",
@@ -247,7 +245,7 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed3_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W3",
                     "is_retracted": False,
-                }
+                },
             )
 
         filt = (qs.get("filter") or [""])[0]
@@ -256,7 +254,8 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
             batch_ids_seen = filt.removeprefix("openalex:").split("|")
             batch_per_page_seen = int((qs.get("per-page") or ["0"])[0])
             batch_select_seen = (qs.get("select") or [""])[0]
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -302,12 +301,13 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         if filt.startswith("cites:"):
             forward_filters_seen.append(filt)
             if filt == "cites:W3":
-                return _fake_response(
+                return json_url_response(
+                    url,
                     {
                         "results": [
                             {
@@ -331,9 +331,9 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                                 "is_retracted": False,
                             },
                         ]
-                    }
+                    },
                 )
-            return _fake_response({"results": []})
+            return json_url_response(url, {"results": []})
         raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
@@ -342,7 +342,7 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
         question="Evaluate urban transit fare policy and bus reliability.",
         skip_off_topic=True,
     )
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/s1", "10.1000/s2", "10.1000/s3"],
         max_prior=8,
         max_later=8,
@@ -421,7 +421,8 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
         if "search" in qs:
             assert qs.get("per-page") == ["3"]
             assert "referenced_works" in (qs.get("select") or [""])[0]
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -445,11 +446,12 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         filt = (qs.get("filter") or [""])[0]
         if filt == "openalex:W501":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -461,10 +463,11 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         if filt == "cites:W555":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -476,13 +479,13 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         [],
         seed_titles=[{"title": "The Economics of Urban Bus Subsidies", "year": "1992"}],
     )
@@ -515,7 +518,7 @@ def test_backfill_missing_abstracts_skips_off_and_fixture_modes(
     hits = [{"title": "Classic Paper", "doi": "10.1000/classic-1", "cited_by_count": 500}]
     for mode in ("off", "fixture"):
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
-        assert resolvers.backfill_missing_abstracts(hits) == 0
+        assert abstract_backfill.backfill_missing_abstracts(hits) == 0
         assert "abstract" not in hits[0]
         assert calls == []
 
@@ -569,7 +572,8 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
             if "crossref-classic" in url:
-                return _fake_response(
+                return json_url_response(
+                    url,
                     {
                         "message": {
                             "abstract": (
@@ -577,23 +581,26 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
                                 "Leak oa-secret-token-9999 private-user@example.org.</jats:p>"
                             )
                         }
-                    }
+                    },
                 )
             # No Crossref abstract for S2 classics
-            return _fake_response({"message": {"DOI": "10.1000/no-abs"}})
+            return json_url_response(url, {"message": {"DOI": "10.1000/no-abs"}})
         if host == "api.semanticscholar.org":
             if "s2-abstract" in url:
-                return _fake_response({"abstract": "Semantic Scholar full abstract for classic."})
+                return json_url_response(
+                    url, {"abstract": "Semantic Scholar full abstract for classic."}
+                )
             if "s2-tldr" in url:
-                return _fake_response(
-                    {"abstract": None, "tldr": {"text": "Concise TLDR summary of the classic."}}
+                return json_url_response(
+                    url,
+                    {"abstract": None, "tldr": {"text": "Concise TLDR summary of the classic."}},
                 )
         raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
     # Budget = 5: Crossref(1) + Crossref(2)+S2(3) + Crossref(4)+S2(5) = 5 total! Over-cap untouched!
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5)
+    filled = abstract_backfill.backfill_missing_abstracts(hits, max_lookups=5)
     assert filled == 3
     assert len(seen_hosts) == 5
     for url, hosts in seen_hosts:
@@ -637,7 +644,9 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
             raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
         raise AssertionError(url)
 
-    filled_429 = resolvers.backfill_missing_abstracts(s2_hits, max_lookups=5, fetch_json=_fetch_429)
+    filled_429 = abstract_backfill.backfill_missing_abstracts(
+        s2_hits, max_lookups=5, fetch_json=_fetch_429
+    )
     assert filled_429 == 1
     assert s2_hits[1]["abstract"] == "Recovered from Crossref."
     # S2 was called ONCE (for p1 -> 429) and NEVER called again for p3!
@@ -695,7 +704,8 @@ def test_essay_dig_backfill_runs_once_on_preview_and_preserves_confirm_digest(
     def _fake_backfill_open_url(url: str, **kwargs: Any) -> safe_url.Response:
         backfill_calls.append(url)
         assert kwargs.get("allowed_hosts") == frozenset({"api.crossref.org"})
-        return _fake_response(
+        return json_url_response(
+            url,
             {
                 "message": {
                     "abstract": (
@@ -703,7 +713,7 @@ def test_essay_dig_backfill_runs_once_on_preview_and_preserves_confirm_digest(
                         "by reducing peak corridor delays.</jats:p>"
                     )
                 }
-            }
+            },
         )
 
     monkeypatch.setattr(safe_url, "open_url", _fake_backfill_open_url)
@@ -857,6 +867,7 @@ def test_mcp_snowball_passes_context_exclusions_title_seeds_and_untrusted_fence(
         relevance_context: Any = None,
         exclude_dois: Any = (),
         exclude_titles: Any = (),
+        provenance_out: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         captured.append(
             {
@@ -973,17 +984,17 @@ def test_backfill_handles_errors_duplicate_dois_and_long_abstract_cap(
             # S2 returns GaveUp(RATE_COPY) -> stops S2 for rest of batch!
             raise safe_url.GaveUp(safe_url.RATE_COPY)
         if "shared-classic" in url:
-            return _fake_response({"message": {"abstract": very_long}})
+            return json_url_response(url, {"message": {"abstract": very_long}})
         if "bad-json" in url:
             return safe_url.Response(200, {}, b"not-valid-json{{{")
         raise AssertionError(url)
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5)
+    filled = abstract_backfill.backfill_missing_abstracts(hits, max_lookups=5)
     assert filled == 2  # Both duplicate-DOI copies populated from ONE Crossref fetch!
     assert "abstract" not in hits[0]
-    assert len(hits[1]["abstract"]) <= resolvers.MAX_ABSTRACT_CHARS
+    assert len(hits[1]["abstract"]) <= abstract_backfill.MAX_ABSTRACT_CHARS
     assert hits[1]["abstract"] == hits[2]["abstract"]
     assert "abstract" not in hits[3]
     # Calls: CR(timeout), S2(timeout -> RATE_COPY stops S2), CR(shared-classic), CR(bad-json; S2 skipped)
@@ -1061,7 +1072,9 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"message": {"abstract": f"Abstract for paper {idx}."}}
         raise AssertionError(url)
 
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5, fetch_json=_parallel_cr)
+    filled = abstract_backfill.backfill_missing_abstracts(
+        hits, max_lookups=5, fetch_json=_parallel_cr
+    )
     assert filled == 5
     assert len(calls) == 5
     for idx in range(5):
@@ -1089,7 +1102,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"abstract": "S2 abstract 2."}
         raise AssertionError(url)
 
-    prio_filled = resolvers.backfill_missing_abstracts(
+    prio_filled = abstract_backfill.backfill_missing_abstracts(
         prio_hits, max_lookups=4, fetch_json=_prio_fetch
     )
     assert prio_filled == 2
@@ -1101,7 +1114,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
     # 3. Wall-clock deadline_seconds caps slow waves cleanly and preserves already-fetched results.
     zero_hits = [{"title": "Skipped", "doi": "10.1000/zero-deadline", "cited_by_count": 100}]
     assert (
-        resolvers.backfill_missing_abstracts(
+        abstract_backfill.backfill_missing_abstracts(
             zero_hits,
             max_lookups=5,
             deadline_seconds=0.0,
@@ -1124,7 +1137,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"message": {"abstract": f"Slow abstract {idx}."}}
         raise AssertionError(url)
 
-    slow_filled = resolvers.backfill_missing_abstracts(
+    slow_filled = abstract_backfill.backfill_missing_abstracts(
         slow_hits,
         max_lookups=5,
         deadline_seconds=0.08,
@@ -1136,3 +1149,88 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
     for idx in range(slow_filled):
         assert slow_hits[idx]["abstract"] == f"Slow abstract {idx + 1}."
     assert "abstract" not in slow_hits[4]
+
+
+def test_abstract_backfill_fetch_one_refuses_unpinned_urls() -> None:
+    def _must_not_call(_url: str, _hosts: frozenset[str]) -> Any:
+        raise AssertionError("unpinned URL must not invoke fetch_json")
+
+    for bad_url in (
+        "https://evil.example.invalid/works/10.1000/x",
+        "https://api.crossref.org/other/10.1000/x",
+        "https://api.crossref.org/works/..%2fsecret",
+    ):
+        payload, rate_limited = abstract_backfill._backfill_fetch_one(
+            bad_url,
+            allowed_hosts=frozenset({"api.crossref.org"}),
+            path_prefix="/works/",
+            registry_name="Crossref",
+            extra_secrets=(),
+            fetch_json=_must_not_call,
+        )
+        assert payload is None
+        assert rate_limited is False
+
+
+def test_abstract_backfill_scrub_before_truncate_and_doi_mismatch_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "bfSECRETtoken9999"
+    tail_straddle = "x" * (abstract_backfill.MAX_ABSTRACT_CHARS + 250) + secret
+    cleaned = abstract_backfill._clean_backfilled_abstract(
+        tail_straddle,
+        extra_secrets=(secret,),
+    )
+    assert "bfSECR" not in cleaned and secret not in cleaned
+    assert len(cleaned) <= abstract_backfill.MAX_ABSTRACT_CHARS
+
+    # Placeholder that only becomes apparent after scrubbing returns empty.
+    assert (
+        abstract_backfill._clean_backfilled_abstract(
+            f"No abstract available. {secret}",
+            extra_secrets=(secret,),
+        )
+        == ""
+    )
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
+
+    hits: list[dict[str, Any]] = [
+        {"title": "Mismatch Paper", "doi": "10.1000/Expected-One", "cited_by_count": 300},
+        {"title": "Casefold Match", "doi": "10.1000/Match-Two", "cited_by_count": 200},
+    ]
+    s2_urls_seen: list[str] = []
+
+    def _fake_fetch(url: str, _hosts: frozenset[str]) -> dict[str, Any]:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
+            if "expected-one" in url.casefold():
+                return {
+                    "message": {
+                        "DOI": "https://doi.org/10.1000/WRONG-OTHER",
+                        "abstract": "Wrong paper abstract from Crossref.",
+                    }
+                }
+            return {
+                "message": {
+                    "DOI": "https://doi.org/10.1000/match-two",
+                    "abstract": "Verified Crossref abstract.",
+                }
+            }
+        s2_urls_seen.append(url)
+        return {
+            "externalIds": {"DOI": "10.1000/WRONG-S2"},
+            "abstract": "Wrong paper abstract from S2.",
+        }
+
+    filled = abstract_backfill.backfill_missing_abstracts(
+        hits, max_lookups=4, fetch_json=_fake_fetch
+    )
+    assert filled == 1
+    assert "abstract" not in hits[0]
+    assert hits[1]["abstract"] == "Verified Crossref abstract."
+    assert len(s2_urls_seen) == 1
+    assert "externalIds" in s2_urls_seen[0]

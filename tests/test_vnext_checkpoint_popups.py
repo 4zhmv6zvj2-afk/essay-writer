@@ -24,7 +24,8 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.engine.fsm import Phase, compute_phase, resume_status, skip_micro_writing_sheet
-from essay_writer.mcp.confirm_mw import build_elicitation_request, stage_pending_action
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.elicitation import build_elicitation_request
 from essay_writer.mcp.server_vnext import (
     WRITER_TOOL_SPECS,
     dispatch_reviewer_tool,
@@ -1077,7 +1078,7 @@ def test_mrtr_2026_07_28_live_server_round_trips_and_guards(
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCRequest, JSONRPCResponse
 
-    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
     from essay_writer.mcp.server_vnext import build_vnext_writer_server
 
     root = setup_workspace(tmp_path, monkeypatch)
@@ -1424,7 +1425,7 @@ def test_mrtr_2026_07_28_roll_forward_with_other_stage(
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCRequest, JSONRPCResponse
 
-    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
     from essay_writer.mcp.server_vnext import build_vnext_writer_server
 
     root = setup_workspace(tmp_path, monkeypatch)
@@ -1549,3 +1550,39 @@ def test_mrtr_2026_07_28_roll_forward_with_other_stage(
         assert rt2["structuredContent"]["data"]["roll_forward"]["target_stage"] == 3
 
     anyio.run(_run)
+
+
+def test_sanitize_popup_line_and_delete_popup_body_strip_ansi_cf_bidi_and_tags() -> None:
+    from essay_writer.mcp.popup_copy import delete_popup_body, sanitize_popup_line
+
+    raw = "\x1b[31mURB\u202e7010\u2061\u180e\U000e0020-1\x1b[0m\x1b]0;evil-title\x07\u2062\u200b"
+    cleaned = sanitize_popup_line(raw, max_chars=80)
+    assert cleaned == "URB7010-1"
+    for bad in (
+        "\x1b",
+        "[31m",
+        "[0m",
+        "\u202e",
+        "\u2061",
+        "\u2062",
+        "\u180e",
+        "\U000e0020",
+        "\u200b",
+    ):
+        assert bad not in cleaned
+
+    for lang in ("en", "zh-HK", "yue", "zh-CN"):
+        summary, body = delete_popup_body(
+            lang=lang,  # type: ignore[arg-type]
+            module="URB\u202e7010\U000e0020",
+            version=1,
+            is_module=False,
+            scope_preview=(
+                "Will delete \x1b[31mURB7010-1\x1b[0m\nLine\u2061\u180e\U000e0020\u202e\x07two"
+            ),
+        )
+        assert "URB7010" in summary
+        for text in (summary, body):
+            for bad in ("\x1b", "[31m", "[0m", "\u202e", "\u2061", "\u180e", "\U000e0020", "\x07"):
+                assert bad not in text
+        assert "Linetwo" in body

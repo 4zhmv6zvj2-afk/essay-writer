@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.install import mac_keys_dialog
 from essay_writer.research import safe_url
@@ -269,11 +275,9 @@ def test_set_audit_cli_clear_key_joint_state_and_vnext_health(
     assert setup_store.read_secret_dict(secret_path)["ESSAY_WRITER_DECISION_AUDIT"] == "0"
 
 
-def test_sanitize_decision_text_preserves_academic_brackets_and_strips_bidi_html() -> None:
-    from essay_writer.domain.source_relevance import sanitize_decision_text
-
+def test_scrub_audit_text_preserves_academic_brackets_and_strips_bidi_html() -> None:
     dirty = "Claim [C14] cites [S03] and participant [P1] / [R1] \u202e <script>x</script> safely."
-    cleaned = sanitize_decision_text(dirty, max_chars=200)
+    cleaned = audit_cache.scrub_audit_text(dirty, max_chars=200)
     for preserved in ("[C14]", "[S03]", "[P1]", "[R1]"):
         assert preserved in cleaned
     for forbidden in ("\u202e", "<script>", "</script>"):
@@ -659,6 +663,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
                         },
                     },
                     "c03_rev": {"probability": 0.88},
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -904,7 +909,6 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
 
 def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brackets() -> None:
     from essay_writer.domain.ir import EvidenceRecord
-    from essay_writer.domain.source_relevance import sanitize_decision_text
 
     arabic_rec = EvidenceRecord(
         source_id="S1",
@@ -924,7 +928,7 @@ def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brack
     assert audit_cache._source_year_safe(ascii_range_rec) == "2023-24"
 
     text_with_tags = "See [R01] [C14] [P1] [S2] alongside research [1], [Review], and R1 findings."
-    cleaned = sanitize_decision_text(text_with_tags, max_chars=240)
+    cleaned = audit_cache.scrub_audit_text(text_with_tags, max_chars=240)
     for token in ("[R01]", "[C14]", "[P1]", "[S2]", "research [1]", "[Review]", "R1 findings."):
         assert token in cleaned
 
@@ -1022,6 +1026,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
                     "answers": {
                         "p01": {"choice": "supports_claim"},
                         "p02": {"choice": "supports_claim"},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )
@@ -1036,6 +1041,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
                         "choice": "partial_or_weak",
                         "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -3136,7 +3142,7 @@ def test_claim_audit_records_text_provenance_run(
         enable_text_lane=True,
     )
     assert res.verdicts.get(sid) == "supported"
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["claim_audit_text"] == [
         {

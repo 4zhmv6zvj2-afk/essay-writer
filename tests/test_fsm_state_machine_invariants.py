@@ -537,7 +537,7 @@ def test_invariant_4_frozen_archive_and_roll_forward_immutability(
 def test_invariant_5_backup_restore_round_trip_and_tamper_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Invariant 5: SHA-256 backup restores exact FSM state; 1-byte tamper refuses safely."""
+    """Invariant 5: SHA-256 backup restores student content without forged approvals; 1-byte tamper refuses safely."""
     setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store, orig_ir = _draft_and_approve_ready("INV7400")
     orig_phase = compute_phase(store)
@@ -575,11 +575,10 @@ def test_invariant_5_backup_restore_round_trip_and_tamper_refusal(
     restored = SequenceStore(seq_id, db_path=store.db_path)
     restored_ms = restored.load_latest_manuscript()
     assert restored_ms is not None and restored_ms.ir_sha256 == orig_ir
-    assert compute_phase(restored) is orig_phase
-    assert restored.is_draft_approved_for_compile(orig_ir) is True
-    restored_verdict = restored.load_passing_verdict_for(orig_ir)
-    assert (
-        restored_verdict is not None
-        and restored_verdict.ir_sha256 == orig_verdict.ir_sha256
-        and restored_verdict.passed
-    )
+    assert restored.is_draft_approved_for_compile(orig_ir) is False
+    assert restored.load_passing_verdict_for(orig_ir) is None
+    assert restored.list_pending_tx() == []
+    assert compute_phase(restored) is not Phase.COMPILE
+    assert compute_phase(restored) is Phase.EVIDENCE_GRAPH
+    tail = restored.list_provenance_tail(10)
+    assert any(ev["event_type"] == "backup_restored" for ev in tail)

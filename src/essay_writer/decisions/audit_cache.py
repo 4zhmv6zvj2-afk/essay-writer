@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import re
-import stat
-import threading
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -17,6 +12,13 @@ from decision_model import DEFAULT_SENTINEL_PROMPT_VERSION, scrub_local_paths
 from decision_model.cache import has_any_float as _dm_has_any_float
 from decision_model.cache import sha256_canonical as _dm_sha256_canonical
 from essay_writer.decisions import adapter as decision_client
+from essay_writer.decisions import cache_io
+from essay_writer.decisions.cache_io import (
+    AUDIT_CACHE_FILENAME,
+    AUDIT_CACHE_NAMESPACE_CAPS,
+    MAX_AUDIT_CACHE_BYTES,
+    AuditKind,
+)
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.claim_audit import (
     CLAIM_VERDICT_LABELS,
@@ -26,27 +28,8 @@ from essay_writer.domain.claim_audit import (
 )
 from essay_writer.domain.ir import AssignmentContract, EvidenceRecord
 from essay_writer.domain.source_identity import sanitize_remote_text
-from essay_writer.workspace import durable
-from essay_writer.workspace.paths import ARCHIVED_NAME, is_link
-from essay_writer.workspace.paths import is_archived as _is_archived_essay
 from essay_writer.workspace.paths import work_dir as _essay_work_dir
 
-AuditKind = Literal["plan", "claim", "claim_multimodal"]
-
-AUDIT_CACHE_FILENAME: Final[str] = ".decision-audit-cache.json"
-AUDIT_CACHE_LOCK_FILENAME: Final[str] = ".decision-audit-cache.lock"
-AUDIT_CACHE_SCHEMA_VERSION: Final[int] = 2
-MAX_PLAN_CACHE_ENTRIES: Final[int] = 64
-MAX_CLAIM_CACHE_ENTRIES: Final[int] = 512
-MAX_MULTIMODAL_CACHE_ENTRIES: Final[int] = 128
-MAX_SENTINEL_CACHE_ENTRIES: Final[int] = 256
-AUDIT_CACHE_NAMESPACE_CAPS: Final[dict[AuditKind, int]] = {
-    "plan": MAX_PLAN_CACHE_ENTRIES,
-    "claim": MAX_CLAIM_CACHE_ENTRIES,
-    "claim_multimodal": MAX_MULTIMODAL_CACHE_ENTRIES,
-}
-_CACHE_NAMESPACES: Final[tuple[AuditKind, ...]] = ("plan", "claim", "claim_multimodal")
-MAX_AUDIT_CACHE_BYTES: Final[int] = 256 * 1024
 MAX_AUDIT_ITEMS: Final[int] = 20
 MAX_RANGE_PAGES: Final[int] = 3
 PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v4"
@@ -76,32 +59,12 @@ def _rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-_CacheNamespaceState = tuple[dict[str, dict[str, Any]], list[str]]
-_CacheNamespaces = dict[AuditKind, _CacheNamespaceState]
-
-
-class _LoadedDiskCache(dict[AuditKind, _CacheNamespaceState]):
-    """Namespace mapping carrying optional top-level ``sentinel`` state from one disk read."""
-
-    def __init__(
-        self,
-        namespaces: Mapping[AuditKind, _CacheNamespaceState],
-        sentinel: _CacheNamespaceState | None = None,
-    ) -> None:
-        super().__init__(namespaces)
-        self.sentinel: _CacheNamespaceState = sentinel if sentinel is not None else ({}, [])
-
-
-_MEM_CACHE_LOCK = threading.Lock()
-_MEM_CACHE: dict[AuditKind, OrderedDict[tuple[str, str], dict[str, Any]]] = {}
-_MEM_SENTINEL_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_CacheNamespaces = cache_io.CacheNamespaces
 
 
 def reset_audit_cache_for_tests() -> None:
     """Clear the process-local in-memory audit LRU cache (used by pytest fixtures)."""
-    with _MEM_CACHE_LOCK:
-        _MEM_CACHE.clear()
-        _MEM_SENTINEL_CACHE.clear()
+    cache_io.clear_mem_cache()
 
 
 def scrub_audit_text(text: object, *, max_chars: int) -> str:
@@ -134,28 +97,6 @@ def _resolve_cache_dir(essay_id: str, cache_dir: Path | None) -> Path:
     if cache_dir is not None:
         return Path(cache_dir)
     return _essay_work_dir(essay_id)
-
-
-def _is_safe_regular_dir(directory: Path) -> bool:
-    if is_link(directory):
-        return False
-    try:
-        st = directory.lstat()
-    except OSError:
-        return False
-    return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
-
-
-def _is_archived_dir(cache_dir: Path, essay_id: str) -> bool:
-    try:
-        if (cache_dir / ARCHIVED_NAME).exists():
-            return True
-    except OSError:
-        return True
-    try:
-        return _is_archived_essay(essay_id)
-    except ValueError:
-        return False
 
 
 def _allowed_labels_for_kind(audit_kind: AuditKind) -> frozenset[str]:
@@ -259,26 +200,6 @@ def _validate_cache_entry(
         expected_primary_provider=expected_primary_provider,
     )
     return validated[0] if validated is not None else None
-
-
-def _empty_cache_namespaces() -> _CacheNamespaces:
-    return {ns: ({}, []) for ns in _CACHE_NAMESPACES}
-
-
-def _prune_cache_state(
-    entries: Mapping[str, Any],
-    order: Sequence[Any],
-) -> _CacheNamespaceState:
-    clean_entries = {k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, dict)}
-    seen_order: set[str] = set()
-    clean_order_rev: list[str] = []
-    for k in reversed(order):
-        if isinstance(k, str) and k in clean_entries and k not in seen_order:
-            seen_order.add(k)
-            clean_order_rev.append(k)
-    clean_order_rev.reverse()
-    pruned_entries = {k: clean_entries[k] for k in clean_order_rev}
-    return pruned_entries, clean_order_rev
 
 
 def _canonical_claim_advisory_flags(raw: object) -> tuple[str, ...] | None:
@@ -511,195 +432,62 @@ def _sanitize_sentinel_entry_for_write(
     return out
 
 
-def _read_bounded_json_dict(
-    path: Path | str,
+def find_plan_verdicts_for_graph(
+    cache_dir: Path,
     *,
-    max_bytes: int,
-    dir_fd: int | None = None,
-) -> dict[str, Any] | None:
+    prompt_version: str,
+    graph_sha256: str,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> dict[str, str] | None:
+    """Return validated plan verdicts matching ``prompt_version`` and ``graph_sha256``.
+
+    Checks the on-disk schema-v2 cache when the cache file exists (failing closed on
+    corrupt/unsafe files without consulting memory), otherwise searches the encapsulated
+    in-memory cache for ``cache_dir``.
+    """
+    if not prompt_version or not graph_sha256 or not cache_io.is_safe_regular_dir(cache_dir):
+        return None
+    cache_path = cache_dir / AUDIT_CACHE_FILENAME
     try:
-        if dir_fd is not None:
-            name = path.name if isinstance(path, Path) else path
-            if not name or "/" in name or "\\" in name or name in {".", ".."}:
-                return None
-            st = os.lstat(name, dir_fd=dir_fd)
-        else:
-            child_path = Path(path)
-            if is_link(child_path):
-                return None
-            st = child_path.lstat()
+        cache_path.lstat()
+        disk_cache_present = True
+    except FileNotFoundError:
+        disk_cache_present = False
     except OSError:
         return None
-    if (
-        stat.S_ISLNK(st.st_mode)
-        or not stat.S_ISREG(st.st_mode)
-        or st.st_size <= 0
-        or st.st_size > max_bytes
-    ):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    try:
-        fd = (
-            os.open(path.name if isinstance(path, Path) else path, flags, dir_fd=dir_fd)
-            if dir_fd is not None
-            else os.open(path, flags)
-        )
-    except OSError:
-        return None
-    try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > max_bytes:
+
+    candidates: list[Any]
+    if disk_cache_present:
+        loaded = read_disk_cache(cache_dir)
+        if loaded is None:
             return None
-        if dir_fd is None and not os.path.samestat(st, fst):
-            return None
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 8192)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-            chunks.append(chunk)
-        raw_bytes = b"".join(chunks)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-    try:
-        payload = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None
-    if not isinstance(payload, dict) or _has_any_float(payload):
-        return None
-    return payload
-
-
-def parse_disk_cache_payload(payload: dict[str, Any] | None) -> _LoadedDiskCache | None:
-    if payload is None or payload.get("schema_version") != AUDIT_CACHE_SCHEMA_VERSION:
-        return None
-    raw_namespaces = payload.get("namespaces")
-    if not isinstance(raw_namespaces, dict):
-        return None
-    parsed = _empty_cache_namespaces()
-    for ns in _CACHE_NAMESPACES:
-        ns_obj = raw_namespaces.get(ns)
-        if not isinstance(ns_obj, dict):
-            continue
-        entries = ns_obj.get("entries")
-        order = ns_obj.get("order")
-        if not isinstance(entries, dict) or not isinstance(order, list):
-            continue
-        parsed[ns] = _prune_cache_state(entries, order)
-
-    sentinel_state: _CacheNamespaceState = ({}, [])
-    raw_sentinel = payload.get("sentinel")
-    if isinstance(raw_sentinel, dict):
-        s_entries = raw_sentinel.get("entries")
-        s_order = raw_sentinel.get("order")
-        if isinstance(s_entries, dict) and isinstance(s_order, list):
-            sentinel_state = _prune_cache_state(s_entries, s_order)
-    return _LoadedDiskCache(parsed, sentinel_state)
-
-
-def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
-    if not _is_safe_regular_dir(cache_dir):
-        return None
-    payload = _read_bounded_json_dict(
-        cache_dir / AUDIT_CACHE_FILENAME,
-        max_bytes=MAX_AUDIT_CACHE_BYTES,
-    )
-    return parse_disk_cache_payload(payload)
-
-
-def _evict_one_sentinel_entry(
-    s_entries: dict[str, dict[str, Any]],
-    s_order: list[str],
-) -> bool:
-    for idx, key in enumerate(s_order):
-        ent = s_entries.get(key)
-        if not (isinstance(ent, dict) and ent.get("flagged") is True):
-            s_order.pop(idx)
-            s_entries.pop(key, None)
-            return True
-    if s_order:
-        key = s_order.pop(0)
-        s_entries.pop(key, None)
-        return True
-    return False
-
-
-def _serialize_and_fit_cache_v2(
-    namespaces: _CacheNamespaces,
-    sentinel: _CacheNamespaceState | None = None,
-) -> str | None:
-    for ns in _CACHE_NAMESPACES:
-        entries, order = namespaces[ns]
-        pruned_entries, clean_order = _prune_cache_state(entries, order)
-        cap = AUDIT_CACHE_NAMESPACE_CAPS[ns]
-        while len(clean_order) > cap:
-            evicted = clean_order.pop(0)
-            pruned_entries.pop(evicted, None)
-        namespaces[ns] = (pruned_entries, clean_order)
-
-    if sentinel is not None:
-        s_entries, s_order = _prune_cache_state(sentinel[0], sentinel[1])
-        while len(s_order) > MAX_SENTINEL_CACHE_ENTRIES:
-            if not _evict_one_sentinel_entry(s_entries, s_order):
-                break
+        entries, order = loaded["plan"]
+        candidates = [entries.get(cache_key) for cache_key in reversed(order)]
     else:
-        s_entries, s_order = {}, []
+        candidates = [
+            entry
+            for _mem_key, entry in reversed(
+                cache_io.snapshot_mem_items("plan", cache_dir=cache_dir)
+            )
+        ]
 
-    def _encode() -> str:
-        doc: dict[str, Any] = {
-            "schema_version": AUDIT_CACHE_SCHEMA_VERSION,
-            "namespaces": {
-                ns: {
-                    "entries": namespaces[ns][0],
-                    "order": namespaces[ns][1],
-                }
-                for ns in _CACHE_NAMESPACES
-            },
-        }
-        if s_order:
-            doc["sentinel"] = {
-                "entries": s_entries,
-                "order": s_order,
-            }
-        return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
-
-    payload_text = _encode()
-    while len(payload_text.encode("utf-8")) > MAX_AUDIT_CACHE_BYTES:
-        victim_ns: AuditKind | None = None
-        best_score: tuple[int, int, str] | None = None
-        for ns in _CACHE_NAMESPACES:
-            _entries, order = namespaces[ns]
-            if not order:
-                continue
-            score = (len(order), AUDIT_CACHE_NAMESPACE_CAPS[ns], ns)
-            if best_score is None or score > best_score:
-                best_score = score
-                victim_ns = ns
-        if victim_ns is not None:
-            v_entries, v_order = namespaces[victim_ns]
-            evicted_key = v_order.pop(0)
-            v_entries.pop(evicted_key, None)
-        elif s_order:
-            if not _evict_one_sentinel_entry(s_entries, s_order):
-                return None
-        else:
-            return None
-        payload_text = _encode()
-    return payload_text
-
-
-def _mem_cache_key(cache_dir: Path, cache_key: str) -> tuple[str, str]:
-    try:
-        dir_key = str(cache_dir.resolve())
-    except OSError:
-        dir_key = str(cache_dir)
-    return dir_key, cache_key
+    for entry in candidates:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("prompt_version") != prompt_version:
+            continue
+        if entry.get("graph_sha256") != graph_sha256:
+            continue
+        validated = _validate_cache_entry(
+            entry,
+            expected_kind="plan",
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if validated is not None:
+            return validated
+    return None
 
 
 def _cache_lookup_with_meta(
@@ -710,7 +498,7 @@ def _cache_lookup_with_meta(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> tuple[dict[str, str], tuple[str, ...]] | None:
-    loaded = _read_disk_cache(cache_dir)
+    loaded = read_disk_cache(cache_dir)
     if loaded is not None:
         entries, _order = loaded[audit_kind]
         hit = _validate_cache_entry_full(
@@ -722,24 +510,17 @@ def _cache_lookup_with_meta(
         if hit is not None:
             return hit
 
-    mem_key = _mem_cache_key(cache_dir, cache_key)
-    with _MEM_CACHE_LOCK:
-        ns_mem = _MEM_CACHE.get(audit_kind)
-        if ns_mem is None:
-            return None
-        mem_entry = ns_mem.get(mem_key)
-        if mem_entry is None:
-            return None
-        hit = _validate_cache_entry_full(
+    return cache_io.lookup_mem_entry(
+        cache_dir,
+        audit_kind,
+        cache_key,
+        lambda mem_entry: _validate_cache_entry_full(
             mem_entry,
             expected_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            ns_mem.move_to_end(mem_key)
-            return hit
-    return None
+        ),
+    )
 
 
 def _lookup_single_claim_from_snapshot(
@@ -762,24 +543,17 @@ def _lookup_single_claim_from_snapshot(
         if hit is not None:
             return hit
 
-    mem_key = _mem_cache_key(cache_dir, cache_key)
-    with _MEM_CACHE_LOCK:
-        ns_mem = _MEM_CACHE.get(audit_kind)
-        if ns_mem is None:
-            return None
-        mem_entry = ns_mem.get(mem_key)
-        if mem_entry is None:
-            return None
-        hit = _validate_single_claim_entry(
+    return cache_io.lookup_mem_entry(
+        cache_dir,
+        audit_kind,
+        cache_key,
+        lambda mem_entry: _validate_single_claim_entry(
             mem_entry,
             expected_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            ns_mem.move_to_end(mem_key)
-            return hit
-    return None
+        ),
+    )
 
 
 def _lookup_sentinel_from_snapshot(
@@ -803,21 +577,16 @@ def _lookup_sentinel_from_snapshot(
         if hit is not None:
             return hit
 
-    mem_key = _mem_cache_key(cache_dir, sentinel_key)
-    with _MEM_CACHE_LOCK:
-        mem_entry = _MEM_SENTINEL_CACHE.get(mem_key)
-        if mem_entry is None:
-            return None
-        hit = _validate_sentinel_entry(
+    return cache_io.lookup_mem_sentinel_entry(
+        cache_dir,
+        sentinel_key,
+        lambda mem_entry: _validate_sentinel_entry(
             mem_entry,
             audit_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            _MEM_SENTINEL_CACHE.move_to_end(mem_key)
-            return hit
-    return None
+        ),
+    )
 
 
 def _has_any_flagged_sentinel_in_snapshot(
@@ -841,24 +610,17 @@ def _has_any_flagged_sentinel_in_snapshot(
                 is True
             ):
                 return True
-    try:
-        dir_key = str(cache_dir.resolve())
-    except OSError:
-        dir_key = str(cache_dir)
-    with _MEM_CACHE_LOCK:
-        for (entry_dir, _key), entry in _MEM_SENTINEL_CACHE.items():
-            if entry_dir != dir_key:
-                continue
-            if (
-                _validate_sentinel_entry(
-                    entry,
-                    audit_kind=audit_kind,
-                    provider_preference=provider_preference,
-                    expected_primary_provider=expected_primary_provider,
-                )
-                is True
-            ):
-                return True
+    for _mem_key, entry in cache_io.snapshot_mem_sentinel_items(cache_dir=cache_dir):
+        if (
+            _validate_sentinel_entry(
+                entry,
+                audit_kind=audit_kind,
+                provider_preference=provider_preference,
+                expected_primary_provider=expected_primary_provider,
+            )
+            is True
+        ):
+            return True
     return False
 
 
@@ -880,23 +642,16 @@ def _lookup_failed_page_from_snapshot(
         if hit is not None:
             return hit
 
-    mem_key = _mem_cache_key(cache_dir, cache_key)
-    with _MEM_CACHE_LOCK:
-        ns_mem = _MEM_CACHE.get("claim_multimodal")
-        if ns_mem is None:
-            return None
-        mem_entry = ns_mem.get(mem_key)
-        if mem_entry is None:
-            return None
-        hit = _validate_failed_page_entry(
+    return cache_io.lookup_mem_entry(
+        cache_dir,
+        "claim_multimodal",
+        cache_key,
+        lambda mem_entry: _validate_failed_page_entry(
             mem_entry,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            ns_mem.move_to_end(mem_key)
-            return hit
-    return None
+        ),
+    )
 
 
 def _cache_lookup(
@@ -915,63 +670,6 @@ def _cache_lookup(
         expected_primary_provider=expected_primary_provider,
     )
     return hit[0] if hit is not None else None
-
-
-def _store_mem_cache(
-    cache_dir: Path,
-    audit_kind: AuditKind,
-    cache_key: str,
-    entry: dict[str, Any],
-) -> None:
-    mem_key = _mem_cache_key(cache_dir, cache_key)
-    cap = AUDIT_CACHE_NAMESPACE_CAPS[audit_kind]
-    with _MEM_CACHE_LOCK:
-        ns_mem = _MEM_CACHE.setdefault(audit_kind, OrderedDict())
-        ns_mem[mem_key] = entry
-        ns_mem.move_to_end(mem_key)
-        while len(ns_mem) > cap:
-            ns_mem.popitem(last=False)
-
-
-def _store_mem_sentinel_cache(
-    cache_dir: Path,
-    sentinel_key: str,
-    entry: dict[str, Any],
-) -> None:
-    mem_key = _mem_cache_key(cache_dir, sentinel_key)
-    with _MEM_CACHE_LOCK:
-        existing = _MEM_SENTINEL_CACHE.get(mem_key)
-        merged = dict(entry)
-        if (
-            isinstance(existing, dict)
-            and type(existing.get("flagged")) is bool
-            and existing["flagged"] is True
-            and merged.get("flagged") is False
-        ):
-            merged["flagged"] = True
-        _MEM_SENTINEL_CACHE[mem_key] = merged
-        _MEM_SENTINEL_CACHE.move_to_end(mem_key)
-        while len(_MEM_SENTINEL_CACHE) > MAX_SENTINEL_CACHE_ENTRIES:
-            evict_key: tuple[str, str] | None = None
-            for k, val in _MEM_SENTINEL_CACHE.items():
-                if not (isinstance(val, dict) and val.get("flagged") is True):
-                    evict_key = k
-                    break
-            if evict_key is None:
-                _MEM_SENTINEL_CACHE.popitem(last=False)
-            else:
-                _MEM_SENTINEL_CACHE.pop(evict_key, None)
-
-
-def _store_mem_cache_many(
-    cache_dir: Path,
-    validated_items: Sequence[tuple[AuditKind, str, dict[str, Any]]],
-    validated_sentinel: Sequence[tuple[str, dict[str, Any]]] = (),
-) -> None:
-    for audit_kind, cache_key, entry in validated_items:
-        _store_mem_cache(cache_dir, audit_kind, cache_key, entry)
-    for s_key, s_entry in validated_sentinel:
-        _store_mem_sentinel_cache(cache_dir, s_key, s_entry)
 
 
 def _cache_store_many(
@@ -1023,84 +721,14 @@ def _cache_store_many(
         if sanitized_s is not None:
             validated_sentinel.append((s_key, sanitized_s))
 
-    if not validated_items and not validated_sentinel:
-        return
-
-    cache_path = cache_dir / AUDIT_CACHE_FILENAME
-    lock_path = cache_dir / AUDIT_CACHE_LOCK_FILENAME
-    if (
-        force_memory_only
-        or not _is_safe_regular_dir(cache_dir)
-        or _is_archived_dir(cache_dir, essay_id)
-        or durable.repo_save_refused(cache_path)
-    ):
-        _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-        return
-
-    for candidate in (cache_path, lock_path):
-        try:
-            st = candidate.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-            return
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-            return
-
-    try:
-        durable.refuse_repo_write(cache_path)
-        with durable.file_lock(lock_path, file_mode=0o600):
-            if not _is_safe_regular_dir(cache_dir):
-                _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-                return
-            try:
-                st_after = cache_path.lstat()
-                if stat.S_ISLNK(st_after.st_mode) or not stat.S_ISREG(st_after.st_mode):
-                    _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-                    return
-            except FileNotFoundError:
-                pass
-
-            loaded = _read_disk_cache(cache_dir)
-            namespaces: _CacheNamespaces = (
-                dict(loaded) if loaded is not None else _empty_cache_namespaces()
-            )
-            raw_sent: tuple[dict[str, dict[str, Any]], list[str]] = (
-                loaded.sentinel if isinstance(loaded, _LoadedDiskCache) else ({}, [])
-            )
-            s_entries: dict[str, dict[str, Any]] = dict(raw_sent[0])
-            s_order: list[str] = list(raw_sent[1])
-
-            for audit_kind, cache_key, entry in validated_items:
-                entries, order = namespaces[audit_kind]
-                entries[cache_key] = entry
-                order = [k for k in order if k != cache_key and k in entries]
-                order.append(cache_key)
-                namespaces[audit_kind] = (entries, order)
-
-            for s_key, s_entry in validated_sentinel:
-                existing_s = s_entries.get(s_key)
-                merged_s = dict(s_entry)
-                if (
-                    isinstance(existing_s, dict)
-                    and type(existing_s.get("flagged")) is bool
-                    and existing_s["flagged"] is True
-                    and merged_s.get("flagged") is False
-                ):
-                    merged_s["flagged"] = True
-                s_entries[s_key] = merged_s
-                s_order = [k for k in s_order if k != s_key and k in s_entries]
-                s_order.append(s_key)
-
-            payload_text = _serialize_and_fit_cache_v2(namespaces, (s_entries, s_order))
-            if payload_text is None:
-                _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
-                return
-            durable.replace_secret_text(cache_path, payload_text)
-    except (OSError, durable.RepoSaveRefused, RuntimeError):
-        _store_mem_cache_many(cache_dir, validated_items, validated_sentinel)
+    cache_io.write_disk_cache_many(
+        cache_dir,
+        essay_id,
+        validated_items,
+        validated_sentinel,
+        force_memory_only=force_memory_only,
+        max_bytes=MAX_AUDIT_CACHE_BYTES,
+    )
 
 
 def _cache_store(
@@ -1269,24 +897,25 @@ def _has_verified_source_text(
     return False
 
 
-# Public names for sibling modules inside essay_writer.decisions (avoiding cross-module _ imports).
-MEM_CACHE = _MEM_CACHE
-MEM_CACHE_LOCK = _MEM_CACHE_LOCK
+AUDIT_CACHE_LOCK_FILENAME = cache_io.AUDIT_CACHE_LOCK_FILENAME
+AUDIT_CACHE_SCHEMA_VERSION = cache_io.AUDIT_CACHE_SCHEMA_VERSION
+MAX_PLAN_CACHE_ENTRIES = cache_io.MAX_PLAN_CACHE_ENTRIES
 SAFE_RHETORICAL_MOVES = _SAFE_RHETORICAL_MOVES
 rendered_attachment_sha256 = _rendered_attachment_sha256
 sha256_canonical = _sha256_canonical
 resolve_cache_dir = _resolve_cache_dir
-is_safe_regular_dir = _is_safe_regular_dir
-is_archived_dir = _is_archived_dir
+mem_cache_empty = cache_io.mem_cache_empty
+is_safe_regular_dir = cache_io.is_safe_regular_dir
+is_archived_dir = cache_io.is_archived_dir
 has_any_float = _has_any_float
-validate_cache_entry = _validate_cache_entry
 
 
-def read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
-    return _read_disk_cache(cache_dir)
+def read_disk_cache(cache_dir: Path) -> cache_io.LoadedDiskCache | None:
+    return cache_io.read_disk_cache(cache_dir)
 
 
-read_bounded_json_dict = _read_bounded_json_dict
+_read_disk_cache = read_disk_cache
+read_bounded_json_dict = cache_io.read_bounded_json_dict
 
 
 cache_lookup = _cache_lookup

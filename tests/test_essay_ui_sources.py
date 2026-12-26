@@ -1514,7 +1514,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
         "[redacted-fence]",
-        "a===173||a===1564||a>=8203&&a<=8207||a>=8234&&a<=8238||a===8288||a>=8294&&a<=8297||a===65279",
+        r"\p{Cf}",
         "hasOwnProperty",
         "Full citation",
         "select-wrap",
@@ -2500,3 +2500,766 @@ def test_sources_view_pdf_page_map_dedup_lru_cache_invalidation_and_size_cap(
     by_over = {c.source_id: c for c in state_over.payload.sources}
     assert dict(by_over["S1"].pdf_page_index_map) == {}
     assert by_over["S1"].pdf_total_pages is None
+
+
+def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contrast(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Item 1: Proof popover CSS dismissal override rules.
+    assert ".verify-proof-wrap" in decoded
+    assert "data-dismissed" in decoded
+    assert ":hover" in decoded
+    assert ":focus-within" in decoded
+
+    # Item 5a: Localized Hide copy present in compiled bundle.
+    for copy in (
+        "Hide ${",
+        "隱藏 ",
+        "隐藏 ",
+        "checked plan claim",
+        "checked draft claim",
+        "checked PDF page claim",
+    ):
+        assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
+
+    # Item 7: Container-aware narrow (<= 560px) vertical workflow stepper with progressive fallback.
+    assert "container-type:inline-size" in css
+    assert re.search(r"@container\s*\(max-width:\s*560px\)", css) is not None
+    assert re.search(r"@supports\s+not\s*\(container-type:\s*inline-size\)", css) is not None
+    assert re.search(r"@media\s*\(max-width:\s*560px\)", css) is not None
+    for attr, value, order in (
+        ("data-node-id", "you", 1),
+        ("data-edge-id", "you_to_writer", 2),
+        ("data-node-id", "writer", 3),
+        ("data-edge-id", "writer_to_fact_check", 4),
+        ("data-node-id", "fact_check", 5),
+        ("data-edge-id", "fact_check_to_reviewer", 6),
+        ("data-node-id", "reviewer", 7),
+        ("data-edge-id", "reviewer_to_writer", 8),
+        ("data-edge-id", "reviewer_to_final", 9),
+        ("data-node-id", "final", 10),
+    ):
+        assert (
+            re.search(rf"""\[{attr}=["']?{value}["']?\]\{{order:{order}\}}""", css) is not None
+        ), f"Missing vertical stepper order rule for [{attr}={value}] {{order:{order}}}"
+
+    # Item 8: Dark mode review-loop arc contrast without overriding tone strokes.
+    assert (
+        re.search(r"""\[data-theme=["']?dark["']?\]\s*\.flow-edge-path-inactive""", css) is not None
+    )
+    assert ".flow-edge-path-loop" in css
+    assert "stroke-width:2.25" in css
+    assert "opacity:.75" in css
+    assert "opacity:.88" in css
+
+    # Behavioral verification against the compiled <script> inside sources.html.
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "sources_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.open = false;
+    this.rows = 0;
+    this.placeholder = "";
+    this.selected = false;
+    this.checked = false;
+    this._hovered = false;
+    this.scrollWidth = 0;
+    this.clientWidth = 460;
+    this.offsetWidth = 100;
+    this.offsetHeight = 40;
+    this.scrollHeight = 40;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev };
+    let cur = this;
+    while (cur) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    return event;
+  }
+  focus() { doc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    if (sel === ":hover") return this._hovered;
+    if (sel === ":focus-within") return this.contains(doc.activeElement);
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label"); const labelVersion = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionSelectWrap = makeEl("version-select-wrap", "div");
+const versionSelect = makeEl("version-select", "select");
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const tabProgress = makeEl("tab-progress", "button");
+const tabSources = makeEl("tab-sources", "button");
+const tabWritingSheet = makeEl("tab-writing-sheet", "button");
+const tabDraft = makeEl("tab-draft", "button");
+const filterRow = makeEl("filter-row", "nav");
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, labelVersion, projectSelect, versionSelectWrap, versionSelect, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, noticeBar, content, srLive]) bodyEl.appendChild(n);
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : s === 'label[for="version-select"]' ? labelVersion : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+const winListeners = new Map();
+let toolHandler = () => ({ isError: true, content: [] });
+const win = {
+  document: doc, innerWidth: 460, innerHeight: 800, setTimeout, clearTimeout,
+  requestAnimationFrame: (cb) => setTimeout(cb, 0),
+  cancelAnimationFrame: clearTimeout,
+  scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test-host", version: "1.0" }, hostCapabilities: {}, hostContext: { locale: "zh-HK", theme: "dark" } },
+      }));
+    } else if (msg && msg.method === "tools/call") {
+      const resp = toolHandler(msg.params.name, msg.params.arguments);
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: resp }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout, clearTimeout,
+  requestAnimationFrame: win.requestAnimationFrame,
+  cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const waitFor = async (predicate, label, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`Timed out after ${timeoutMs}ms waiting for: ${label}`);
+};
+(async () => {
+  // Item 6: Pre-hydration locale from ui/initialize (zh-HK).
+  vm.runInNewContext(scriptSrc, sandbox);
+  await waitFor(
+    () => rootEl.lang === "zh-HK" && tabProgress.textContent === "進度與審閱" && !noticeBar.hidden,
+    "zh-HK pre-hydration locale and noticeBar visible after failed initial fetch",
+  );
+  assert.equal(rootEl.lang, "zh-HK");
+  assert.equal(tabProgress.textContent, "進度與審閱");
+  assert.equal(noticeBar.hidden, false);
+
+  // Item 6: Pre-hydration host-context-changed locale (zh-CN).
+  deliverMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { locale: "zh-CN" } });
+  await waitFor(
+    () => rootEl.lang === "zh-CN" && tabProgress.textContent === "进度与审阅",
+    "zh-CN pre-hydration locale from host-context-changed",
+  );
+  assert.equal(rootEl.lang, "zh-CN");
+  assert.equal(tabProgress.textContent, "进度与审阅");
+
+  // Item 3: switchTab clears tab-scoped notice-bar.
+  tabSources.click();
+  await waitFor(
+    () => noticeBar.hidden && noticeBar.textContent === "",
+    "noticeBar cleared on tab switch",
+  );
+  assert.equal(noticeBar.hidden, true);
+  assert.equal(noticeBar.textContent, "");
+
+  toolHandler = (name) => {
+    if (name === "essay_ui_writing_sheet") {
+      return {
+        isError: false,
+        structuredContent: {
+          schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Policy",
+          phase: "MICRO_SHEET_AND_DRAFTING", read_only: false, plan_approved: true, can_edit: true,
+          writing_sheet_status: "pending", target_words: 1000,
+          points: [{ section_id: "sec-1", heading: "Intro", target_words: 200, goal: "Frame.", sources: [], note_text: "", word_count: 0 }],
+        },
+      };
+    }
+    return { isError: false, structuredContent: {} };
+  };
+  deliverMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result",
+    params: {
+      structuredContent: {
+        schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Policy",
+        phase: "MICRO_SHEET_AND_DRAFTING",
+        projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Policy", phase: "MICRO_SHEET_AND_DRAFTING", version_archived: false, status_label: "Current", read_only: false }],
+        counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
+        sources: [{
+          source_id: "S1", status: "cited", retracted: false, missing_pdf: false,
+          title: "Urban Heat", short_citation: "Smith (2020)",
+          draft_citations: [{ section_id: "sec-1", section_heading: "Intro", text: "Claim.", kind: "sentence" }],
+          verification_status: "review_flagged",
+          review_notes: [{ section_id: "sec-1", severity: "advisory", essay_claim: "Claim." }],
+        }],
+        activity: {
+          schema_version: 1, ui_language: "en",
+          roles: [{ role_id: "fact_check", label: "Fact Check", status_label: "Issues found", tone: "warn", step_count: 1 }],
+          flow_edges: [], events: [],
+          readiness: { is_ready: false, headline: "Draft in progress", status_label: "Drafting", tone: "neutral", deliverables: [] },
+          decision_checks: {
+            claim_check: {
+              stage_id: "claim_check", checked_count: 1, issue_count: 1,
+              pills: [{ label: "Goes further than paper", count: 1, tone: "warn" }],
+              items: [{ status_label: "Goes further than paper", tone: "warn", source_label: "Smith (2020)", claim_text: "Claim.", source_quote: "Quote." }],
+            },
+          },
+        },
+      },
+    },
+  });
+  await waitFor(
+    () => rootEl.lang === "en" && content.querySelector(".verify-proof-wrap") !== null,
+    "hydrated English sources view with verify-proof-wrap",
+  );
+  assert.equal(rootEl.lang, "en");
+
+  // Item 1: Hovered proof popover Escape dismissal with focus on body.
+  const verifyWrap = content.querySelector(".verify-proof-wrap");
+  const verifyBtn = verifyWrap.querySelector(".verify-pill-btn");
+  verifyWrap._hovered = true;
+  verifyWrap.dispatch("mouseenter");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "true");
+  doc.activeElement = bodyEl;
+  doc.dispatch("keydown", { key: "Escape" });
+  assert.equal(verifyWrap.dataset.dismissed, "true");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "false");
+  verifyWrap._hovered = false;
+  verifyWrap.dispatch("mouseleave");
+  assert.equal(verifyWrap.dataset.dismissed, undefined);
+
+  // Item 5a: Decision check disclosure toggles Show / Hide summary text with no aria-expanded.
+  tabProgress.click();
+  await waitFor(
+    () => content.querySelector('[data-node-id="fact_check"]') !== null,
+    "fact_check node rendered on Progress tab",
+  );
+  content.querySelector('[data-node-id="fact_check"]').click();
+  await waitFor(
+    () => content.querySelector("details") !== null,
+    "decision check details rendered for fact_check",
+  );
+  const details = content.querySelector("details");
+  const summary = details.querySelector("summary");
+  assert.equal(details.open, true);
+  assert.equal(summary.textContent, "Hide 1 checked draft claim");
+  assert.equal(summary.getAttribute("aria-expanded"), null);
+  details.open = false;
+  details.dispatch("toggle");
+  assert.equal(summary.textContent, "Show 1 checked draft claim");
+
+  // Item 2 & Item 4: Global Save Notes label, Skip confirm strip, Escape focus restore, tab reset.
+  tabWritingSheet.click();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.textContent === "Save Notes"),
+    "Writing Sheet Save Notes button rendered",
+  );
+  const allBtns = content.querySelectorAll("button");
+  assert.ok(allBtns.some((b) => b.textContent === "Save Notes"));
+  allBtns.find((b) => b.dataset.focusKey === "ws-skip-btn").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip opened",
+  );
+  assert.ok(content.querySelector("#ws-skip-confirm"));
+  doc.dispatch("keydown", { key: "Escape" });
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") === null && doc.activeElement.dataset.focusKey === "ws-skip-btn",
+    "ws-skip-confirm closed on Escape and focus restored to ws-skip-btn",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+  assert.equal(doc.activeElement.dataset.focusKey, "ws-skip-btn");
+  content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip reopened",
+  );
+  assert.ok(content.querySelector("#ws-skip-confirm"));
+  tabSources.click();
+  await waitFor(
+    () => content.querySelector(".verify-proof-wrap") !== null,
+    "switched to Sources tab",
+  );
+  tabWritingSheet.click();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.dataset.focusKey === "ws-skip-btn"),
+    "returned to Writing Sheet tab",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+
+  // Clicking Save with empty notes while #ws-skip-confirm is open closes the strip immediately
+  // and syncs Skip's aria-expanded to "false" alongside the empty-notes warning notice.
+  const wsSkipBtn = content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn");
+  wsSkipBtn.click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip opened before empty Save",
+  );
+  assert.equal(
+    content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").getAttribute("aria-expanded"),
+    "true",
+  );
+  content.querySelectorAll("button").find((b) => b.textContent === "Save Notes" || b.textContent === "Save & Start Drafting").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") === null && !noticeBar.hidden,
+    "ws-skip-confirm closed and warning notice shown on empty Save",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+  assert.equal(
+    content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").getAttribute("aria-expanded"),
+    "false",
+  );
+  assert.equal(noticeBar.hidden, false);
+  assert.equal(noticeBar.dataset.kind, "warn");
+  assert.match(noticeBar.textContent, /Write at least one short note/i);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Compiled bundle check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_compiled_sources_html_narrow_ask_and_cite_pointer_events() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Narrow Draft drawer Ask AI container-query layout + @supports fallback.
+    drawer_block = re.search(r"\.draft-drawer\s*\{([^}]*)\}", css)
+    assert drawer_block is not None
+    assert re.search(r"container-type\s*:\s*inline-size", drawer_block.group(1)) is not None
+
+    container_match = re.search(
+        r"@container\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}",
+        css,
+        re.S,
+    )
+    assert container_match is not None, "Missing @container (max-width: 520px) draft drawer rule"
+    container_body = container_match.group(1)
+    assert re.search(
+        r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%[^}]*order\s*:\s*-1",
+        container_body,
+    ) or (
+        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", container_body) is not None
+        and re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", container_body) is not None
+    )
+    assert (
+        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", container_body)
+        is not None
+    )
+
+    supports_match = re.search(
+        r"@supports\s+not\s*\(container-type:\s*inline-size\)\s*\{\s*@media\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}\s*\}",
+        css,
+        re.S,
+    )
+    assert supports_match is not None, "Missing @supports not fallback for max-width: 520px"
+    supports_body = supports_match.group(1)
+    assert (
+        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", supports_body) is not None
+    )
+    assert re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", supports_body) is not None
+    assert (
+        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", supports_body)
+        is not None
+    )
+
+    # No cramped flex: 1 1 90px override fighting full-width .draft-ask-input inside @media (max-width: 440px).
+    assert re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+90px", css) is None
+
+    # Inline citation spans inside interactive sentences must pass clicks straight through.
+    assert (
+        re.search(
+            r"\.draft-sent-inline\s+\.draft-cite-inline\s*\{[^}]*pointer-events\s*:\s*none",
+            css,
+        )
+        is not None
+    )
+
+
+def test_sources_model_strips_cf_bidi_and_plane14_tags_defense_in_depth() -> None:
+    from essay_ui import EssayProjectOption, build_sources_view
+
+    poison = "\u202e\u2061\u180e\U000e0020\x07"
+    sha = "a" * 64
+    payload = build_sources_view(
+        contract={
+            "question": f"Heat{poison} islands?",
+            "referencing_style": "harvard_ctr",
+        },
+        evidence={
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": f"Urban{poison} Cooling",
+                    "authors": [f"Alice{poison} Smith"],
+                    "year": f"2024{poison}",
+                    "doi": f"10.1000/{poison}xyz",
+                    "journal": f"City{poison} Press",
+                    "locator": f"local/{poison}s1.pdf",
+                    "key_findings": [f"Shade{poison} works"],
+                    "quotes": [f"Quote{poison} text"],
+                    "printed_pages": [f"12{poison}"],
+                }
+            ]
+        },
+        claim_graph={
+            "nodes": [
+                {
+                    "claim_id": "C1",
+                    "section_id": "sec-1",
+                    "rhetorical_move": f"claim{poison}",
+                    "claim_text": f"Trees{poison} cool",
+                    "evidence_refs": [
+                        {"source_id": "S1", "page": f"12{poison}", "quote_or_fact": f"Fact{poison}"}
+                    ],
+                }
+            ]
+        },
+        manuscript={
+            "ir_sha256": sha,
+            "title": f"Essay{poison} Title",
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": f"Intro{poison}",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": f"Trees{poison} cool [@S1, p. 12].",
+                                "locked_citations": [{"source_id": "S1", "page": f"12{poison}"}],
+                            }
+                        ]
+                    ],
+                }
+            ],
+        },
+        review_verdict={
+            "ir_sha256": sha,
+            "passed": False,
+            "claim_support_notes": [
+                {
+                    "source_id": "S1",
+                    "section_id": "sec-1",
+                    "sentence_id": "s1",
+                    "severity": "advisory",
+                    "essay_claim": f"Claim{poison}",
+                    "source_says": f"Says{poison}",
+                    "suggested_fix": f"Fix{poison}",
+                }
+            ],
+        },
+        projects=[
+            EssayProjectOption(
+                essay_id="URB7010-1",
+                module="URB7010",
+                title=f"Proj{poison} Title",
+                phase="draft",
+                version_archived=False,
+                status_label=f"Current{poison}",
+                read_only=False,
+            )
+        ],
+        formatted_references_by_id={"S1": f"Smith (2024){poison} Ref."},
+        short_citations_by_id={"S1": f"Smith{poison} (2024)"},
+        active_essay_id="URB7010-1",
+        phase=f"draft{poison}",
+        referencing_style_label=f"Harvard{poison}",
+    )
+    serialized = json.dumps(payload.to_dict(), ensure_ascii=False)
+    for bad in ("\u202e", "\u2061", "\u180e", "\U000e0020", "\x07"):
+        assert bad not in serialized
+    assert payload.essay_title == "Essay Title"
+    assert payload.essay_question == "Heat islands?"
+    assert payload.referencing_style_label == "Harvard"
+    assert payload.projects[0].title == "Proj Title"
+    assert payload.review_is_current is True
+    card = payload.sources[0]
+    assert card.title == "Urban Cooling"
+    assert card.formatted_reference == "Smith (2024) Ref."
+    assert card.short_citation == "Smith (2024)"
+    assert card.quotes == ("Quote text",)
+
+    # Stripping control/bidi chars must never turn a bogus ir_sha256 into a matching SHA.
+    bogus_verdict = build_sources_view(
+        manuscript={"ir_sha256": sha, "sections": []},
+        review_verdict={"ir_sha256": f"{sha}\u202e", "passed": True},
+    )
+    assert bogus_verdict.review_is_current is False
+
+
+def test_load_sources_view_state_scrubs_local_paths_and_cf_chars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        ClaimSupportNote,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+        ManuscriptIR,
+        ReviewVerdict,
+        RubricRow,
+        SectionIR,
+        SentenceUnit,
+        WordBand,
+    )
+    from essay_writer.engine.ui_sources import load_sources_view_state
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.setenv("ESSAY_WRITER_CONFIG_HOME", str(tmp_path / "cfg"))
+    seq_id = "URB7099-1"
+    folder = work_dir(seq_id)
+    folder.mkdir(parents=True)
+    store = SequenceStore(seq_id, db_path=folder / "sequence.db")
+    store.initialize()
+
+    leak_path = "/Users/alice/secret/notes.pdf"
+    poison_path = "/Users/\u200balice/hidden/file.pdf"
+    cf = "\u202e\u2061\u180e\U000e0020"
+    contract = AssignmentContract(
+        brief_sha256="1" * 64,
+        rubric_sha256="2" * 64,
+        genre="essay",
+        question=f"How does {leak_path} affect {cf}cities?",
+        word_band=WordBand(min_words=900, max_words=1100, target_words=1000),
+        cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=100.0,
+                top_band_description="Uses verified sources.",
+            ),
+        ),
+        gather_floor=1,
+    )
+    contract_sha = store.save_contract(contract, actor="student")
+    ev = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title=f"Report from {leak_path} {cf}",
+                authors=(f"Alice Smith {cf}",),
+                year="2024",
+                locator=leak_path,
+                quotes=(f"Quote mentions {poison_path} and {cf}end.",),
+                key_findings=(f"Finding from {leak_path} {cf}",),
+            ),
+        )
+    )
+    evidence_sha = store.save_evidence(ev, actor="assistant")
+    cg = ClaimGraph(
+        thesis_or_purpose=f"Thesis {leak_path} {cf}",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                rhetorical_move="argument",
+                claim_text=f"Claim from {leak_path} {cf}",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="2",
+                        quote_or_fact=f"Fact from {leak_path} {cf}",
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_claim_graph(cg, actor="assistant")
+    ms = ManuscriptIR(
+        sequence_id=seq_id,
+        revision=1,
+        contract_sha256=contract_sha,
+        evidence_sha256=evidence_sha,
+        title=f"Essay {leak_path} {cf}",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading=f"Intro {leak_path} {cf}",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s1",
+                            text=f"Evidence shows {leak_path} {cf} matters [@S1, p. 2].",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    ms = store.save_manuscript(ms, actor="assistant", summary="draft")
+    verdict = ReviewVerdict(
+        ir_sha256=ms.ir_sha256,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        examiner_summary=f"Checked {leak_path} {cf}",
+        claim_support_notes=(
+            ClaimSupportNote(
+                source_id="S1",
+                section_id="sec-1",
+                sentence_id="s1",
+                severity="advisory",
+                essay_claim=f"Claim {leak_path} {cf}",
+                source_says=f"Source {poison_path} {cf}",
+                suggested_fix=f"Fix {leak_path} {cf}",
+            ),
+        ),
+    )
+    store.save_review_verdict(verdict)
+
+    state = load_sources_view_state(essay_id=seq_id)
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in sources payload"
+    assert state.payload.review_is_current is True
+    assert state.payload.manuscript_sha_short == ms.ir_sha256[:8]
+
+
+def test_sources_empty_state_scrubs_project_options(tmp_path: Path) -> None:
+    from essay_ui import EssayProjectOption
+    from essay_writer.engine.ui_access import DiscoveredProject
+    from essay_writer.engine.ui_sources import _empty_state
+
+    leak_path = "/Users/alice/secret/project.pdf"
+    cf = "\u200b\u202e\u2061\u180e\U000e0020"
+    dirty_project = DiscoveredProject(
+        option=EssayProjectOption(
+            essay_id="URB7099-1",
+            module="URB7099",
+            title=f"Essay {leak_path} {cf}Title",
+            phase="INTAKE",
+            version_archived=False,
+            read_only=False,
+            status_label=f"Ready {leak_path} {cf}",
+        ),
+        is_current=True,
+        is_effectively_archived=False,
+        mtime_ns=0,
+        db_file=tmp_path / "sequence.db",
+    )
+    state = _empty_state(projects=[dirty_project], empty_reason="No readable essay.")
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in _empty_state payload"
+    assert state.payload.projects[0].title.endswith("Title")

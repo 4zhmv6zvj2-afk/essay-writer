@@ -46,6 +46,7 @@ from essay_writer.model_contract import (
 )
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import safe_url, search_cards, search_helpers
+from essay_writer.research.abstract_backfill import backfill_missing_abstracts
 from essay_writer.research.downloads import call_in_context, run_downloads
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
@@ -58,17 +59,24 @@ from essay_writer.research.min_sources import (
     saved_upload_records,
     work_key,
 )
-from essay_writer.research.oa_links import (
-    extract_openalex_oa_urls,
-    extract_unpaywall_oa_urls,
+from essay_writer.research.oa_links import extract_unpaywall_oa_urls
+from essay_writer.research.openalex_parse import (
+    OPENALEX_MAX_TOPIC_CHARS,
+    openalex_abstract_from_index,
+    openalex_authors,
+    openalex_biblio_fields,
+    openalex_cited_by_count,
+    openalex_oa_urls,
+    openalex_primary_topic,
+    valid_lookup_url,
 )
 from essay_writer.research.registry_parse import (
+    MAX_REGISTRY_TITLE_CHARS,
     NON_PUBLIC_ADDRESS_RE,
     PINNED_SEARCH_HOSTS,
     pinned_hosts_for_url,
 )
 from essay_writer.research.resolvers import (
-    backfill_missing_abstracts,
     openalex_api_key,
     resolver_mode,
     unpaywall_doi_url,
@@ -115,26 +123,19 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 
-_abstract_from_index = search_helpers.abstract_from_index
-_abstract_hits = search_helpers.abstract_hits
 _biblio_text = search_helpers.biblio_text
-_compact_slot_hit = search_helpers.compact_slot_hit
 _fill_blank_details = search_helpers.fill_blank_details
 _fold_lookup = search_helpers.fold_lookup
 _lookup_author = search_helpers.lookup_author
 _merge_pdf_files = search_helpers.merge_pdf_files
-_merge_pdf_record = search_helpers.merge_pdf_record
 _provided_details = search_helpers.provided_details
 _save_lookup_abstracts = search_helpers.save_lookup_abstracts
 _build_floor_card = search_cards.build_floor_card
 _card_hits_for_summary = search_cards.card_hits_for_summary
 _card_markdown = search_cards.card_markdown
-_compact_question_slot = search_cards.compact_question_slot
 _dig_reply = search_cards.dig_reply
-_hit_lines = search_cards.hit_lines
 _http_url = search_cards.http_url
 _same_question = search_cards.same_question
-_save_reply_card = search_cards.save_reply_card
 _slot_hits = search_cards.slot_hits
 
 TOOL = "essay_search"
@@ -214,12 +215,7 @@ def _url_contains_secret(url: str) -> bool:
 
 
 def _clean_remote_url(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or _url_contains_secret(cleaned):
-        return None
-    return cleaned
+    return valid_lookup_url(value, extra_secrets=_active_lookup_secrets())
 
 
 _QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
@@ -249,16 +245,16 @@ def _refusal_detail(status: int, body: bytes) -> str:
     """One short reason from the error body. Never a request key."""
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         payload = None
     candidates = _extract_error_strings(payload) if isinstance(payload, dict) else []
     if status == 429 and safe_url.is_quota_cap_body(body):
         for candidate in candidates:
             if " " in candidate:
-                return _redact_remote_detail(candidate[:4096])[:200]
+                return _redact_remote_detail(candidate)[:200]
         return _QUOTA_CAP_DETAIL
     if candidates:
-        return _redact_remote_detail(candidates[0][:4096])[:200]
+        return _redact_remote_detail(candidates[0])[:200]
     return f"HTTP {status}" if status else "the look-up did not answer"
 
 
@@ -284,6 +280,8 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     The reason is kept so a bad key, an exhausted plan, or a blocked network
     is not reported to the student as "no papers found".
     """
+    if resolver_mode() != "live":
+        raise LookupRefused(0, "resolvers are disabled")
     try:
         with safe_url.open_url(
             url,
@@ -341,54 +339,8 @@ def _hit(
     )
 
 
-def _copy_openalex_biblio(hit: dict[str, Any], work: dict[str, Any]) -> None:
-    """Keep official OpenAlex journal, volume, issue, and pages. Missing fields stay off."""
-    primary = work.get("primary_location")
-    if isinstance(primary, dict):
-        source_info = primary.get("source")
-        if isinstance(source_info, dict):
-            journal = _biblio_text(source_info.get("display_name"))
-            if journal:
-                hit["journal"] = journal
-    biblio = work.get("biblio")
-    if isinstance(biblio, dict):
-        volume = _biblio_text(biblio.get("volume"))
-        if volume:
-            hit["volume"] = volume
-        issue = _biblio_text(biblio.get("issue"))
-        if issue:
-            hit["issue"] = issue
-        first = _biblio_text(biblio.get("first_page"))
-        last = _biblio_text(biblio.get("last_page"))
-        if first and last and first != last:
-            hit["pages"] = f"{first}-{last}"
-        elif first:
-            hit["pages"] = first
-
-
-def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
-    """Keep official open-access and PDF URLs plus ordered OA mirror fallbacks."""
-    access = work.get("open_access")
-    if isinstance(access, dict):
-        oa_url = _clean_remote_url(access.get("oa_url"))
-        if oa_url:
-            hit["oa_url"] = oa_url
-    best = work.get("best_oa_location")
-    if isinstance(best, dict):
-        pdf_url = _clean_remote_url(best.get("pdf_url"))
-        if pdf_url:
-            hit["pdf_url"] = pdf_url
-    mirrors = [
-        cleaned
-        for raw_url in extract_openalex_oa_urls(work, limit=5)
-        if (cleaned := _clean_remote_url(raw_url))
-    ]
-    if mirrors:
-        hit["oa_urls"] = mirrors
-
-
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "hits": []}
     # Official page size is per_page. mailto is ignored and is not sent.
     # A stored key goes as api_key. Keyless calls still run.
@@ -414,37 +366,38 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
         return {"called": True, "hits": [], "miss": "openalex"}
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
+    active_secrets = [secret for secret in _active_lookup_secrets() if len(secret) >= 4]
     hits: list[dict[str, Any]] = []
     for work in results[:MAX_SEARCH_RESULTS] if isinstance(results, list) else []:
         if not isinstance(work, dict):
             continue
-        authorships = work.get("authorships") or []
-        authors = []
-        if isinstance(authorships, list):
-            for item in authorships:
-                if isinstance(item, dict):
-                    authors.append(item.get("author") or {})
+        authors = openalex_authors(work, extra_secrets=active_secrets)
         hit = _hit(
             work.get("title"), work.get("publication_year"), work.get("doi"), authors, "openalex"
         )
         if hit:
             if is_retracted_source(work):
                 hit["retracted"] = True
-            raw_cited = work.get("cited_by_count")
-            if isinstance(raw_cited, int) and not isinstance(raw_cited, bool) and raw_cited >= 0:
+            raw_cited = openalex_cited_by_count(work)
+            if raw_cited is not None:
                 hit["cited_by_count"] = raw_cited
-            raw_topic = work.get("primary_topic")
-            if isinstance(raw_topic, dict):
-                topic_name = raw_topic.get("display_name")
-                if isinstance(topic_name, str):
-                    cleaned_topic = _redact_remote_detail(strip_jats_html(topic_name))[:120].strip()
-                    if cleaned_topic:
-                        hit["primary_topic"] = cleaned_topic
-            abstract = _abstract_from_index(work.get("abstract_inverted_index"))
-            if abstract and not is_placeholder_abstract(abstract):
-                hit["abstract"] = _redact_remote_detail(abstract)[:MAX_ABSTRACT_CHARS]
-            _copy_openalex_urls(hit, work)
-            _copy_openalex_biblio(hit, work)
+            cleaned_topic = openalex_primary_topic(
+                work,
+                max_chars=OPENALEX_MAX_TOPIC_CHARS,
+                extra_secrets=active_secrets,
+            )
+            if cleaned_topic:
+                hit["primary_topic"] = cleaned_topic
+            abstract = openalex_abstract_from_index(
+                work.get("abstract_inverted_index"),
+                max_chars=MAX_ABSTRACT_CHARS,
+                extra_secrets=active_secrets,
+                drop_placeholder=True,
+            )
+            if abstract:
+                hit["abstract"] = abstract
+            hit.update(openalex_oa_urls(work, limit=5, extra_secrets=active_secrets))
+            hit.update(openalex_biblio_fields(work, extra_secrets=active_secrets))
             hits.append(hit)
     body: dict[str, Any] = {"called": True, "hits": hits, "row_count": row_count}
     meta_value = payload.get("meta")
@@ -465,7 +418,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     status = setup_store.consensus_status()
     if not status["enabled"]:
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "tier": None, "hits": [], "skipped": "resolvers-off"}
     key = setup_store.consensus_api_key()
     if not key:
@@ -507,9 +460,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         if hit:
             abstract = paper.get("abstract")
             if isinstance(abstract, str):
-                cleaned_abstract = _redact_remote_detail(
-                    strip_jats_html(abstract)[:MAX_ABSTRACT_CHARS].strip()
-                )
+                cleaned_abstract = _redact_remote_detail(strip_jats_html(abstract).strip())
                 if cleaned_abstract and not is_placeholder_abstract(cleaned_abstract):
                     hit["abstract"] = cleaned_abstract[:MAX_ABSTRACT_CHARS]
             journal = _biblio_text(paper.get("journal_name"))
@@ -548,7 +499,7 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     email = unpaywall_email()
     if not email:
         return {"called": False, "skipped": "no-email", "doi": doi}
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "doi": doi}
     try:
         url = unpaywall_doi_url(doi, email)
@@ -588,10 +539,12 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     if mirrors:
         row["oa_urls"] = mirrors
     title = payload.get("title")
-    if isinstance(title, str):
-        cleaned_title = _redact_remote_detail(strip_jats_html(title))
-        if cleaned_title:
-            row["title"] = cleaned_title
+    if isinstance(title, str) and (
+        cleaned_title := _redact_remote_detail(strip_jats_html(title))[
+            :MAX_REGISTRY_TITLE_CHARS
+        ].rstrip()
+    ):
+        row["title"] = cleaned_title
     clean_year = parse_calendar_year(payload.get("year"))
     if clean_year:
         row["year"] = clean_year
@@ -930,7 +883,7 @@ def _remember_unpaywall_slots(slots: list[dict[str, Any]], seen: set[str]) -> No
     if not jobs:
         return
     workers = max(1, min(int(MAX_UNPAYWALL_WORKERS), len(jobs)))
-    if workers <= 1 or not unpaywall_email() or resolver_mode() == "off":
+    if workers <= 1 or not unpaywall_email() or resolver_mode() != "live":
         for slot_index, doi in jobs:
             slots[slot_index]["unpaywall"].append(unpaywall_lookup(doi))
         return
@@ -998,10 +951,10 @@ def _run_initial_searches(
     status: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     cursors = [resume if _same_question(slot["question"], question) else None for slot in slots]
-    run_consensus_async = bool(status.get("enabled")) and resolver_mode() != "off"
+    run_consensus_async = bool(status.get("enabled")) and resolver_mode() == "live"
     task_count = len(slots) + (1 if run_consensus_async else 0)
     workers = max(1, min(int(MAX_SEARCH_WORKERS), task_count))
-    if workers <= 1 or resolver_mode() == "off":
+    if workers <= 1 or resolver_mode() != "live":
         oa_results = [
             openalex_search(slot["question"], cursor=cursor)
             for slot, cursor in zip(slots, cursors, strict=True)
@@ -1010,10 +963,6 @@ def _run_initial_searches(
         return oa_results, cs_results
 
     bound_root = bound_workspace_root()
-
-    def _run_consensus_serial() -> list[dict[str, Any]]:
-        return _run_consensus_slots(slots)
-
     with ThreadPoolExecutor(max_workers=workers) as pool:
         consensus_future: Future[list[dict[str, Any]]] | None = None
         if run_consensus_async:
@@ -1021,7 +970,8 @@ def _run_initial_searches(
                 call_in_context,
                 bound_root,
                 contextvars.copy_context(),
-                _run_consensus_serial,
+                _run_consensus_slots,
+                slots,
             )
         oa_futures: list[Future[dict[str, Any]]] = [
             pool.submit(
@@ -1035,10 +985,11 @@ def _run_initial_searches(
             for slot, cursor in zip(slots, cursors, strict=True)
         ]
         oa_results = [future.result() for future in oa_futures]
-        if consensus_future is not None:
-            cs_results = consensus_future.result()
-        else:
-            cs_results = _run_consensus_slots(slots)
+        cs_results = (
+            consensus_future.result()
+            if consensus_future is not None
+            else _run_consensus_slots(slots)
+        )
     return oa_results, cs_results
 
 
@@ -1184,21 +1135,22 @@ def _further_page(slots: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _slot_value_bytes(val: object) -> int:
+    if isinstance(val, str):
+        return len(val)
+    return sum(len(x) for x in val if isinstance(x, str)) if isinstance(val, list) else 0
+
+
 def _slots_over_budget(slots: list[dict[str, Any]]) -> bool:
     total_hits = total_bytes = 0
     for item_slot in slots:
-        for hit in _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"]):
-            total_hits += 1
-            if total_hits >= MAX_FLOOR_CARD_HITS:
-                return True
-            total_bytes += sum(
-                len(val)
-                if isinstance(val, str)
-                else sum(len(x) for x in val if isinstance(x, str))
-                if isinstance(val, list)
-                else 0
-                for val in hit.values()
-            )
+        oa_cs = _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"])
+        total_hits += len(oa_cs)
+        if total_hits >= MAX_FLOOR_CARD_HITS:
+            return True
+        up_rows = [u for u in item_slot.get("unpaywall") or () if isinstance(u, dict)]
+        for entry in (*oa_cs, *up_rows):
+            total_bytes += sum(_slot_value_bytes(val) for val in entry.values())
             if total_bytes >= MAX_FLOOR_CARD_BYTES:
                 return True
     return False

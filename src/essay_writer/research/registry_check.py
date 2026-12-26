@@ -99,7 +99,12 @@ def is_pinned_registry_url(
     allowed_hosts: frozenset[str],
     path_prefix: str,
 ) -> bool:
-    if not isinstance(url, str) or not url.strip() or len(url) > safe_url.MAX_URL_LENGTH:
+    if (
+        not isinstance(url, str)
+        or not url.strip()
+        or len(url) > safe_url.MAX_URL_LENGTH
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url)
+    ):
         return False
     try:
         parsed = urllib.parse.urlsplit(url.strip())
@@ -117,11 +122,18 @@ def is_pinned_registry_url(
     if (parsed.hostname or "").casefold().rstrip(".") not in allowed_hosts:
         return False
     path = parsed.path or ""
-    return (
+    path_folded = path.casefold()
+    prefix_ok = (
         path.startswith(path_prefix)
+        if path_prefix.endswith("/")
+        else (path == path_prefix or path.startswith(path_prefix + "/"))
+    )
+    return (
+        prefix_ok
         and "\\" not in path
         and ".." not in path
-        and "%2e" not in path.casefold()
+        and "%2e" not in path_folded
+        and "%25" not in path_folded
     )
 
 
@@ -136,10 +148,12 @@ def registry_fetch_json(
 ) -> tuple[dict[str, Any] | None, str | None]:
     if not is_pinned_registry_url(url, allowed_hosts=allowed_hosts, path_prefix=path_prefix):
         return None, f"{registry_name}: refused unpinned URL."
+    effective_timeout = clamp_registry_timeout(timeout_seconds)
     try:
         with safe_url.open_url(
             url,
-            timeout=clamp_registry_timeout(timeout_seconds),
+            timeout=effective_timeout,
+            deadline_seconds=effective_timeout,
             max_bytes=MAX_LOOKUP_BYTES,
             headers={"User-Agent": USER_AGENT},
             max_attempts=1,
@@ -160,6 +174,7 @@ def registry_fetch_json(
         UnicodeDecodeError,
         json.JSONDecodeError,
         RecursionError,
+        ValueError,
     ) as exc:
         detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
         return None, f"{registry_name}: {detail[:220] or 'lookup failed.'}"
@@ -377,7 +392,7 @@ def check_two_registry_existence(
     timeout_seconds: float = TWO_REGISTRY_DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """Check Crossref, OpenAlex, and Semantic Scholar via single-host pinned HTTPS calls."""
-    if safe_url.resolver_mode() in {"fixture", "off"}:
+    if safe_url.resolver_mode() != "live":
         return _empty_result(offline_skipped=True, badge="Registry check skipped offline")
     raw_doi = doi.strip() if isinstance(doi, str) else ""
     cleaned_doi = valid_doi(raw_doi) if raw_doi else ""

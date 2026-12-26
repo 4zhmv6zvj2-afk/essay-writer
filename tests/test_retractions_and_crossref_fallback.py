@@ -10,7 +10,7 @@ import pytest
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.engine.gates import run_unified_gates
-from essay_writer.research import resolvers, search
+from essay_writer.research import abstract_backfill, resolvers, search, search_cards, search_helpers
 from essay_writer.research.saved_sources import _present_entry
 from essay_writer.research.sources import is_retracted_source
 from essay_writer.word.render import render_word
@@ -58,7 +58,7 @@ def test_openalex_search_marks_retracted_and_excludes_from_downloads_and_abstrac
     assert is_retracted_source(hits[0]) is True
     assert is_retracted_source(hits[1]) is False
 
-    lines = search._hit_lines(hits)
+    lines = search_cards.hit_lines(hits)
     assert "[RETRACTED — excluded; do not cite]" in lines[0]
     assert "RETRACTED" not in lines[1]
 
@@ -86,7 +86,7 @@ def test_openalex_search_marks_retracted_and_excludes_from_downloads_and_abstrac
     assert "https://example.org/valid-direct.pdf" in candidate_urls
     assert "https://example.org/unpaywall-valid.pdf" in candidate_urls
 
-    abstracts = search._abstract_hits(card)
+    abstracts = search_helpers.abstract_hits(card)
     assert [hit["doi"] for hit in abstracts] == ["10.5555/valid-1"]
 
 
@@ -315,7 +315,7 @@ def test_cross_registry_retraction_and_fail_safe_or_invariants(
             },
             "unpaywall": [],
         }
-        assert [h["doi"] for h in search._abstract_hits(card)] == ["10.1000/valid-cross"]
+        assert [h["doi"] for h in search_helpers.abstract_hits(card)] == ["10.1000/valid-cross"]
         assert [h["doi"] for h in search._card_hits_for_summary(card)] == ["10.1000/valid-cross"]
         saved_abs = search._save_lookup_abstracts(seq_id, card, set())
         assert [row.get("doi") for row in saved_abs] == ["10.1000/valid-cross"]
@@ -328,13 +328,13 @@ def test_cross_registry_retraction_and_fail_safe_or_invariants(
         assert search._collect_unpaywall_dois(slot, set()) == ["10.1000/valid-cross"]
 
         # 3. Fail-safe OR across merge, conflict, refresh, all_gathered, and slot compaction
-        merged_pdf = search._merge_pdf_record(
+        merged_pdf = search_helpers.merge_pdf_record(
             {"locator": "uploads/MOD1004AA/a.pdf", "doi": "10.1000/ret-cross", "retracted": True},
             {"locator": "uploads/MOD1004AA/a.pdf", "doi": "10.1000/ret-cross", "retracted": False},
         )
         assert merged_pdf.get("retracted") is True
 
-        compacted = search._compact_slot_hit(card["openalex"]["hits"][0])
+        compacted = search_helpers.compact_slot_hit(card["openalex"]["hits"][0])
         assert compacted.get("retracted") is True
 
         kept_conflict, _, _ = saved_sources._enrich_frozen(
@@ -416,7 +416,9 @@ def test_cross_registry_retraction_and_fail_safe_or_invariants(
             backfill_calls.append(url)
             return {"message": {"abstract": "Should never be fetched."}}
 
-        filled = resolvers.backfill_missing_abstracts(backfill_hits, fetch_json=record_backfill)
+        filled = abstract_backfill.backfill_missing_abstracts(
+            backfill_hits, fetch_json=record_backfill
+        )
         assert filled == 0
         assert backfill_calls == []
     finally:

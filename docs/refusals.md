@@ -56,6 +56,7 @@ The where column is a file name. The test owns the codes.
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | state.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
 | handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
+| handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff_errors.py |
 | voice-profile | (built at the tool) | refuse | The reason sentence names the next step. | voice_profile.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
 | writing-sheet | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
@@ -104,6 +105,7 @@ The live 8-tool MCP surface (`server_vnext.py` and per-tool handlers under `src/
 - `module-archived` (`engine/add_pdf.py`, `engine/ui_access.py`, `store/sequence_db.py`, `mcp/common.py`) — Target module is manually archived; confirm reopening or unarchive it before mutating.
 - `invalid-roll-forward-stage` (`mcp/common.py`, also recorded via `diagnostics_incident.note(..., disposition="refuse")` above) — Roll-forward refused Stage 5 / Compile / Complete / Archive or an unknown stage; choose Stage 4 (default) or Stages 1–3.
 - `tx-stale` / `tx-missing` (`mcp/transactions.py`, `mcp/common.py`) — Staged pending preview (`pending_tx` or workspace pending previews such as `.pending-module-delete` / `.pending-rollforward`) is missing or invalidated because underlying data changed; generate a fresh preview before confirming.
+- `elicitation-required` (`mcp/tool_draft.py`, `mcp/common.py`) — Host declares Form Elicitation support, so `confirm_action` refused a staged transaction that has not legitimately entered `chat_fallback`; confirm or cancel in the native popup instead.
 - `delete-preview-failed` (`mcp/tool_project.py`) — Delete preview failed; check the module name and delete scope, then preview again.
 - `invalid-input` / `invalid-mode` / `invalid-version` / `missing-version` / `same-version` / `invalid-output-dir` / `symlink-refused` / `repo-write-refused` / `not-found` / `unknown-action` / `unknown-tool` (`mcp/server_vnext.py`, `mcp/common.py`, per-tool handlers, `engine/compiler.py`) — Argument, path, target-version, or tool/action validation failures; follow the returned `next_step` message.
 - `word-render-failed` / `storage-error` / `io-error` (`engine/compiler.py`, `mcp/common.py`) — Deliverable generation or storage/I/O errors; check file locks/permissions, retry, or pack a privacy-scrubbed support bundle via `essay_system(action="support_bundle")`.

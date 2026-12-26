@@ -19,7 +19,6 @@ Cloud-sync safety & durability invariants:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -59,9 +58,9 @@ from essay_writer.store.sequence_db_recovery import (
     open_readonly_recovered_connection,
     read_meta_value_readonly_safe,
     recover_hot_journal,
+    refuse_symlink_sidecars,
     sanitize_imported_db_conn,
     snapshot_consistent_db_bytes,
-    unlink_sqlite_sidecars,
     validate_sqlite_bytes,
     validate_sqlite_schema,
 )
@@ -74,6 +73,13 @@ from essay_writer.store.sequence_db_recovery import (
 from essay_writer.store.sequence_db_recovery import (
     validate_db_path as _validate_db_path,
 )
+from essay_writer.store.sequence_db_restore import install_restored_db_bytes
+from essay_writer.store.sequence_db_schema import (
+    MAX_DELIVERABLE_BYTES,
+    lookup_expected_deliverable_sha256,
+    resolve_compiled_deliverable_path,
+    stream_sha256_regular_nofollow,
+)
 from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
@@ -85,7 +91,7 @@ SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
-_WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
+_WRITING_SHEET_STATUS_META_KEY = _codecs.WRITING_SHEET_STATUS_META_KEY
 _CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
 _DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
 _TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
@@ -175,89 +181,56 @@ def is_version_archived_readonly(essay_id: str, *, db_path: Path | None = None) 
 def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path: Path) -> bool:
     """Return True iff ``sequence.db`` records ``filename`` with an exact matching SHA-256 digest."""
     db_file = seq_folder / SEQUENCE_DB_NAME
-    if db_file.is_symlink() or not db_file.is_file():
-        return False
-    conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(
-            _readonly_sqlite_uri(db_file),
-            uri=True,
-            timeout=2.0,
-            isolation_level=None,
-        )
-        _configure_readonly_pragmas(conn)
-        _validate_sqlite_schema(conn)
-        row = conn.execute(
-            "SELECT value FROM meta WHERE key = ?",
-            (_COMPILED_DELIVERABLES_META_KEY,),
-        ).fetchone()
-        if row is None or not isinstance(row[0], str):
+        _validate_db_path(db_file, write=False)
+        if not db_file.is_file():
             return False
-        parsed = json.loads(row[0])
-        if not isinstance(parsed, dict):
-            return False
-        recorded_names = {
-            Path(str(v)).name
-            for k, v in parsed.items()
-            if isinstance(k, str)
-            and k != "sha256"
-            and not k.endswith("_sha256")
-            and isinstance(v, str)
-            and v.strip()
-        }
-        if filename not in recorded_names:
-            return False
-        expected_sha: str | None = None
-        raw_hashes = parsed.get("sha256")
-        if isinstance(raw_hashes, dict):
-            cand = raw_hashes.get(filename)
-            if isinstance(cand, str) and cand.strip():
-                expected_sha = cand.strip()
-        if expected_sha is None:
-            for path_key, sha_key in (
-                ("docx_path", "docx_sha256"),
-                ("findings_path", "findings_sha256"),
-                ("comments_path", "comments_sha256"),
-                ("provenance_path", "provenance_sha256"),
+        with open_readonly_recovered_connection(
+            db_file,
+            sqlite_mod=sqlite3,
+            configure_readonly=_configure_readonly_pragmas,
+            configure_write=_configure_write_pragmas,
+        ) as conn:
+            compiled_row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (_COMPILED_IR_META_KEY,)
+            ).fetchone()
+            ms_row = conn.execute(
+                "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+            ).fetchone()
+            compiled_ir = (
+                compiled_row[0].strip() if compiled_row and isinstance(compiled_row[0], str) else ""
+            )
+            if not compiled_ir or (
+                ms_row is not None
+                and compiled_ir != (ms_row[0].strip() if isinstance(ms_row[0], str) else "")
             ):
-                if (
-                    isinstance(parsed.get(path_key), str)
-                    and Path(str(parsed[path_key])).name == filename
-                    and isinstance(parsed.get(sha_key), str)
-                    and str(parsed[sha_key]).strip()
-                ):
-                    expected_sha = str(parsed[sha_key]).strip()
-                    break
-        if expected_sha is None:
+                return False
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_COMPILED_DELIVERABLES_META_KEY,),
+            ).fetchone()
+            if row is None or not isinstance(row[0], str):
+                return False
+            parsed = json.loads(row[0])
+            if not isinstance(parsed, dict):
+                return False
             ev_row = conn.execute(
                 "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
                 "ORDER BY id DESC LIMIT 1"
             ).fetchone()
-            if ev_row is not None and isinstance(ev_row[0], str):
-                details = json.loads(ev_row[0])
-                if isinstance(details, dict):
-                    for file_key, sha_key in (
-                        ("docx_file", "docx_sha256"),
-                        ("findings_file", "findings_sha256"),
-                        ("comments_file", "comments_sha256"),
-                        ("provenance_file", "provenance_sha256"),
-                    ):
-                        if (
-                            details.get(file_key) == filename
-                            and isinstance(details.get(sha_key), str)
-                            and str(details[sha_key]).strip()
-                        ):
-                            expected_sha = str(details[sha_key]).strip()
-                            break
-        if not expected_sha:
-            return False
-        actual_sha = hashlib.sha256(file_path.read_bytes()).hexdigest()
-        return actual_sha == expected_sha
+            ev_json = ev_row[0] if ev_row is not None and isinstance(ev_row[0], str) else None
+            expected_sha = lookup_expected_deliverable_sha256(
+                parsed,
+                filename,
+                latest_ir_sha256=compiled_ir,
+                compiled_event_details_json=ev_json,
+            )
+            if not expected_sha:
+                return False
+        actual_sha = stream_sha256_regular_nofollow(file_path, max_bytes=MAX_DELIVERABLE_BYTES)
+        return actual_sha is not None and actual_sha == expected_sha
     except (OSError, sqlite3.Error, json.JSONDecodeError, ValueError):
         return False
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def sanitize_imported_sequence_db(
@@ -420,6 +393,7 @@ class SequenceStore:
         self._refuse_readonly_target(allow_archived=_allow_archived_reset)
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
+            refuse_symlink_sidecars(self._db_path)
             conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
             try:
                 _configure_write_pragmas(conn)
@@ -524,6 +498,7 @@ class SequenceStore:
         self._refuse_readonly_target()
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
+            refuse_symlink_sidecars(self._db_path)
             conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
             try:
                 _configure_write_pragmas(conn)
@@ -564,7 +539,7 @@ class SequenceStore:
             )
 
     def restore_db_bytes(self, data: bytes | bytearray) -> None:
-        """Atomically restore ``sequence.db`` bytes under the sequence lock with zero sidecars."""
+        """Atomically restore sanitized ``sequence.db`` bytes under the lock with zero sidecars."""
         self._require_writable()
         raw = bytes(data)
         if not is_sqlite_database_bytes(raw):
@@ -575,18 +550,14 @@ class SequenceStore:
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
             self._refuse_readonly_target(ignore_corrupt=True)
-            unlink_sqlite_sidecars(self._db_path)
-            try:
-                replace_bytes(self._db_path, raw)
-            except PermissionError as exc:
-                raise OSError(
-                    exc.errno,
-                    "Cannot restore sequence.db because the essay database is currently open "
-                    "in another reader or window. Close any other window using this essay and "
-                    "try again.",
-                    str(self._db_path),
-                ) from exc
-            unlink_sqlite_sidecars(self._db_path)
+            install_restored_db_bytes(
+                self._db_path,
+                raw,
+                forged_meta_keys=_FORGED_IMPORT_META_KEYS,
+                sqlite_mod=sqlite3,
+                configure_write=_configure_write_pragmas,
+                replace_bytes_fn=replace_bytes,
+            )
 
     def _sync_latest_manuscript_binding(
         self,
@@ -2215,14 +2186,11 @@ class SequenceStore:
                 or not v.strip()
             ):
                 continue
-            ref = v.strip()
-            candidate = Path(ref)
-            if candidate.is_absolute():
-                resolved[k] = ref
-            elif "/" not in ref and "\\" not in ref:
-                resolved[k] = str(self._db_path.parent / ref)
-            else:
-                resolved[k] = str(workspace_root() / ref)
+            target = resolve_compiled_deliverable_path(
+                v.strip(), db_dir=self._db_path.parent, ws_root=workspace_root()
+            )
+            if target is not None:
+                resolved[k] = target
         return resolved
 
     def load_compiled_deliverable_hashes(self, ir_sha256: str | None = None) -> dict[str, str]:

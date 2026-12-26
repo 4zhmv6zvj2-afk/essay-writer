@@ -27,7 +27,6 @@ from essay_writer.install.mac_handoff import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
 )
-from essay_writer.student_voice import prose_for_surface
 from essay_writer.word.docx_primitives import (
     add_heading,
     document_title,
@@ -35,7 +34,6 @@ from essay_writer.word.docx_primitives import (
     paragraph,
     read_docx_bytes_bounded,
     save_docx,
-    strip_control_and_bidi,
     style_document,
 )
 from essay_writer.word.writing_sheet_extract import (
@@ -55,6 +53,9 @@ from essay_writer.word.writing_sheet_extract import (
     extract_student_seed_notes,
     extract_writing_sheet,
     normalize_fullwidth_source_markers,
+)
+from essay_writer.word.writing_sheet_sanitize import (
+    clean_writing_sheet_text as _clean_text,
 )
 from essay_writer.workspace.confirm import (
     refuse,
@@ -87,13 +88,6 @@ _GUIDE_BORDER = GUIDE_BORDER
 _LEADING_HASHES = LEADING_HASHES_RE
 _MUTED_RGB = RGBColor(*MUTED_RGB_TUPLE)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
-
-_BANNED_TERMS = re.compile(
-    r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|pangram|ai-score)\b"
-    r"|detector\s*%",
-    re.IGNORECASE,
-)
-_SPACE_BEFORE_PUNCT = re.compile(r" +([.,;:])")
 _WORD_TARGET_INT_RE = re.compile(r"\b(\d{1,2}(?:,\d{3})+|\d{3,6})\b")
 
 
@@ -113,17 +107,6 @@ def recommended_point_count(target_words: int | str | None) -> int | None:
         if parsed <= 0:
             return None
         return recommended_writing_sheet_points(parsed)
-
-
-def _clean_text(value: object) -> str:
-    """Clean caller-supplied text for the student-facing Word writing sheet."""
-    if not isinstance(value, str):
-        return ""
-    cleaned = strip_control_and_bidi(prose_for_surface(value, "word"))
-    cleaned = _BANNED_TERMS.sub("", cleaned)
-    cleaned = " ".join(cleaned.split())
-    cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
-    return cleaned.strip()
 
 
 def _format_word_target(raw: object) -> str:

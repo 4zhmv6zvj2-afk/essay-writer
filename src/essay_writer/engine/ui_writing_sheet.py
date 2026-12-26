@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 from essay_ui import (
     WritingSheetPoint,
@@ -21,7 +21,6 @@ from essay_ui import (
     WritingSheetViewPayload,
     build_writing_sheet_view,
 )
-from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -56,6 +55,7 @@ from essay_writer.engine.ui_access import (
     validate_explicit_essay_id,
     validate_writable_essay,
 )
+from essay_writer.engine.ui_sources_scrub import scrub_ui_text
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.ui_language import load_ui_language
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
@@ -111,10 +111,6 @@ class _WritingSheetSnapshot:
     phase: str
 
 
-def _scrub_opt(text: str) -> str:
-    return scrub(text) if text else ""
-
-
 def _is_intro_or_conclusion(section_id: str, heading: str) -> bool:
     tokens = {
         tok
@@ -142,7 +138,7 @@ def _build_section_goal(claims: Sequence[ClaimNode], *, use_localized: bool = Fa
             if use_localized and claim.claim_text_localized.strip()
             else claim.claim_text
         )
-        cleaned = " ".join(_scrub_opt(raw_text).split()).strip()
+        cleaned = " ".join(scrub_ui_text(raw_text, allow_multiline_ws=True).split()).strip()
         if not cleaned:
             continue
         if cleaned[-1] not in ".!?。！？":
@@ -173,16 +169,16 @@ def _build_section_sources(
             if rec is not None and rec.retracted:
                 continue
             seen.add(sid)
-            short_cite = _scrub_opt(short_citation_for_record(rec, sid))
+            short_cite = scrub_ui_text(short_citation_for_record(rec, sid))
             if rec is not None:
                 raw_title = (
                     rec.translated_title
                     if use_localized and rec.translated_title.strip()
                     else rec.title
                 )
-                title = _scrub_opt(raw_title)
+                title = scrub_ui_text(raw_title)
                 summary = (
-                    _scrub_opt(rec.summary_localized.strip())
+                    scrub_ui_text(rec.summary_localized.strip(), allow_multiline_ws=True)
                     if use_localized and rec.summary_localized.strip()
                     else ""
                 )
@@ -192,7 +188,9 @@ def _build_section_sources(
             page_raw = ref.page or (
                 rec.printed_pages[0] if rec is not None and rec.printed_pages else None
             )
-            page = _scrub_opt(page_raw) if isinstance(page_raw, str) and page_raw.strip() else None
+            page = (
+                scrub_ui_text(page_raw) if isinstance(page_raw, str) and page_raw.strip() else None
+            )
             excerpt_raw = ""
             if ref.quote_or_fact.strip():
                 excerpt_raw = ref.quote_or_fact.strip()
@@ -200,7 +198,7 @@ def _build_section_sources(
                 excerpt_raw = rec.quotes[0].strip()
             elif rec is not None and rec.key_findings:
                 excerpt_raw = rec.key_findings[0].strip()
-            excerpt = _scrub_opt(excerpt_raw)
+            excerpt = scrub_ui_text(excerpt_raw, allow_multiline_ws=True)
             if len(excerpt) > _MAX_EXCERPT_CHARS:
                 excerpt = f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
             out.append(
@@ -274,7 +272,7 @@ def _empty_writing_sheet_state(
     payload = build_writing_sheet_view(
         ui_language=ui_lang,
         active_essay_id=active_essay_id,
-        essay_title=_scrub_opt(essay_title),
+        essay_title=scrub_ui_text(essay_title),
         phase=phase,
         read_only=read_only,
         plan_approved=plan_approved,
@@ -424,7 +422,7 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
             )
         display_heading = loc_heading or english_heading
         heading_subtitle = (
-            _scrub_opt(english_heading) if loc_heading and loc_heading != english_heading else ""
+            scrub_ui_text(english_heading) if loc_heading and loc_heading != english_heading else ""
         )
         goal = _build_section_goal(sec_claims, use_localized=use_localized)
         sources = _build_section_sources(sec_claims, evidence, use_localized=use_localized)
@@ -434,12 +432,14 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
             if _exact_note_matches_section(note, sec_id, english_heading)
         ]
         note_text = "\n".join(
-            _scrub_opt(note.raw_text).strip() for note in matched_notes if note.raw_text.strip()
+            scrub_ui_text(note.raw_text, allow_multiline_ws=True).strip()
+            for note in matched_notes
+            if note.raw_text.strip()
         )
         points.append(
             WritingSheetPoint(
                 section_id=sec_id,
-                heading=_scrub_opt(display_heading) or sec_id,
+                heading=scrub_ui_text(display_heading) or sec_id,
                 heading_subtitle=heading_subtitle,
                 target_words=sec_target,
                 goal=goal,
@@ -452,7 +452,7 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
     payload = build_writing_sheet_view(
         ui_language=ui_lang,
         active_essay_id=seq_id,
-        essay_title=_scrub_opt(title),
+        essay_title=scrub_ui_text(title),
         phase=snapshot.phase,
         read_only=read_only,
         plan_approved=True,
@@ -477,6 +477,16 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
     )
 
 
+def _raise_plan_approval_required(essay_id: str, phase: str) -> NoReturn:
+    raise WritingSheetActionError(
+        "plan-approval-required",
+        "Approve your essay plan first to unlock your guided writing sheet.",
+        "Review and approve your essay plan in chat, then return to this tab.",
+        essay_id=essay_id,
+        phase=phase,
+    )
+
+
 def _validate_writable_essay(essay_id: object) -> WritableEssay:
     writable = validate_writable_essay(
         essay_id,
@@ -490,13 +500,7 @@ def _validate_writable_essay(essay_id: object) -> WritableEssay:
         or snapshot.claim_graph is None
         or not snapshot.claim_graph.nodes
     ):
-        raise WritingSheetActionError(
-            "plan-approval-required",
-            "Approve your essay plan first to unlock your guided writing sheet.",
-            "Review and approve your essay plan in chat, then return to this tab.",
-            essay_id=writable.essay_id,
-            phase=writable.phase,
-        )
+        _raise_plan_approval_required(writable.essay_id, writable.phase)
 
     return writable
 
@@ -628,14 +632,8 @@ def save_writing_sheet_notes(
     store = writable.store
     snapshot = writable.snapshot
     phase = writable.phase
-    if snapshot.claim_graph is None:
-        raise WritingSheetActionError(
-            "plan-approval-required",
-            "Approve your essay plan first to unlock your guided writing sheet.",
-            "Review and approve your essay plan in chat, then return to this tab.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
+    if snapshot.claim_graph is None or not store.is_plan_approved():
+        _raise_plan_approval_required(cleaned_id, phase)
     allowed_sections = {node.section_id for node in snapshot.claim_graph.nodes if node.section_id}
     if snapshot.manuscript is not None:
         allowed_sections.update(
@@ -701,9 +699,9 @@ def validate_skip_writing_sheet(
 ) -> tuple[str, SequenceStore, str, str]:
     """Validate essay state and reason for skipping the Writing Sheet without writing."""
     writable = _validate_writable_essay(essay_id)
-    cleaned_id = writable.essay_id
-    store = writable.store
-    phase = writable.phase
+    cleaned_id, store, phase = writable.essay_id, writable.store, writable.phase
+    if not store.is_plan_approved():
+        _raise_plan_approval_required(cleaned_id, phase)
     if (
         not isinstance(reason, str)
         or len(reason) > MAX_UI_REASON_CHARS

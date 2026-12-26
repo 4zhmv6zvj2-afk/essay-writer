@@ -290,6 +290,14 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "此文献暂无已保存的引文或摘要。",
   ],
   "ws.skip": ["Skip", "略過", "跳过"],
+  "ws.skipConfirmTitle": ["Skip writing sheet?", "略過寫作表？", "跳过写作表？"],
+  "ws.skipConfirmBody": [
+    "Your saved notes won’t be included when drafting starts from your approved plan.",
+    "開始根據已確認的大綱撰寫時，將不會使用已儲存的寫作表筆記。",
+    "开始根据已批准的大纲撰写时，将不会使用已保存的写作表笔记。",
+  ],
+  "ws.skipConfirmAction": ["Confirm skip", "確認略過", "确认跳过"],
+  "ws.saveNotes": ["Save Notes", "儲存筆記", "保存笔记"],
   "ws.saveAndDraft": ["Save & Start Drafting", "儲存並開始撰寫", "保存并开始撰写"],
   "ws.saveEmptyError": [
     "Write at least one short note before saving, or choose Skip to start drafting from your plan.",
@@ -1283,6 +1291,38 @@ export function fmtShowCheckedItems(
   return `Show ${n} checked PDF page claim${n === 1 ? "" : "s"}`;
 }
 
+export function fmtHideCheckedItems(
+  lang: UiLang,
+  stageId: "plan_check" | "claim_check" | "pdf_page_check",
+  n: number,
+): string {
+  if (stageId === "plan_check") {
+    if (lang === "zh-HK") {
+      return `隱藏 ${n} 項已查核的大綱論點`;
+    }
+    if (lang === "zh-CN") {
+      return `隐藏 ${n} 项已核查的大纲论点`;
+    }
+    return `Hide ${n} checked plan claim${n === 1 ? "" : "s"}`;
+  }
+  if (stageId === "claim_check") {
+    if (lang === "zh-HK") {
+      return `隱藏 ${n} 項已查核的草稿論點`;
+    }
+    if (lang === "zh-CN") {
+      return `隐藏 ${n} 项已核查的草稿论点`;
+    }
+    return `Hide ${n} checked draft claim${n === 1 ? "" : "s"}`;
+  }
+  if (lang === "zh-HK") {
+    return `隱藏 ${n} 項已查核的 PDF 頁面論點`;
+  }
+  if (lang === "zh-CN") {
+    return `隐藏 ${n} 项已核查的 PDF 页面论点`;
+  }
+  return `Hide ${n} checked PDF page claim${n === 1 ? "" : "s"}`;
+}
+
 export function fmtScoreStat(
   lang: UiLang,
   kind: "pdfs" | "cited" | "quotes" | "missingPdf" | "retracted" | "papersRanked",
@@ -1388,10 +1428,10 @@ export function fmtWsMetaSummary(
 ): string {
   const formattedWords = targetWords ? targetWords.toLocaleString("en-US") : "";
   if (lang === "zh-HK") {
-    return targetWords ? `${pointCount} 個要點 · 約 ${formattedWords} 字論文` : `${pointCount} 個要點`;
+    return targetWords ? `${pointCount} 個要點 · 約 ${formattedWords} 字詞` : `${pointCount} 個要點`;
   }
   if (lang === "zh-CN") {
-    return targetWords ? `${pointCount} 个要点 · 约 ${formattedWords} 字论文` : `${pointCount} 个要点`;
+    return targetWords ? `${pointCount} 个要点 · 约 ${formattedWords} 字词` : `${pointCount} 个要点`;
   }
   const ptLabel = `${pointCount} point${pointCount === 1 ? "" : "s"}`;
   return targetWords ? `${ptLabel} · ~${formattedWords}-word essay` : ptLabel;
@@ -1400,17 +1440,20 @@ export function fmtWsMetaSummary(
 export function fmtWsTargetWords(lang: UiLang, words: number): string {
   const formatted = words.toLocaleString("en-US");
   if (lang === "zh-HK") {
-    return `約 ${formatted} 字`;
+    return `約 ${formatted} 字詞`;
   }
   if (lang === "zh-CN") {
-    return `约 ${formatted} 字`;
+    return `约 ${formatted} 字词`;
   }
   return `~${formatted} words`;
 }
 
 export function fmtWsWordCount(lang: UiLang, words: number): string {
-  if (lang === "zh-HK" || lang === "zh-CN") {
-    return `${words} 字`;
+  if (lang === "zh-HK") {
+    return `${words} 字詞`;
+  }
+  if (lang === "zh-CN") {
+    return `${words} 字词`;
   }
   return `${words} word${words === 1 ? "" : "s"}`;
 }
@@ -1496,38 +1539,37 @@ export function fmtDraftAskPrompt(
   lang: UiLang,
   essayId: string,
   sectionIndex: number,
-  sectionHeading: string,
+  _sectionHeading: string,
   paragraphIndex: number,
   sentenceIndex: number,
   scope: "sentence" | "paragraph" | "section",
   instruction: string,
 ): string {
-  const cleanHeading = sectionHeading.replace(/[\r\n\t]+/g, " ").trim();
   const clean = instruction.replace(/[\r\n\t]+/g, " ").trim();
   if (lang === "zh-HK") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 節第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 節（${cleanHeading}）整節`;
+          ? `第 ${sectionIndex} 節第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 節整節`;
     return `請更新論文 ${essayId} 的${target}：${clean}（請保留原有引用）。`;
   }
   if (lang === "zh-CN") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 节第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 节（${cleanHeading}）整节`;
+          ? `第 ${sectionIndex} 节第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 节整节`;
     return `请更新论文 ${essayId} 的${target}：${clean}（请保留原有引用）。`;
   }
   const target =
     scope === "sentence"
-      ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
+      ? `Section ${sectionIndex}, Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
       : scope === "paragraph"
-        ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}`
-        : `Section ${sectionIndex} (${cleanHeading})`;
+        ? `Section ${sectionIndex}, Paragraph ${paragraphIndex}`
+        : `Section ${sectionIndex}`;
   const punctuated = /[.!?]$/.test(clean) ? clean : `${clean}.`;
   return `In essay ${essayId}, please update ${target}: ${punctuated} Keep the existing citations intact.`;
 }

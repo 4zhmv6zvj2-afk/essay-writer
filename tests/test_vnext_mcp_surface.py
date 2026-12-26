@@ -467,7 +467,19 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
     )
     sc_sheet = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_sheet)
     assert sc_sheet["ok"] is True
+    assert sc_sheet["data"]["staged"] is True
     assert sc_sheet["data"]["imported_count"] == 2
+    res_sheet_ok = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "confirm_action",
+            "essay_id": "URB7010-1",
+            "tx_id": sc_sheet["data"]["tx_id"],
+        },
+    )
+    sc_sheet_ok = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_sheet_ok)
+    assert sc_sheet_ok["ok"] is True
+    assert sc_sheet_ok["data"]["imported_count"] == 2
     _assert_plain_english(res_sheet)
 
     # Fetch section 1 slice ONLY
@@ -1176,7 +1188,7 @@ def test_vnext_delegated_actions_and_edge_branches(
         is True
     )
 
-    # essay_draft: direct writing_sheet_create, markdown writing_sheet_import, stage+discard, unknown action
+    # essay_draft: direct writing_sheet_create, markdown writing_sheet_import (after Stop 1), stage+discard, unknown action
     assert (
         dispatch_writer_tool(
             "essay_draft",
@@ -1184,15 +1196,6 @@ def test_vnext_delegated_actions_and_edge_branches(
         ).is_error
         is False
     )
-    res_md = dispatch_writer_tool(
-        "essay_draft",
-        {
-            "action": "writing_sheet_import",
-            "essay_id": seq_id,
-            "markdown": "## Intro\n\n- bus lanes speed up morning trips [@S1]\n",
-        },
-    )
-    assert res_md.is_error is False
 
     assert (
         dispatch_writer_tool(
@@ -1233,6 +1236,28 @@ def test_vnext_delegated_actions_and_edge_branches(
         dispatch_writer_tool(
             "essay_research",
             {"action": "approve_plan", "essay_id": seq_id},
+        ).is_error
+        is False
+    )
+    res_md = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "markdown": "## Intro\n\n- bus lanes speed up morning trips [@S1]\n",
+        },
+    )
+    assert res_md.is_error is False
+    assert res_md.structured_content is not None
+    assert res_md.structured_content["data"]["staged"] is True
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": seq_id,
+                "tx_id": res_md.structured_content["data"]["tx_id"],
+            },
         ).is_error
         is False
     )
@@ -2104,3 +2129,40 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
         props = tool.input_schema.get("properties") or {}
         assert "previewFingerprint" not in props, tool.name
     assert not hasattr(mcp_common, "strip_legacy_fingerprint_keys")
+
+
+def test_make_result_scrubs_warnings_paths_and_preserves_structured_paths() -> None:
+    """warnings scrub paths (including PurePosixPath items) while structured path keys remain intact."""
+    from pathlib import PurePosixPath
+
+    from essay_writer.mcp.common import make_result
+
+    docx_path = "/Users/alice/Documents/URB9001/1/final.docx"
+    folder_path = "/Users/alice/Documents/URB9001/1"
+    res = make_result(
+        tool="essay_project",
+        action="status",
+        ok=True,
+        summary="Done.",
+        data={
+            "warnings": [
+                "Could not open /Users/alice/private/secret.docx",
+                PurePosixPath("/Users/alice/private/other.docx"),
+            ],
+            "folder_path": folder_path,
+            "deliverables": {"docx_path": docx_path},
+            "compiled_deliverables": {"docx_path": docx_path},
+            "previewFingerprint": "should-be-dropped",
+        },
+    )
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    assert len(data["warnings"]) == 2
+    for warning in data["warnings"]:
+        assert isinstance(warning, str)
+        assert "/Users/alice" not in warning
+        assert "<home>" in warning
+    assert data["folder_path"] == folder_path
+    assert data["deliverables"]["docx_path"] == docx_path
+    assert data["compiled_deliverables"]["docx_path"] == docx_path
+    assert "previewFingerprint" not in data

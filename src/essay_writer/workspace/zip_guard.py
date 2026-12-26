@@ -333,18 +333,24 @@ def find_safe_zip_member(
     *,
     forbid_trailing_slash_exts: tuple[str, ...] = (),
 ) -> str | None:
-    """Locate a safe non-symlink ZIP member by exact path first, then case-insensitive match."""
-    if target_path in archive.namelist():
-        ok = safe_member_name(
-            archive.getinfo(target_path), forbid_trailing_slash_exts=forbid_trailing_slash_exts
-        )
-        return target_path if ok else None
+    """Locate a unique safe non-symlink ZIP member by exact or case-insensitive match."""
+    names = archive.namelist()
     target_folded = target_path.lstrip("/").casefold()
-    for info in archive.infolist():
-        safe = safe_member_name(info, forbid_trailing_slash_exts=forbid_trailing_slash_exts)
-        if safe is not None and safe.casefold() == target_folded:
-            return safe
-    return None
+    matches = [
+        info for info in archive.infolist() if info.filename.lstrip("/").casefold() == target_folded
+    ]
+    if len(matches) != 1 or names.count(matches[0].filename) != 1:
+        return None
+    safe = safe_member_name(matches[0], forbid_trailing_slash_exts=forbid_trailing_slash_exts)
+    if (
+        safe is None
+        or safe_member_name(
+            archive.getinfo(safe), forbid_trailing_slash_exts=forbid_trailing_slash_exts
+        )
+        != safe
+    ):
+        return None
+    return safe
 
 
 def check_compression_ratio(

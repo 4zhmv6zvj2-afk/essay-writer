@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from mcp import types
 
 from essay_writer.domain.consistency import check_citation_safe_trim
-from essay_writer.domain.ir import StudentSeedNote
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
-from essay_writer.domain.stylometry import classify_student_seed, recommended_writing_sheet_points
+from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
+    WorkflowGateError,
     apply_micro_writing_sheet,
     commit_section,
     compute_phase,
@@ -32,163 +30,25 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.draft_writing_sheet import (
+    has_inline_writing_sheet_args,
+    parse_seed_notes_from_args,
+    stage_writing_sheet_import,
+)
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
-    stage_pending_action,
     supports_elicitation,
 )
 from essay_writer.mcp.transactions import resolve_staged_tx
+from essay_writer.mcp.tx_fallback import is_chat_fallback
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.writing_sheet import (
     create_writing_sheet_docx,
-    extract_student_seed_notes,
     read_writing_sheet_docx,
 )
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
-
-
-def _slugify_section_heading(heading: str, fallback: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", heading.strip().casefold()).strip("-")
-    return slug or fallback
-
-
-def _append_seed_note(
-    parsed: list[StudentSeedNote],
-    *,
-    sec_id: str,
-    text: str,
-    note_id: str | None = None,
-) -> None:
-    cleaned = text.strip()
-    if not cleaned:
-        return
-    kind = classify_student_seed(cleaned)
-    anchors = extract_citation_anchors(cleaned)
-    cids = tuple(dict.fromkeys(a.source_id for a in anchors))
-    seq_num = len(parsed) + 1
-    parsed.append(
-        StudentSeedNote(
-            note_id=note_id or f"{sec_id}.note-{seq_num}",
-            section_id=sec_id,
-            kind=kind,
-            raw_text=cleaned,
-            citation_ids=cids,
-        )
-    )
-
-
-def _normalize_heading_key(text: str) -> str:
-    cleaned = re.sub(r"^(?:sec|section)[-_ ]+", "", text.strip(), flags=re.IGNORECASE)
-    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.casefold())
-    return " ".join(cleaned.split())
-
-
-def _heading_to_section_id_map(store: SequenceStore | None) -> dict[str, str]:
-    if store is None or not store.exists():
-        return {}
-    contract = store.load_contract()
-    claim_graph = store.load_claim_graph()
-    manuscript = store.load_latest_manuscript()
-    mapping: dict[str, str] = {}
-
-    planned_ids = (
-        tuple(dict.fromkeys(node.section_id for node in claim_graph.nodes))
-        if claim_graph is not None
-        else ()
-    )
-    req_headings = contract.required_headings if contract is not None else ()
-    for idx, sid in enumerate(planned_ids):
-        sid_key = _normalize_heading_key(sid)
-        if sid_key:
-            mapping.setdefault(sid_key, sid)
-        matched_heading: str | None = None
-        for req in req_headings:
-            if _normalize_heading_key(req) == sid_key:
-                matched_heading = req
-                break
-        if matched_heading is None and idx < len(req_headings):
-            matched_heading = req_headings[idx]
-        if matched_heading:
-            h_key = _normalize_heading_key(matched_heading)
-            if h_key:
-                mapping[h_key] = sid
-
-    if manuscript is not None:
-        for sec in manuscript.sections:
-            sec_key = _normalize_heading_key(sec.heading)
-            if sec_key:
-                mapping[sec_key] = sec.section_id
-            sid_key = _normalize_heading_key(sec.section_id)
-            if sid_key:
-                mapping.setdefault(sid_key, sec.section_id)
-
-    return mapping
-
-
-def _parse_seed_notes_from_args(
-    args: Mapping[str, Any],
-    *,
-    store: SequenceStore | None = None,
-) -> tuple[StudentSeedNote, ...]:
-    raw_notes = args.get("seed_notes")
-    if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes)):
-        heading_map = _heading_to_section_id_map(store)
-        parsed: list[StudentSeedNote] = []
-        for idx, item in enumerate(raw_notes, start=1):
-            if isinstance(item, str):
-                _append_seed_note(parsed, sec_id=f"sec-{idx}", text=item)
-                continue
-            if not isinstance(item, Mapping):
-                continue
-            if {"note_id", "section_id", "kind", "raw_text"} <= set(item.keys()):
-                parsed.append(StudentSeedNote.from_dict(item))
-                continue
-
-            raw_sec = item.get("section_id")
-            raw_heading = item.get("heading")
-            if isinstance(raw_sec, str) and raw_sec.strip():
-                sec_id = raw_sec.strip()
-            elif isinstance(raw_heading, str) and raw_heading.strip():
-                resolved_sid = heading_map.get(_normalize_heading_key(raw_heading))
-                sec_id = resolved_sid or _slugify_section_heading(raw_heading, f"sec-{idx}")
-            else:
-                sec_id = f"sec-{idx}"
-
-            explicit_note_id = (
-                str(item["note_id"]).strip()
-                if isinstance(item.get("note_id"), str) and item["note_id"].strip()
-                else None
-            )
-            single_text = ""
-            for key in ("raw_text", "text", "note", "bullet"):
-                val = item.get(key)
-                if isinstance(val, str) and val.strip():
-                    single_text = val.strip()
-                    break
-            if single_text:
-                _append_seed_note(parsed, sec_id=sec_id, text=single_text, note_id=explicit_note_id)
-
-            for list_key in ("notes", "bullets", "points"):
-                raw_list = item.get(list_key)
-                if isinstance(raw_list, str) and raw_list.strip():
-                    _append_seed_note(parsed, sec_id=sec_id, text=raw_list)
-                elif isinstance(raw_list, Sequence) and not isinstance(raw_list, (str, bytes)):
-                    for entry in raw_list:
-                        if isinstance(entry, str) and entry.strip():
-                            _append_seed_note(parsed, sec_id=sec_id, text=entry)
-        if parsed:
-            return tuple(parsed)
-
-    raw_md = optional_str(args, "markdown")
-    if raw_md:
-        return extract_student_seed_notes(raw_md)
-
-    raw_sections = args.get("sections")
-    if isinstance(raw_sections, Sequence) and not isinstance(raw_sections, (str, bytes)):
-        return extract_student_seed_notes(raw_sections)
-
-    return ()
 
 
 def _default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
@@ -335,11 +195,17 @@ def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
 
 
 def _action_writing_sheet_import(ctx: _DraftContext) -> types.CallToolResult:
-    notes = _parse_seed_notes_from_args(ctx.args, store=ctx.store)
+    if not ctx.store.exists() or not ctx.store.is_plan_approved():
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Approve your essay plan first before importing writing-sheet notes.",
+            next_step="Review and approve your assignment summary and section argument plan, then import your notes again.",
+        )
+
+    inline_supplied = has_inline_writing_sheet_args(ctx.args)
+    notes = parse_seed_notes_from_args(ctx.args, store=ctx.store)
     extracted_meta: dict[str, Any] | None = None
-    if not notes and not any(
-        ctx.args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
-    ):
+    if not notes and not inline_supplied:
         source_path = optional_str(ctx.args, "source_path")
         chosen_path, extracted, notes = read_writing_sheet_docx(
             ctx.seq_id,
@@ -356,6 +222,14 @@ def _action_writing_sheet_import(ctx: _DraftContext) -> types.CallToolResult:
     if not notes:
         raise ValueError(
             "No student notes were found to import. Add at least one short writing note or sentence."
+        )
+
+    if inline_supplied:
+        return stage_writing_sheet_import(
+            ctx.store,
+            seq_id=ctx.seq_id,
+            notes=notes,
+            client_capabilities=ctx.client_capabilities,
         )
 
     profile, saved_ms = apply_micro_writing_sheet(
@@ -653,6 +527,26 @@ def handle_draft(
             tx_id = require_str(args, "tx_id", "a saved preview ID")
         else:
             tx_id = tx_id_opt
+        if (
+            action == "confirm_action"
+            and supports_elicitation(client_capabilities)
+            and not is_chat_fallback(tx_id)
+        ):
+            return make_result(
+                tool="essay_draft",
+                action=action,
+                ok=False,
+                error_code="elicitation-required",
+                summary=(
+                    "This host supports native confirmation popups, so this preview must be "
+                    "confirmed in the popup instead of through confirm_action."
+                ),
+                next_step=(
+                    "Confirm or cancel in the native confirmation popup. Only use confirm_action "
+                    "when the popup could not be shown and the preview entered chat fallback."
+                ),
+                essay_id=seq_id,
+            )
         decision: Literal["confirm", "discard"] = (
             "confirm" if action == "confirm_action" else "discard"
         )

@@ -3,33 +3,34 @@
 from __future__ import annotations
 
 from essay_writer.mcp.confirm_mw import (
-    MIN_PROTOCOL_VERSION,
     MODULE_DELETE_STAGED_ACTIONS,
-    MRTR_CONFIRM_INPUT_KEY,
     ROLL_FORWARD_STAGED_ACTIONS,
-    SUPPORTED_PROTOCOL_VERSIONS,
     ConfirmResolution,
     ConfirmStatus,
-    ElicitationOutcome,
-    attempt_form_elicitation,
-    build_confirmation_prompt,
-    build_elicitation_form_params,
-    build_elicitation_request,
-    build_mrtr_input_required,
     delete_module_delete_action,
     delete_roll_forward_action,
-    extract_capabilities_mapping,
     is_valid_tx_id,
     load_module_delete_action,
     load_roll_forward_action,
-    module_delete_snapshot_sha256,
-    parse_elicitation_response,
     resolve_module_delete_action,
     resolve_pending_action,
     resolve_roll_forward_action,
     stage_module_delete_action,
     stage_pending_action,
     stage_roll_forward_action,
+)
+from essay_writer.mcp.elicitation import (
+    MIN_PROTOCOL_VERSION,
+    MRTR_CONFIRM_INPUT_KEY,
+    SUPPORTED_PROTOCOL_VERSIONS,
+    ElicitationOutcome,
+    attempt_form_elicitation,
+    build_confirmation_prompt,
+    build_elicitation_form_params,
+    build_elicitation_request,
+    build_mrtr_input_required,
+    extract_capabilities_mapping,
+    parse_elicitation_response,
     supports_elicitation,
 )
 from essay_writer.mcp.server_vnext import (
@@ -57,6 +58,7 @@ from essay_writer.mcp.transactions import (
     execute_confirmed_payload,
     resolve_staged_tx,
 )
+from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
 
 __all__ = [
     "ALL_WRITER_TOOL_NAMES",

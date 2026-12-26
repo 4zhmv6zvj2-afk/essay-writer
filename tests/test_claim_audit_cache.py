@@ -12,7 +12,14 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    cache_io,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_bulk_grounding_fixture,
@@ -73,6 +80,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
                             "contradicts_claim": 0.02,
                         },
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -213,7 +221,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     def ok_transport(_url: str, **_kwargs: Any) -> safe_url.Response:
         calls["n"] += 1
         return _resp(
-            {"answers": {"p01": {"choice": "supports_claim"}, "p02": {"choice": "supports_claim"}}}
+            {
+                "answers": {
+                    "p01": {"choice": "supports_claim"},
+                    "p02": {"choice": "supports_claim"},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
         )
 
     _stub_openrouter_decision_url(monkeypatch, ok_transport)
@@ -510,7 +524,16 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
                     "choice": "contradicts_claim",
                     "probabilities": {"contradicts_claim": 0.88, "supports_claim": 0.12},
                 }
-            return _resp({"answers": {qid: p_ans for qid in q_ids}})
+            return _resp(
+                {
+                    "answers": {
+                        qid: (
+                            {"probability": 0.01} if qid == "prompt_injection_detected" else p_ans
+                        )
+                        for qid in q_ids
+                    }
+                }
+            )
         if host == "generativelanguage.googleapis.com":
             is_mm_req = isinstance(body.get("input"), list)
             lbl_g = "extrapolatory" if is_mm_req else "overclaims"
@@ -527,7 +550,9 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             }
         answers: dict[str, Any] = {}
         for qid in q_ids:
-            if qid.endswith("_rev"):
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif qid.endswith("_rev"):
                 answers[qid] = {"probability": 0.05}
             else:
                 answers[qid] = c_ans
@@ -580,7 +605,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-    assert not audit_cache._MEM_CACHE
+    assert audit_cache.mem_cache_empty()
 
     warm_dir = tmp_path / "warm_primary"
     warm_dir.mkdir()
@@ -845,7 +870,7 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
             force_memory_only=mem_only,
         )
         assert not (reject_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-        assert not audit_cache._MEM_CACHE
+        assert cache_io.mem_cache_empty()
 
 
 def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
@@ -870,7 +895,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     read_calls = {"n": 0}
     real_lock = durable.file_lock
     real_replace = durable.replace_secret_text
-    real_read_disk = audit_cache._read_disk_cache
+    real_read_disk = cache_io.read_disk_cache
 
     def count_read(d: Path) -> Any:
         read_calls["n"] += 1
@@ -905,7 +930,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_post)
-    monkeypatch.setattr(audit_cache, "_read_disk_cache", count_read)
+    monkeypatch.setattr(cache_io, "read_disk_cache", count_read)
     monkeypatch.setattr(durable, "file_lock", count_lock)
     monkeypatch.setattr(durable, "replace_secret_text", count_replace)
 
@@ -1393,12 +1418,11 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         + ["true_keep"]
         + [f"false_drop_{i:03d}" for i in range(10, 25)]
     )
-    monkeypatch.setattr(audit_cache, "MAX_AUDIT_CACHE_BYTES", 1500)
-    fit_text = audit_cache._serialize_and_fit_cache_v2(
-        audit_cache._empty_cache_namespaces(),
+    fit_text = cache_io.serialize_and_fit_cache_v2(
+        cache_io.empty_cache_namespaces(),
         (s_entries_fit, s_order_fit),
+        max_bytes=1500,
     )
-    monkeypatch.undo()
     assert fit_text is not None
     fit_doc = json.loads(fit_text)
     assert "true_keep" in fit_doc["sentinel"]["entries"]
@@ -1458,8 +1482,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
     assert len(tri_res.verdicts) == 1
     assert tri_res.untrusted_source_warnings == ()
-    tri_doc = json.loads((tri_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
-    assert "sentinel" not in tri_doc
+    assert not (tri_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     seq_id = "URB9952-2"
     seq_folder = work_dir(seq_id)
@@ -1587,7 +1610,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
 
     audit_cache.reset_audit_cache_for_tests()
     ctx2 = inspect_for_review(seq_id, include_semantic_audit=True)
-    assert rv_calls["n"] == 2
+    assert rv_calls["n"] == 4
     assert ctx2.untrusted_source_warnings == ("S1", "S2")
 
     arch_dir = tmp_path / "arch_mem"
@@ -1628,7 +1651,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         is_archived=True,
         enable_visual_lane=False,
     )
-    assert arch_calls["n"] == 1
+    assert arch_calls["n"] == 2
     assert a1.untrusted_source_warnings == ("S2",)
     assert a2.untrusted_source_warnings == ("S2",)
     assert not (arch_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
@@ -2073,8 +2096,8 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
     cache_dir = tmp_path / "prov_cache"
     cache_dir.mkdir(mode=0o700)
-    assert provenance_store.summarize_decision_audit_provenance(cache_dir) is None
-    assert provenance_store.summarize_decision_audit_provenance(None) is None
+    assert provenance_summary.summarize_decision_audit_provenance(cache_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(None) is None
 
     legacy_doc = {
         "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
@@ -2120,7 +2143,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     cache_file = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
     cache_file.write_text(json.dumps(legacy_doc), encoding="utf-8")
 
-    legacy_summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    legacy_summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert legacy_summary == {
         "lanes": {
             "plan_audit": [
@@ -2192,7 +2215,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     if sys.platform != "win32":
         assert (prov_file.stat().st_mode & 0o777) == 0o600
     assert "provenance_runs" not in json.loads(cache_file.read_text(encoding="utf-8"))
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "gemini", "model": "gemini-decision-2"}
@@ -2262,7 +2285,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         stage="claim_audit_text",
         providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
     )
-    assert provenance_store.summarize_decision_audit_provenance(sym_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(sym_dir) is None
     assert outside.read_text(encoding="utf-8") == "{}"
 
     sec_dir = tmp_path / "sec"
@@ -2326,7 +2349,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         provider_preference="typesafe",
         expected_primary_provider="typesafe",
     )
-    joint_summary = provenance_store.summarize_decision_audit_provenance(sec_dir)
+    joint_summary = provenance_summary.summarize_decision_audit_provenance(sec_dir)
     assert joint_summary is not None
     assert {
         "provider": "openrouter",
@@ -2382,7 +2405,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (bad_item_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_doc), encoding="utf-8"
     )
-    bad_summary = provenance_store.summarize_decision_audit_provenance(bad_item_dir)
+    bad_summary = provenance_summary.summarize_decision_audit_provenance(bad_item_dir)
     assert bad_summary == {
         "lanes": {
             "plan_audit": [{"provider": "openrouter", "model": "liquid/d1.3-ultra"}],
@@ -2397,7 +2420,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (bool_ver_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bool_prov_doc), encoding="utf-8"
     )
-    assert provenance_store.summarize_decision_audit_provenance(bool_ver_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(bool_ver_dir) is None
 
     float_dir = tmp_path / "float_top"
     float_dir.mkdir(mode=0o700)
@@ -2406,7 +2429,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (float_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_float), encoding="utf-8"
     )
-    assert provenance_store.summarize_decision_audit_provenance(float_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(float_dir) is None
 
     # Module-level archived.json and version-level archived state both block provenance writes on inspect.
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -2482,21 +2505,21 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
             "S0": {"supported": 1},
         },
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a.upper()) == {
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a.upper()) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256="not-a-sha") is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_b) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256="not-a-sha") is None
 
     # Returns a fresh dict copy (caller mutation does not leak).
-    got = provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a)
+    got = provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a)
     assert got is not None
     got["S1"]["supported"] = 999
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
 
@@ -2506,8 +2529,8 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         stage="claim_audit_text",
         providers_used=[{"provider": "gemini", "model": "gemini-test"}],
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is not None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is not None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
 
@@ -2517,9 +2540,9 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_b,
         verdicts_by_source={"S3": {"not_addressed": 1}},
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is not None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is not None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_b) == {
         "S3": {"not_addressed": 1}
     }
 
@@ -2546,7 +2569,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ),
         encoding="utf-8",
     )
-    assert provenance_store.summarize_decision_source_verdicts(float_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(float_d, ir_sha256=sha_a) is None
 
     # Archived directory and symlinked sidecar are both rejected without touching target.
     arch_d = tmp_path / "verdicts_arch"
@@ -2569,7 +2592,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_a,
         verdicts_by_source={"S1": {"supported": 1}},
     )
-    assert provenance_store.summarize_decision_source_verdicts(sym_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(sym_d, ir_sha256=sha_a) is None
     assert outside.read_text(encoding="utf-8") == "{}"
 
     # Cap enforcement: 510 valid source IDs -> capped at 500.
@@ -2581,7 +2604,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_a,
         verdicts_by_source=many,
     )
-    capped = provenance_store.summarize_decision_source_verdicts(cap_d, ir_sha256=sha_a)
+    capped = provenance_summary.summarize_decision_source_verdicts(cap_d, ir_sha256=sha_a)
     assert capped is not None
     assert len(capped) == provenance_store.MAX_DRAFT_SOURCE_VERDICTS
 
@@ -2634,10 +2657,10 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         cache_dir=folder,
         is_archived=False,
     )
-    assert provenance_store.summarize_decision_source_verdicts(folder, ir_sha256=ms.ir_sha256) == {
-        "S1": {"supported": 1}
-    }
-    check_details = provenance_store.summarize_decision_check_details(
+    assert provenance_summary.summarize_decision_source_verdicts(
+        folder, ir_sha256=ms.ir_sha256
+    ) == {"S1": {"supported": 1}}
+    check_details = provenance_summary.summarize_decision_check_details(
         folder, ir_sha256=ms.ir_sha256
     )
     assert check_details is not None
@@ -2655,7 +2678,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
 def test_provenance_store_check_details_validation_bounds_and_readonly(
     tmp_path: Path,
 ) -> None:
-    from essay_writer.decisions import audit_cache, provenance_store
+    from essay_writer.decisions import audit_cache, provenance_store, provenance_summary
 
     sha_a = "a" * 64
     sha_b = "b" * 64
@@ -2677,10 +2700,10 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
             items_checked=bad_items,  # type: ignore[arg-type]
         )
     # Latest valid items_checked (18) still returned; summarize_decision_audit_provenance unchanged.
-    details = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    details = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_a)
     assert details is not None
     assert details["papers_ranked"] == 18
-    legacy = provenance_store.summarize_decision_audit_provenance(d)
+    legacy = provenance_summary.summarize_decision_audit_provenance(d)
     assert legacy is not None
     assert set(legacy.keys()) == {"lanes"}
 
@@ -2726,10 +2749,10 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         providers_used=[{"provider": "typesafe", "model": "typesafe-test"}],
     )
     # Mismatched ir_sha256 hides draft_items; matching sha returns capped 40 items.
-    mismatched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_b)
+    mismatched = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_b)
     assert mismatched is not None
     assert mismatched["draft_items"] == []
-    matched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    matched = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_a)
     assert matched is not None
     assert len(matched["draft_items"]) == provenance_store.MAX_DRAFT_CLAIM_CHECKS
     assert matched["draft_items"][0]["source_ids"] == ["S1"]
@@ -2810,7 +2833,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     assert len(prov_file.read_bytes()) <= provenance_store.MAX_PROVENANCE_BYTES
 
     # _clean_check_id allowlist: accepts sec-1.p1.s1, rejects prose/spaces/paths/BiDi/control.
-    assert provenance_store._clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
+    assert provenance_store.clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
     for bad_cid in (
         "has space",
         "path/to/file",
@@ -2821,7 +2844,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         "a" * 81,
         "",
     ):
-        assert provenance_store._clean_check_id(bad_cid) is None
+        assert provenance_store.clean_check_id(bad_cid) is None
 
     # Mapping branch of record_decision_source_verdicts rejects mismatched ir_sha256.
     mm_d = tmp_path / "check_mismatch"
@@ -2845,6 +2868,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
                     "k-plan": {
                         "audit_kind": "plan",
                         "resolved_provider": "gemini",
+                        "graph_sha256": sha_a,
                         "verdicts": {
                             "C1::S1": "supports_claim",
                             "C2::S2": "weak_or_tangential",
@@ -2876,7 +2900,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         },
     }
     (cache_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(json.dumps(cache_doc), encoding="utf-8")
-    from_cache = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    from_cache = provenance_summary.summarize_decision_check_details(cache_d, graph_sha256=sha_a)
     assert from_cache is not None
     assert from_cache["plan_items"] == [
         {"claim_id": "C1", "source_id": "S1", "label": "supports_claim"},
@@ -2905,20 +2929,20 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
             ],
         },
     )
-    merged = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    merged = provenance_summary.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
     assert merged is not None
     assert merged["cached_text_counts"] == {}
-    assert merged["cached_visual_counts"] == {"uncertain": 1}
+    assert merged["cached_visual_counts"] == {}
 
     # Symlink, symlinked parent, deep nesting (>1500), float, and corrupt JSON fail closed.
     sym_d = tmp_path / "sym_check_dir"
     sym_d.symlink_to(cache_d)
-    assert provenance_store.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
 
     sym_parent = tmp_path / "sym_parent"
     sym_parent.symlink_to(cache_d.parent)
     assert (
-        provenance_store.summarize_decision_check_details(
+        provenance_summary.summarize_decision_check_details(
             sym_parent / cache_d.name, ir_sha256=sha_a
         )
         is None
@@ -2944,7 +2968,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     bad_d.mkdir(mode=0o700)
     (bad_d / provenance_store.PROVENANCE_RUNS_FILENAME).write_text("{corrupt", encoding="utf-8")
     (bad_d / audit_cache.AUDIT_CACHE_FILENAME).write_text('{"x": 0.5}', encoding="utf-8")
-    assert provenance_store.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
     assert not (bad_d / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
     assert not (bad_d / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
 
@@ -2973,3 +2997,314 @@ def test_scrub_audit_text_redacts_secrets_straddling_pre_limit_boundary(
     assert leaked_prefix not in cleaned
     assert secret not in cleaned
     assert "Bearer [redacted]" in cleaned
+
+
+def test_find_plan_verdicts_for_graph_disk_memory_and_mismatches(tmp_path: Path) -> None:
+    """find_plan_verdicts_for_graph serves disk/memory hits and fails closed on mismatches."""
+    assert not hasattr(audit_cache, "MEM_CACHE")
+    assert not hasattr(audit_cache, "MEM_CACHE_LOCK")
+    assert not hasattr(cache_io, "MEM_CACHE")
+    assert not hasattr(cache_io, "MEM_CACHE_LOCK")
+
+    audit_cache.reset_audit_cache_for_tests()
+    assert cache_io.mem_cache_empty()
+    assert audit_cache.mem_cache_empty()
+
+    graph_sha = "a" * 64
+    other_graph_sha = "b" * 64
+    pv = audit_cache.PLAN_AUDIT_PROMPT_VERSION
+    disk_dir = tmp_path / "disk_hit"
+    disk_dir.mkdir()
+    audit_cache.cache_store(
+        disk_dir,
+        "URB9901-1",
+        "k_disk",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C1::S1": "contradicts_claim"},
+        provider_preference="auto",
+        expected_primary_provider="gemini",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+    )
+    audit_cache.reset_audit_cache_for_tests()
+    assert cache_io.mem_cache_empty()
+
+    assert audit_cache.find_plan_verdicts_for_graph(
+        disk_dir,
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        provider_preference="auto",
+        expected_primary_provider="gemini",
+    ) == {"C1::S1": "contradicts_claim"}
+    # Prompt-version mismatch.
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version="plan_audit_v0",
+            graph_sha256=graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    # Graph-hash mismatch.
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=other_graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    # Provider-compatibility mismatches (explicit pref and auto primary).
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="google_cloud",
+        )
+        is None
+    )
+
+    # Corrupt disk cache fails closed and never falls back to a valid memory entry.
+    audit_cache.cache_store(
+        disk_dir,
+        "URB9901-1",
+        "k_mem_shadow",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C2::S2": "supports_claim"},
+        provider_preference="gemini",
+        expected_primary_provider="gemini",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        force_memory_only=True,
+    )
+    (disk_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text("{corrupt", encoding="utf-8")
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+
+    # Memory-only hit when no disk cache file exists.
+    mem_dir = tmp_path / "mem_hit"
+    mem_dir.mkdir()
+    audit_cache.cache_store(
+        mem_dir,
+        "URB9901-1",
+        "k_mem",
+        audit_kind="plan",
+        resolved_provider="openrouter",
+        resolved_model="openrouter-test",
+        verdicts={"C3::S3": "partial_or_weak"},
+        provider_preference="openrouter",
+        expected_primary_provider="openrouter",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        force_memory_only=True,
+    )
+    assert not (mem_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+    assert not cache_io.mem_cache_empty()
+    assert audit_cache.find_plan_verdicts_for_graph(
+        mem_dir,
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        provider_preference="openrouter",
+        expected_primary_provider="openrouter",
+    ) == {"C3::S3": "partial_or_weak"}
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version=pv,
+            graph_sha256=other_graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version="plan_audit_v1",
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+
+    # Symlinked cache dir is rejected even if a valid memory entry exists for the target.
+    link_dir = tmp_path / "mem_hit_link"
+    link_dir.symlink_to(mem_dir)
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            link_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+
+
+def test_cache_io_symlink_ancestor_oversized_int_and_dangling_archived_symlink(
+    tmp_path: Path,
+) -> None:
+    """cache_io fails closed on symlinked ancestors, oversized JSON ints, and dangling archive links."""
+    real_parent = tmp_path / "real_parent"
+    real_cache = real_parent / "cache"
+    real_cache.mkdir(parents=True)
+    assert cache_io.is_safe_regular_dir(real_cache) is True
+
+    parent_link = tmp_path / "sym_parent"
+    parent_link.symlink_to(real_parent)
+    aliased_cache = parent_link / "cache"
+    audit_cache.cache_store(
+        real_cache,
+        "URB9902-1",
+        "k_ancestor",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C1::S1": "supports_claim"},
+        provider_preference="gemini",
+        expected_primary_provider="gemini",
+        prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+        graph_sha256="c" * 64,
+    )
+    assert cache_io.is_safe_regular_dir(aliased_cache) is False
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            aliased_cache,
+            prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+            graph_sha256="c" * 64,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+
+    big_int_path = real_cache / "big_int.json"
+    big_int_path.write_text('{"n": ' + ("9" * 5000) + "}", encoding="utf-8")
+    assert (
+        cache_io.read_bounded_json_dict(big_int_path, max_bytes=cache_io.MAX_AUDIT_CACHE_BYTES)
+        is None
+    )
+
+    dangling_dir = tmp_path / "dangling_arch"
+    dangling_dir.mkdir()
+    (dangling_dir / "archived.json").symlink_to(tmp_path / "does_not_exist.json")
+    assert cache_io.is_archived_dir(dangling_dir, "URB9902-1") is True
+
+
+@pytest.mark.parametrize("writer", ["run", "verdicts"])
+def test_provenance_store_transactional_helper_refuses_symlinks_archived_and_repo_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    writer: str,
+) -> None:
+    """Both provenance writers refuse symlinked sidecars/locks, archived markers, and repo writes."""
+    from essay_writer.workspace import durable
+    from essay_writer.workspace.paths import ARCHIVED_NAME
+
+    sha_a = "a" * 64
+
+    def _invoke(target_dir: Path) -> None:
+        if writer == "run":
+            provenance_store.record_decision_provenance_run(
+                target_dir,
+                stage="plan_audit",
+                providers_used=[{"provider": "gemini", "model": "gemini-test"}],
+            )
+        else:
+            provenance_store.record_decision_source_verdicts(
+                target_dir,
+                ir_sha256=sha_a,
+                verdicts_by_source={"S1": {"supported": 1}},
+            )
+
+    # Symlinked provenance file leaves target untouched.
+    sym_prov = tmp_path / f"{writer}_sym_prov"
+    sym_prov.mkdir(mode=0o700)
+    outside_prov = tmp_path / f"{writer}_outside_prov.json"
+    outside_prov.write_text('{"sentinel":true}', encoding="utf-8")
+    (sym_prov / provenance_store.PROVENANCE_RUNS_FILENAME).symlink_to(outside_prov)
+    _invoke(sym_prov)
+    assert outside_prov.read_text(encoding="utf-8") == '{"sentinel":true}'
+    assert not (sym_prov / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+
+    # Symlinked lock file refuses before opening/writing provenance.
+    sym_lock = tmp_path / f"{writer}_sym_lock"
+    sym_lock.mkdir(mode=0o700)
+    outside_lock = tmp_path / f"{writer}_outside.lock"
+    outside_lock.write_text("locked", encoding="utf-8")
+    (sym_lock / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).symlink_to(outside_lock)
+    _invoke(sym_lock)
+    assert outside_lock.read_text(encoding="utf-8") == "locked"
+    assert not (sym_lock / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Regular archived.json marker blocks writes even when essay_id is omitted.
+    arch_dir = tmp_path / f"{writer}_arch_marker"
+    arch_dir.mkdir(mode=0o700)
+    (arch_dir / ARCHIVED_NAME).write_text("{}", encoding="utf-8")
+    _invoke(arch_dir)
+    assert not (arch_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Dangling symlinked archived.json marker also blocks writes when essay_id is omitted.
+    dangling_arch = tmp_path / f"{writer}_dangling_arch"
+    dangling_arch.mkdir(mode=0o700)
+    (dangling_arch / ARCHIVED_NAME).symlink_to(tmp_path / f"{writer}_missing_arch.json")
+    _invoke(dangling_arch)
+    assert not (dangling_arch / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Repo-write refusal (pre-check and lock-time RepoSaveRefused) blocks writes without files.
+    repo_dir = tmp_path / f"{writer}_repo_refused"
+    repo_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(durable, "repo_save_refused", lambda _p: True)
+    _invoke(repo_dir)
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+
+    monkeypatch.setattr(durable, "repo_save_refused", lambda _p: False)
+
+    def _raise_refused(_p: Path) -> None:
+        raise durable.RepoSaveRefused("refused")
+
+    monkeypatch.setattr(durable, "refuse_repo_write", _raise_refused)
+    _invoke(repo_dir)
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()

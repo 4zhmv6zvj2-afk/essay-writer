@@ -21,7 +21,7 @@ import pytest
 
 from decision_model.cache import HardenedFileCacheStore
 from essay_writer.diagnostics import incident, log_io
-from essay_writer.workspace import durable, setup_store
+from essay_writer.workspace import durable, setup_store, windows_acl
 
 _REPO = Path(__file__).resolve().parents[1]
 _SRC = _REPO / "src"
@@ -258,11 +258,11 @@ def test_tool_camp_cite_os_link_non_ntfs_fallback_allocates_unique_name(
 
 def test_win32_acl_status_ignores_non_ntfs_and_raises_unexpected() -> None:
     """ERROR_INVALID_FUNCTION (1) and ERROR_NOT_SUPPORTED (50) are ignored; others raise OSError."""
-    durable._check_win32_acl_status(0, "ok")
-    durable._check_win32_acl_status(1, "fat32")
-    durable._check_win32_acl_status(50, "exfat")
+    windows_acl.check_win32_acl_status(0, "ok")
+    windows_acl.check_win32_acl_status(1, "fat32")
+    windows_acl.check_win32_acl_status(50, "exfat")
     with pytest.raises(OSError):
-        durable._check_win32_acl_status(5, "access-denied")
+        windows_acl.check_win32_acl_status(5, "access-denied")
 
 
 def test_safe_fchmod_and_write_private_zip_survive_missing_fchmod(
@@ -438,7 +438,7 @@ def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
 
 
 def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> None:
-    """``_win32_set_handle_dacl`` reopens with ``WRITE_DAC`` and refuses NULL DACLs."""
+    """``win32_set_handle_dacl`` reopens with ``WRITE_DAC`` and refuses NULL DACLs."""
     calls: list[tuple[str, Any]] = []
 
     class _FakeKernel32:
@@ -464,7 +464,7 @@ def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> 
             calls.append(("SetSecurityInfo", (handle, obj_type, sec_info, dacl)))
             return 0
 
-    durable._win32_set_handle_dacl(
+    windows_acl.win32_set_handle_dacl(
         _FakeKernel32(),
         _FakeAdvapi32(),
         42,
@@ -475,13 +475,13 @@ def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> 
         get_last_error=lambda: 0,
     )
     assert calls[0][0] == "ReOpenFile"
-    assert calls[0][1][1] & durable._WRITE_DAC
+    assert calls[0][1][1] & windows_acl.WRITE_DAC
     assert calls[1][0] == "SetSecurityInfo"
     assert calls[1][1][0] == 99
     assert calls[2] == ("CloseHandle", 99)
 
     with pytest.raises(OSError, match="NULL"):
-        durable._win32_set_handle_dacl(
+        windows_acl.win32_set_handle_dacl(
             _FakeKernel32(),
             _FakeAdvapi32(),
             42,
@@ -500,7 +500,7 @@ def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> 
         def CloseHandle(self, _handle: Any) -> int:
             raise AssertionError("must not close invalid handle")
 
-    durable._win32_set_handle_dacl(
+    windows_acl.win32_set_handle_dacl(
         _NonNtfsKernel32(),
         _FakeAdvapi32(),
         42,
@@ -511,7 +511,7 @@ def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> 
         get_last_error=lambda: 50,
     )
     with pytest.raises(OSError):
-        durable._win32_set_handle_dacl(
+        windows_acl.win32_set_handle_dacl(
             _NonNtfsKernel32(),
             _FakeAdvapi32(),
             42,
@@ -584,7 +584,7 @@ def test_win32_reopen_file_zero_last_error_raises() -> None:
             raise AssertionError("must not call SetSecurityInfo")
 
     with pytest.raises(OSError, match="unknown error"):
-        durable._win32_set_handle_dacl(
+        windows_acl.win32_set_handle_dacl(
             _ZeroErrKernel32(),
             _UnusedAdvapi32(),
             42,

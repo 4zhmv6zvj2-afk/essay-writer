@@ -1366,3 +1366,341 @@ def test_writing_sheet_rejects_invisible_unicode_and_windows_junctions(
     assert res_dir_junc.is_error is True
     assert res_dir_junc.structured_content is not None
     assert res_dir_junc.structured_content["error_code"] == "invalid-input"
+
+
+def test_writing_sheet_skip_confirm_save_notes_and_cjk_word_count_contract(tmp_path: Path) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    repo = Path(__file__).resolve().parents[1]
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+
+    # Item 2: Inline Skip confirmation strip tokens, ARIA, and trilingual copy.
+    for token in (
+        "ws-skip-confirm",
+        "ws-skip-btn",
+        "ws-skip-confirm-btn",
+        "ws-skip-cancel-btn",
+        "Skip writing sheet?",
+        "略過寫作表？",
+        "跳过写作表？",
+        "Confirm skip",
+        "確認略過",
+        "确认跳过",
+    ):
+        assert token in decoded, f"Missing Skip confirm token in sources.html: {token}"
+
+    # Item 4: Global view save button label ("Save Notes").
+    for label in ("Save Notes", "儲存筆記", "保存笔记"):
+        assert label in decoded, f"Missing Save Notes copy in sources.html: {label}"
+
+    # Item 2, 4, 6 runtime checks via Node + esbuild when available.
+    node_bin = shutil.which("node")
+    esbuild_dir = repo / "ui" / "sources" / "node_modules" / "esbuild"
+    if node_bin is None or not esbuild_dir.exists():
+        return
+
+    outdir = tmp_path / "ws_bundle"
+    script = f"""
+const assert = require("node:assert/strict");
+const esbuild = require({str(esbuild_dir)!r});
+esbuild.buildSync({{
+  entryPoints: [
+    {str(repo / "ui" / "sources" / "src" / "i18n.ts")!r},
+    {str(repo / "ui" / "sources" / "src" / "writing_sheet.ts")!r},
+  ],
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  outdir: {str(outdir)!r},
+  outExtension: {{ ".js": ".cjs" }},
+  logLevel: "silent",
+}});
+const i18n = require({str(outdir / "i18n.cjs")!r});
+const ws = require({str(outdir / "writing_sheet.cjs")!r});
+
+// Minimal DOM shim for renderWritingSheetTab
+class FakeNode {{
+  constructor(tag, text = "") {{
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this.textContent = text;
+    this.children = [];
+    this.attrs = new Map();
+    this.dataset = {{}};
+    this.listeners = new Map();
+    this.disabled = false;
+    this.hidden = false;
+    this.type = "";
+    this.value = "";
+    this.rows = 0;
+    this.title = "";
+    this.placeholder = "";
+  }}
+  appendChild(child) {{ this.children.push(child); return child; }}
+  setAttribute(k, v) {{ this.attrs.set(k, String(v)); }}
+  getAttribute(k) {{ return this.attrs.get(k) ?? null; }}
+  addEventListener(type, fn) {{
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }}
+  click() {{ for (const fn of this.listeners.get("click") || []) fn({{}}); }}
+  findAll(pred, acc = []) {{
+    if (pred(this)) acc.push(this);
+    for (const c of this.children) if (c instanceof FakeNode) c.findAll(pred, acc);
+    return acc;
+  }}
+}}
+global.document = {{
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode("#text", text),
+}};
+
+// Item 6: Chinese word-count copy uses 字詞 / 字词 instead of bare 字.
+assert.equal(i18n.fmtWsWordCount("zh-HK", 42), "42 字詞");
+assert.equal(i18n.fmtWsWordCount("zh-CN", 42), "42 字词");
+assert.equal(i18n.fmtWsTargetWords("zh-HK", 2000), "約 2,000 字詞");
+assert.equal(i18n.fmtWsTargetWords("zh-CN", 2000), "约 2,000 字词");
+assert.equal(i18n.fmtWsMetaSummary("zh-HK", 3, 2000), "3 個要點 · 約 2,000 字詞");
+assert.equal(i18n.fmtWsMetaSummary("zh-CN", 3, 2000), "3 个要点 · 约 2,000 字词");
+
+const payload = {{
+  schema_version: 1,
+  ui_language: "en",
+  active_essay_id: "URB7010-1",
+  essay_title: "Urban Policy",
+  phase: "MICRO_SHEET_AND_DRAFTING",
+  read_only: false,
+  plan_approved: true,
+  can_edit: true,
+  writing_sheet_status: "pending",
+  recommended_points: 1,
+  target_words: 1000,
+  has_draft: false,
+  saved_note_count: 0,
+  total_note_words: 0,
+  points: [{{
+    section_id: "sec-1",
+    heading: "Intro",
+    heading_subtitle: "",
+    target_words: 200,
+    goal: "Frame the problem.",
+    sources: [],
+    note_text: "",
+    word_count: 0,
+  }}],
+  empty_reason: null,
+}};
+
+let toggled = null;
+let confirmed = false;
+const resGlobal = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map(),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: false,
+  skipConfirmOpen: false,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: (open) => {{ toggled = open; }},
+  onConfirmSkip: () => {{ confirmed = true; }},
+  onSaveAndDraft: () => {{}},
+}});
+const buttonsClosed = resGlobal.root.findAll((n) => n.tagName === "BUTTON");
+assert.ok(buttonsClosed.some((b) => b.textContent === "Save Notes"));
+const skipBtnClosed = buttonsClosed.find((b) => b.dataset.focusKey === "ws-skip-btn");
+assert.equal(skipBtnClosed.getAttribute("aria-expanded"), "false");
+assert.equal(resGlobal.root.findAll((n) => n.id === "ws-skip-confirm").length, 0);
+skipBtnClosed.click();
+assert.equal(toggled, true);
+
+const resOpen = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map(),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: true,
+  skipConfirmOpen: true,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: (open) => {{ toggled = open; }},
+  onConfirmSkip: () => {{ confirmed = true; }},
+  onSaveAndDraft: () => {{}},
+}});
+assert.ok(resOpen.root.findAll((n) => n.tagName === "BUTTON").some((b) => b.textContent === "Save & Start Drafting"));
+assert.equal(resOpen.root.findAll((n) => n.id === "ws-skip-confirm").length, 1);
+const confirmBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-confirm-btn")[0];
+const cancelBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-cancel-btn")[0];
+confirmBtn.click();
+assert.equal(confirmed, true);
+cancelBtn.click();
+assert.equal(toggled, false);
+
+// Forbidden Unicode chars (Plane-14 Tag, U+2061, U+180E, BiDi RLO) are stripped
+// both in parseWritingSheetPayload and when rendering Writing Sheet directly.
+const badChars = [
+  String.fromCodePoint(0x202e),
+  String.fromCodePoint(0x2061),
+  String.fromCodePoint(0x180e),
+  String.fromCodePoint(0xe0020),
+];
+const dirty = badChars.join("");
+const dirtyPayload = {{
+  ...payload,
+  essay_title: `Title${{dirty}}Safe`,
+  empty_reason: `Empty${{dirty}}Reason`,
+  points: [{{
+    section_id: "sec-1",
+    heading: `Head${{dirty}}One`,
+    heading_subtitle: `Sub${{dirty}}One`,
+    target_words: 200,
+    goal: `Goal${{dirty}}Line`,
+    sources: [{{
+      source_id: "S1",
+      short_citation: `Doe${{dirty}}(2024)`,
+      title: `Source${{dirty}}Title`,
+      page: `12${{dirty}}a`,
+      excerpt: `Excerpt${{dirty}}Text`,
+      summary: `Summary${{dirty}}Text`,
+    }}],
+    note_text: `Note${{dirty}}Text`,
+    word_count: 2,
+  }}],
+}};
+const parsedDirty = ws.parseWritingSheetPayload(dirtyPayload);
+assert.ok(parsedDirty);
+const parsedJson = JSON.stringify(parsedDirty);
+for (const bad of badChars) {{
+  assert.ok(!parsedJson.includes(bad), `parsed payload leaked ${{JSON.stringify(bad)}}`);
+}}
+assert.equal(parsedDirty.points[0].heading, "HeadOne");
+assert.equal(parsedDirty.points[0].sources[0].summary, "SummaryText");
+assert.equal(parsedDirty.points[0].sources[0].excerpt, "ExcerptText");
+assert.equal(parsedDirty.points[0].note_text, "NoteText");
+
+const renderedDirty = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload: dirtyPayload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map([["sec-1", "S1"]]),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: false,
+  skipConfirmOpen: false,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: () => {{}},
+  onConfirmSkip: () => {{}},
+  onSaveAndDraft: () => {{}},
+}});
+const collected = [];
+renderedDirty.root.findAll((n) => {{
+  if (n.textContent) collected.push(n.textContent);
+  if (n.value) collected.push(n.value);
+  if (n.title) collected.push(n.title);
+  for (const v of n.attrs.values()) collected.push(v);
+  return false;
+}});
+const renderedText = collected.join("\\n");
+for (const bad of badChars) {{
+  assert.ok(!renderedText.includes(bad), `rendered DOM leaked ${{JSON.stringify(bad)}}`);
+}}
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node WS runtime check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_writing_sheet_projection_strips_forbidden_unicode_and_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7088-1", approve_plan=False)
+    dirty = "\u202e\u2061\u180e\U000e0020"
+    leak_path = "/Users/alice/secret/notes.pdf"
+    poison_path = "/Users/\u200balice/secret/notes.pdf"
+    from essay_writer.engine.ui_sources_scrub import scrub_ui_text
+
+    cleaned_opt = scrub_ui_text(f"See {poison_path} {dirty}done", allow_multiline_ws=True)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in cleaned_opt, f"Leaked {bad!r} in scrub_ui_text"
+
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question=f"Evaluate {poison_path} {dirty}transit.",
+            word_band=WordBand(target_words=1000, min_words=900, max_words=1100),
+            cover_spec=CoverSpec(required_fields=(), anonymous_marking=True),
+            required_headings=(f"Intro {dirty}Section",),
+            rubric_criteria=(),
+            gather_floor=1,
+        ),
+        actor="student",
+    )
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title=f"Report {poison_path} {dirty}Title",
+                    authors=(f"Alice Smith {dirty}",),
+                    year="2024",
+                    printed_pages=(f"12{dirty}",),
+                    quotes=(f"Quote {poison_path} {dirty}Body",),
+                    summary_localized=f"摘要 {dirty}內容",
+                    translated_title=f"譯名 {dirty}標題",
+                ),
+            )
+        ),
+        actor="assistant",
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose=f"Thesis {dirty}",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text=f"Claim {leak_path} {dirty}Goal",
+                    claim_text_localized=f"論點 {dirty}目標",
+                    heading_localized=f"引言 {dirty}標題",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page=f"12{dirty}",
+                            quote_or_fact=f"Fact {poison_path} {dirty}Excerpt",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    save_ui_language("zh-HK")
+
+    state = load_writing_sheet_state(essay_id="URB7088-1")
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in Writing Sheet payload"
+    pt = state.payload.points[0]
+    assert pt.heading == "引言 標題"
+    assert pt.sources[0].summary == "摘要 內容"
+    assert pt.sources[0].excerpt.endswith("Excerpt")

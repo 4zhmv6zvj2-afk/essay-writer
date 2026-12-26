@@ -10,6 +10,7 @@ import {
   fmtDraftCitationKicker,
   fmtEdgeAriaLabel,
   fmtFromPaperLabel,
+  fmtHideCheckedItems,
   fmtMoreDraftCitations,
   fmtOpenWordAria,
   fmtRoundPillLabel,
@@ -54,6 +55,7 @@ import {
   parseDraftPayload,
   renderDraftTab,
   sanitizeSingleLine,
+  sanitizeUiText,
 } from "./draft";
 import {
   type SaveChipState,
@@ -390,7 +392,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   unused: "Unused",
 };
 
-const app = new App({ name: "Essay Writer Sources", version: "0.20.2" }, {});
+const app = new App({ name: "Essay Writer Sources", version: "0.20.4" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
 let currentLang: UiLang = "en";
@@ -414,6 +416,7 @@ let wsEssayId: string | null = null;
 let wsLoading = false;
 let wsBusy = false;
 let wsStale = false;
+let wsSkipConfirmOpen = false;
 let wsSaveState: SaveChipState = "idle";
 let wsLoadSeq = 0;
 let wsSaveSeq = 0;
@@ -520,23 +523,28 @@ const MAX_ASK_LABEL_CHARS = 120;
 const MAX_ASK_FIELD_CHARS = 500;
 const MAX_ASK_FINDING_CHARS = 400;
 
+const FORBIDDEN_CTRL_BIDI_RE =
+  /[\u0000-\u001f\u007f-\u009f\u180e\u2028\u2029\p{Cf}]/u;
+
 function hasForbiddenControlOrBidi(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (
-      code <= 0x1f ||
-      code === 0x7f ||
-      (code >= 0x80 && code <= 0x9f) ||
-      code === 0x061c ||
-      code === 0x200e ||
-      code === 0x200f ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
-    ) {
-      return true;
-    }
+  return FORBIDDEN_CTRL_BIDI_RE.test(text);
+}
+
+function cleanStr(value: unknown, fallback = "", multiline = false): string {
+  return sanitizeUiText(asString(value, fallback), { multiline });
+}
+
+function cleanOptStr(value: unknown, multiline = false): string | null {
+  const raw = asOptString(value);
+  if (raw === null) {
+    return null;
   }
-  return false;
+  const cleaned = sanitizeUiText(raw, { multiline }).trim();
+  return cleaned ? cleaned : null;
+}
+
+function cleanStrArray(value: unknown, multiline = false): string[] {
+  return asStringArray(value).map((item) => sanitizeUiText(item, { multiline }));
 }
 
 function validPdfUri(value: unknown): string | null {
@@ -614,13 +622,13 @@ function parseActivityDeliverables(raw: unknown): ActivityDeliverable[] {
     if (!isRecord(entry)) {
       continue;
     }
-    const filename = asString(entry.filename).trim();
+    const filename = cleanStr(entry.filename).trim();
     if (!filename) {
       continue;
     }
     out.push({
       key: asString(entry.key),
-      label: asString(entry.label, "Word file (.docx)"),
+      label: cleanStr(entry.label, "Word file (.docx)"),
       filename,
       file_uri: validDocxUri(entry.file_uri),
     });
@@ -635,10 +643,10 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
   const roles: ActivityRoleSummary[] = Array.isArray(raw.roles)
     ? raw.roles.filter(isRecord).map((r) => ({
         role_id: asRoleId(r.role_id),
-        label: asString(r.label),
-        description: asString(r.description),
-        badge: asString(r.badge),
-        status_label: asString(r.status_label),
+        label: cleanStr(r.label),
+        description: cleanStr(r.description, "", true),
+        badge: cleanStr(r.badge),
+        status_label: cleanStr(r.status_label),
         tone: asTone(r.tone),
         step_count: parseNonNegInt(r.step_count),
       }))
@@ -649,7 +657,7 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
         edge_id: asString(e.edge_id),
         from_node: asFlowNodeId(e.from_node),
         to_node: asFlowNodeId(e.to_node),
-        label: asString(e.label),
+        label: cleanStr(e.label),
         tone: asTone(e.tone),
         active: asBool(e.active),
         event_ids: asStringArray(e.event_ids),
@@ -662,48 +670,48 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
         kind: asString(ev.kind),
         sender_role: asRoleId(ev.sender_role),
         recipient_role: asFlowNodeId(ev.recipient_role),
-        sender_label: asString(ev.sender_label),
-        recipient_label: asString(ev.recipient_label),
-        title: asString(ev.title),
-        summary: asString(ev.summary),
-        timestamp: asString(ev.timestamp),
-        round_label: asString(ev.round_label),
+        sender_label: cleanStr(ev.sender_label),
+        recipient_label: cleanStr(ev.recipient_label),
+        title: cleanStr(ev.title),
+        summary: cleanStr(ev.summary, "", true),
+        timestamp: cleanStr(ev.timestamp),
+        round_label: cleanStr(ev.round_label),
         review_round:
           typeof ev.review_round === "number" && Number.isInteger(ev.review_round)
             ? ev.review_round
             : null,
-        status_label: asString(ev.status_label),
+        status_label: cleanStr(ev.status_label),
         tone: asTone(ev.tone),
-        draft_match_label: asString(ev.draft_match_label),
+        draft_match_label: cleanStr(ev.draft_match_label),
         draft_is_current: asBool(ev.draft_is_current),
-        updated_sections: asStringArray(ev.updated_sections),
-        examiner_summary: asString(ev.examiner_summary),
+        updated_sections: cleanStrArray(ev.updated_sections),
+        examiner_summary: cleanStr(ev.examiner_summary, "", true),
         requested_changes: Array.isArray(ev.requested_changes)
           ? ev.requested_changes.filter(isRecord).map((c) => ({
-              section_label: asString(c.section_label),
-              reason: asString(c.reason),
-              excerpt: asString(c.excerpt),
-              suggested_action: asString(c.suggested_action),
+              section_label: cleanStr(c.section_label),
+              reason: cleanStr(c.reason, "", true),
+              excerpt: cleanStr(c.excerpt, "", true),
+              suggested_action: cleanStr(c.suggested_action, "", true),
               severity: c.severity === "advisory" ? "advisory" : "blocker",
             }))
           : [],
         claim_checks: Array.isArray(ev.claim_checks)
           ? ev.claim_checks.filter(isRecord).map((c) => ({
-              section_label: asString(c.section_label),
-              source_id: asString(c.source_id),
+              section_label: cleanStr(c.section_label),
+              source_id: cleanStr(c.source_id),
               status_label:
                 c.status_label === "Needs revision"
                   ? "Needs revision"
                   : c.status_label === "Advisory"
                     ? "Advisory"
                     : "Supported",
-              essay_claim: asString(c.essay_claim),
-              source_says: asString(c.source_says),
-              suggested_fix: asString(c.suggested_fix),
+              essay_claim: cleanStr(c.essay_claim, "", true),
+              source_says: cleanStr(c.source_says, "", true),
+              suggested_fix: cleanStr(c.suggested_fix, "", true),
               severity: c.severity === "blocker" ? "blocker" : "advisory",
             }))
           : [],
-        fact_check_items: asStringArray(ev.fact_check_items),
+        fact_check_items: cleanStrArray(ev.fact_check_items, true),
         deliverables: parseActivityDeliverables(ev.deliverables),
       }))
     : [];
@@ -711,9 +719,9 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
   const rawReadiness = isRecord(raw.readiness) ? raw.readiness : {};
   const readiness: FinalWordReadiness = {
     is_ready: asBool(rawReadiness.is_ready),
-    headline: asString(rawReadiness.headline, "Not ready yet"),
-    detail: asString(rawReadiness.detail),
-    status_label: asString(rawReadiness.status_label, "Not started"),
+    headline: cleanStr(rawReadiness.headline, "Not ready yet"),
+    detail: cleanStr(rawReadiness.detail, "", true),
+    status_label: cleanStr(rawReadiness.status_label, "Not started"),
     tone: asTone(rawReadiness.tone),
     deliverables: parseActivityDeliverables(rawReadiness.deliverables),
   };
@@ -730,7 +738,7 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
         ? raw.latest_draft_number
         : null,
     review_round_count: parseNonNegInt(raw.review_round_count),
-    empty_reason: asOptString(raw.empty_reason),
+    empty_reason: cleanOptStr(raw.empty_reason),
     decision_checks: parseDecisionChecks(raw.decision_checks),
   };
 }
@@ -837,10 +845,10 @@ function parseCheckStage(
       items.push({
         status_label: canon.label,
         tone: canon.tone,
-        source_label: asString(it.source_label).trim(),
-        claim_text: asString(it.claim_text).trim(),
-        source_quote: asString(it.source_quote).trim(),
-        section_label: asString(it.section_label).trim(),
+        source_label: cleanStr(it.source_label).trim(),
+        claim_text: cleanStr(it.claim_text, "", true).trim(),
+        source_quote: cleanStr(it.source_quote, "", true).trim(),
+        section_label: cleanStr(it.section_label).trim(),
       });
     }
   }
@@ -905,7 +913,8 @@ function buildCheckStageRow(
   stage: DecisionCheckStageSummary,
   options: {
     essayId: string | null;
-    summaryLabel: string;
+    showSummaryLabel: string;
+    hideSummaryLabel: string;
     claimPrefix: string;
     showPaperQuote: boolean;
     autoOpen: boolean;
@@ -938,7 +947,11 @@ function buildCheckStageRow(
     if (shouldOpen) {
       details.open = true;
     }
-    const summary = el("summary", "details-summary", options.summaryLabel);
+    const summary = el(
+      "summary",
+      "details-summary",
+      shouldOpen ? options.hideSummaryLabel : options.showSummaryLabel,
+    );
     summary.dataset.focusKey = focusKey;
     summary.addEventListener("click", () => {
       pendingFocusKey = focusKey;
@@ -948,6 +961,7 @@ function buildCheckStageRow(
     });
     details.addEventListener("toggle", () => {
       checkStageOpenByEssay.set(openKey, details.open);
+      summary.textContent = details.open ? options.hideSummaryLabel : options.showSummaryLabel;
     });
     details.appendChild(summary);
     const list = el("div", "check-items-list");
@@ -1061,7 +1075,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.plan_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "plan_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "plan_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "plan_check", n),
         claimPrefix: t(currentLang, "card.plannedClaim"),
         showPaperQuote: true,
         autoOpen: false,
@@ -1075,7 +1090,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.claim_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "claim_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "claim_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "claim_check", n),
         claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: true,
         autoOpen: checks.claim_check.issue_count > 0,
@@ -1107,7 +1123,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.pdf_page_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "pdf_page_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "pdf_page_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "pdf_page_check", n),
         claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: false,
         autoOpen: false,
@@ -1173,11 +1190,11 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     }
     projects.push({
       essay_id: entry.essay_id,
-      module: asString(entry.module),
-      title: asString(entry.title),
-      phase: asString(entry.phase),
+      module: cleanStr(entry.module),
+      title: cleanStr(entry.title),
+      phase: cleanStr(entry.phase),
       version_archived: asBool(entry.version_archived),
-      status_label: asString(entry.status_label),
+      status_label: cleanStr(entry.status_label),
       read_only: asBool(entry.read_only),
     });
   }
@@ -1195,19 +1212,19 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       ? entry.planned_claims.filter(isRecord).map((c) => ({
           claim_id: asString(c.claim_id),
           section_id: asString(c.section_id),
-          section_heading: asString(c.section_heading),
-          rhetorical_move: asString(c.rhetorical_move),
-          claim_text: asString(c.claim_text),
-          page: asOptString(c.page),
-          quote_or_fact: asString(c.quote_or_fact),
+          section_heading: cleanStr(c.section_heading),
+          rhetorical_move: cleanStr(c.rhetorical_move),
+          claim_text: cleanStr(c.claim_text, "", true),
+          page: cleanOptStr(c.page),
+          quote_or_fact: cleanStr(c.quote_or_fact, "", true),
         }))
       : [];
 
     const draft_sections: SourceUsageSection[] = Array.isArray(entry.draft_sections)
       ? entry.draft_sections.filter(isRecord).map((s) => ({
           section_id: asString(s.section_id),
-          heading: asString(s.heading),
-          pages: asStringArray(s.pages),
+          heading: cleanStr(s.heading),
+          pages: cleanStrArray(s.pages),
           citation_count: asInt(s.citation_count),
         }))
       : [];
@@ -1217,13 +1234,13 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
           .filter((c): c is Record<string, unknown> => isRecord(c) && typeof c.text === "string")
           .map((c) => ({
             section_id: asString(c.section_id),
-            section_heading: asString(c.section_heading),
+            section_heading: cleanStr(c.section_heading),
             sentence_id: asOptString(c.sentence_id),
-            text: asString(c.text),
-            page: asOptString(c.page),
+            text: cleanStr(c.text, "", true),
+            page: cleanOptStr(c.page),
             kind: c.kind === "visual" ? "visual" : "sentence",
-            backing_quote: asString(c.backing_quote).trim(),
-            backing_page: asOptString(c.backing_page),
+            backing_quote: cleanStr(c.backing_quote, "", true).trim(),
+            backing_page: cleanOptStr(c.backing_page),
           }))
       : [];
 
@@ -1241,10 +1258,10 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       ? entry.review_notes.filter(isRecord).map((n) => ({
           section_id: asString(n.section_id),
           sentence_id: asOptString(n.sentence_id),
-          severity: asString(n.severity, "advisory"),
-          essay_claim: asString(n.essay_claim),
-          source_says: asString(n.source_says),
-          suggested_fix: asString(n.suggested_fix),
+          severity: cleanStr(n.severity, "advisory"),
+          essay_claim: cleanStr(n.essay_claim, "", true),
+          source_says: cleanStr(n.source_says, "", true),
+          suggested_fix: cleanStr(n.suggested_fix, "", true),
         }))
       : [];
 
@@ -1254,25 +1271,25 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       retracted: asBool(entry.retracted),
       missing_pdf: asBool(entry.missing_pdf),
       pdf_file_uri: validPdfUri(entry.pdf_file_uri),
-      title: asString(entry.title),
-      authors: asStringArray(entry.authors),
-      year: asString(entry.year),
-      short_citation: asString(entry.short_citation, entry.source_id),
-      doi: asOptString(entry.doi),
-      journal: asOptString(entry.journal),
-      locator: asString(entry.locator),
-      formatted_reference: asString(entry.formatted_reference),
-      key_findings: asStringArray(entry.key_findings),
+      title: cleanStr(entry.title),
+      authors: cleanStrArray(entry.authors),
+      year: cleanStr(entry.year),
+      short_citation: cleanStr(entry.short_citation, entry.source_id),
+      doi: cleanOptStr(entry.doi),
+      journal: cleanOptStr(entry.journal),
+      locator: cleanStr(entry.locator),
+      formatted_reference: cleanStr(entry.formatted_reference),
+      key_findings: cleanStrArray(entry.key_findings, true),
       planned_claims,
       draft_sections,
       draft_citations,
       review_notes,
       verification_status,
       decision_verdicts: parseDecisionVerdicts(entry.decision_verdicts),
-      translated_title: asString(entry.translated_title).trim(),
-      summary_localized: asString(entry.summary_localized).trim(),
-      quotes: asStringArray(entry.quotes),
-      printed_pages: asStringArray(entry.printed_pages),
+      translated_title: cleanStr(entry.translated_title).trim(),
+      summary_localized: cleanStr(entry.summary_localized, "", true).trim(),
+      quotes: cleanStrArray(entry.quotes, true),
+      printed_pages: cleanStrArray(entry.printed_pages),
     });
   }
 
@@ -1324,9 +1341,9 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
           )
           .map((l) => ({
             stage: asString(l.stage),
-            provider: asString(l.provider).trim(),
-            model: asString(l.model).trim(),
-            prompt_version: asString(l.prompt_version).trim(),
+            provider: cleanStr(l.provider).trim(),
+            model: cleanStr(l.model).trim(),
+            prompt_version: cleanStr(l.prompt_version).trim(),
           }))
       : [];
     const fallback_hop_count = Math.max(0, asInt(rawAudit.fallback_hop_count, 0));
@@ -1354,11 +1371,11 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     schema_version: asInt(candidate.schema_version, 1),
     ui_language: resolvedLang,
     active_essay_id: asOptString(candidate.active_essay_id),
-    essay_title: asString(candidate.essay_title),
-    essay_question: asString(candidate.essay_question),
-    phase: asString(candidate.phase),
-    referencing_style: asString(candidate.referencing_style),
-    referencing_style_label: asString(candidate.referencing_style_label),
+    essay_title: cleanStr(candidate.essay_title),
+    essay_question: cleanStr(candidate.essay_question),
+    phase: cleanStr(candidate.phase),
+    referencing_style: cleanStr(candidate.referencing_style),
+    referencing_style_label: cleanStr(candidate.referencing_style_label),
     read_only: asBool(candidate.read_only),
     can_trash_archived,
     trash_scope: can_trash_archived ? trashScopeCandidate : "",
@@ -1368,7 +1385,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     projects,
     counts,
     sources,
-    empty_reason: asOptString(candidate.empty_reason),
+    empty_reason: cleanOptStr(candidate.empty_reason),
     manuscript_revision,
     manuscript_sha_short: asString(candidate.manuscript_sha_short).trim(),
     review_sha_short: asString(candidate.review_sha_short).trim(),
@@ -1545,16 +1562,36 @@ function buildVerificationControl(
   btn.appendChild(createChevron("verify-chevron", 12, 1.7));
   wrap.addEventListener("mouseenter", () => {
     alignProofPanel(wrap, panel);
+    if (wrap.dataset.dismissed !== "true") {
+      btn.setAttribute("aria-expanded", "true");
+    }
   });
   wrap.addEventListener("focusin", () => {
     alignProofPanel(wrap, panel);
+    if (wrap.dataset.dismissed !== "true") {
+      btn.setAttribute("aria-expanded", "true");
+    }
   });
   wrap.addEventListener("mouseleave", () => {
     delete wrap.dataset.dismissed;
+    if (wrap.dataset.pinned !== "true" && !wrap.contains(document.activeElement)) {
+      btn.setAttribute("aria-expanded", "false");
+    }
   });
   wrap.addEventListener("focusout", (event) => {
     if (!(event.relatedTarget instanceof Node) || !wrap.contains(event.relatedTarget)) {
       delete wrap.dataset.dismissed;
+      if (wrap.dataset.pinned !== "true") {
+        let isHovered = false;
+        try {
+          isHovered = wrap.matches(":hover");
+        } catch {
+          isHovered = false;
+        }
+        if (!isHovered) {
+          btn.setAttribute("aria-expanded", "false");
+        }
+      }
     }
   });
   btn.addEventListener("click", (event) => {
@@ -1661,9 +1698,10 @@ function formatPhase(phase: string): string {
 }
 
 async function copyText(text: string): Promise<boolean> {
+  const safeText = sanitizeUiText(text, { multiline: true });
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(safeText);
       return true;
     } catch {
       // Fall through to offscreen textarea copy.
@@ -1671,7 +1709,7 @@ async function copyText(text: string): Promise<boolean> {
   }
   try {
     const area = document.createElement("textarea");
-    area.value = text;
+    area.value = safeText;
     area.setAttribute("readonly", "true");
     area.style.position = "fixed";
     area.style.top = "-9999px";
@@ -2503,7 +2541,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       const copyBtn = el("button", "btn btn-compact", t(currentLang, "card.copy"));
       copyBtn.type = "button";
       copyBtn.addEventListener("click", async () => {
-        const ok = await copyText(card.formatted_reference);
+        const ok = await copyText(sanitizeUiText(card.formatted_reference));
         copyBtn.textContent = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
         window.setTimeout(() => {
           copyBtn.textContent = t(currentLang, "card.copy");
@@ -3559,6 +3597,7 @@ function resetWsForEssaySwitch(): void {
   wsSaveSeq += 1;
   wsLoading = false;
   wsStale = false;
+  wsSkipConfirmOpen = false;
   pendingDeferredRender = false;
   wsPayload = null;
   wsEssayId = null;
@@ -3823,6 +3862,7 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
 }
 
 async function runWsSkip(): Promise<void> {
+  wsSkipConfirmOpen = false;
   return runWsSubmission({
     action: "skip",
     errorKey: "ws.skipError",
@@ -3840,12 +3880,17 @@ async function runWsSkip(): Promise<void> {
 }
 
 async function runWsSaveAndDraft(): Promise<void> {
+  const hadSkipConfirm = wsSkipConfirmOpen;
+  wsSkipConfirmOpen = false;
   return runWsSubmission({
     action: "save",
     collectNotes: () => {
       const notes = collectWsNotesPayload();
       if (!notes.some((n) => n.text.trim().length > 0)) {
         setNotice(t(currentLang, "ws.saveEmptyError"), "warn");
+        if (hadSkipConfirm && activeTab === "writing_sheet") {
+          render();
+        }
         return null;
       }
       return notes;
@@ -4433,8 +4478,10 @@ function render(): void {
   announceStatus("");
 
   if (activeTab === "writing_sheet") {
-    const shouldRestoreTrashFocus = Boolean(pendingFocusKey?.startsWith("trash-"));
-    if (!shouldRestoreTrashFocus) {
+    const shouldRestoreFocus = Boolean(
+      pendingFocusKey?.startsWith("trash-") || pendingFocusKey?.startsWith("ws-skip-"),
+    );
+    if (!shouldRestoreFocus) {
       pendingFocusKey = null;
     }
     if (currentPayload) {
@@ -4451,10 +4498,25 @@ function render(): void {
       saveState: wsSaveState,
       isLoading: wsLoading,
       isBusy: wsBusy,
+      canSendMessage,
+      skipConfirmOpen: wsSkipConfirmOpen,
       onNoteInput: () => {
         scheduleWsAutoSave();
       },
-      onSkip: () => {
+      onToggleSkipConfirm: (open) => {
+        if (wsBusy) {
+          return;
+        }
+        wsSkipConfirmOpen = open;
+        pendingFocusKey = open ? "ws-skip-cancel-btn" : "ws-skip-btn";
+        render();
+      },
+      onConfirmSkip: () => {
+        if (wsBusy) {
+          return;
+        }
+        wsSkipConfirmOpen = false;
+        pendingFocusKey = "ws-skip-btn";
         void runWsSkip();
       },
       onSaveAndDraft: () => {
@@ -4463,7 +4525,7 @@ function render(): void {
     });
     wsStatusChipEl = statusChipEl;
     contentEl.appendChild(root);
-    if (!(shouldRestoreTrashFocus && restorePendingFocus())) {
+    if (!(shouldRestoreFocus && restorePendingFocus())) {
       restoreActiveTextFocus(savedTextFocus);
     }
     return;
@@ -4703,29 +4765,51 @@ document.addEventListener("keydown", (event) => {
     render();
     return;
   }
+  if (activeTab === "writing_sheet" && wsSkipConfirmOpen && !wsBusy) {
+    event.preventDefault();
+    wsSkipConfirmOpen = false;
+    pendingFocusKey = "ws-skip-btn";
+    render();
+    return;
+  }
   if (activeTab === "draft" && draftSelectedKey !== null) {
     event.preventDefault();
     closeDraftDrawer();
     return;
   }
   const active = document.activeElement;
-  const activeWrap =
-    active instanceof HTMLElement
-      ? (active.closest(".verify-proof-wrap") as HTMLElement | null)
-      : null;
-  const hadPinned = document.querySelector('.verify-proof-wrap[data-pinned="true"]') !== null;
-  unpinAllProofPanels();
-  if (activeWrap) {
-    activeWrap.dataset.dismissed = "true";
-    const pillBtn = activeWrap.querySelector<HTMLElement>(".verify-pill-btn");
-    if (pillBtn) {
-      pillBtn.setAttribute("aria-expanded", "false");
-      if (active !== pillBtn) {
-        pillBtn.focus();
-      }
+  const proofWraps = document.querySelectorAll<HTMLElement>(".verify-proof-wrap");
+  let dismissedAnyProof = false;
+  for (const wrap of proofWraps) {
+    const isPinned = wrap.dataset.pinned === "true";
+    const pillBtn = wrap.querySelector<HTMLElement>(".verify-pill-btn");
+    const isExpanded = pillBtn?.getAttribute("aria-expanded") === "true";
+    const isActiveInside = active instanceof Node && wrap.contains(active);
+    let isHovered = false;
+    let isFocusWithin = false;
+    try {
+      isHovered = wrap.matches(":hover");
+    } catch {
+      isHovered = false;
     }
-    event.preventDefault();
-  } else if (hadPinned) {
+    try {
+      isFocusWithin = wrap.matches(":focus-within");
+    } catch {
+      isFocusWithin = isActiveInside;
+    }
+    if (isPinned || isHovered || isFocusWithin || isActiveInside || isExpanded) {
+      delete wrap.dataset.pinned;
+      wrap.dataset.dismissed = "true";
+      if (pillBtn) {
+        pillBtn.setAttribute("aria-expanded", "false");
+        if (isActiveInside && active !== pillBtn) {
+          pillBtn.focus();
+        }
+      }
+      dismissedAnyProof = true;
+    }
+  }
+  if (dismissedAnyProof) {
     event.preventDefault();
   }
 });
@@ -4779,6 +4863,12 @@ function switchTab(nextTab: TabKey): void {
   cancelDraftSearch();
   const prevTab = activeTab;
   activeTab = nextTab;
+  if (!trashInFlight) {
+    setNotice(null);
+  }
+  if (prevTab === "writing_sheet") {
+    wsSkipConfirmOpen = false;
+  }
   if (prevTab === "draft" && nextTab !== "draft") {
     void clearDraftModelContext();
   }
@@ -4856,6 +4946,7 @@ refreshBtn.addEventListener("click", () => {
     return;
   }
   resetTrashState();
+  wsSkipConfirmOpen = false;
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
   void fetchSourcesState(targetEssay);
   if (activeTab === "writing_sheet") {
@@ -4939,6 +5030,14 @@ app.onhostcontextchanged = (ctx) => {
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
   }
+  if (ctx.locale && !currentPayload) {
+    const nextLang = normalizeUiLang(ctx.locale);
+    if (nextLang !== currentLang) {
+      currentLang = nextLang;
+      applyChromeI18n();
+      render();
+    }
+  }
 };
 
 async function start(): Promise<void> {
@@ -4951,6 +5050,10 @@ async function start(): Promise<void> {
     }
     if (ctx?.styles?.variables) {
       applyHostStyleVariables(ctx.styles.variables);
+    }
+    if (ctx?.locale && !currentPayload) {
+      currentLang = normalizeUiLang(ctx.locale);
+      applyChromeI18n();
     }
     canUpdateModelContext = Boolean(app.getHostCapabilities()?.updateModelContext);
     canSendMessage = Boolean(app.getHostCapabilities()?.message);

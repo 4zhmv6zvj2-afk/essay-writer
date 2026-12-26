@@ -8,7 +8,7 @@ import sys
 import time
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -121,6 +121,12 @@ def _adc_file_is_present(adc_path: Path) -> bool:
     return stat.S_ISREG(st.st_mode)
 
 
+def _coerce_headers(raw: object) -> dict[str, str] | None:
+    if raw is None or not hasattr(raw, "items"):
+        return None
+    return {str(k): str(v) for k, v in raw.items()}
+
+
 class EssayWriterTransport:
     """Adapter delegating all outbound HTTP to ``safe_url.open_url``."""
 
@@ -144,8 +150,7 @@ class EssayWriterTransport:
         try:
             with safe_url.open_url(request.url, **open_kwargs) as response:
                 status = int(getattr(response, "status", 200) or 200)
-                raw_headers = getattr(response, "headers", None)
-                headers = dict(raw_headers) if isinstance(raw_headers, Mapping) else {}
+                headers = _coerce_headers(getattr(response, "headers", None)) or {}
                 raw_body = response.read()
         except safe_url.GaveUp as exc:
             if exc.status is not None:
@@ -155,26 +160,20 @@ class EssayWriterTransport:
                     status=exc.status,
                     headers=exc.headers,
                 ) from exc
-            if isinstance(exc.__cause__, TimeoutError) or isinstance(exc.reason, TimeoutError):
-                raise TransportError("timeout", safe_url.TIMEOUT_COPY) from exc
-            if exc.reason == safe_url.TIMEOUT_COPY:
+            if (
+                isinstance(exc.__cause__, TimeoutError)
+                or isinstance(exc.reason, TimeoutError)
+                or exc.reason == safe_url.TIMEOUT_COPY
+            ):
                 raise TransportError("timeout", safe_url.TIMEOUT_COPY) from exc
             raise TransportError("network_error", str(exc.reason)) from exc
         except TimeoutError as exc:
             raise TransportError("timeout", safe_url.TIMEOUT_COPY) from exc
         except urllib.error.HTTPError as exc:
             err_status = int(exc.code or 0) or None
-            err_headers = (
-                {str(k): str(v) for k, v in exc.headers.items()}
-                if exc.headers is not None and hasattr(exc.headers, "items")
-                else None
-            )
             if err_status is not None:
                 raise TransportError(
-                    "http_error",
-                    str(exc),
-                    status=err_status,
-                    headers=err_headers,
+                    "http_error", str(exc), status=err_status, headers=_coerce_headers(exc.headers)
                 ) from exc
             raise TransportError("network_error", str(exc)) from exc
         except (safe_url.Refused, urllib.error.URLError, OSError, ValueError) as exc:

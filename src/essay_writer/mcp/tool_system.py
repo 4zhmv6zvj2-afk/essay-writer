@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -21,7 +20,6 @@ from essay_writer.diagnostics.pack_backup import (
     verify_sequence_backup,
 )
 from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
-from essay_writer.domain.ir import SCHEMA_VERSION
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
@@ -38,19 +36,29 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
     extract_capabilities_mapping,
-    stage_pending_action,
     supports_elicitation,
 )
 from essay_writer.mcp.popup_copy import restore_backup_popup_body
 from essay_writer.mcp.schemas import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
+from essay_writer.mcp.system_snapshot import (
+    SENSITIVE_KEY_TOKENS as _SENSITIVE_KEY_TOKENS,
+)
+from essay_writer.mcp.system_snapshot import (
+    build_scrubbed_sequence_snapshot as _build_scrubbed_sequence_snapshot,
+)
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
 )
 from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.lexical_guards import (
+    is_blocked_handoff_filename,
+    validate_lexical_path_text,
+)
 from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     confine,
@@ -66,21 +74,6 @@ from essay_writer.workspace.ui_language import (
     UiLanguage,
     load_ui_language,
     save_ui_language,
-)
-
-_SENSITIVE_KEY_TOKENS: Final[frozenset[str]] = frozenset(
-    {
-        "api_key",
-        "apikey",
-        "authorization",
-        "bearer",
-        "cookie",
-        "email",
-        "mailto",
-        "password",
-        "secret",
-        "token",
-    }
 )
 
 _PRE_UPDATE_FORMAT_NOTICE: Final[str] = (
@@ -192,89 +185,6 @@ def _sanitize_mcp_client_capabilities(
     return sanitized
 
 
-def _scrub_json_value(value: Any) -> Any:
-    """Recursively redact secrets, emails, tokens, and local home/volume paths."""
-    if isinstance(value, str):
-        return redaction.scrub(value)
-    if isinstance(value, Mapping):
-        cleaned: dict[str, Any] = {}
-        for k, v in value.items():
-            key_str = str(k)
-            lowered = key_str.casefold()
-            if any(tok in lowered for tok in _SENSITIVE_KEY_TOKENS):
-                cleaned[key_str] = redaction.REDACTED
-            else:
-                cleaned[key_str] = _scrub_json_value(v)
-        return cleaned
-    if isinstance(value, list):
-        return [_scrub_json_value(item) for item in value]
-    if isinstance(value, tuple):
-        return [_scrub_json_value(item) for item in value]
-    return value
-
-
-def _discover_sequence_dbs() -> list[tuple[str, Path]]:
-    """Find non-symlink sequence.db files under Essay-writer/ for automatic support bundles."""
-    essay_root = workspace_root() / SETUP_DIRNAME
-    if essay_root.is_symlink() or not essay_root.is_dir():
-        return []
-    found: list[tuple[str, Path]] = []
-    for db_file in sorted(essay_root.rglob(SEQUENCE_DB_NAME)):
-        if db_file.is_symlink() or not db_file.is_file():
-            continue
-        cur = db_file.parent
-        symlinked = False
-        while cur != essay_root and cur.parent != cur:
-            if cur.is_symlink():
-                symlinked = True
-                break
-            cur = cur.parent
-        if symlinked:
-            continue
-        rel = db_file.relative_to(essay_root).parts
-        if len(rel) >= 4 and rel[1] == "versions" and rel[2].isdigit():
-            seq_id = f"{rel[0]}-{rel[2]}"
-        elif len(rel) >= 2:
-            seq_id = rel[0]
-        else:
-            seq_id = "sequence"
-        found.append((seq_id, db_file))
-    return found
-
-
-def _build_scrubbed_sequence_snapshot(
-    essay_id: str | None,
-    db_path: Path | None = None,
-) -> bytes:
-    """Build a redaction-scrubbed sequence-snapshot.json payload for support bundles."""
-    if essay_id:
-        store = SequenceStore.open_readonly(essay_id, db_path=db_path)
-        raw_snap = store.export_debug_snapshot()
-        scrubbed = _scrub_json_value(raw_snap)
-    else:
-        discovered = _discover_sequence_dbs()
-        if len(discovered) == 1:
-            seq_id, path = discovered[0]
-            raw_snap = SequenceStore.open_readonly(seq_id, db_path=path).export_debug_snapshot()
-            scrubbed = _scrub_json_value(raw_snap)
-        else:
-            snapshots = [
-                _scrub_json_value(
-                    SequenceStore.open_readonly(seq_id, db_path=path).export_debug_snapshot()
-                )
-                for seq_id, path in discovered
-            ]
-            scrubbed = {
-                "schema_version": SCHEMA_VERSION,
-                "exists": bool(snapshots),
-                "sequences": snapshots,
-            }
-    encoded = (json.dumps(scrubbed, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode(
-        "utf-8"
-    )
-    return redaction.redact_bytes(encoded)
-
-
 @dataclass(frozen=True, slots=True)
 class _SystemContext:
     action: str
@@ -316,6 +226,24 @@ def _action_setup(ctx: _SystemContext) -> types.CallToolResult:
     install_gb = coerce_bool(ctx.args.get("install_grokbuild"), default=False)
     app_path = optional_str(ctx.args, "app_path")
     kb1_path = optional_str(ctx.args, "kb1_path")
+    for raw_folder, label in ((app_path, "app_path"), (kb1_path, "kb1_path")):
+        if raw_folder is not None:
+            try:
+                validate_lexical_path_text(
+                    raw_folder,
+                    label=label,
+                    reject_traversal=True,
+                    reject_backslash_root=True,
+                )
+            except ValueError as exc:
+                return make_result(
+                    tool="essay_system",
+                    action=ctx.action,
+                    ok=False,
+                    error_code="invalid-input",
+                    summary=str(exc),
+                    next_step="Provide a valid local folder path and try setup again.",
+                )
     consensus_api_key = optional_str(ctx.args, "consensus_api_key")
     unpaywall_email = optional_str(ctx.args, "unpaywall_email")
     openalex_api_key = optional_str(ctx.args, "openalex_api_key")
@@ -504,15 +432,18 @@ def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
 
 
 def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
+    dest_raw = optional_str(ctx.args, "output_path")
+    raw_dest: Path | None = None
+    if dest_raw is not None:
+        raw_dest = validate_lexical_path_text(
+            dest_raw,
+            label="support bundle path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
     ws_root = workspace_root()
     ws_resolved = ws_root.resolve()
-    dest_raw = optional_str(ctx.args, "output_path")
-    if dest_raw is not None:
-        if "\x00" in dest_raw or "\n" in dest_raw or "\r" in dest_raw:
-            raise ValueError("That support bundle path is not valid.")
-        if any(part == ".." for part in dest_raw.replace("\\", "/").split("/")):
-            raise ValueError("Support bundle paths cannot climb out of the workspace.")
-        raw_dest = Path(dest_raw).expanduser()
+    if dest_raw is not None and raw_dest is not None:
         if raw_dest.is_absolute():
             refuse_absolute_symlink_chain(raw_dest)
             dest = raw_dest
@@ -598,17 +529,33 @@ def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
 
 def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
     mac_dir_raw = optional_str(ctx.args, "documents_dir")
-    mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
+    mac_dir = (
+        validate_lexical_path_text(
+            mac_dir_raw,
+            label="Documents folder path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        if mac_dir_raw is not None
+        else None
+    )
     source_raw = optional_str(ctx.args, "source_path")
     targets: list[Path] = []
     if source_raw:
-        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
-            raise ValueError("That deliverable path is not valid.")
-        if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
-            raise ValueError("Deliverable paths cannot climb out of the workspace.")
+        cand = validate_lexical_path_text(
+            source_raw,
+            label="deliverable path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        if not cand.is_absolute():
+            raw_rel_parts = source_raw.replace("\\", "/").split("/")
+            if any(not part or part == "." or part != part.strip() for part in raw_rel_parts):
+                raise ValueError("That deliverable path is not valid.")
+        if is_blocked_handoff_filename(cand.name):
+            raise ValueError("Internal or private support files cannot be copied to Documents.")
         ws_root = workspace_root()
         essays_root = (ws_root / SETUP_DIRNAME).resolve()
-        cand = Path(source_raw).expanduser()
         if cand.is_absolute():
             refuse_absolute_symlink_chain(cand)
         else:
@@ -621,8 +568,8 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
         if cand.is_symlink() or not cand.is_file():
             raise ValueError("Provide a regular compiled deliverable file inside your workspace.")
         cand_resolved = cand.resolve()
-        if cand_resolved.name.casefold() in {*SETUP_SENSITIVE_FILES, "incident.jsonl"} or (
-            cand_resolved.name == diagnostics_incident.BUNDLE_NAME
+        if is_blocked_handoff_filename(cand_resolved.name) or (
+            cand_resolved.name.casefold() == diagnostics_incident.BUNDLE_NAME.casefold()
         ):
             raise ValueError("Internal or private support files cannot be copied to Documents.")
         if not cand_resolved.is_relative_to(essays_root):

@@ -346,7 +346,18 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                         ],
                     },
                 )
+                assert sheet_res["data"]["staged"] is True
                 assert sheet_res["data"]["imported_count"] == 3
+                sheet_confirmed = await _call_ok(
+                    writer,
+                    "essay_draft",
+                    {
+                        "action": "confirm_action",
+                        "essay_id": essay_id,
+                        "tx_id": sheet_res["data"]["tx_id"],
+                    },
+                )
+                assert sheet_confirmed["data"]["imported_count"] == 3
 
                 # Fresh 1-section slice returns only sec-1 and its mapped source S1.
                 slice1 = await _call_ok(

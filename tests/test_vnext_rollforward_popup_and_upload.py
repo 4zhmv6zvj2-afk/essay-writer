@@ -14,7 +14,7 @@ from helpers import setup_workspace, write_standard_pdf
 from mcp import types
 
 from essay_writer.engine.fsm import Phase, compute_phase
-from essay_writer.mcp.confirm_mw import build_elicitation_request
+from essay_writer.mcp.elicitation import build_elicitation_request
 from essay_writer.mcp.server_vnext import (
     dispatch_reviewer_tool,
     dispatch_writer_tool,

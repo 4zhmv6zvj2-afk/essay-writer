@@ -13,16 +13,16 @@ from helpers import open_sequence, store_confirmed_question
 
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import rerank as decision_rerank
+from essay_writer.decisions.audit_cache import scrub_audit_text
 from essay_writer.domain.source_relevance import (
     DecisionVerdict,
     RelevanceContext,
     RelevanceVerdict,
     apply_decision_verdicts,
-    sanitize_decision_text,
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
-from essay_writer.research import resolvers, safe_url, search
+from essay_writer.research import safe_url, search, search_cards, snowball
 from essay_writer.research.search_state import load_search_card
 from tests._decision_audit_helpers import _stub_openrouter_decision_url
 
@@ -51,7 +51,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert dv.study_type == "other_or_unclear_type"
 
     dirty = "<jats:p>Study &#91;P1&#93; [S2] [C14] [R1] \u202e\x00 &amp; policy</jats:p>"
-    cleaned = sanitize_decision_text(dirty, max_chars=200)
+    cleaned = scrub_audit_text(dirty, max_chars=200)
     for academic_tag in ("[P1]", "[S2]", "[C14]", "[R1]"):
         assert academic_tag in cleaned
     assert "<jats:p>" not in cleaned
@@ -60,7 +60,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert "Study" in cleaned and "& policy" in cleaned
 
     entity_dirty = "&lt;script&gt;alert(1)&lt;/script&gt; &#91;P1&#93; ignore"
-    entity_cleaned = sanitize_decision_text(entity_dirty, max_chars=200)
+    entity_cleaned = scrub_audit_text(entity_dirty, max_chars=200)
     assert "<script>" not in entity_cleaned.lower()
     assert "</script>" not in entity_cleaned.lower()
     assert "[P1]" in entity_cleaned
@@ -283,7 +283,9 @@ def test_search_preview_runs_reranker_once_and_save_preserves_parity_offline(
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
             is_grid = qid.split("_", 1)[0] in grid_pids
-            if spec["type"] == "noul":
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif spec["type"] == "noul":
                 answers[qid] = {"probability": 0.05 if is_grid else 0.95}
             else:
                 answers[qid] = {
@@ -461,7 +463,11 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
             assert body["questions"]["choice_q"]["criteria"] == {"a": "a", "b": "b"}
             return _resp({"answers": {"choice_q": "b"}})
         answers = {
-            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.01
+                if qid == "prompt_injection_detected"
+                else (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
         }
         return _resp({"answers": answers})
@@ -584,7 +590,7 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
         section_claims=("SECRET_CLAIM_IN_SNOWBALL",),
         skip_off_topic=False,
     )
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/seed"], max_prior=1, max_later=0, relevance_context=ctx
     )
     assert res["requests_made"] == 2
@@ -1054,7 +1060,9 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
             is_first = qid.startswith("p01_")
-            if spec["type"] == "noul":
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif spec["type"] == "noul":
                 answers[qid] = {"probability": 0.05 if is_first else 0.90}
             else:
                 answers[qid] = {"choice": "empirical_study"}
@@ -1242,7 +1250,13 @@ def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(
         seen_first_title.append(inner["papers"][0]["title"])
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1298,7 +1312,13 @@ def test_rerank_query_scrubs_pii_secrets_and_local_paths_before_transport(
         body = json.loads(raw_text)
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1381,7 +1401,13 @@ def test_rerank_query_scrub_blocks_double_encoded_entities_file_uris_and_prefixe
         body = json.loads(raw_text)
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1422,7 +1448,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from essay_writer.diagnostics.redaction import ml_events_path
-    from essay_writer.research import resolvers, search
+    from essay_writer.research import search
 
     _enable_live_rerank(monkeypatch)
     monkeypatch.setenv("GEMINI_API_KEY", "gem-sentinel-key")
@@ -1466,13 +1492,17 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch.setattr(safe_url, "open_url", refused_sentinel_open)
     sent_refused: dict[str, bool] = {}
     res_refused = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_refused)
-    assert res_refused is not None
+    assert res_refused is None
     assert sent_refused == {}
 
     def missing_paper_q_open(url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers = {
-            qid: (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.05
+                if qid == "prompt_injection_detected"
+                else (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
             if qid != "p01_fit"
         }
@@ -1532,7 +1562,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch.setattr(safe_url, "open_url", flagged_sentinel_open)
     sent_flagged: dict[str, bool] = {}
     res_flagged = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_flagged)
-    assert res_flagged is not None
+    assert res_flagged is None
     assert sent_flagged == {"prompt_injection_detected": True}
     ev_rows = [
         json.loads(line)
@@ -1553,7 +1583,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     }
     search._apply_decision_rerank_to_card(card, ctx)
     assert card.get("untrusted_source_warning") is True
-    compact = search._save_reply_card(card)
+    compact = search_cards.save_reply_card(card)
     assert compact.get("untrusted_source_warning") is True
     _no_floats_anywhere(card)
 
@@ -1569,7 +1599,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         )
     ]
     sb_sentinel: dict[str, bool] = {}
-    _ = resolvers._rank_snowball_bucket(
+    _ = snowball._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -1593,7 +1623,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
             }
         ),
     )
-    _ = resolvers._rank_snowball_bucket(
+    _ = snowball._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -1689,7 +1719,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     assert dig_save["candidate_summary"] == dig_prev["candidate_summary"]
     _no_floats_anywhere(dig_save)
 
-    monkeypatch.setattr(resolvers, "resolver_mode", lambda: "live")
+    monkeypatch.setattr(safe_url, "resolver_mode", lambda: "live")
 
     def snowball_http(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
@@ -1729,7 +1759,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         return flagged_sentinel_open(url, **kwargs)
 
     monkeypatch.setattr(safe_url, "open_url", snowball_http)
-    sb_end2end = resolvers.openalex_snowball(
+    sb_end2end = snowball.openalex_snowball(
         ["10.1000/seed-1"],
         max_prior=1,
         max_later=0,
@@ -1785,8 +1815,6 @@ def test_apply_decision_verdicts_dead_sem_gate_removal_grid_equivalence() -> Non
 def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallback(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.research import resolvers
-
     _enable_live_rerank(monkeypatch)
     gem_secret = "AIza" + "SyPhase2SecretKey123456"
     or_secret = "sk-or-v1-" + "phase2backupkey98765"
@@ -1927,7 +1955,7 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
         return _resp({"error": f"bad key {gem_secret}"}, status=401)
 
     monkeypatch.setattr(safe_url, "open_url", fake_snowball_open)
-    sb = resolvers.openalex_snowball([seed_doi], relevance_context=ctx)
+    sb = snowball.openalex_snowball([seed_doi], relevance_context=ctx)
     assert len(sb["prior_classics"]) == 1
     assert len(sb["later_responses"]) == 1
     assert sb["decision_fallback"] == {
@@ -2125,7 +2153,7 @@ def test_rerank_provenance_out_and_search_card_recording(
 ) -> None:
     import urllib.parse
 
-    from essay_writer.decisions import provenance_store, rerank
+    from essay_writer.decisions import provenance_summary, rerank
     from essay_writer.research import search as search_mod
     from essay_writer.workspace.paths import work_dir
     from tests._decision_audit_helpers import _fake_gem_key
@@ -2184,7 +2212,7 @@ def test_rerank_provenance_out_and_search_card_recording(
     monkeypatch.setattr(search_mod, "resolver_mode", lambda: "live")
     search_mod._apply_decision_rerank_to_card(card, ctx, essay_id=seq_id)
 
-    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
@@ -2198,7 +2226,7 @@ def test_rerank_provenance_out_and_search_card_recording(
             "fallback_to_local": False,
         }
     ]
-    details = provenance_store.summarize_decision_check_details(seq_dir)
+    details = provenance_summary.summarize_decision_check_details(seq_dir)
     assert details is not None
     assert details["papers_ranked"] == 1
 
@@ -2209,7 +2237,7 @@ def test_snowball_records_discovery_rerank_provenance(
 ) -> None:
     import urllib.parse
 
-    from essay_writer.decisions import provenance_store, rerank
+    from essay_writer.decisions import provenance_summary, rerank
     from essay_writer.engine.research_ops import run_snowball_for_sequence
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
@@ -2289,7 +2317,7 @@ def test_snowball_records_discovery_rerank_provenance(
     sb_res = run_snowball_for_sequence(store, seed_dois=["10.1000/seed-snow"])
     assert sb_res.idle is False
     assert "provenance_out" not in sb_res.data
-    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
@@ -2303,7 +2331,7 @@ def test_snowball_records_discovery_rerank_provenance(
             "fallback_to_local": False,
         }
     ]
-    sb_details = provenance_store.summarize_decision_check_details(seq_dir)
+    sb_details = provenance_summary.summarize_decision_check_details(seq_dir)
     assert sb_details is not None
     assert sb_details["papers_ranked"] == 1
 

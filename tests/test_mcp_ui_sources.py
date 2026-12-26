@@ -1231,7 +1231,7 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
     assert delivs["docx_path"]["filename"] == "ACT8001-1-final.docx"
     assert delivs["docx_path"]["file_uri"] == final_docx.resolve().as_uri()
     assert delivs["findings_path"]["file_uri"] is None
-    assert delivs["comments_path"]["file_uri"] is None
+    assert "comments_path" not in delivs
     assert delivs["track_changes_path"]["file_uri"] is None
 
     serialized = json.dumps(activity)
@@ -1281,6 +1281,15 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
     assert "docx_path" not in by_key
     assert by_key["findings_path"]["file_uri"] is None
     assert by_key["comments_path"]["file_uri"] is None
+
+    # Direct symlink escape probe on _resolve_verified_deliverables also fails closed.
+    probed_sym = _resolve_verified_deliverables(
+        seq_folder,
+        {"comments_path": str(sym_docx)},
+        expected_hashes={sym_docx.name: outside_sha},
+    )
+    assert len(probed_sym) == 1
+    assert probed_sym[0]["file_uri"] is None
 
     # Empty / missing workspace still attaches a valid float-free activity payload.
     empty_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "MISS9999-1"})
@@ -1439,6 +1448,7 @@ def test_ui_sources_state_decision_checks_end_to_end_readonly_and_fail_closed(
                     "plan-k1": {
                         "audit_kind": "plan",
                         "resolved_provider": "gemini",
+                        "graph_sha256": audit_cache.sha256_canonical(cg.to_dict()),
                         "verdicts": {
                             f"{first_node.claim_id}::S1": "weak_or_tangential",
                         },

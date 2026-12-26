@@ -1520,9 +1520,9 @@ def test_fresh_start_from_compiled_v1_stage2_and_stage1_and_store_validation(
         "common-notes.md": b"Common module guidance",
         "extracted-text/gonzalez-2023.txt": b"Extracted source text",
         "search-results.json": b'{"hits": []}',
-        "download-run.json": b'{"downloaded": 1}',
         "output/research-summary.md": b"Saved research summary",
     }
+    (v1_folder / "download-run.json").write_bytes(b'{"downloaded": 1}')
     for rel, content in kept_files.items():
         p = v1_folder / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1555,6 +1555,7 @@ def test_fresh_start_from_compiled_v1_stage2_and_stage1_and_store_validation(
     for excluded in (
         "writing-sheet.docx",
         "first-draft.md",
+        "download-run.json",
         f"{module}-final.docx",
         f"{module}-findings.docx",
         f"{module}-comments.docx",
@@ -1986,3 +1987,59 @@ def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
 
     assert parent_db.read_bytes() == parent_db_bytes
     assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
+
+
+def test_roll_forward_sequence_warnings_omit_raw_exception_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Post-publish warnings preserve plain-English meaning without leaking raw exception text."""
+    import essay_writer.engine.roll_forward as roll_forward_mod
+
+    v1_id, _v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9606")
+    leaks = {
+        "pointer": "pointer-boom /Users/alice/private/last.txt",
+        "phase": "phase-boom /Users/alice/private/phase.db",
+        "comments": "comments-boom /Users/alice/private/comments.db",
+        "archive": "archive-boom /Users/alice/private/parent.db",
+        "reopen": "reopen-boom /Users/alice/private/child.db",
+    }
+
+    def _boom_pointer(_module: str, _num: int) -> None:
+        raise OSError(leaks["pointer"])
+
+    def _boom_phase(_store: SequenceStore) -> Any:
+        raise RuntimeError(leaks["phase"])
+
+    def _boom_comments(self: SequenceStore) -> list[dict[str, Any]]:
+        raise ValueError(leaks["comments"])
+
+    def _boom_archived(self: SequenceStore) -> bool:
+        raise RuntimeError(leaks["archive"])
+
+    monkeypatch.setattr(roll_forward_mod, "write_last_saved", _boom_pointer)
+    monkeypatch.setattr(roll_forward_mod, "compute_phase", _boom_phase)
+    monkeypatch.setattr(SequenceStore, "load_tutor_comments", _boom_comments)
+    monkeypatch.setattr(SequenceStore, "is_version_archived", _boom_archived)
+
+    r2 = roll_forward_sequence(v1_id, target_stage=2)
+    warnings = r2["warnings"]
+    assert any("last-saved version pointer" in w for w in warnings)
+    assert any("Could not compute phase" in w for w in warnings)
+    assert any("Could not read tutor comments" in w for w in warnings)
+    assert any("Could not read archive status" in w for w in warnings)
+    for leak in leaks.values():
+        assert all(leak not in w for w in warnings)
+        assert all("/Users/alice" not in w for w in warnings)
+
+    orig_open_readonly = SequenceStore.open_readonly
+
+    def _boom_reopen(cls: type[SequenceStore], essay_id: str, **kwargs: Any) -> SequenceStore:
+        if essay_id.endswith("-3"):
+            raise OSError(leaks["reopen"])
+        return orig_open_readonly(essay_id, **kwargs)
+
+    monkeypatch.setattr(SequenceStore, "open_readonly", classmethod(_boom_reopen))
+    r3 = roll_forward_sequence(v1_id, target_stage=2, child_number=3)
+    assert any("read-only" in w for w in r3["warnings"])
+    assert all(leaks["reopen"] not in w for w in r3["warnings"])
+    assert all("/Users/alice" not in w for w in r3["warnings"])
