@@ -185,7 +185,8 @@ def format_citation_marker(items: Sequence[tuple[str, str]], *, visible: str = "
     if len(parts) == 1:
         vis_clean = visible.strip()
         if vis_clean.startswith("(") and vis_clean.endswith(")"):
-            secondary = parse_secondary_citation_clause(vis_clean[1:-1], include_locator=True)
+            norm_inner = _SECONDARY_PHRASE_NORM_RE.sub(", cited in ", vis_clean[1:-1])
+            secondary = parse_secondary_citation_clause(norm_inner, include_locator=True)
             if secondary is not None:
                 primary_author, primary_year, primary_locator, _ = secondary
                 prim_tail = f", {primary_locator}" if primary_locator else ""
@@ -209,23 +210,70 @@ def run_visible_text(run: Any) -> str:
     return "".join(_child_visible_text(child) for child in run)
 
 
-def iter_para_children(element: Any, depth: int = 0) -> list[Any]:
+_PARA_WRAPPER_TAGS = frozenset(
+    {
+        qn("w:hyperlink"),
+        qn("w:ins"),
+        qn("w:moveTo"),
+        qn("w:sdt"),
+        qn("w:sdtContent"),
+        qn("w:smartTag"),
+        qn("w:dir"),
+        qn("w:bdo"),
+        qn("w:rubyBase"),
+    }
+)
+_DELETED_WRAPPER_TAGS = frozenset({qn("w:del"), qn("w:moveFrom")})
+_W_RUBY = qn("w:ruby")
+_W_RUBY_BASE = qn("w:rubyBase")
+_SECONDARY_PHRASE_NORM_RE = re.compile(
+    r",\s*(?:as\s+cited|as\s+quoted|quoted)\s+in\s+", re.IGNORECASE
+)
+
+
+def _iter_para_children_tagged(
+    element: Any,
+    depth: int = 0,
+    *,
+    deleted: bool = False,
+    include_deleted: bool = False,
+) -> list[tuple[Any, bool]]:
     if depth > MAX_SDT_DEPTH:
         return []
-    nodes: list[Any] = []
+    nodes: list[tuple[Any, bool]] = []
     for child in element:
-        if child.tag in {qn("w:r"), qn("w:fldSimple")}:
-            nodes.append(child)
-        elif child.tag in {
-            qn("w:hyperlink"),
-            qn("w:ins"),
-            qn("w:moveTo"),
-            qn("w:sdt"),
-            qn("w:sdtContent"),
-            qn("w:smartTag"),
-        }:
-            nodes.extend(iter_para_children(child, depth + 1))
+        tag = child.tag
+        if tag == qn("w:r"):
+            nodes.append((child, deleted))
+        elif tag == qn("w:fldSimple"):
+            if not deleted:
+                nodes.append((child, False))
+        elif tag in _PARA_WRAPPER_TAGS:
+            nodes.extend(
+                _iter_para_children_tagged(
+                    child, depth + 1, deleted=deleted, include_deleted=include_deleted
+                )
+            )
+        elif tag == _W_RUBY:
+            for ruby_child in child:
+                if ruby_child.tag == _W_RUBY_BASE:
+                    nodes.extend(
+                        _iter_para_children_tagged(
+                            ruby_child,
+                            depth + 1,
+                            deleted=deleted,
+                            include_deleted=include_deleted,
+                        )
+                    )
+        elif include_deleted and tag in _DELETED_WRAPPER_TAGS:
+            nodes.extend(
+                _iter_para_children_tagged(child, depth + 1, deleted=True, include_deleted=True)
+            )
     return nodes
+
+
+def iter_para_children(element: Any, depth: int = 0) -> list[Any]:
+    return [node for node, _ in _iter_para_children_tagged(element, depth, include_deleted=False)]
 
 
 def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
@@ -242,7 +290,13 @@ def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
             segments.append(("text", "".join(plain_parts)))
             plain_parts.clear()
 
-    for node in iter_para_children(para._p):
+    has_deleted = any(el.tag in _DELETED_WRAPPER_TAGS for el in para._p.iter())
+    tagged_nodes = (
+        _iter_para_children_tagged(para._p, include_deleted=True)
+        if has_deleted
+        else [(node, False) for node in iter_para_children(para._p)]
+    )
+    for node, is_deleted in tagged_nodes:
         if node.tag == qn("w:fldSimple"):
             visible = "".join(run_visible_text(r) for r in node.findall(".//" + qn("w:r")))
             items = parse_citation_instruction(node.get(qn("w:instr")) or "")
@@ -274,11 +328,13 @@ def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
                         visible = "".join(vis_parts)
                         if items:
                             segments.append(("field", (items, visible)))
-                        else:
+                        elif visible:
                             plain_parts.append(visible)
                         instr_parts.clear()
                         vis_parts.clear()
                         in_result = False
+            elif is_deleted:
+                continue
             elif child.tag == qn("w:instrText"):
                 if depth == 1 and not in_result and child.text:
                     instr_parts.append(child.text)

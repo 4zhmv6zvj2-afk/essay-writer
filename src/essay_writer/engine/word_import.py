@@ -31,7 +31,6 @@ from essay_writer.citations.camp_cite_adapter import (
     clause_floor_before,
     iter_paren_spans,
     normalize_essay_style,
-    normalize_year_key,
     quote_spans,
     strip_possessive_suffix,
 )
@@ -93,10 +92,22 @@ from essay_writer.engine.word_import_lookup import (
     normalize_author_key as _normalize_author_key,
 )
 from essay_writer.engine.word_import_ooxml import (
+    SECONDARY_PHRASE_RE as _SECONDARY_PHRASE_RE,
+)
+from essay_writer.engine.word_import_ooxml import (
     author_candidate_starts,
+    cover_table_row_is_explicit,
+    expected_field_years,
     extract_body_and_table_entries,
     extract_note_entries,
+    has_author_letter,
+    is_author_lead_char,
+    looks_like_cover_block_texts,
+    narrative_citation_field_edited,
+    normalize_secondary_clause,
+    parenthetical_citation_field_edited,
     preserve_narrative_field_author,
+    secondary_citation_field_edited,
     strip_zero_width,
 )
 from essay_writer.research.sources import is_surname_particle
@@ -152,7 +163,7 @@ _OPENING_BODY_HEADINGS: Final[frozenset[str]] = frozenset(
 _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:pp?\.?\s*)", re.IGNORECASE)
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
 _TAIL_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?:,\s*+|\s++and\s++|\s*+&\s*+|\s++)"
+    rf"(?:[,，،]\s*+|\s++and\s++|\s*+&\s*+|\s++)"
     rf"(?P<year>{_YEAR_CORE_PAT})"
     rf"{_PAGE_TAIL_PAT}?"
     rf"\s*+$",
@@ -358,66 +369,65 @@ def _citation_field_visible_edited(
     lookup: _CitationLookup,
 ) -> bool:
     """Return True when a student visibly edited a Word CITATION field away from its hidden instrText."""
+    expected_ids = {sid for sid, _ in items}
+    expected_years = expected_field_years(lookup, expected_ids)
     expected_pages = sorted(
         _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
     )
-    clean_visible = strip_zero_width(vis_clean)
-    page_scan_surface = clean_visible
-    if (
-        len(items) == 1
-        and clean_visible.startswith("(")
-        and clean_visible.endswith(")")
-        and "cited" in clean_visible.casefold()
-    ):
-        sec_chk = parse_secondary_citation_clause(clean_visible[1:-1], include_locator=True)
-        if sec_chk is not None:
-            page_scan_surface = sec_chk[3]
-    visible_pages = sorted(
-        _norm_field_page_key(p)
-        for g_non_page, g_page, g_colon_page in _VIS_PAGE_RE.findall(page_scan_surface)
-        if (p := sanitize_citation_page(g_page or g_colon_page or g_non_page))
-    )
-    if expected_pages != visible_pages:
+    clean_visible = strip_zero_width(vis_clean).strip()
+
+    def _scan_pages(surface: str) -> list[str]:
+        return sorted(
+            _norm_field_page_key(p)
+            for g_non_page, g_page, g_colon_page in _VIS_PAGE_RE.findall(surface)
+            if (p := sanitize_citation_page(g_page or g_colon_page or g_non_page))
+        )
+
+    def _match_author_year(author_raw: str, year_raw: str) -> frozenset[str]:
+        cleaned = _CITE_PREFIX_RE.sub("", author_raw.strip()).strip()
+        cleaned, _ = strip_possessive_suffix(cleaned)
+        if not cleaned:
+            return frozenset()
+        hits = set(lookup.matching_ids(cleaned, year_raw, expected_ids))
+        if cleaned.casefold().startswith("the "):
+            hits.update(lookup.matching_ids(cleaned[4:].strip(), year_raw, expected_ids))
+        return frozenset(hits)
+
+    if _SECONDARY_PHRASE_RE.search(clean_visible) is not None:
+        return secondary_citation_field_edited(
+            clean_visible,
+            len(items),
+            expected_pages,
+            expected_years,
+            scan_pages=_scan_pages,
+            match_author_year=_match_author_year,
+            parse_author_years=_parse_author_years_part,
+        )
+
+    if _scan_pages(clean_visible) != expected_pages:
         return True
 
-    if (
-        clean_visible.startswith("(")
-        and clean_visible.endswith(")")
-        and "cited" not in clean_visible.casefold()
-    ):
-        parts = [p.strip() for p in clean_visible[1:-1].split(";") if p.strip()]
-        expected_ids = {sid for sid, _ in items}
-        expected_years: set[str] = set()
-        for sid in expected_ids:
-            expected_years.update(lookup.years_by_id.get(sid, ()))
-        for row in lookup.marker_sources:
-            if str(row.get("id") or "") in expected_ids:
-                yr_raw = str(row.get("year") or "").strip()
-                if yr_raw:
-                    expected_years.add(normalize_year_key(yr_raw))
-        visible_item_count = 0
-        for part in parts:
-            parsed = _parse_author_years_part(part)
-            if parsed is not None:
-                author_part, year_pages = parsed
-                visible_item_count += len(year_pages)
-                for year_part, _pg in year_pages:
-                    if expected_years and normalize_year_key(year_part) not in expected_years:
-                        return True
-                    resolved = lookup.resolve(author_part, year_part)
-                    if resolved is not None and resolved not in expected_ids:
-                        return True
-                continue
-            bare = _BARE_YEAR_PAGE_RE.fullmatch(part)
-            if bare is not None:
-                visible_item_count += 1
-                if expected_years and normalize_year_key(bare.group("year")) not in expected_years:
-                    return True
-                continue
-            visible_item_count += 1
-        if visible_item_count != len(items):
-            return True
-    return False
+    if clean_visible.startswith("(") and clean_visible.endswith(")"):
+        return parenthetical_citation_field_edited(
+            clean_visible,
+            lookup,
+            expected_ids,
+            expected_years,
+            len(items),
+            bare_year_re=_BARE_YEAR_PAGE_RE,
+            match_author_year=_match_author_year,
+            parse_author_years=_parse_author_years_part,
+        )
+
+    return narrative_citation_field_edited(
+        clean_visible,
+        expected_ids,
+        expected_years,
+        len(items),
+        match_author_year=_match_author_year,
+        parse_author_years=_parse_author_years_part,
+        parse_narrative_years=_parse_narrative_year_body,
+    )
 
 
 def _extract_single_paragraph(
@@ -466,11 +476,11 @@ def _extract_single_paragraph(
                 if (
                     vis_clean.startswith("(")
                     and vis_clean.endswith(")")
-                    and "cited" in vis_clean.casefold()
+                    and _SECONDARY_PHRASE_RE.search(vis_clean) is not None
                 ):
                     if len(items) == 1:
                         secondary = parse_secondary_citation_clause(
-                            vis_clean[1:-1], include_locator=True
+                            normalize_secondary_clause(vis_clean[1:-1]), include_locator=True
                         )
                         if secondary is not None:
                             primary_author, primary_year, primary_locator, _ = secondary
@@ -482,7 +492,8 @@ def _extract_single_paragraph(
                             field_relinked += 1
                             continue
                     elif any(
-                        parse_secondary_citation_clause(seg.strip()) is not None
+                        parse_secondary_citation_clause(normalize_secondary_clause(seg.strip()))
+                        is not None
                         for seg in vis_clean[1:-1].split(";")
                     ):
                         rebuilt.append(vis_clean)
@@ -535,6 +546,12 @@ def _extract_paragraphs(
             is_page_break=False,
             field_relinked=relinked,
         ),
+        make_page_break=lambda: _ExtractedParagraph(
+            text="",
+            is_heading_style=False,
+            is_page_break=True,
+            field_relinked=0,
+        ),
     )
 
 
@@ -547,18 +564,21 @@ def _is_explicit_cover_line(
     stripped = text.strip()
     if not stripped:
         return True
-    if COVER_WORD_COUNT_RE.match(stripped) or cover_residue_line(stripped):
-        return True
-    if _COVER_LABEL_RE.match(stripped):
-        return True
-    if ":" in stripped:
-        label_part = " ".join(stripped.split(":", 1)[0].strip().casefold().split())
-        if label_part in cover_labels_norm:
+
+    def _match_single(line: str) -> bool:
+        if COVER_WORD_COUNT_RE.match(line) or cover_residue_line(line):
             return True
-    norm = " ".join(stripped.split()).casefold()
-    if norm in cover_values_norm:
+        if _COVER_LABEL_RE.match(line):
+            return True
+        if ":" in line:
+            label_part = " ".join(line.split(":", 1)[0].strip().casefold().split())
+            if label_part in cover_labels_norm:
+                return True
+        return " ".join(line.split()).casefold() in cover_values_norm
+
+    if _match_single(stripped):
         return True
-    return False
+    return cover_table_row_is_explicit(stripped, match_single=_match_single)
 
 
 def _looks_like_cover_block(
@@ -567,34 +587,15 @@ def _looks_like_cover_block(
     cover_values_norm: frozenset[str],
     cover_labels_norm: frozenset[str],
 ) -> bool:
-    if not lines:
-        return False
-    has_explicit = False
-    for item in lines:
-        text = item.text.strip()
-        if not text:
-            continue
-        if _is_explicit_cover_line(
-            text,
+    return looks_like_cover_block_texts(
+        [item.text for item in lines],
+        is_explicit=lambda t: _is_explicit_cover_line(
+            t,
             cover_values_norm=cover_values_norm,
             cover_labels_norm=cover_labels_norm,
-        ):
-            has_explicit = True
-            continue
-        if _MODULE_CODE_LINE_RE.match(text) and len(text.split()) <= 12:
-            has_explicit = True
-            continue
-        # A title line on a cover page is short and does not contain prose sentences or citations.
-        if (
-            len(text.split()) <= 25
-            and ". " not in text
-            and "@S" not in text
-            and _CITE_ITEM_TAIL_RE.search(text) is None
-            and (has_explicit or not text.endswith("."))
-        ):
-            continue
-        return False
-    return has_explicit
+        ),
+        is_module_code=lambda t: bool(_MODULE_CODE_LINE_RE.match(t) and len(t.split()) <= 12),
+    )
 
 
 def _strip_cover_and_references(
@@ -916,7 +917,7 @@ def _match_narrative_primary_author(
         if first_clean in _PROSE_LEAD_STOPWORDS and not _is_corporate_author(raw_phrase):
             continue
         if (
-            not raw_phrase[0].isupper()
+            not is_author_lead_char(raw_phrase[0])
             and not raw_phrase.startswith(("'", "\u2018", "@", "u/", "r/"))
             and not is_surname_particle(words[0])
         ):
@@ -968,7 +969,7 @@ def _relink_narrative_secondary_citations(
         sec_author = sec_tail[: tail_match.start()].strip()
         sec_year = tail_match.group("year").strip()
         sec_page = _extract_tail_locator(tail_match)
-        if not sec_author or not any(ch.isupper() for ch in sec_author):
+        if not sec_author or not has_author_letter(sec_author):
             unrecognized.append(f"{primary_author} ({inner})")
             continue
 
@@ -1096,8 +1097,7 @@ def _relink_parenthetical_citations(
                     sec_year = sec_match.group("year").strip()
                     sec_page = _extract_tail_locator(sec_match)
                     if sec_author and (
-                        any(ch.isupper() for ch in sec_author)
-                        or sec_author.startswith(("@", "u/", "r/"))
+                        has_author_letter(sec_author) or sec_author.startswith(("@", "u/", "r/"))
                     ):
                         saw_any_citation = True
                         last_author_part = None
@@ -1145,7 +1145,7 @@ def _relink_parenthetical_citations(
                 continue
             author_part, year_pages = parsed
             if not author_part or not (
-                any(ch.isupper() for ch in author_part) or author_part.startswith(("@", "u/", "r/"))
+                has_author_letter(author_part) or author_part.startswith(("@", "u/", "r/"))
             ):
                 last_author_part = None
                 unresolved_parts.append(part)
@@ -1226,7 +1226,7 @@ def _match_preceding_author(
             continue
         first_tok = phrase.split()[0]
         if (
-            not phrase[0].isupper()
+            not is_author_lead_char(phrase[0])
             and not phrase.startswith(("'", "\u2018", "@", "u/", "r/"))
             and not is_surname_particle(first_tok)
         ):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -48,7 +49,7 @@ PAGE_TAIL_PAT: Final[str] = (
     rf"|,\s*+(?P<non_page>{NON_PAGE_LOCATOR_PAT})))"
 )
 CITE_ITEM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?:,\s*+|\s++)(?P<year>{YEAR_CORE_PAT}){PAGE_TAIL_PAT}?\s*+$", re.IGNORECASE
+    rf"(?:[,，،]\s*+|\s++)(?P<year>{YEAR_CORE_PAT}){PAGE_TAIL_PAT}?\s*+$", re.IGNORECASE
 )
 _ET_AL_NORM_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:,\s*+|\s++)\b(?:et\.?\s++al\.?|and\s++others)\b\.?", re.IGNORECASE
@@ -351,6 +352,34 @@ class CitationLookup:
             return None
         matches = self.by_title_only.get(norm_t)
         return matches[0] if matches is not None and len(matches) == 1 else None
+
+    def matching_ids(
+        self,
+        author_text: str,
+        year_text: str,
+        expected_ids: AbstractSet[str],
+    ) -> frozenset[str]:
+        norm_a = normalize_author_key(author_text)
+        norm_y = normalize_year_key(year_text)
+        if not norm_a or not norm_y:
+            return frozenset()
+        matches = self.by_author_year.get((norm_a, norm_y))
+        if not matches:
+            return frozenset()
+        return frozenset(sid for sid in matches if sid in expected_ids)
+
+    def matching_title_only_ids(
+        self,
+        title_text: str,
+        expected_ids: AbstractSet[str],
+    ) -> frozenset[str]:
+        norm_t = normalize_author_key(title_text)
+        if not norm_t or not isinstance(self.by_title_only, Mapping):
+            return frozenset()
+        matches = self.by_title_only.get(norm_t)
+        if not matches:
+            return frozenset()
+        return frozenset(sid for sid in matches if sid in expected_ids)
 
 
 def build_citation_lookup(

@@ -1112,3 +1112,306 @@ def test_word_import_lookup_subsystem_identity_variants_and_ambiguity() -> None:
             "year": "2023",
         }
     ]
+
+
+def _make_simple_contract(
+    *, required_headings: tuple[str, ...] = ("Introduction",)
+) -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate urban transport policy.",
+        word_band=WordBand(500, 3000, 1500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=required_headings,
+        rubric_criteria=(),
+        gather_floor=2,
+        referencing_style="harvard_ctr",
+    )
+
+
+def _replace_docx_body_xml(body_inner_xml: str) -> bytes:
+    from docx.oxml.ns import nsdecls
+
+    doc = Document()
+    buf = io.BytesIO()
+    doc.save(buf)
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zin:
+        members = {name: zin.read(name) for name in zin.namelist()}
+    members["word/document.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:document {nsdecls('w', 'w14', 'r')}><w:body>{body_inner_xml}</w:body></w:document>"
+    ).encode()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in members.items():
+            zout.writestr(name, data)
+    return out.getvalue()
+
+
+def test_word_import_preserves_edited_paren_narrative_and_secondary_fields(
+    tmp_path: Path,
+) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    from essay_writer.word.render import render_word
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Urban Transit Shifts",
+                authors=("Jane Smith",),
+                year="2020",
+                printed_pages=("12", "19"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Bus Priority Corridors",
+                authors=("Alex Jones", "Maria Lee"),
+                year="2021",
+            ),
+        )
+    )
+    sources = [
+        {"id": "S1", "author": "Smith, J.", "year": "2020", "title": "Urban Transit Shifts"},
+        {"id": "S2", "author": "Jones, A.; Lee, M.", "year": "2021", "title": "Bus Corridors"},
+    ]
+    contract = _make_simple_contract()
+
+    # 1. Edited parenthetical CITATION field (same year, unknown author) must not revert to @S1.
+    raw = render_word(
+        {
+            "title": "Policy",
+            "sections": [{"heading": "Introduction", "paragraphs": ["Claim [@S1]."]}],
+        },
+        sources,
+        {"module": "TR101"},
+    )
+    doc = Document(io.BytesIO(raw))
+    for p in doc.paragraphs:
+        for t in p._p.iter(qn("w:t")):
+            if t.text and "Smith, 2020" in t.text:
+                t.text = "(Unknown, 2020)"
+    p1 = tmp_path / "edited_paren.docx"
+    doc.save(str(p1))
+    r1 = import_edited_word_manuscript(
+        p1, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    md1 = manuscript_to_markdown(r1.manuscript)
+    assert "(Unknown, 2020)" in md1
+    assert "@S1" not in md1
+
+    # 2. Edited narrative CITATION fields must be preserved rather than reverting to @S1.
+    doc2 = Document()
+    doc2.add_heading("Introduction", level=1)
+    for instr, visible, tail in (
+        (' CITATION "S1" \\p "" ', "Unknown (2025)", " argued this point."),
+        (' CITATION "S1" \\p "19" ', "Morales (2024, p. 19)", " noted the same."),
+        (' CITATION "S1" \\p "" ', "Smith (2020)", " confirmed it."),
+    ):
+        para = doc2.add_paragraph()
+        for kind, val in (("begin", None), (None, instr), ("separate", None)):
+            run = para.add_run()
+            el = OxmlElement("w:fldChar" if kind else "w:instrText")
+            el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+            if val:
+                el.text = val
+            run._r.append(el)
+        para.add_run(visible)
+        end_run = para.add_run()
+        end_el = OxmlElement("w:fldChar")
+        end_el.set(qn("w:fldCharType"), "end")
+        end_run._r.append(end_el)
+        para.add_run(tail)
+    p2 = tmp_path / "edited_narr.docx"
+    doc2.save(str(p2))
+    r2 = import_edited_word_manuscript(
+        p2, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    md2 = manuscript_to_markdown(r2.manuscript)
+    assert "Unknown (2025)" in md2
+    assert "Morales (2024, p. 19)" in md2
+    assert "@S1 confirmed it." in md2
+
+    # 3. Secondary CITATION fields edited to 'quoted in' or 'as quoted in' preserve primary source.
+    raw3 = render_word(
+        {
+            "title": "Policy",
+            "sections": [
+                {
+                    "heading": "Introduction",
+                    "paragraphs": [
+                        "First [Primary, 2015, cited in @S1].",
+                        "Second [Origin, 2012, cited in @S1].",
+                    ],
+                }
+            ],
+        },
+        sources,
+        {"module": "TR101"},
+    )
+    doc3 = Document(io.BytesIO(raw3))
+    for p in doc3.paragraphs:
+        for t in p._p.iter(qn("w:t")):
+            if t.text and "Primary, 2015" in t.text:
+                t.text = t.text.replace("cited in", "quoted in")
+            elif t.text and "Origin, 2012" in t.text:
+                t.text = "(Origin, 2012, as quoted in Unknown, 2020)"
+    p3 = tmp_path / "edited_secondary.docx"
+    doc3.save(str(p3))
+    r3 = import_edited_word_manuscript(
+        p3, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    md3 = manuscript_to_markdown(r3.manuscript)
+    assert "Primary, 2015" in md3 and "@S1" in md3
+    assert "(Origin, 2012, as quoted in Unknown, 2020)" in md3
+
+
+def test_word_import_strips_dotted_long_table_and_inline_pagebreak_covers(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.word.render import render_word
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(source_id="S1", title="Transit", authors=("Jane Smith",), year="2020"),
+        )
+    )
+    sources = [{"id": "S1", "author": "Smith, J.", "year": "2020", "title": "Transit"}]
+    contract = _make_simple_contract()
+
+    # 1. Cover title with trailing period, interior sentence break, and >25 words.
+    long_title = (
+        "Urban transport reform requires sustained public investment across metropolitan regions. "
+        "Critically evaluate how dedicated bus priority corridors and integrated ticketing "
+        "structures reshape commuter mode choice in densely populated cities."
+    )
+    raw = render_word(
+        {
+            "title": long_title,
+            "sections": [{"heading": "Introduction", "paragraphs": ["Buses help [@S1]."]}],
+        },
+        sources,
+        {"module": "TR101", "programme": "MSc Transport"},
+    )
+    p1 = tmp_path / "dotted_long_cover.docx"
+    p1.write_bytes(raw)
+    r1 = import_edited_word_manuscript(
+        p1, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    body1 = "\n".join(
+        f"{sec.heading}: " + " ".join(u.text for p in sec.paragraphs for u in p)
+        for sec in r1.manuscript.sections
+    )
+    assert len(r1.manuscript.sections) == 1
+    assert "MSc Transport" not in body1
+    assert "Critically evaluate" not in body1
+    assert "Buses help [@S1]." in body1
+
+    # 2. Two-column university cover metadata table is recognized and stripped.
+    doc2 = Document()
+    doc2.add_paragraph("Urban Transport Essay")
+    tbl = doc2.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Student Name"
+    tbl.cell(0, 1).text = "Alice Example"
+    tbl.cell(1, 0).text = "Word Count"
+    tbl.cell(1, 1).text = "1500"
+    doc2.add_page_break()
+    doc2.add_heading("Introduction", level=1)
+    doc2.add_paragraph("Transit reduces congestion (Smith, 2020).")
+    p2 = tmp_path / "cover_table.docx"
+    doc2.save(str(p2))
+    r2 = import_edited_word_manuscript(
+        p2, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    body2 = "\n".join(
+        f"{sec.heading}: " + " ".join(u.text for p in sec.paragraphs for u in p)
+        for sec in r2.manuscript.sections
+    )
+    assert r2.manuscript.title == "Urban Transport Essay"
+    assert "Alice Example" not in body2
+    assert "Urban Transport Essay" not in body2
+    assert "Transit reduces congestion [@S1]." in body2
+
+    # 3. Inline <w:br w:type='page'/> on final cover line in an unheaded essay.
+    raw3 = _replace_docx_body_xml(
+        "<w:p><w:r><w:t>Regional Bus Policy Review</w:t></w:r></w:p>"
+        '<w:p><w:r><w:t>Word count: 1200</w:t><w:br w:type="page"/></w:r></w:p>'
+        "<w:p><w:r><w:t>Analytical prose citing evidence (Smith, 2020).</w:t></w:r></w:p>"
+    )
+    p3 = tmp_path / "inline_pb_cover.docx"
+    p3.write_bytes(raw3)
+    r3 = import_edited_word_manuscript(
+        p3,
+        sequence_id="TR101-1",
+        contract=_make_simple_contract(required_headings=()),
+        evidence=evidence,
+        parent_manuscript=None,
+    )
+    body3 = "\n".join(
+        f"{sec.heading}: " + " ".join(u.text for p in sec.paragraphs for u in p)
+        for sec in r3.manuscript.sections
+    )
+    assert r3.manuscript.title == "Regional Bus Policy Review"
+    assert "Regional Bus Policy Review" not in body3
+    assert "Word count" not in body3
+    assert "Analytical prose citing evidence [@S1]." in body3
+
+
+def test_word_import_relinks_caseless_scripts_sdt_tables_and_nested_tables(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.word.docx_primitives import extract_docx_text
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1", title="城市公共交通研究", authors=("王伟",), year="2020"
+            ),
+            EvidenceRecord(
+                source_id="S2", title="دراسة النقل العام", authors=("أحمد المنصور",), year="2021"
+            ),
+        )
+    )
+    contract = _make_simple_contract()
+
+    # 1. CJK and Arabic caseless-script citations relink in parenthetical and narrative forms.
+    doc = Document()
+    doc.add_heading("Introduction", level=1)
+    doc.add_paragraph("研究表明公共交通非常重要 (王伟, 2020)。")
+    doc.add_paragraph("تشير الدراسة إلى تحسين النقل (أحمد المنصور, 2021).")
+    doc.add_paragraph("王伟 (2020) 指出公交优先的重要性。")
+    p1 = tmp_path / "caseless.docx"
+    doc.save(str(p1))
+    r1 = import_edited_word_manuscript(
+        p1, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    md1 = manuscript_to_markdown(r1.manuscript)
+    assert "[@S1]" in md1
+    assert "[@S2]" in md1
+    assert "@S1 指出" in md1
+
+    # 2. <w:sdt>-wrapped table rows and nested tables inside <w:tc>.
+    raw2 = _replace_docx_body_xml(
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Introduction</w:t></w:r></w:p>'
+        "<w:tbl><w:sdt><w:sdtContent>"
+        "<w:tr><w:tc>"
+        "<w:p><w:r><w:t>SDT_OUTER_ROW (王伟, 2020)</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>NESTED_CELL_TOKEN</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        "</w:tc></w:tr>"
+        "</w:sdtContent></w:sdt></w:tbl>"
+    )
+    p2 = tmp_path / "sdt_nested_tbl.docx"
+    p2.write_bytes(raw2)
+    r2 = import_edited_word_manuscript(
+        p2, sequence_id="TR101-1", contract=contract, evidence=evidence, parent_manuscript=None
+    )
+    md2 = manuscript_to_markdown(r2.manuscript)
+    assert "SDT_OUTER_ROW [@S1]" in md2
+    assert "NESTED_CELL_TOKEN" in md2
+    extracted_txt = extract_docx_text(p2)
+    assert "SDT_OUTER_ROW" in extracted_txt
+    assert "NESTED_CELL_TOKEN" in extracted_txt

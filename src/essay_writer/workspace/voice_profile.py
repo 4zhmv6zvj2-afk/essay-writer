@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from essay_writer.citations.writer_markers import is_reference_line
 from essay_writer.domain.ir import StylometricProfile
 from essay_writer.domain.manuscript_codec import split_sentences
 from essay_writer.domain.stylometry import (
@@ -32,6 +33,7 @@ from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
     docx_style_names,
+    iter_body_blocks,
     open_docx_safe,
     paragraph_style_name,
     paragraph_text,
@@ -240,18 +242,14 @@ _REF_SECTION_RE = re.compile(
 _MARKDOWN_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _NUMBERED_HEADING_RE = re.compile(r"^(?:section\s+\d+|\d+(?:\.\d+){0,3}\.?)\s+\S", re.IGNORECASE)
 _REF_ENTRY_START_RE = re.compile(
-    r"^(?:"
-    r"\[\d{1,3}\]\s+\S|"
-    r"\d{1,3}\.\s+[^\W\d_][^\W\d_'\-]+,\s+[^\W\d_]|"
-    r"[^\W\d_][^\W\d_'\-]+(?:\s+[^\W\d_'\-]+){0,2},\s+(?:[^\W\d_]\.?(?:\s*[^\W\d_]\.?)*|[^\W\d_]{2,})|"
-    r"[A-Z][^\n(]{1,80}\(\s*(?:19|20)\d{2}[a-z]?\s*\)"
-    r")",
+    r"^(?:\[\d{1,3}\]\s+\S|\d{1,3}\.\s+[^\W\d_][^\W\d_'\-]+,\s+[^\W\d_]|"
+    r"[^\W\d_][^\W\d_'\-]+(?:\s+[^\W\d_'\-]+){0,2},\s+(?:[A-Z]\.(?:\s*[A-Z]\.?)*))",
     re.UNICODE,
 )
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}[a-z]?\b")
 _REF_MARKERS_RE = re.compile(
-    r"(?:\bpp\.\s*\d+|\bvol\.\s*\d+|\bavailable\s+at\s*:|\baccessed\s*:|\bretrieved\s+from\b|"
-    r"\bhttps?://|\bdoi\s*:|10\.\d{4,9}/|\([12]\d{3}[a-z]?\))",
+    r"(?:\bpp?\.\s*\d+|\bvol\.\s*\d+|\bavailable\s+at\s*:|\baccessed\s*:|\bretrieved\s+from\b|"
+    r"\bhttps?://|\bdoi\s*:|10\.\d{4,9}/)",
     re.IGNORECASE,
 )
 _FENCE_MARKER_RE = re.compile(r"(?:={3,}|-{3,})")
@@ -522,13 +520,15 @@ def _is_short_heading(text: str) -> bool:
 
 
 def _is_reference_entry(text: str) -> bool:
+    """True for compiled reference-list entries, never analytical paragraphs with narrative citations."""
     stripped = text.strip()
     if not stripped:
         return False
-    if _REF_ENTRY_START_RE.match(stripped) and _YEAR_RE.search(stripped):
-        if _REF_MARKERS_RE.search(stripped) or len(stripped.split()) <= 45:
-            return True
-    return False
+    return is_reference_line(stripped) or bool(
+        _REF_ENTRY_START_RE.match(stripped)
+        and _YEAR_RE.search(stripped)
+        and _REF_MARKERS_RE.search(stripped)
+    )
 
 
 def _is_probable_file_path(raw: str) -> Path | None:
@@ -582,7 +582,7 @@ def _docx_bytes_to_paragraphs(raw_bytes: bytes) -> list[tuple[str, bool]]:
     styles = docx_style_names(document)
     result: list[tuple[str, bool]] = []
     total_chars = 0
-    for para in document.paragraphs:
+    for para in (node for kind, node in iter_body_blocks(document) if kind == "p"):
         text = paragraph_text(para)
         if not text.strip():
             continue
