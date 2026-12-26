@@ -36,7 +36,7 @@ A section-by-section flowing inline prose viewer with formatted citations, secti
 ## Technical reference
 
 - **MCP App resource:** `ui://essay-writer/sources.html` (`text/html;profile=mcp-app`), served only on the writer server (`essay-writer`).
-- **App-only tools (`visibility: ["app"]`):** Not exposed to the host model as general writer tools — reserved for MCP App UI iframes:
+- **App-only tools (`visibility: ["app"]`):** Host-enforced MCP Apps visibility hint asking hosts not to expose these tools to the chat model directly — not server-side authorization over the shared writer stdio connection (a host or model ignoring the hint can invoke `essay_ui_writing_sheet` `save`/`autosave`, `essay_ui_draft_edit_sentence`, or `essay_ui_draft_save_section` without a staged Confirm card, while server-side guards still enforce `is_plan_approved()`, archived-version locks, locked `@S#` citation markers, Gate 1 free-edit checks, `expected_ir_sha256` optimistic concurrency, and native OS confirmation on `essay_ui_delete_archived`):
   - `essay_ui_sources_state` — read-only projection for **Progress & Review** and **Citations & Sources** (`engine/ui_sources.py`).
   - `essay_ui_writing_sheet` — `load`, `save`, `autosave`, and confirmation-gated `skip` for the **Writing Sheet** tab (`engine/ui_writing_sheet.py`).
   - `essay_ui_draft_state` — read-only on-demand section loader with search and flagged filters for the **Draft** tab (`engine/ui_draft.py`).
