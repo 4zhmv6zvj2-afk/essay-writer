@@ -182,12 +182,13 @@ def _evidence_args(seq_id: str, variant: int) -> dict[str, Any]:
     }
 
 
-def _claim_graph_args(seq_id: str, variant: int) -> dict[str, Any]:
+def _claim_graph_args(seq_id: str, variant: int, *, revision_tag: str = "") -> dict[str, Any]:
     thesis = (
         "Cordon tolls cut traffic, while rural transit rebates protect equity."
         if variant == 0
         else "Ring-fenced cordon revenue balances peak cuts with rural equity."
     )
+    thesis = f"{thesis}{revision_tag}"
     return {
         "action": "save_claim_graph",
         "essay_id": seq_id,
@@ -270,6 +271,7 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             os.environ[key] = val
 
         self._mod_seq = 0
+        self._mutation_seq = 0
         self.sequences: dict[str, str] = {}
         self.archived_modules: set[str] = set()
         self.frozen_db_digests: dict[str, str] = {}
@@ -622,49 +624,49 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             return
         if info["elicit"] and info["mode"] != "chat_fallback":
             return
+        ro_before = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
+        pending = ro_before.load_pending_tx(tx_id)
+        if pending is None:
+            return
         if info["kind"] == "approve_plan":
-            ro_before = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
-            before_plan_sha = ro_before.current_plan_sha256()
+            bound_hash = str(pending.payload.get("plan_sha256") or "")
+            self._mutation_seq += 1
             chosen_var = 1 - self.plan_variants.get(seq_id, 0)
-            dispatch_writer_tool("essay_research", _claim_graph_args(seq_id, chosen_var))
-            if (
-                SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id)).current_plan_sha256()
-                == before_plan_sha
-            ):
-                chosen_var = 1 - chosen_var
-                dispatch_writer_tool("essay_research", _claim_graph_args(seq_id, chosen_var))
+            mut_res = dispatch_writer_tool(
+                "essay_research",
+                _claim_graph_args(seq_id, chosen_var, revision_tag=f" (rev {self._mutation_seq})"),
+            )
+            assert mut_res.is_error is False, mut_res
+            current_hash = SequenceStore.open_readonly(
+                seq_id, db_path=_db_path(seq_id)
+            ).current_plan_sha256()
+            assert bound_hash and current_hash != bound_hash
             self.plan_variants[seq_id] = chosen_var
         else:
-            ro = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
-            before_ms = ro.load_latest_manuscript()
-            if before_ms is not None and ro.is_plan_approved():
-                chosen_var = 1 - self.draft_variants.get(seq_id, 0)
-                dispatch_writer_tool(
-                    "essay_draft",
-                    {
-                        "action": "commit_section",
-                        "essay_id": seq_id,
-                        "section_id": "sec-intro",
-                        "heading": "Introduction",
-                        "body_markdown": _BODIES["sec-intro"][chosen_var],
-                    },
-                )
-                after_ms = SequenceStore.open_readonly(
-                    seq_id, db_path=_db_path(seq_id)
-                ).load_latest_manuscript()
-                if after_ms is not None and after_ms.ir_sha256 == before_ms.ir_sha256:
-                    chosen_var = 1 - chosen_var
-                    dispatch_writer_tool(
-                        "essay_draft",
-                        {
-                            "action": "commit_section",
-                            "essay_id": seq_id,
-                            "section_id": "sec-intro",
-                            "heading": "Introduction",
-                            "body_markdown": _BODIES["sec-intro"][chosen_var],
-                        },
-                    )
-                self.draft_variants[seq_id] = chosen_var
+            before_ms = ro_before.load_latest_manuscript()
+            if before_ms is None or not ro_before.is_plan_approved():
+                return
+            bound_hash = str(pending.payload.get("ir_sha256") or pending.base_ir_sha256 or "")
+            self._mutation_seq += 1
+            chosen_var = 1 - self.draft_variants.get(seq_id, 0)
+            mut_res = dispatch_writer_tool(
+                "essay_draft",
+                {
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-intro",
+                    "heading": "Introduction",
+                    "body_markdown": (
+                        f"{_BODIES['sec-intro'][chosen_var]} Revision {self._mutation_seq}."
+                    ),
+                },
+            )
+            assert mut_res.is_error is False, mut_res
+            after_ms = SequenceStore.open_readonly(
+                seq_id, db_path=_db_path(seq_id)
+            ).load_latest_manuscript()
+            assert after_ms is not None and bound_hash and after_ms.ir_sha256 != bound_hash
+            self.draft_variants[seq_id] = chosen_var
         res = dispatch_writer_tool(
             "essay_draft",
             {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
