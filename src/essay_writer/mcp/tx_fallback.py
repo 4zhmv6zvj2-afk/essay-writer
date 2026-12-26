@@ -8,16 +8,26 @@ no decision). Caller-supplied tool arguments can never forge this marker.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, Literal
 
 from mcp import types
 
-from essay_writer.mcp.common import format_student_error, make_result
-from essay_writer.mcp.confirm_mw import is_valid_tx_id
+from essay_writer.mcp.common import format_student_error, make_result, store_for
+from essay_writer.mcp.confirm_mw import (
+    is_valid_tx_id,
+    load_module_delete_action,
+    load_roll_forward_action,
+)
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
-from essay_writer.workspace.paths import path_has_symlink_from, workspace_root
+from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
+    is_archived,
+    module_code,
+    path_has_symlink_from,
+    workspace_root,
+)
 
 _CHAT_FALLBACK_DIRNAME: Final[str] = ".pending-chat-fallback"
 
@@ -63,6 +73,36 @@ def is_chat_fallback(tx_id: str) -> bool:
     return isinstance(parsed, Mapping) and parsed.get("tx_id") == cleaned
 
 
+def is_staged_tx_still_live(
+    tx_id: str,
+    *,
+    essay_id: str,
+    args: Mapping[str, Any],
+    tx_kind: Literal["pending_tx", "roll_forward", "module_delete"],
+) -> bool:
+    """Return True when ``tx_id`` is still awaiting resolution in its backing store."""
+    if not is_valid_tx_id(tx_id):
+        return False
+    cleaned = tx_id.strip()
+    try:
+        if tx_kind == "roll_forward":
+            return load_roll_forward_action(cleaned) is not None
+        if tx_kind == "module_delete":
+            return load_module_delete_action(cleaned) is not None
+        if is_archived(module_code(essay_id)):
+            return False
+        ro = store_for(essay_id, args, read_only=True)
+        if not ro.exists() or ro.is_version_archived():
+            return False
+        if ro.db_path.parent.parent.name == "versions":
+            ver_marker = ro.db_path.parent / ARCHIVED_NAME
+            if ver_marker.is_symlink() or ver_marker.exists():
+                return False
+        return ro.load_pending_tx(cleaned) is not None
+    except Exception:
+        return False
+
+
 def clear_chat_fallback(tx_id: str) -> None:
     """Remove the server-owned ``chat_fallback`` marker for ``tx_id`` if present."""
     if not is_valid_tx_id(tx_id):
@@ -77,6 +117,21 @@ def clear_chat_fallback(tx_id: str) -> None:
             fallback_dir.rmdir()
     except OSError:
         pass
+
+
+def clear_chat_fallback_if_resolved(
+    tx_id: str,
+    *,
+    essay_id: str,
+    args: Mapping[str, Any],
+    tx_kind: Literal["pending_tx", "roll_forward", "module_delete"] | None,
+    clear_fn: Callable[[str], None] = clear_chat_fallback,
+) -> None:
+    """Clear the chat-fallback marker only when ``tx_id`` is no longer live in its store."""
+    if tx_kind is None or not is_staged_tx_still_live(
+        tx_id, essay_id=essay_id, args=args, tx_kind=tx_kind
+    ):
+        clear_fn(tx_id)
 
 
 def record_dispatch_chat_fallback(result: types.CallToolResult) -> None:

@@ -50,10 +50,8 @@ from essay_writer.mcp.system_snapshot import (
 from essay_writer.mcp.system_snapshot import (
     build_scrubbed_sequence_snapshot as _build_scrubbed_sequence_snapshot,
 )
-from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
-    SequenceStore,
-)
+from essay_writer.mcp.tx_durability import maybe_recover_corrupt_restore
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.lexical_guards import (
     is_blocked_handoff_filename,
@@ -382,9 +380,11 @@ def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
         )
     if mode == "restore":
         archived_refused = version_archived_refusal("essay_system", ctx.action, seq_id, ctx.args)
-        if archived_refused is not None:
-            return archived_refused
         db_override = confine_db_path_for_sequence(seq_id, optional_db_path(ctx.args))
+        if archived_refused is not None:
+            return maybe_recover_corrupt_restore(
+                seq_id, ctx.action, ctx.args, db_override, archived_refused, make_result
+            )
         snapshot_id = require_str(ctx.args, "snapshot", "the backup snapshot name to restore")
         verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
         store = store_for(seq_id, ctx.args)

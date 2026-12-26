@@ -915,6 +915,10 @@ def test_bare_module_id_refused_when_child_version_archived_while_sibling_works(
 
     sibling_calls = (
         (
+            "essay_draft",
+            {"action": "writing_sheet_skip", "essay_id": sibling_id, "reason": "Sibling skip"},
+        ),
+        (
             "essay_intake",
             {
                 "action": "save_contract",
@@ -939,10 +943,6 @@ def test_bare_module_id_refused_when_child_version_archived_while_sibling_works(
                 "title": "Sibling Sheet",
                 "copy_to_documents": False,
             },
-        ),
-        (
-            "essay_draft",
-            {"action": "writing_sheet_skip", "essay_id": sibling_id, "reason": "Sibling skip"},
         ),
         ("essay_system", {"action": "backups", "essay_id": sibling_id, "mode": "create"}),
     )
@@ -1093,3 +1093,348 @@ def test_strip_ansi_escapes_is_bounded_on_deeply_nested_payloads() -> None:
         assert strip_ansi_escapes(bare) == ""
 
     assert strip_ansi_escapes("\x1b[\x1b[\x1b[31m31m31mhello") == "hello"
+
+
+def test_roll_forward_replay_after_publish_crash_never_creates_duplicate_v3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine import roll_forward as rf_mod
+    from essay_writer.mcp import confirm_mw, transactions
+    from essay_writer.workspace.paths import sequence_numbers
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    seq_id, store, _folder = _seed_approved_essay("DUR101", 1, approve_plan=True)
+    store.mark_version_archived("a" * 64)
+
+    staged = dispatch_writer_tool(
+        "essay_project",
+        {"action": "clone", "module": "DUR101", "parent": seq_id, "stage_preview": True},
+    )
+    assert staged.is_error is False and staged.structured_content is not None
+    tx_id = str(staged.structured_content["data"]["tx_id"])
+    ledger_file = ws / ".pending-rollforward" / f"{tx_id}.json"
+    saved_ledger_text = ledger_file.read_text(encoding="utf-8")
+
+    real_write_last_saved = rf_mod.write_last_saved
+
+    class _PowerLoss(BaseException):
+        pass
+
+    def _crash_after_publish(module: str, number: int) -> None:
+        real_write_last_saved(module, number)
+        raise _PowerLoss("crash after V2 publish")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rf_mod, "write_last_saved", _crash_after_publish)
+        mp.setattr(confirm_mw, "delete_roll_forward_action", lambda _tx: False)
+        mp.setattr(transactions, "clear_chat_fallback", lambda _tx: None)
+        with pytest.raises(_PowerLoss):
+            dispatch_writer_tool(
+                "essay_draft",
+                {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+            )
+
+    assert sequence_numbers("DUR101") == [1, 2]
+
+    retry = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+    )
+    assert retry.is_error is True
+    assert sequence_numbers("DUR101") == [1, 2]
+    assert is_chat_fallback(tx_id) is False
+
+    # Even if cloud sync resurrects the ledger while V2 exists, replay fails closed without creating V3.
+    ledger_file.parent.mkdir(parents=True, exist_ok=True)
+    ledger_file.write_text(saved_ledger_text, encoding="utf-8")
+    resurrected = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+    )
+    assert resurrected.is_error is True
+    assert resurrected.structured_content is not None
+    assert resurrected.structured_content["error_code"] == "tx-stale"
+    assert sequence_numbers("DUR101") == [1, 2]
+    assert not ledger_file.exists()
+
+    # Direct execute_roll_forward_payload with child_num=2 also refuses duplicate creation.
+    with pytest.raises(ValueError, match="DUR101-2 already exists"):
+        rf_mod.execute_roll_forward_payload(
+            {
+                "kind": "roll_forward",
+                "module": "DUR101",
+                "parent_id": seq_id,
+                "child_num": 2,
+                "target_stage": 4,
+            }
+        )
+    assert sequence_numbers("DUR101") == [1, 2]
+
+
+def test_writing_sheet_skip_requires_approved_plan_and_binds_plan_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.fsm import WorkflowGateError
+    from essay_writer.mcp.transactions import execute_confirmed_payload
+    from essay_writer.mcp.tx_fallback import mark_chat_fallback
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_unapproved, store_unapproved, _ = _seed_approved_essay("DUR201", 1, approve_plan=False)
+    direct = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "writing_sheet_skip", "essay_id": seq_unapproved, "reason": "Skip early"},
+    )
+    assert direct.is_error is True and direct.structured_content is not None
+    assert direct.structured_content["error_code"] == "plan-approval-required"
+    assert store_unapproved.get_writing_sheet_status() == "pending"
+
+    seq_id, store, _ = _seed_approved_essay("DUR202", 1, approve_plan=True)
+    staged = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_skip",
+            "essay_id": seq_id,
+            "stage_preview": True,
+            "reason": "Direct draft",
+        },
+    )
+    assert staged.is_error is False and staged.structured_content is not None
+    tx_id = str(staged.structured_content["data"]["tx_id"])
+
+    elicit_caps = {"elicitation": {"form": {}}}
+    ui_staged = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {"action": "skip", "essay_id": seq_id, "reason": "UI skip"},
+        client_capabilities=elicit_caps,
+    )
+    assert ui_staged.is_error is False and ui_staged.structured_content is not None
+    ui_tx_id = str(ui_staged.structured_content["data"]["tx_id"])
+    mark_chat_fallback(ui_tx_id, reason="host_declined_popup")
+
+    contract = store.load_contract()
+    assert contract is not None
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256=contract.brief_sha256,
+            rubric_sha256=contract.rubric_sha256,
+            genre=contract.genre,
+            question="Changed question after staging skip.",
+            referencing_style=contract.referencing_style,
+            word_band=contract.word_band,
+            cover_spec=contract.cover_spec,
+            required_headings=contract.required_headings,
+            rubric_criteria=contract.rubric_criteria,
+            gather_floor=contract.gather_floor,
+        )
+    )
+    assert store.is_plan_approved() is False
+
+    for stale_tx, caps in ((tx_id, None), (ui_tx_id, elicit_caps)):
+        conf = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": seq_id, "tx_id": stale_tx},
+            client_capabilities=caps,
+        )
+        assert conf.is_error is True and conf.structured_content is not None
+        assert conf.structured_content["error_code"] == "plan-approval-required"
+        assert store.get_writing_sheet_status() == "pending"
+        assert store.load_pending_tx(stale_tx) is None
+        assert is_chat_fallback(stale_tx) is False
+
+    store.approve_plan(actor="student")
+    with pytest.raises(WorkflowGateError, match="unapproved or changed"):
+        execute_confirmed_payload(store, {"kind": "writing_sheet_skip", "reason": "no sha"})
+    assert store.get_writing_sheet_status() == "pending"
+
+
+def test_transient_confirm_error_preserves_chat_fallback_while_crash_prevents_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp import confirm_mw, transactions
+    from essay_writer.mcp.tx_fallback import mark_chat_fallback
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, store, _ = _seed_approved_essay("DUR301", 1, approve_plan=False)
+    elicit_caps = {"elicitation": {"form": {}}}
+
+    staged = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+        client_capabilities=elicit_caps,
+    )
+    assert staged.is_error is False and staged.structured_content is not None
+    tx_id = str(staged.structured_content["data"]["tx_id"])
+    mark_chat_fallback(tx_id, reason="host_declined_popup")
+
+    real_exec = transactions.execute_confirmed_payload
+
+    def _transient_io(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise OSError("transient disk hiccup")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(transactions, "execute_confirmed_payload", _transient_io)
+        failed = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+            client_capabilities=elicit_caps,
+        )
+    assert failed.is_error is True
+    assert store.load_pending_tx(tx_id) is not None
+    assert is_chat_fallback(tx_id) is True
+
+    retry = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+        client_capabilities=elicit_caps,
+    )
+    assert retry.is_error is False, retry.structured_content
+    assert store.is_plan_approved() is True
+    assert store.load_pending_tx(tx_id) is None
+    assert is_chat_fallback(tx_id) is False
+
+    # F10a: crash or post-commit error after approve_plan commits leaves pending_tx consumed.
+    seq2, store2, _ = _seed_approved_essay("DUR302", 1, approve_plan=False)
+    staged2 = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq2, "stage_preview": True},
+    )
+    assert staged2.is_error is False and staged2.structured_content is not None
+    tx2 = str(staged2.structured_content["data"]["tx_id"])
+
+    def _commit_then_error(payload: dict[str, Any]) -> dict[str, Any]:
+        real_exec(store2, payload, tx_id=tx2)
+        raise RuntimeError("crash after commit")
+
+    with pytest.raises(RuntimeError, match="crash after commit"):
+        confirm_mw.resolve_pending_action(
+            store2,
+            tx2,
+            decision="confirm",
+            on_confirm=_commit_then_error,
+        )
+    assert store2.is_plan_approved() is True
+    assert store2.load_pending_tx(tx2) is None
+
+
+def test_corrupt_db_backup_restore_recovers_unarchived_and_refuses_archived_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.diagnostics.pack_backup import create_sequence_backup
+    from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, store, seq_folder = _seed_approved_essay("DUR401", 1, approve_plan=True)
+    snap = create_sequence_backup(seq_id, reason="good")
+    orig_contract = store.load_contract()
+    assert orig_contract is not None
+
+    # Corrupt live sequence.db -> MCP restore recovers cleanly.
+    store.db_path.write_bytes(b"CORRUPT-TORN-BYTES")
+    rec = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "mode": "restore",
+            "essay_id": seq_id,
+            "snapshot": snap["snapshot_id"],
+        },
+    )
+    assert rec.is_error is False, rec.structured_content
+    assert rec.structured_content is not None
+    assert rec.structured_content["data"]["recovered_corrupt_db"] is True
+    restored_contract = store.load_contract()
+    assert restored_contract is not None and restored_contract.question == orig_contract.question
+
+    # Corrupt DB + module-level archived.json MUST fail closed with version-archived-readonly.
+    store.db_path.write_bytes(b"CORRUPT-TORN-BYTES")
+    mod_marker = essay_dir("DUR401") / ARCHIVED_NAME
+    mod_marker.write_text('{"archived": true}\n', encoding="utf-8")
+    ref_mod = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "mode": "restore",
+            "essay_id": seq_id,
+            "snapshot": snap["snapshot_id"],
+        },
+    )
+    assert ref_mod.is_error is True and ref_mod.structured_content is not None
+    assert ref_mod.structured_content["error_code"] == "version-archived-readonly"
+    assert store.db_path.read_bytes() == b"CORRUPT-TORN-BYTES"
+    mod_marker.unlink()
+
+    # Corrupt DB + version-level archived.json MUST fail closed with version-archived-readonly.
+    ver_marker = seq_folder / ARCHIVED_NAME
+    ver_marker.write_text('{"archived": true}\n', encoding="utf-8")
+    ref_ver = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "mode": "restore",
+            "essay_id": seq_id,
+            "snapshot": snap["snapshot_id"],
+        },
+    )
+    assert ref_ver.is_error is True and ref_ver.structured_content is not None
+    assert ref_ver.structured_content["error_code"] == "version-archived-readonly"
+    assert store.db_path.read_bytes() == b"CORRUPT-TORN-BYTES"
+    ver_marker.unlink()
+
+    # Symlinked sequence.db MUST still refuse with symlink-refused.
+    outside_db = tmp_path / "outside.db"
+    outside_db.write_bytes(b"CORRUPT-TORN-BYTES")
+    store.db_path.unlink()
+    store.db_path.symlink_to(outside_db)
+    ref_sym = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "mode": "restore",
+            "essay_id": seq_id,
+            "snapshot": snap["snapshot_id"],
+        },
+    )
+    assert ref_sym.is_error is True and ref_sym.structured_content is not None
+    assert ref_sym.structured_content["error_code"] == "symlink-refused"
+    assert outside_db.read_bytes() == b"CORRUPT-TORN-BYTES"
+
+
+def test_stale_claimed_files_are_swept_safely_without_touching_live_or_symlink_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import time
+
+    from essay_writer.mcp.confirm_mw import load_module_delete_action, load_roll_forward_action
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    outside = tmp_path / "outside-claim.json"
+    outside.write_text("keep\n", encoding="utf-8")
+
+    for dirname, loader in (
+        (".pending-module-delete", load_module_delete_action),
+        (".pending-rollforward", load_roll_forward_action),
+    ):
+        pdir = ws / dirname
+        pdir.mkdir(parents=True, exist_ok=True)
+        dead_claim = pdir / ".claimed-tx-0123456789abcdef-999999-deadbeef.json"
+        dead_claim.write_text("{}\n", encoding="utf-8")
+        old_ts = time.time() - 7200
+        os.utime(dead_claim, (old_ts, old_ts))
+
+        live_claim = pdir / f".claimed-tx-1111111111111111-{os.getpid()}-cafebabe.json"
+        live_claim.write_text("{}\n", encoding="utf-8")
+
+        sym_claim = pdir / ".claimed-tx-2222222222222222-999999-beefcafe.json"
+        sym_claim.symlink_to(outside)
+
+        assert loader("tx-aaaaaaaaaaaaaaaa") is None
+        assert not dead_claim.exists()
+        assert live_claim.is_file()
+        assert sym_claim.is_symlink()
+        assert outside.read_text(encoding="utf-8") == "keep\n"
+
+        live_claim.unlink()
+        sym_claim.unlink()
+        assert loader("tx-aaaaaaaaaaaaaaaa") is None
+        assert not pdir.exists()
