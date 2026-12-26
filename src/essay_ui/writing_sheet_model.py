@@ -7,21 +7,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from essay_ui.activity_text import sanitize_student_text, strip_control_and_bidi
+from essay_ui._model_helpers import (
+    as_mapping,
+    as_seq,
+    clean_enum,
+    clean_id,
+    clean_int,
+    dataclass_to_dict,
+    normalize_ui_language,
+)
+from essay_ui.activity_text import BIDI_CONTROL_CHARS, sanitize_student_text
 
 WRITING_SHEET_VIEW_SCHEMA_VERSION: Final[int] = 1
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 
 _VALID_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
-_UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
-    "en": "en",
-    "zh-hk": "zh-HK",
-    "yue": "zh-HK",
-    "zh-cn": "zh-CN",
-}
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-)
 
 MAX_EXCERPT_CHARS: Final[int] = 500
 MAX_SUMMARY_CHARS: Final[int] = 400
@@ -41,13 +41,6 @@ _WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def _normalize_ui_language(raw: object) -> str:
-    if not isinstance(raw, str) or len(raw) > 256:
-        return "en"
-    cleaned = strip_control_and_bidi(raw).strip().lower()
-    return _UI_LANGUAGE_CANONICAL.get(cleaned, "en")
-
-
 def _sanitize_multiline_note(raw: object, *, max_chars: int = MAX_NOTE_TEXT_CHARS) -> str:
     """Strip C0/C1/bidi controls while preserving line breaks inside student notes."""
     if not isinstance(raw, str):
@@ -61,7 +54,7 @@ def _sanitize_multiline_note(raw: object, *, max_chars: int = MAX_NOTE_TEXT_CHAR
             ord(ch) > 0x1F
             and ord(ch) != 0x7F
             and not (0x80 <= ord(ch) <= 0x9F)
-            and ch not in _BIDI_CONTROL_CHARS
+            and ch not in BIDI_CONTROL_CHARS
         )
     )
     lines = [line.rstrip() for line in kept.split("\n")]
@@ -104,31 +97,12 @@ def _clean_single_line(raw: object, *, max_chars: int) -> str:
 
 
 def _clean_optional_page(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    cleaned = strip_control_and_bidi(raw).strip()
-    if not cleaned:
-        return None
-    if len(cleaned) > MAX_PAGE_CHARS:
-        cleaned = cleaned[:MAX_PAGE_CHARS].rstrip()
-    return cleaned or None
-
-
-def _clean_id(raw: object, *, max_chars: int) -> str:
-    if not isinstance(raw, str):
-        return ""
-    cleaned = strip_control_and_bidi(raw).strip()
-    return cleaned[:max_chars]
+    return clean_id(raw, max_chars=MAX_PAGE_CHARS).rstrip() or None
 
 
 def _coerce_status(raw: object) -> WritingSheetStatus:
-    if isinstance(raw, str):
-        cleaned = strip_control_and_bidi(raw).strip().lower()
-        if cleaned == "imported":
-            return "imported"
-        if cleaned == "skipped":
-            return "skipped"
-    return "pending"
+    cleaned = clean_enum(raw, _VALID_STATUSES, "pending")
+    return "imported" if cleaned == "imported" else "skipped" if cleaned == "skipped" else "pending"
 
 
 @dataclass(frozen=True)
@@ -141,14 +115,7 @@ class WritingSheetSourceRef:
     summary: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "source_id": self.source_id,
-            "short_citation": self.short_citation,
-            "title": self.title,
-            "page": self.page,
-            "excerpt": self.excerpt,
-            "summary": self.summary,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -195,89 +162,39 @@ class WritingSheetViewPayload:
     empty_reason: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": self.schema_version,
-            "ui_language": self.ui_language,
-            "active_essay_id": self.active_essay_id,
-            "essay_title": self.essay_title,
-            "phase": self.phase,
-            "read_only": self.read_only,
-            "plan_approved": self.plan_approved,
-            "can_edit": self.can_edit,
-            "writing_sheet_status": self.writing_sheet_status,
-            "recommended_points": self.recommended_points,
-            "target_words": self.target_words,
-            "has_draft": self.has_draft,
-            "saved_note_count": self.saved_note_count,
-            "total_note_words": self.total_note_words,
-            "points": [pt.to_dict() for pt in self.points],
-            "empty_reason": self.empty_reason,
-        }
+        return dataclass_to_dict(self)
 
 
 def _coerce_source_ref(item: object) -> WritingSheetSourceRef | None:
-    if isinstance(item, WritingSheetSourceRef):
-        sid = _clean_id(item.source_id, max_chars=MAX_SOURCE_ID_CHARS)
-        if not sid:
-            return None
-        return WritingSheetSourceRef(
-            source_id=sid,
-            short_citation=_clean_single_line(item.short_citation, max_chars=MAX_CITATION_CHARS)
-            or sid,
-            title=_clean_single_line(item.title, max_chars=MAX_TITLE_CHARS),
-            page=_clean_optional_page(item.page),
-            excerpt=_clean_single_line(item.excerpt, max_chars=MAX_EXCERPT_CHARS),
-            summary=_clean_single_line(item.summary, max_chars=MAX_SUMMARY_CHARS),
-        )
-    if not isinstance(item, Mapping):
+    m = as_mapping(item)
+    if m is None:
         return None
-    sid = _clean_id(item.get("source_id"), max_chars=MAX_SOURCE_ID_CHARS)
+    sid = clean_id(m.get("source_id"), max_chars=MAX_SOURCE_ID_CHARS)
     if not sid:
         return None
     return WritingSheetSourceRef(
         source_id=sid,
-        short_citation=_clean_single_line(item.get("short_citation"), max_chars=MAX_CITATION_CHARS)
+        short_citation=_clean_single_line(m.get("short_citation"), max_chars=MAX_CITATION_CHARS)
         or sid,
-        title=_clean_single_line(item.get("title"), max_chars=MAX_TITLE_CHARS),
-        page=_clean_optional_page(item.get("page")),
-        excerpt=_clean_single_line(item.get("excerpt"), max_chars=MAX_EXCERPT_CHARS),
-        summary=_clean_single_line(item.get("summary"), max_chars=MAX_SUMMARY_CHARS),
+        title=_clean_single_line(m.get("title"), max_chars=MAX_TITLE_CHARS),
+        page=_clean_optional_page(m.get("page")),
+        excerpt=_clean_single_line(m.get("excerpt"), max_chars=MAX_EXCERPT_CHARS),
+        summary=_clean_single_line(m.get("summary"), max_chars=MAX_SUMMARY_CHARS),
     )
 
 
 def _coerce_point(item: object) -> WritingSheetPoint | None:
-    if isinstance(item, WritingSheetPoint):
-        raw_section_id: object = item.section_id
-        raw_heading: object = item.heading
-        raw_heading_subtitle: object = item.heading_subtitle
-        raw_target: object = item.target_words
-        raw_goal: object = item.goal
-        raw_sources: Sequence[object] = item.sources
-        raw_note: object = item.note_text
-    elif isinstance(item, Mapping):
-        raw_section_id = item.get("section_id")
-        raw_heading = item.get("heading")
-        raw_heading_subtitle = item.get("heading_subtitle", "")
-        raw_target = item.get("target_words", 0)
-        raw_goal = item.get("goal", "")
-        raw_sources_obj = item.get("sources", ())
-        raw_sources = (
-            raw_sources_obj
-            if isinstance(raw_sources_obj, Sequence)
-            and not isinstance(raw_sources_obj, (str, bytes))
-            else ()
-        )
-        raw_note = item.get("note_text", "")
-    else:
+    m = as_mapping(item)
+    if m is None:
         return None
-
-    sec_id = _clean_id(raw_section_id, max_chars=MAX_SECTION_ID_CHARS)
+    sec_id = clean_id(m.get("section_id"), max_chars=MAX_SECTION_ID_CHARS)
     if not sec_id:
         return None
-    heading = _clean_single_line(raw_heading, max_chars=MAX_HEADING_CHARS) or sec_id
-    heading_subtitle = _clean_single_line(raw_heading_subtitle, max_chars=MAX_HEADING_CHARS)
+    heading = _clean_single_line(m.get("heading"), max_chars=MAX_HEADING_CHARS) or sec_id
+    heading_subtitle = _clean_single_line(m.get("heading_subtitle"), max_chars=MAX_HEADING_CHARS)
     if heading_subtitle == heading:
         heading_subtitle = ""
+    raw_target = m.get("target_words", 0)
     target_val = (
         int(raw_target)
         if not isinstance(raw_target, bool)
@@ -285,10 +202,10 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
         and raw_target > 0
         else 0
     )
-    goal = _clean_single_line(raw_goal, max_chars=MAX_GOAL_CHARS)
+    goal = _clean_single_line(m.get("goal"), max_chars=MAX_GOAL_CHARS)
     sources_out: list[WritingSheetSourceRef] = []
     seen_sids: set[str] = set()
-    for raw_src in raw_sources:
+    for raw_src in as_seq(m.get("sources")):
         coerced = _coerce_source_ref(raw_src)
         if coerced is None or coerced.source_id in seen_sids:
             continue
@@ -296,7 +213,7 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
         sources_out.append(coerced)
         if len(sources_out) >= MAX_SOURCES_PER_POINT:
             break
-    note_text = _sanitize_multiline_note(raw_note, max_chars=MAX_NOTE_TEXT_CHARS)
+    note_text = _sanitize_multiline_note(m.get("note_text"), max_chars=MAX_NOTE_TEXT_CHARS)
     return WritingSheetPoint(
         section_id=sec_id,
         heading=heading,
@@ -326,32 +243,18 @@ def build_writing_sheet_view(
     empty_reason: str | None = None,
 ) -> WritingSheetViewPayload:
     """Build a sanitized, bounded Writing Sheet view payload."""
-    clean_lang = _normalize_ui_language(ui_language)
-    clean_essay_id = (
-        _clean_id(active_essay_id, max_chars=MAX_SECTION_ID_CHARS) or None
-        if isinstance(active_essay_id, str)
-        else None
-    )
+    clean_lang = normalize_ui_language(ui_language)
+    clean_essay_id = clean_id(active_essay_id, max_chars=MAX_SECTION_ID_CHARS) or None
     clean_title = _clean_single_line(essay_title, max_chars=MAX_TITLE_CHARS)
-    clean_phase = _clean_id(phase, max_chars=64)
+    clean_phase = clean_id(phase, max_chars=64)
     is_read_only = bool(read_only)
     is_approved = bool(plan_approved)
     can_edit = bool(is_approved and not is_read_only)
     status = _coerce_status(writing_sheet_status)
-    clean_target = (
-        int(target_words)
-        if not isinstance(target_words, bool) and isinstance(target_words, int) and target_words > 0
-        else None
-    )
-    if (
-        isinstance(recommended_points, bool)
-        or not isinstance(recommended_points, int)
-        or recommended_points < 2
-        or recommended_points > 6
-    ):
+    clean_target = clean_int(target_words, min_value=1)
+    clean_recommended = clean_int(recommended_points, min_value=2, max_value=6)
+    if clean_recommended is None:
         clean_recommended = recommended_point_count(clean_target)
-    else:
-        clean_recommended = recommended_points
 
     coerced_points: list[WritingSheetPoint] = []
     if is_approved or points:
@@ -364,11 +267,10 @@ def build_writing_sheet_view(
             coerced_points.append(pt)
 
     total_note_words = sum(pt.word_count for pt in coerced_points)
+    parsed_saved = clean_int(saved_note_count, min_value=0)
     clean_saved_count = (
-        int(saved_note_count)
-        if not isinstance(saved_note_count, bool)
-        and isinstance(saved_note_count, int)
-        and saved_note_count >= 0
+        parsed_saved
+        if parsed_saved is not None
         else sum(1 for pt in coerced_points if pt.note_text.strip())
     )
 
@@ -394,7 +296,7 @@ def build_writing_sheet_view(
         read_only=is_read_only,
         plan_approved=is_approved,
         can_edit=can_edit,
-        writing_sheet_status=status if status in _VALID_STATUSES else "pending",
+        writing_sheet_status=status,
         recommended_points=clean_recommended,
         target_words=clean_target,
         has_draft=bool(has_draft),

@@ -122,53 +122,58 @@ _PICKER_LABELS: tuple[tuple[str, str], ...] = (
 )
 _PICKER_SAVED_SUFFIX = " — saved"
 
-_OPENALEX_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "A free OpenAlex key gives you a higher daily search limit for academic papers, and it is completely optional (leave blank or click Skip to use OpenAlex without a key):" with title "Essay Writer — OpenAlex" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
-return text returned of reply
-"""
 
-_UNPAYWALL_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "Unpaywall uses your email address to unlock free legal PDF copies of journal articles, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Unpaywall" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
-return text returned of reply
-"""
+def _input_dialog_script(title: str, prompt: str, *, hidden: bool) -> str:
+    hidden_clause = " with hidden answer" if hidden else ""
+    return (
+        "activate\n"
+        f'set reply to display dialog "{prompt}" with title "{title}" '
+        f'default answer "" buttons {{"Skip", "Save"}} default button "Save" '
+        f'cancel button "Skip"{hidden_clause}\n'
+        "return text returned of reply\n"
+    )
 
-_CONSENSUS_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "A Consensus key adds an extra evidence-focused academic search alongside OpenAlex, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Consensus" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
-return text returned of reply
-"""
 
+_OPENALEX_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — OpenAlex",
+    "A free OpenAlex key gives you a higher daily search limit for academic papers, and it is completely optional (leave blank or click Skip to use OpenAlex without a key):",
+    hidden=True,
+)
+_UNPAYWALL_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — Unpaywall",
+    "Unpaywall uses your email address to unlock free legal PDF copies of journal articles, and it is completely optional (leave blank or click Skip):",
+    hidden=False,
+)
+_CONSENSUS_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — Consensus",
+    "A Consensus key adds an extra evidence-focused academic search alongside OpenAlex, and it is completely optional (leave blank or click Skip):",
+    hidden=True,
+)
 _CONSENSUS_PLAN_SCRIPT = """\
 activate
 set reply to display dialog "Choose your Consensus plan so Essay Writer stays within your account's search limits (optional — click Cancel to skip saving this key):" with title "Essay Writer — Consensus Plan" buttons {"Cancel", "Free", "Pro / Paid"} default button "Free" cancel button "Cancel"
 return button returned of reply
 """
-
-_GOOGLE_CLOUD_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "Enter your Google Cloud Project ID to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):" with title "Essay Writer — Google Cloud Project" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
-return text returned of reply
-"""
-
-_GEMINI_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "Enter your Google AI Studio API key to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):" with title "Essay Writer — Google AI Studio" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
-return text returned of reply
-"""
-
-_TYPESAFE_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "Enter your TypeSafe AI API key to turn on optional smarter paper filtering and text checks with Jev 1.16 (leave blank or click Skip):" with title "Essay Writer — TypeSafe AI" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
-return text returned of reply
-"""
-
-_OPENROUTER_DIALOG_SCRIPT = """\
-activate
-set reply to display dialog "Enter your OpenRouter API key to turn on optional smarter paper filtering (leave blank or click Skip):" with title "Essay Writer — OpenRouter" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
-return text returned of reply
-"""
+_GOOGLE_CLOUD_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — Google Cloud Project",
+    "Enter your Google Cloud Project ID to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):",
+    hidden=False,
+)
+_GEMINI_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — Google AI Studio",
+    "Enter your Google AI Studio API key to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):",
+    hidden=True,
+)
+_TYPESAFE_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — TypeSafe AI",
+    "Enter your TypeSafe AI API key to turn on optional smarter paper filtering and text checks with Jev 1.16 (leave blank or click Skip):",
+    hidden=True,
+)
+_OPENROUTER_DIALOG_SCRIPT = _input_dialog_script(
+    "Essay Writer — OpenRouter",
+    "Enter your OpenRouter API key to turn on optional smarter paper filtering (leave blank or click Skip):",
+    hidden=True,
+)
 
 
 def _secrets_present(secrets: dict[str, str]) -> dict[str, bool]:
@@ -287,6 +292,52 @@ def _is_valid_unpaywall_email(email: str) -> bool:
         return False
     local, sep, domain = email.partition("@")
     return bool(sep and local and domain and "@" not in domain)
+
+
+_INPUT_FLOW: dict[str, tuple[str, str, str, Any]] = {
+    "openalex": (
+        _OPENALEX_DIALOG_SCRIPT,
+        _ENV_OPENALEX,
+        "OpenAlex API key",
+        setup_store.is_valid_api_key,
+    ),
+    "unpaywall": (
+        _UNPAYWALL_DIALOG_SCRIPT,
+        _ENV_UNPAYWALL,
+        "Unpaywall email address",
+        _is_valid_unpaywall_email,
+    ),
+    "consensus": (
+        _CONSENSUS_DIALOG_SCRIPT,
+        _ENV_CONSENSUS,
+        "Consensus API key",
+        setup_store.is_valid_api_key,
+    ),
+    "google_cloud": (
+        _GOOGLE_CLOUD_DIALOG_SCRIPT,
+        _ENV_GOOGLE_CLOUD_PROJECT,
+        "Google Cloud project ID",
+        decision_client.is_valid_gcp_project_id,
+    ),
+    "gemini": (
+        _GEMINI_DIALOG_SCRIPT,
+        _ENV_GEMINI_API_KEY,
+        "Google AI Studio API key",
+        setup_store.is_valid_api_key,
+    ),
+    "typesafe": (
+        _TYPESAFE_DIALOG_SCRIPT,
+        _ENV_TYPESAFE_API_KEY,
+        "TypeSafe AI API key",
+        setup_store.is_valid_api_key,
+    ),
+    "openrouter": (
+        _OPENROUTER_DIALOG_SCRIPT,
+        _ENV_OPENROUTER_API_KEY,
+        "OpenRouter API key",
+        setup_store.is_valid_api_key,
+    ),
+}
 
 
 def _persist_updates(
@@ -495,170 +546,40 @@ def set_keys_via_mac_dialog(
     saved: list[str] = []
 
     for choice in targets:
-        if choice == "openalex":
-            status, detail = _prompt_input(choice, _OPENALEX_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            raw_value = _strip_osascript_newline(detail).strip()
-            if not raw_value:
-                continue
-            if not setup_store.is_valid_api_key(raw_value):
-                return _invalid_entry_reply(
-                    "OpenAlex API key",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_OPENALEX] = raw_value
-            saved.append("openalex")
-        elif choice == "unpaywall":
-            status, detail = _prompt_input(choice, _UNPAYWALL_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            email = (detail or "").rstrip("\r\n").strip()
-            if not email:
-                continue
-            if not _is_valid_unpaywall_email(email):
-                return _invalid_entry_reply(
-                    "Unpaywall email address",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_UNPAYWALL] = email
-            saved.append("unpaywall")
-        elif choice == "consensus":
-            status, detail = _prompt_input(choice, _CONSENSUS_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            raw_value = _strip_osascript_newline(detail).strip()
-            if not raw_value:
-                continue
-            if not setup_store.is_valid_api_key(raw_value):
-                return _invalid_entry_reply(
-                    "Consensus API key",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
+        mac_script, env_key, invalid_label, validator = _INPUT_FLOW[choice]
+        status, detail = _prompt_input(choice, mac_script)
+        if status == "error":
+            return _fail_result(detail or "Dialog failed.", existing_secrets)
+        if status == "canceled":
+            continue
+        raw_value = _strip_osascript_newline(detail).strip()
+        if not raw_value:
+            continue
+        if not validator(raw_value):
+            return _invalid_entry_reply(
+                invalid_label,
+                record_path,
+                secret_path,
+                existing_secrets,
+                updates,
+                saved,
+            )
+        if choice == "consensus":
             plan_status, plan_detail = _prompt_consensus_plan()
             if plan_status == "error":
                 return _fail_result(plan_detail or "Dialog failed.", existing_secrets)
             if plan_status == "canceled":
                 continue
-            button = (plan_detail or "").rstrip("\r\n").strip()
-            if is_win:
-                if button == "free":
-                    paid_flag = "0"
-                elif button == "paid":
-                    paid_flag = "1"
-                else:
-                    continue
-            elif button == "Free":
-                paid_flag = "0"
-            elif button == "Pro / Paid":
-                paid_flag = "1"
-            else:
+            button = _strip_osascript_newline(plan_detail).strip()
+            paid_map = {"free": "0", "paid": "1"} if is_win else {"Free": "0", "Pro / Paid": "1"}
+            paid_flag = paid_map.get(button)
+            if paid_flag is None:
                 continue
-            updates[_ENV_CONSENSUS] = raw_value
             updates[_ENV_CONSENSUS_PAID] = paid_flag
-            saved.append("consensus")
-        elif choice == "google_cloud":
-            status, detail = _prompt_input(choice, _GOOGLE_CLOUD_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            project_id = _strip_osascript_newline(detail).strip()
-            if not project_id:
-                continue
-            if not decision_client.is_valid_gcp_project_id(project_id):
-                return _invalid_entry_reply(
-                    "Google Cloud project ID",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_GOOGLE_CLOUD_PROJECT] = project_id
+        elif choice in _DECISION_CHOICES:
             updates[_ENV_DECISION_RERANK] = "1"
-            saved.append("google_cloud")
-        elif choice == "gemini":
-            status, detail = _prompt_input(choice, _GEMINI_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            raw_value = _strip_osascript_newline(detail).strip()
-            if not raw_value:
-                continue
-            if not setup_store.is_valid_api_key(raw_value):
-                return _invalid_entry_reply(
-                    "Google AI Studio API key",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_GEMINI_API_KEY] = raw_value
-            updates[_ENV_DECISION_RERANK] = "1"
-            saved.append("gemini")
-        elif choice == "typesafe":
-            status, detail = _prompt_input(choice, _TYPESAFE_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            raw_value = _strip_osascript_newline(detail).strip()
-            if not raw_value:
-                continue
-            if not setup_store.is_valid_api_key(raw_value):
-                return _invalid_entry_reply(
-                    "TypeSafe AI API key",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_TYPESAFE_API_KEY] = raw_value
-            updates[_ENV_DECISION_RERANK] = "1"
-            saved.append("typesafe")
-        elif choice == "openrouter":
-            status, detail = _prompt_input(choice, _OPENROUTER_DIALOG_SCRIPT)
-            if status == "error":
-                return _fail_result(detail or "Dialog failed.", existing_secrets)
-            if status == "canceled":
-                continue
-            raw_value = _strip_osascript_newline(detail).strip()
-            if not raw_value:
-                continue
-            if not setup_store.is_valid_api_key(raw_value):
-                return _invalid_entry_reply(
-                    "OpenRouter API key",
-                    record_path,
-                    secret_path,
-                    existing_secrets,
-                    updates,
-                    saved,
-                )
-            updates[_ENV_OPENROUTER_API_KEY] = raw_value
-            updates[_ENV_DECISION_RERANK] = "1"
-            saved.append("openrouter")
+        updates[env_key] = raw_value
+        saved.append(choice)
 
     if not saved:
         latest = setup_store.read_secret_dict(secret_path)
@@ -776,6 +697,23 @@ def _env_override_note(normalized: str) -> str | None:
     return " ".join(parts) if parts else None
 
 
+_MISSING_API_KEY_NOTES: dict[str, tuple[str, str, str, str]] = {
+    "gemini": ("gemini_key_present", "Google AI Studio", "Gemini API key", _ENV_GEMINI_API_KEY),
+    "typesafe": (
+        "typesafe_key_present",
+        "TypeSafe AI",
+        "TypeSafe AI API key",
+        _ENV_TYPESAFE_API_KEY,
+    ),
+    "openrouter": (
+        "openrouter_key_present",
+        "OpenRouter",
+        "OpenRouter API key",
+        _ENV_OPENROUTER_API_KEY,
+    ),
+}
+
+
 def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) -> str | None:
     if provider == "google_cloud":
         if not health.get("google_cloud_project_present"):
@@ -792,27 +730,13 @@ def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) ->
                 "Essay Writer uses the free local filter."
             )
         return None
-    if provider == "gemini":
-        if not health.get("gemini_key_present"):
+    spec = _MISSING_API_KEY_NOTES.get(provider)
+    if spec is not None:
+        health_key, service, label, env_name = spec
+        if not health.get(health_key):
             return (
-                "Google AI Studio is selected, but no Gemini API key is configured yet. "
-                "Save one with search-keys setup or set GEMINI_API_KEY; until then, "
-                "Essay Writer uses the free local filter."
-            )
-        return None
-    if provider == "typesafe":
-        if not health.get("typesafe_key_present"):
-            return (
-                "TypeSafe AI is selected, but no TypeSafe AI API key is configured yet. "
-                "Save one with search-keys setup or set TYPESAFE_API_KEY; until then, "
-                "Essay Writer uses the free local filter."
-            )
-        return None
-    if provider == "openrouter":
-        if not health.get("openrouter_key_present"):
-            return (
-                "OpenRouter is selected, but no OpenRouter API key is configured yet. "
-                "Save one with search-keys setup or set OPENROUTER_API_KEY; until then, "
+                f"{service} is selected, but no {label} is configured yet. "
+                f"Save one with search-keys setup or set {env_name}; until then, "
                 "Essay Writer uses the free local filter."
             )
         return None

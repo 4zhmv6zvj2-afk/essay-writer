@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ElementTree
@@ -32,7 +31,7 @@ from typing import IO, Any, BinaryIO, cast
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.vnext_health import health_read
-from essay_writer.install import host_env, subprocess_helpers
+from essay_writer.install import first_run_install, host_env, subprocess_helpers
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
 from essay_writer.research import safe_url
@@ -52,7 +51,7 @@ REPO = "4zhmv6zvj2-afk/essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 RELEASES_FEED = f"https://github.com/{REPO}/releases.atom"
-RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
+RUNTIME_REQUIREMENTS = host_env.RUNTIME_REQUIREMENTS
 API_TIMEOUT = 20.0
 JSON_BYTES = 1024 * 1024
 FEED_BYTES = 2 * 1024 * 1024
@@ -451,6 +450,10 @@ class _BoundedTarStream:
 
 
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
+    if has_symlink_ancestor(dest):
+        raise UpdateError("the release archive destination cannot be or sit inside a symbolic link")
+    if dest.exists() and not dest.is_dir():
+        raise UpdateError("the release archive destination must be a directory")
     dest_resolved = dest.resolve()
     planned: list[tuple[tarfile.TarInfo, Path]] = []
     seen_folded: set[str] = set()
@@ -503,6 +506,8 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
         planned.append((member, target))
     extracted_bytes = 0
     for member, target in planned:
+        if is_link(target):
+            raise UpdateError("the release archive target is a symbolic link")
         if member.isdir():
             target.mkdir(parents=True, exist_ok=True)
             continue
@@ -510,7 +515,7 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
         src = archive.extractfile(member)
         if src is None:
             raise UpdateError("the release archive could not read an entry")
-        with src, target.open("wb") as dst:
+        with src, first_run_install.open_nofollow_write(target) as dst:
             while True:
                 chunk = src.read(_TAR_CHUNK_BYTES)
                 if not chunk:
@@ -521,20 +526,7 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
                 dst.write(chunk)
 
 
-def _project_root(dest: Path) -> Path | None:
-    children = sorted(dest.iterdir(), key=lambda item: item.name)
-    for candidate in [dest, *children]:
-        pyproject = candidate / "pyproject.toml"
-        if not candidate.is_dir() or is_link(pyproject) or not pyproject.is_file():
-            continue
-        try:
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-            continue
-        project = data.get("project")
-        if isinstance(project, dict) and project.get("name") == "essay-writer":
-            return candidate
-    return None
+_project_root = host_env.find_project_root
 
 
 def _lock_path() -> Path:
@@ -650,20 +642,22 @@ def _antigravity_reviewer_enabled(plugin_dir: Path) -> bool:
     return True
 
 
-def _refresh_antigravity_plugin() -> dict[str, Any] | None:
-    """Refresh an existing Antigravity plugin using the newly installed code.
-
-    Returns None when no Antigravity plugin is installed in this user's home.
-    """
-    plugin_dir = default_antigravity_plugin_dir()
-    if is_link(plugin_dir):
-        return {"ok": False, "reason": "Antigravity plugin directory is a symbolic link"}
-    manifest_path = plugin_dir / "plugin.json"
-    mcp_path = plugin_dir / "mcp_config.json"
-    if not (manifest_path.is_file() or mcp_path.is_file()):
+def _refresh_host_plugin(
+    plugin_dir: Path,
+    *,
+    label: str,
+    marker_files: tuple[str, str],
+    attach_flag: str,
+    reviewer_enabled: Callable[[Path], bool],
+    check_ancestors: bool = False,
+    run_kwargs: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    if is_link(plugin_dir) or (check_ancestors and has_symlink_ancestor(plugin_dir)):
+        return {"ok": False, "reason": f"{label} directory is a symbolic link"}
+    if not any((plugin_dir / name).is_file() for name in marker_files):
         return None
-    command = [sys.executable, "-m", "essay_writer", "--attach-antigravity"]
-    if not _antigravity_reviewer_enabled(plugin_dir):
+    command = [sys.executable, "-m", "essay_writer", attach_flag]
+    if not reviewer_enabled(plugin_dir):
         command.append("--no-reviewer")
     env = dict(os.environ)
     env.setdefault("ESSAY_WRITER_INTERPRETER", sys.executable)
@@ -675,19 +669,34 @@ def _refresh_antigravity_plugin() -> dict[str, Any] | None:
             text=True,
             timeout=120,
             env=env,
+            **(run_kwargs or {}),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {
             "ok": False,
-            "reason": f"Antigravity plugin refresh did not finish: {redaction.scrub(str(exc))}",
+            "reason": f"{label} refresh did not finish: {redaction.scrub(str(exc))}",
         }
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError:
-        return {"ok": False, "reason": "Antigravity plugin refresh did not return JSON"}
+        return {"ok": False, "reason": f"{label} refresh did not return JSON"}
     if not isinstance(payload, dict):
-        return {"ok": False, "reason": "Antigravity plugin refresh did not return an object"}
+        return {"ok": False, "reason": f"{label} refresh did not return an object"}
     return payload
+
+
+def _refresh_antigravity_plugin() -> dict[str, Any] | None:
+    """Refresh an existing Antigravity plugin using the newly installed code.
+
+    Returns None when no Antigravity plugin is installed in this user's home.
+    """
+    return _refresh_host_plugin(
+        default_antigravity_plugin_dir(),
+        label="Antigravity plugin",
+        marker_files=("plugin.json", "mcp_config.json"),
+        attach_flag="--attach-antigravity",
+        reviewer_enabled=_antigravity_reviewer_enabled,
+    )
 
 
 def _refresh_dsh_plugin() -> dict[str, Any] | None:
@@ -695,43 +704,15 @@ def _refresh_dsh_plugin() -> dict[str, Any] | None:
 
     Returns None when no DeepSeek Harness plugin bundle is installed in this user's home.
     """
-    plugin_dir = default_dsh_plugin_dir()
-    if is_link(plugin_dir) or has_symlink_ancestor(plugin_dir):
-        return {"ok": False, "reason": "DeepSeek Harness plugin directory is a symbolic link"}
-    manifest_path = plugin_dir / "package.json"
-    patch_path = plugin_dir / "cordis.patch.yml"
-    if not (manifest_path.is_file() or patch_path.is_file()):
-        return None
-    command = [sys.executable, "-m", "essay_writer", "--attach-dsh"]
-    if not dsh_reviewer_enabled(plugin_dir):
-        command.append("--no-reviewer")
-    env = dict(os.environ)
-    env.setdefault("ESSAY_WRITER_INTERPRETER", sys.executable)
-    try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {
-            "ok": False,
-            "reason": (
-                f"DeepSeek Harness plugin refresh did not finish: {redaction.scrub(str(exc))}"
-            ),
-        }
-    try:
-        payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        return {"ok": False, "reason": "DeepSeek Harness plugin refresh did not return JSON"}
-    if not isinstance(payload, dict):
-        return {"ok": False, "reason": "DeepSeek Harness plugin refresh did not return an object"}
-    return payload
+    return _refresh_host_plugin(
+        default_dsh_plugin_dir(),
+        label="DeepSeek Harness plugin",
+        marker_files=("package.json", "cordis.patch.yml"),
+        attach_flag="--attach-dsh",
+        reviewer_enabled=dsh_reviewer_enabled,
+        check_ancestors=True,
+        run_kwargs={"encoding": "utf-8", "errors": "replace"},
+    )
 
 
 def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
@@ -768,6 +749,27 @@ def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
         raise UpdateError(f"cosign did not verify {artifact.name}")
 
 
+def _update_fail(
+    current: str,
+    url: str,
+    reason: str,
+    *,
+    latest: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "ok": False,
+        "updated": False,
+        "current": current,
+        "reason": reason,
+        "url": url,
+    }
+    if latest is not None:
+        body["latest"] = latest
+    body.update(extra)
+    return body
+
+
 def apply_update(
     force: bool = False,
     *,
@@ -783,18 +785,16 @@ def apply_update(
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
     if is_dsh_managed_runtime():
-        return {
-            "ok": False,
-            "updated": False,
-            "current": current,
-            "reason": (
+        return _update_fail(
+            current,
+            RELEASES_PAGE,
+            (
                 "This installation is managed by the DeepSeek Harness plugin "
                 "(dsh-essay-writer) under ~/.essay-writer/dsh-runtime/. Update "
                 "dsh-essay-writer from DeepSeek Harness -> Plugins instead of "
                 "mutating the managed runtime in place."
             ),
-            "url": RELEASES_PAGE,
-        }
+        )
     check = check_update(fetcher)
     if check.get("ok") is not True:
         return {**check, "updated": False}
@@ -808,38 +808,32 @@ def apply_update(
             "url": check["url"],
         }
     if is_developer_checkout() and not force:
-        return {
-            "ok": False,
-            "updated": False,
-            "current": current,
-            "latest": check["latest"],
-            "reason": (
+        return _update_fail(
+            current,
+            check["url"],
+            (
                 "This is a source checkout. Run git pull, or pass --force to replace "
                 "it with the release package."
             ),
-            "url": check["url"],
-        }
+            latest=check["latest"],
+        )
     latest = str(check["latest"])
     wanted = _archive_name(latest)
     assets = {asset["name"]: asset["url"] for asset in check.get("assets") or []}
     if wanted not in assets or "SHA256SUMS" not in assets:
-        return {
-            "ok": False,
-            "updated": False,
-            "current": current,
-            "latest": latest,
-            "reason": f"the release has no {wanted} or SHA256SUMS asset",
-            "url": check["url"],
-        }
+        return _update_fail(
+            current,
+            check["url"],
+            f"the release has no {wanted} or SHA256SUMS asset",
+            latest=latest,
+        )
     if verify_signature and SIGSTORE_BUNDLE_NAME not in assets:
-        return {
-            "ok": False,
-            "updated": False,
-            "current": current,
-            "latest": latest,
-            "reason": f"the release has no {SIGSTORE_BUNDLE_NAME} asset",
-            "url": check["url"],
-        }
+        return _update_fail(
+            current,
+            check["url"],
+            f"the release has no {SIGSTORE_BUNDLE_NAME} asset",
+            latest=latest,
+        )
     download = downloader or _download
     verify_sig = signature_verifier or _verify_cosign_bundle
     run_pip: Callable[[list[str], Path], dict[str, Any]] = pip_runner or (
@@ -849,7 +843,7 @@ def apply_update(
     refresh_antigravity = antigravity_refresher or _refresh_antigravity_plugin
     refresh_dsh = dsh_refresher or _refresh_dsh_plugin
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
-        folder = Path(temporary)
+        folder = Path(temporary).resolve()
         archive = folder / wanted
         sums = folder / "SHA256SUMS"
         try:
@@ -861,32 +855,18 @@ def apply_update(
                 verify_sig(sums, bundle_path)
             expected = _sum_for(sums.read_text(encoding="utf-8"), wanted)
         except (UpdateError, OSError, UnicodeDecodeError) as exc:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": str(exc),
-                "url": check["url"],
-            }
+            return _update_fail(current, check["url"], str(exc), latest=latest)
         if expected is None:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": f"SHA256SUMS does not list {wanted}",
-                "url": check["url"],
-            }
+            return _update_fail(
+                current, check["url"], f"SHA256SUMS does not list {wanted}", latest=latest
+            )
         if _sha256(archive) != expected:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": f"{wanted} did not match its SHA-256",
-                "url": check["url"],
-            }
+            return _update_fail(
+                current,
+                check["url"],
+                f"{wanted} did not match its SHA-256",
+                latest=latest,
+            )
         unpacked = folder / "unpacked"
         try:
             unpacked.mkdir()
@@ -895,66 +875,34 @@ def apply_update(
                 with tarfile.open(fileobj=cast(IO[bytes], bounded), mode="r:") as bundle:
                     _safe_extract(bundle, unpacked)
         except (OSError, EOFError, zlib.error, tarfile.TarError, UpdateError) as exc:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": f"the release archive did not unpack: {exc}",
-                "url": check["url"],
-            }
+            return _update_fail(
+                current,
+                check["url"],
+                f"the release archive did not unpack: {exc}",
+                latest=latest,
+            )
         root = _project_root(unpacked)
         if root is None:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": "the release archive has no essay-writer project",
-                "url": check["url"],
-            }
+            return _update_fail(
+                current,
+                check["url"],
+                "the release archive has no essay-writer project",
+                latest=latest,
+            )
         if (
             not (root / RUNTIME_REQUIREMENTS).is_file()
-            or not (root / "requirements-build.txt").is_file()
+            or not (root / host_env.BUILD_REQUIREMENTS).is_file()
         ):
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": "the release archive is missing hash-pinned requirements",
-                "url": check["url"],
-            }
+            return _update_fail(
+                current,
+                check["url"],
+                "the release archive is missing hash-pinned requirements",
+                latest=latest,
+            )
         try:
-            commands = [
-                host_env.pip_install_command(
-                    [
-                        "--require-hashes",
-                        "-r",
-                        "requirements-build.txt",
-                        "-r",
-                        RUNTIME_REQUIREMENTS,
-                    ]
-                ),
-                host_env.pip_install_command(
-                    [
-                        "--no-deps",
-                        "--no-build-isolation",
-                        "--upgrade",
-                        str(root),
-                    ]
-                ),
-            ]
+            commands = host_env.pinned_install_commands(["--upgrade", str(root)])
         except host_env.InstallerUnavailableError as exc:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": exc.reason,
-                "detail": str(exc),
-                "url": check["url"],
-            }
+            return _update_fail(current, check["url"], exc.reason, latest=latest, detail=str(exc))
         steps: list[dict[str, Any]] = []
         try:
             with _update_lock():
@@ -985,87 +933,68 @@ def apply_update(
                                     " A running Essay Writer process may still have files open on Windows — "
                                     "quit and reopen Antigravity (or your editor), then retry the update."
                                 )
-                        body: dict[str, Any] = {
-                            "ok": False,
-                            "updated": False,
-                            "current": current,
-                            "latest": latest,
-                            "reason": reason,
-                            "pip": steps,
-                            "url": check["url"],
-                        }
+                        extra: dict[str, Any] = {"pip": steps}
                         if windows_file_lock:
-                            body["windows_file_lock"] = True
+                            extra["windows_file_lock"] = True
                         if requirements_done:
-                            body["environment_changed"] = True
-                            body["rolled_back"] = False
-                        return body
+                            extra["environment_changed"] = True
+                            extra["rolled_back"] = False
+                        return _update_fail(current, check["url"], reason, latest=latest, **extra)
                 health = health_read(run_health())
                 installed = health["version"]
                 if health["ok"] is not True or installed != latest:
-                    return {
-                        "ok": False,
-                        "updated": False,
-                        "installed": True,
-                        "environment_changed": True,
-                        "rolled_back": False,
-                        "current": current,
-                        "latest": latest,
-                        "reason": (
+                    return _update_fail(
+                        current,
+                        check["url"],
+                        (
                             "essay_health did not report the new version. "
                             "The new code is on disk but unverified, and the environment was not rolled back."
                         ),
-                        "health": health,
-                        "url": check["url"],
-                    }
+                        latest=latest,
+                        installed=True,
+                        environment_changed=True,
+                        rolled_back=False,
+                        health=health,
+                    )
                 antigravity_plugin = refresh_antigravity()
                 if antigravity_plugin is not None and antigravity_plugin.get("ok") is not True:
-                    return {
-                        "ok": False,
-                        "updated": False,
-                        "installed": True,
-                        "environment_changed": True,
-                        "rolled_back": False,
-                        "current": current,
-                        "latest": latest,
-                        "reason": (
+                    return _update_fail(
+                        current,
+                        check["url"],
+                        (
                             "The new version installed, but refreshing the Antigravity plugin failed. "
                             "The environment was not rolled back."
                         ),
-                        "health": health,
-                        "antigravity_plugin": antigravity_plugin,
-                        "url": check["url"],
-                    }
+                        latest=latest,
+                        installed=True,
+                        environment_changed=True,
+                        rolled_back=False,
+                        health=health,
+                        antigravity_plugin=antigravity_plugin,
+                    )
                 dsh_plugin = refresh_dsh()
                 if dsh_plugin is not None and dsh_plugin.get("ok") is not True:
-                    failed_body: dict[str, Any] = {
-                        "ok": False,
-                        "updated": False,
+                    failed_extra: dict[str, Any] = {
                         "installed": True,
                         "environment_changed": True,
                         "rolled_back": False,
-                        "current": current,
-                        "latest": latest,
-                        "reason": (
+                        "health": health,
+                        "dsh_plugin": dsh_plugin,
+                    }
+                    if antigravity_plugin is not None:
+                        failed_extra["antigravity_plugin"] = antigravity_plugin
+                    return _update_fail(
+                        current,
+                        check["url"],
+                        (
                             "The new version installed, but refreshing the DeepSeek Harness plugin failed. "
                             "The environment was not rolled back."
                         ),
-                        "health": health,
-                        "dsh_plugin": dsh_plugin,
-                        "url": check["url"],
-                    }
-                    if antigravity_plugin is not None:
-                        failed_body["antigravity_plugin"] = antigravity_plugin
-                    return failed_body
+                        latest=latest,
+                        **failed_extra,
+                    )
         except UpdateError as exc:
-            return {
-                "ok": False,
-                "updated": False,
-                "current": current,
-                "latest": latest,
-                "reason": str(exc),
-                "url": check["url"],
-            }
+            return _update_fail(current, check["url"], str(exc), latest=latest)
     result: dict[str, Any] = {
         "ok": True,
         "updated": True,

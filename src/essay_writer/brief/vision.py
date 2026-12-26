@@ -88,25 +88,19 @@ def photo_problem(path: Path) -> str | None:
     return _REASON[status]
 
 
+def _photo_error(path: Path, reason: str) -> dict[str, object]:
+    return {"ok": False, "reason": reason, "source": SOURCE, "name": path.name}
+
+
 def prepare_photo(path: Path) -> dict[str, object]:
     """Payload the model sees. Intake and Grok Build both call this."""
     if has_symlink_ancestor(path):
-        return {
-            "ok": False,
-            "reason": _SYMLINK,
-            "source": SOURCE,
-            "name": path.name,
-        }
+        return _photo_error(path, _SYMLINK)
     if not path.is_file():
-        return {
-            "ok": False,
-            "reason": "That photo isn't there.",
-            "source": SOURCE,
-            "name": path.name,
-        }
+        return _photo_error(path, "That photo isn't there.")
     reason = photo_problem(path)
     if reason:
-        return {"ok": False, "reason": reason, "source": SOURCE, "name": path.name}
+        return _photo_error(path, reason)
     return {
         "ok": True,
         "source": SOURCE,

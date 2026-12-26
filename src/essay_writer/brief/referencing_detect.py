@@ -258,14 +258,15 @@ _STYLE_NEGATION_EN_BODY = (
     r")\s++(?:(?:e\.g\.|i\.e\.|for\s++example|such\s++as)\s*+)*+(?:the\s++)?"
 )
 _STYLE_NEGATION_EN = re.compile(rf"(?i){_STYLE_NEGATION_EN_BODY}$")
-_STYLE_NEGATION = re.compile(
-    rf"(?i)(?:{_STYLE_NEGATION_EN_BODY}"
-    r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|唔準|"
+_CN_NEG_BODY = (
+    r"(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|唔準|"
     r"不接受|不允許|不允许|不能|不應|不应|毋須|毋须|無需|无需|無須|无须|並非|并非|"
     r"唔接受|唔可以|唔能|唔須|唔须|唔使|唔允許|唔允许|不容許|不容许|不被|不獲|不获)"
     r"(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用|接受|允許|允许|容許|容许))?"
     r"|(?:勿|咪)\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))"
-    r"\s*+(?:(?:例如|如|the)\s*+)*+)$"
+)
+_STYLE_NEGATION = re.compile(
+    rf"(?i)(?:{_STYLE_NEGATION_EN_BODY}|{_CN_NEG_BODY}\s*+(?:(?:例如|如|the)\s*+)*+)$"
 )
 _COMPOUND_NEG_OPENER_EN_BODY = (
     rf"{_LB}(?:"
@@ -278,14 +279,7 @@ _COMPOUND_NEG_OPENER_EN_BODY = (
     r")\s++"
 )
 _COMPOUND_NEG_OPENER_EN = re.compile(rf"(?i){_COMPOUND_NEG_OPENER_EN_BODY}")
-_COMPOUND_NEG_OPENER = re.compile(
-    rf"(?i)(?:{_COMPOUND_NEG_OPENER_EN_BODY}"
-    r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|唔準|"
-    r"不接受|不允許|不允许|不能|不應|不应|毋須|毋须|無需|无需|無須|无须|並非|并非|"
-    r"唔接受|唔可以|唔能|唔須|唔须|唔使|唔允許|唔允许|不容許|不容许|不被|不獲|不获)"
-    r"(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用|接受|允許|允许|容許|容许))?"
-    r"|(?:勿|咪)\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))\s*+)"
-)
+_COMPOUND_NEG_OPENER = re.compile(rf"(?i)(?:{_COMPOUND_NEG_OPENER_EN_BODY}|{_CN_NEG_BODY}\s*+)")
 _COMPOUND_NEG_LIST_TAIL = re.compile(
     rf"(?i)^(?:"
     rf"{_LB}(?:e\.g\.|i\.e\.|the|an|a|or|nor|and|referencing|style|system|format|citations?|"
@@ -559,43 +553,24 @@ def _has_uk_hk_domain(text: str) -> bool:
     return _UK_HK_DOMAIN_CUE.search(text) is not None
 
 
-def _sentence_has_au_uni_cue(
+def _sentence_has_uni_cue(
     sentence: str,
     *,
+    has_domain: bool,
+    name_cue: re.Pattern[str],
     is_ref_label: bool,
     is_inst_meta_label: bool,
     is_cover_header_line: bool,
     has_ref_rubric_ctx: bool = False,
     line_has_prose_guard: bool = False,
+    style_adjacent: re.Pattern[str] | None = None,
 ) -> bool:
-    has_domain = _has_au_edu_domain(sentence)
-    has_name = _AU_UNI_NAME_CUE.search(sentence) is not None
-    if not has_domain and not has_name:
+    if not has_domain and name_cue.search(sentence) is None:
         return False
     if line_has_prose_guard:
         if is_ref_label or (has_domain and has_ref_rubric_ctx):
             return True
-        return _AU_UNI_STYLE_ADJACENT.search(sentence) is not None
-    if is_ref_label or is_inst_meta_label or has_ref_rubric_ctx:
-        return True
-    return is_cover_header_line
-
-
-def _sentence_has_uk_hk_uni_cue(
-    sentence: str,
-    *,
-    is_ref_label: bool,
-    is_inst_meta_label: bool,
-    is_cover_header_line: bool,
-    has_ref_rubric_ctx: bool = False,
-    line_has_prose_guard: bool = False,
-) -> bool:
-    has_domain = _has_uk_hk_domain(sentence)
-    has_name = _UK_HK_UNI_CUE.search(sentence) is not None
-    if not has_domain and not has_name:
-        return False
-    if line_has_prose_guard:
-        return is_ref_label or (has_domain and has_ref_rubric_ctx)
+        return style_adjacent is not None and style_adjacent.search(sentence) is not None
     if is_ref_label or is_inst_meta_label or has_ref_rubric_ctx:
         return True
     return is_cover_header_line
@@ -801,17 +776,22 @@ def _collect_brief_style_scan(
             has_ref_rubric_ctx = (
                 is_ref_label or _AU_REF_RUBRIC_CONTEXT.search(cleaned_harvard) is not None
             )
-            if not has_au_uni_cue and _sentence_has_au_uni_cue(
+            if not has_au_uni_cue and _sentence_has_uni_cue(
                 sentence,
+                has_domain=_has_au_edu_domain(sentence),
+                name_cue=_AU_UNI_NAME_CUE,
                 is_ref_label=is_ref_label,
                 is_inst_meta_label=is_inst_meta_label,
                 is_cover_header_line=is_cover_header_line,
                 has_ref_rubric_ctx=has_ref_rubric_ctx,
                 line_has_prose_guard=line_has_prose_guard,
+                style_adjacent=_AU_UNI_STYLE_ADJACENT,
             ):
                 has_au_uni_cue = True
-            if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(
+            if not has_uk_hk_uni_cue and _sentence_has_uni_cue(
                 sentence,
+                has_domain=_has_uk_hk_domain(sentence),
+                name_cue=_UK_HK_UNI_CUE,
                 is_ref_label=is_ref_label,
                 is_inst_meta_label=is_inst_meta_label,
                 is_cover_header_line=is_cover_header_line,
@@ -986,16 +966,9 @@ def referencing_style_notice_from_detection(detection: dict[str, Any]) -> str | 
             f"Essay Writer formats APA references in {apa7_name}; "
             "check whether APA 7th Edition is acceptable for your module."
         )
-    if unsupported and not supported:
-        styles_label = " / ".join(unsupported)
-        return (
-            f"This brief asks for {styles_label} referencing. "
-            f"Essay Writer formats in-text citations and the reference list in "
-            f"{harvard_ctr_name}, {harvard_au_name}, or {apa7_name}; "
-            "check whether one of them is acceptable or plan to convert the references after export."
-        )
-    if edition_mismatch and unsupported:
-        styles_label = " / ".join([edition_mismatch, *unsupported])
+    if unsupported and (not supported or edition_mismatch):
+        labels = [edition_mismatch, *unsupported] if edition_mismatch else unsupported
+        styles_label = " / ".join(labels)
         return (
             f"This brief asks for {styles_label} referencing. "
             f"Essay Writer formats in-text citations and the reference list in "

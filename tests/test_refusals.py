@@ -87,7 +87,9 @@ def test_every_refusal_code_is_in_the_table() -> None:
     assert missing == []
 
 
-_RECORDERS = frozenset({"refuse", "note", "_note_read", "_note_state", "_note_pointer"})
+_RECORDERS = frozenset(
+    {"refuse", "note", "_note_read", "_note_state", "_note_pointer", "_note_trash_refuse"}
+)
 
 
 def _call_name(func: ast.AST) -> str:

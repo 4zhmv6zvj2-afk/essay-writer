@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from essay_writer.brief import brief_io as essay_brief_io
+from essay_writer.brief.brief_io import clean_label_text as _plain_brief
 from essay_writer.brief.programme import STUDENT_KEYS
-from essay_writer.citations.textutil import unmarked_labels
+from essay_writer.citations.textutil import norm_space
 from essay_writer.workspace.paths import module_code, sequence_number
 
 NAME_KEYS = frozenset({"student_name", "student"})
@@ -455,12 +456,6 @@ def module_id_from_brief(text: str) -> str | None:
     return None
 
 
-def _plain_brief(text: str) -> str:
-    """Brief text with emphasis and non-breaking spaces removed, for label reads."""
-    plain = text.replace("\u00a0", " ").replace("\u202f", " ")
-    return unmarked_labels(plain)
-
-
 def _registration_asked(labels: str, *, cover_ask: str = "") -> bool:
     """True when a sentence asks for a registration number on the cover and does not cancel it."""
     restrict_to_cover = bool(cover_ask.strip()) and _REG_ASK.search(cover_ask) is None
@@ -512,9 +507,13 @@ def _title_page_blob(labels: str) -> str:
     return "\n".join(parts)
 
 
+def _word_label_re(label: str) -> str:
+    return r"(?i)(?<![a-z])" + re.escape(label) + r"(?![a-z])"
+
+
 def _has_label(blob: str, label: str) -> bool:
     """True when label is its own words. A shorter label does not match inside a longer one."""
-    return re.search(r"(?i)(?<![a-z])" + re.escape(label) + r"(?![a-z])", blob) is not None
+    return re.search(_word_label_re(label), blob) is not None
 
 
 def _anonymous_marking_active(labels: str) -> bool:
@@ -637,18 +636,9 @@ def _known_phrase(phrase: str) -> bool:
             return True
         if not _has_label(folded, label):
             continue
-        remainder = re.sub(
-            r"(?i)(?<![a-z])" + re.escape(label) + r"(?![a-z])",
-            " ",
-            folded,
-        )
-        remainder = re.sub(
-            r"(?i)\b(?:the|a|an|your|and|of|on|for|is|are)\b",
-            " ",
-            remainder,
-        )
-        remainder = re.sub(r"\s+", " ", remainder).strip(" .:-")
-        if not remainder:
+        remainder = re.sub(_word_label_re(label), " ", folded)
+        remainder = re.sub(r"(?i)\b(?:the|a|an|your|and|of|on|for|is|are)\b", " ", remainder)
+        if not norm_space(remainder).strip(" .:-"):
             return True
     if folded in {"title", "essay title", "report title"}:
         return True
@@ -1035,6 +1025,10 @@ def custom_cover_value(label: str, pack: dict[str, Any]) -> str | None:
     return None
 
 
+def _clean_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _present_text(value: object) -> str:
     """Stored cover text. Whitespace is empty and is not a registration number."""
     if value in (None, "", False):
@@ -1093,26 +1087,15 @@ def resolve_cover_spec_from_record(
     else:
         spec = stored if isinstance(stored, dict) else {}
 
-    raw_module_title = pack.get("module_title")
-    if isinstance(raw_module_title, str) and raw_module_title.strip():
-        module_title = raw_module_title.strip()
-    else:
-        module_title = module_title_from_brief(brief)
-
-    raw_assignment = assignment_on_cover(pack, report, brief)
-    assignment_title = (
-        raw_assignment.strip() if isinstance(raw_assignment, str) and raw_assignment.strip() else ""
-    )
+    module_title = _clean_str(pack.get("module_title")) or module_title_from_brief(brief)
+    assignment_title = _clean_str(assignment_on_cover(pack, report, brief))
     resolved_code = module_id_from_brief(brief) or module_code(essay_id)
     code_str = str(resolved_code) if resolved_code else ""
     sequence_label = essay_id if sequence_number(essay_id) is not None else code_str
     registration_number = _present_text(pack.get("registration_number")) or _present_text(
         pack.get("student_number")
     )
-    raw_student = pack.get("student_name")
-    student_name = (
-        raw_student.strip() if isinstance(raw_student, str) and raw_student.strip() else ""
-    )
+    student_name = _clean_str(pack.get("student_name"))
 
     word_count = report.get("word_count") if isinstance(report, dict) else None
     raw_counted = word_count.get("counted") if isinstance(word_count, dict) else None
@@ -1159,11 +1142,17 @@ def resolve_cover_spec_from_record(
     )
 
 
+_EMPTY_COVER_LABELS = {
+    "module_title": "Module title:",
+    "module_code": "Module code:",
+    "assignment_title": "Assignment title:",
+    "name": "Name:",
+}
+
+
 def print_cover_row(row: CoverFieldRow) -> str:
     """Format one cover row. A filled custom field is a bare value; empty is Label:."""
-    value = row.value
-    label = row.label
-    key = row.key
+    value, label, key = row.value, row.label, row.key
     if key == "registration":
         return f"Registration number: {value}" if value else "Registration number:"
     if key == "programme" and row.kind == "asked":
@@ -1174,21 +1163,11 @@ def print_cover_row(row: CoverFieldRow) -> str:
         return f"Word count: {value}" if value else "Word count:"
     if key == "stated_word_count":
         return f"Stated word count: {value}"
-    if key == "module_title" and not value:
-        return "Module title:"
-    if key == "module_code" and not value:
-        return "Module code:"
-    if key == "assignment_title" and not value:
-        return "Assignment title:"
-    if key == "name" and not value:
-        return "Name:"
-    if key == "custom" and not value:
-        return f"{label}:"
-    if value:
-        return value
-    if label:
-        return f"{label}:"
-    return ""
+    if not value:
+        if key in _EMPTY_COVER_LABELS:
+            return _EMPTY_COVER_LABELS[key]
+        return f"{label}:" if label else ""
+    return value
 
 
 def _row_present(rows: list[CoverFieldRow], text: str) -> bool:
@@ -1239,34 +1218,22 @@ def cover_field_rows_from_resolved(
         rows.append(CoverFieldRow("Programme", resolved.programme, "asked", "programme"))
 
     counted_str = str(resolved.counted_words) if resolved.counted_words is not None else ""
-
+    standard_rows = {
+        "module_title": ("Module title", resolved.module_title),
+        "module_code": ("Module code", resolved.module_code),
+        "assignment_title": ("Assignment title", resolved.assignment_title),
+        "word_count": ("Word count", counted_str),
+    }
     for key in resolved.fields:
-        if key == "module_title":
-            rows.append(
-                CoverFieldRow("Module title", resolved.module_title, "asked", "module_title")
-            )
-        elif key == "module_code":
-            rows.append(CoverFieldRow("Module code", resolved.module_code, "asked", "module_code"))
-        elif key == "assignment_title":
-            rows.append(
-                CoverFieldRow(
-                    "Assignment title",
-                    resolved.assignment_title,
-                    "asked",
-                    "assignment_title",
-                )
-            )
+        if key in standard_rows:
+            row_label, row_value = standard_rows[key]
+            rows.append(CoverFieldRow(row_label, row_value, "asked", key))
         elif key == "registration" and spec.get("registration"):
             rows.append(
                 CoverFieldRow(
-                    "Registration number",
-                    resolved.registration_number,
-                    "asked",
-                    "registration",
+                    "Registration number", resolved.registration_number, "asked", "registration"
                 )
             )
-        elif key == "word_count":
-            rows.append(CoverFieldRow("Word count", counted_str, "asked", "word_count"))
         elif key == "name" and spec.get("name") == "required":
             rows.append(CoverFieldRow("Name", resolved.student_name, "asked", "name"))
 

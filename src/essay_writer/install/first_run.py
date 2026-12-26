@@ -125,6 +125,15 @@ __all__ = [
 ]
 
 
+def _parse_sha256_arg(args: list[str], index: int, flag: str) -> str:
+    if index >= len(args):
+        raise ValueError(f"{flag} needs a 64-character hex SHA-256")
+    value = host_env.normalize_sha256(args[index])
+    if value is None:
+        raise ValueError(f"{flag} needs a 64-character hex SHA-256")
+    return value
+
+
 def _parse(args: list[str]) -> dict[str, Any]:
     reviewer = True
     upload: str | None = None
@@ -153,20 +162,10 @@ def _parse(args: list[str]) -> dict[str, Any]:
             allow_grok_install = False
         elif token == "--grok-sha256":
             index += 1
-            if index >= len(args):
-                raise ValueError("--grok-sha256 needs a 64-character hex SHA-256")
-            value = args[index].strip().casefold()
-            if first_run_install.SHA256_HEX.fullmatch(value) is None:
-                raise ValueError("--grok-sha256 needs a 64-character hex SHA-256")
-            grok_sha256 = value
+            grok_sha256 = _parse_sha256_arg(args, index, "--grok-sha256")
         elif token == "--upload-sha256":
             index += 1
-            if index >= len(args):
-                raise ValueError("--upload-sha256 needs a 64-character hex SHA-256")
-            value = args[index].strip().casefold()
-            if first_run_install.SHA256_HEX.fullmatch(value) is None:
-                raise ValueError("--upload-sha256 needs a 64-character hex SHA-256")
-            upload_sha256 = value
+            upload_sha256 = _parse_sha256_arg(args, index, "--upload-sha256")
         elif token == "--remember-mac-dir":
             action = "remember_mac"
             index += 1
@@ -214,24 +213,20 @@ def _parse(args: list[str]) -> dict[str, Any]:
         index += 1
     if attach_antigravity and attach_dsh:
         raise ValueError("--attach-dsh cannot combine with --attach-antigravity")
-    if attach_antigravity and attach_mcp:
-        raise ValueError("--attach-antigravity cannot combine with --attach-mcp")
-    if attach_antigravity and (
-        upload or upload_sha256 is not None or dest or copy_path or mac_handoff
+    for flag, active in (
+        ("--attach-antigravity", attach_antigravity),
+        ("--attach-dsh", attach_dsh),
     ):
-        raise ValueError("--attach-antigravity does not unpack, copy, or remember")
-    if attach_antigravity and allow_grok_install is not None:
-        raise ValueError("--attach-antigravity does not install Grok")
-    if attach_antigravity and grok_sha256 is not None:
-        raise ValueError("--attach-antigravity does not take --grok-sha256")
-    if attach_dsh and attach_mcp:
-        raise ValueError("--attach-dsh cannot combine with --attach-mcp")
-    if attach_dsh and (upload or upload_sha256 is not None or dest or copy_path or mac_handoff):
-        raise ValueError("--attach-dsh does not unpack, copy, or remember")
-    if attach_dsh and allow_grok_install is not None:
-        raise ValueError("--attach-dsh does not install Grok")
-    if attach_dsh and grok_sha256 is not None:
-        raise ValueError("--attach-dsh does not take --grok-sha256")
+        if not active:
+            continue
+        if attach_mcp:
+            raise ValueError(f"{flag} cannot combine with --attach-mcp")
+        if upload or upload_sha256 is not None or dest or copy_path or mac_handoff:
+            raise ValueError(f"{flag} does not unpack, copy, or remember")
+        if allow_grok_install is not None:
+            raise ValueError(f"{flag} does not install Grok")
+        if grok_sha256 is not None:
+            raise ValueError(f"{flag} does not take --grok-sha256")
     if dsh_profile is not None and action != "attach_dsh":
         raise ValueError("--dsh-profile requires --attach-dsh")
     if plugin_dir is not None and action not in {"attach_antigravity", "attach_dsh"}:
@@ -336,6 +331,16 @@ def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> d
     return result
 
 
+def _run_attach_health_check(result: dict[str, Any]) -> None:
+    if not result.get("ok"):
+        return
+    health_check = first_run_install.install_self_check()
+    result["health_check"] = health_check
+    if not health_check.get("ok"):
+        result["ok"] = False
+        result["reason"] = "essay_health did not pass after attach."
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -363,24 +368,14 @@ def main(argv: list[str] | None = None) -> int:
             reviewer=parsed["reviewer"],
             plugin_dir=Path(parsed["plugin_dir"]) if parsed["plugin_dir"] else None,
         )
-        if result.get("ok"):
-            health_check = first_run_install.install_self_check()
-            result["health_check"] = health_check
-            if not health_check.get("ok"):
-                result["ok"] = False
-                result["reason"] = "essay_health did not pass after attach."
+        _run_attach_health_check(result)
     elif parsed["action"] == "attach_dsh":
         result = dsh_plugin.attach_dsh_plugin(
             reviewer=parsed["reviewer"],
             profile=parsed["dsh_profile"],
             plugin_dir=Path(parsed["plugin_dir"]) if parsed["plugin_dir"] else None,
         )
-        if result.get("ok"):
-            health_check = first_run_install.install_self_check()
-            result["health_check"] = health_check
-            if not health_check.get("ok"):
-                result["ok"] = False
-                result["reason"] = "essay_health did not pass after attach."
+        _run_attach_health_check(result)
     elif parsed["action"] == "attach":
         root = host_env.package_root()
         grok_cli = first_run_install.ensure_grok(
@@ -392,12 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         result["grok_cli"] = grok_cli
         result["build"] = build
         result["ok"] = bool(build.get("ok"))
-        if result["ok"]:
-            health_check = first_run_install.install_self_check()
-            result["health_check"] = health_check
-            if not health_check.get("ok"):
-                result["ok"] = False
-                result["reason"] = "essay_health did not pass after attach."
+        attach_ok = result["ok"]
+        _run_attach_health_check(result)
+        if attach_ok:
             mac_handoff.attach_friend_upgrade_fo_card(result, root=root)
     else:
         upload = Path(parsed["upload"]) if parsed["upload"] else None

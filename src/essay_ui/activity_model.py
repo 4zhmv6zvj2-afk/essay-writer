@@ -7,9 +7,24 @@ a cycle-free DAG with zero filesystem, SQLite, or network imports.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from essay_ui._model_helpers import (
+    as_mapping as _as_mapping,
+)
+from essay_ui._model_helpers import (
+    as_seq as _as_seq,
+)
+from essay_ui._model_helpers import (
+    clean_int,
+    dataclass_to_dict,
+    has_float_value,
+    normalize_ui_language,
+)
+from essay_ui._model_helpers import (
+    raw_str as _str,
+)
 from essay_ui.activity_text import (
     MAX_TEXT_CHARS as _MAX_TEXT_CHARS,
 )
@@ -27,9 +42,6 @@ from essay_ui.activity_text import (
 )
 from essay_ui.activity_text import (
     sanitize_student_text as _sanitize_student_text,
-)
-from essay_ui.activity_text import (
-    strip_control_and_bidi as _strip_control_and_bidi,
 )
 from essay_ui.activity_text import (
     validate_docx_file_uri as _validate_docx_file_uri,
@@ -125,41 +137,12 @@ _SIMPLE_YOU_EVENTS: Final[dict[str, tuple[str, str, str, str, Tone]]] = {
 }
 
 
-def _as_mapping(value: object) -> Mapping[str, Any] | None:
-    if isinstance(value, Mapping):
-        return value
-    to_dict = getattr(value, "to_dict", None)
-    mapped = to_dict() if callable(to_dict) else None
-    return mapped if isinstance(mapped, Mapping) else None
-
-
-def _as_seq(value: object) -> Sequence[Any]:
-    return () if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) else value
-
-
-def _str(value: object, default: str = "") -> str:
-    return value if isinstance(value, str) else default
-
-
 def _nonneg_int(value: object) -> int | None:
-    return value if not isinstance(value, bool) and isinstance(value, int) and value >= 0 else None
+    return clean_int(value)
 
 
 def _plural_changes(count: int) -> str:
     return "1 change requested" if count == 1 else f"{count} changes requested"
-
-
-def _to_dict(obj: Any) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for f in fields(obj):
-        val = getattr(obj, f.name)
-        if isinstance(val, tuple):
-            out[f.name] = [_to_dict(x) if hasattr(x, "__dataclass_fields__") else x for x in val]
-        elif hasattr(val, "__dataclass_fields__"):
-            out[f.name] = _to_dict(val)
-        else:
-            out[f.name] = val
-    return out
 
 
 @dataclass(frozen=True)
@@ -173,7 +156,7 @@ class ActivityRoleSummary:
     step_count: int
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -187,7 +170,7 @@ class ActivityFlowEdge:
     event_ids: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -199,7 +182,7 @@ class ActivityRequestedChange:
     severity: ChangeSeverity = "blocker"
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -213,7 +196,7 @@ class ActivityClaimCheck:
     severity: ChangeSeverity = "advisory"
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -224,7 +207,7 @@ class ActivityDeliverable:
     file_uri: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -252,7 +235,7 @@ class ActivityTimelineEvent:
     deliverables: tuple[ActivityDeliverable, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -265,7 +248,7 @@ class FinalWordReadiness:
     deliverables: tuple[ActivityDeliverable, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 _PLAN_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
@@ -292,9 +275,7 @@ _MAX_CHECK_COUNT: Final[int] = 10_000
 
 
 def _strict_nonneg_int(val: object) -> int | None:
-    if type(val) is int and 0 <= val <= _MAX_CHECK_COUNT:
-        return val
-    return None
+    return clean_int(val, max_value=_MAX_CHECK_COUNT, strict_type=True)
 
 
 @dataclass(frozen=True)
@@ -304,7 +285,7 @@ class DecisionCheckPill:
     tone: Tone
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -317,7 +298,7 @@ class DecisionCheckItem:
     section_label: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -330,7 +311,7 @@ class DecisionCheckStageSummary:
     items: tuple[DecisionCheckItem, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -347,43 +328,33 @@ class DecisionChecksSummary:
     retracted_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 _MAX_CHECK_PILLS: Final[int] = 8
 
 
-def _has_float_value(val: object, *, max_depth: int = 32) -> bool:
-    stack: list[tuple[object, int]] = [(val, 0)]
-    while stack:
-        cur, depth = stack.pop()
-        if isinstance(cur, float):
-            return True
-        if isinstance(cur, Mapping):
-            if depth >= max_depth:
-                return True
-            for k, v in cur.items():
-                stack.append((k, depth + 1))
-                stack.append((v, depth + 1))
-        elif isinstance(cur, (list, tuple, set, frozenset)):
-            if depth >= max_depth:
-                return True
-            for item in cur:
-                stack.append((item, depth + 1))
-    return False
+def _resolve_check_label(
+    raw: str, label_map: Mapping[str, tuple[str, Tone]], allowed_labels: set[str]
+) -> tuple[str, Tone] | None:
+    if raw in label_map:
+        return label_map[raw]
+    if raw in allowed_labels:
+        return raw, next(t for lb, t in label_map.values() if lb == raw)
+    return None
 
 
 def _coerce_check_stage(
     raw: object,
     stage_id: Literal["plan_check", "claim_check", "pdf_page_check"],
 ) -> DecisionCheckStageSummary | None:
-    if raw is None or _has_float_value(raw):
+    if raw is None or has_float_value(raw):
         return None
     if isinstance(raw, DecisionCheckStageSummary):
         if raw.stage_id != stage_id:
             return None
         raw = raw.to_dict()
-        if _has_float_value(raw):
+        if has_float_value(raw):
             return None
     if not isinstance(raw, Mapping):
         return None
@@ -397,16 +368,13 @@ def _coerce_check_stage(
         if len(items_out) >= _MAX_CHECK_ITEMS:
             break
         im = _as_mapping(raw_item)
-        if im is None or _has_float_value(im):
+        if im is None or has_float_value(im):
             continue
         raw_lbl = _str(im.get("status_label") or im.get("label") or im.get("verdict")).strip()
-        if raw_lbl in label_map:
-            status_lbl, tone = label_map[raw_lbl]
-        elif raw_lbl in allowed_labels:
-            status_lbl = raw_lbl
-            tone = next(t for lbl, t in label_map.values() if lbl == raw_lbl)
-        else:
+        resolved = _resolve_check_label(raw_lbl, label_map, allowed_labels)
+        if resolved is None:
             continue
+        status_lbl, tone = resolved
         items_out.append(
             DecisionCheckItem(
                 status_label=status_lbl,
@@ -426,13 +394,10 @@ def _coerce_check_stage(
             cnt = _strict_nonneg_int(v)
             if cnt is None or cnt <= 0 or not isinstance(k, str):
                 continue
-            if k in label_map:
-                lbl, tone = label_map[k]
-            elif k in allowed_labels:
-                lbl = k
-                tone = next(t for lb, t in label_map.values() if lb == k)
-            else:
+            resolved = _resolve_check_label(k, label_map, allowed_labels)
+            if resolved is None:
                 continue
+            lbl, tone = resolved
             prev_cnt, _ = counts_by_label.get(lbl, (0, tone))
             counts_by_label[lbl] = (min(prev_cnt + cnt, _MAX_CHECK_COUNT), tone)
     elif not counts_by_label:
@@ -440,7 +405,7 @@ def _coerce_check_stage(
             if idx >= _MAX_CHECK_PILLS:
                 break
             pm = _as_mapping(raw_pill)
-            if pm is None or _has_float_value(pm):
+            if pm is None or has_float_value(pm):
                 continue
             cnt = _strict_nonneg_int(pm.get("count"))
             pill_label = pm.get("label")
@@ -480,35 +445,21 @@ def _coerce_check_stage(
 
 
 def _coerce_decision_checks(raw: object) -> DecisionChecksSummary | None:
-    if raw is None or _has_float_value(raw):
+    if raw is None or has_float_value(raw) or not isinstance(raw, (DecisionChecksSummary, Mapping)):
         return None
     if isinstance(raw, DecisionChecksSummary):
-        if _has_float_value(raw.to_dict()):
-            return None
-        raw_ranked: object = raw.papers_ranked
         raw_plan: object = raw.plan_check
         raw_claim: object = raw.claim_check
         raw_visual: object = raw.pdf_page_check
-        used_local_backup = raw.used_local_backup is True
-        verified_pdf_count: object = raw.verified_pdf_count
-        cited_count: object = raw.cited_count
-        quote_count: object = raw.quote_count
-        missing_pdf_count: object = raw.missing_pdf_count
-        retracted_count: object = raw.retracted_count
-    elif isinstance(raw, Mapping):
-        raw_ranked = raw.get("papers_ranked")
+        m = _as_mapping(raw)
+    else:
         raw_plan = raw.get("plan_check")
         raw_claim = raw.get("claim_check")
         raw_visual = raw.get("pdf_page_check")
-        used_local_backup = raw.get("used_local_backup") is True
-        verified_pdf_count = raw.get("verified_pdf_count")
-        cited_count = raw.get("cited_count")
-        quote_count = raw.get("quote_count")
-        missing_pdf_count = raw.get("missing_pdf_count")
-        retracted_count = raw.get("retracted_count")
-    else:
+        m = raw
+    if m is None or has_float_value(m):
         return None
-    papers_ranked = _strict_nonneg_int(raw_ranked)
+    papers_ranked = _strict_nonneg_int(m.get("papers_ranked"))
     if papers_ranked == 0:
         papers_ranked = None
     return DecisionChecksSummary(
@@ -516,12 +467,12 @@ def _coerce_decision_checks(raw: object) -> DecisionChecksSummary | None:
         plan_check=_coerce_check_stage(raw_plan, "plan_check"),
         claim_check=_coerce_check_stage(raw_claim, "claim_check"),
         pdf_page_check=_coerce_check_stage(raw_visual, "pdf_page_check"),
-        used_local_backup=used_local_backup,
-        verified_pdf_count=_strict_nonneg_int(verified_pdf_count) or 0,
-        cited_count=_strict_nonneg_int(cited_count) or 0,
-        quote_count=_strict_nonneg_int(quote_count) or 0,
-        missing_pdf_count=_strict_nonneg_int(missing_pdf_count) or 0,
-        retracted_count=_strict_nonneg_int(retracted_count) or 0,
+        used_local_backup=m.get("used_local_backup") is True,
+        verified_pdf_count=_strict_nonneg_int(m.get("verified_pdf_count")) or 0,
+        cited_count=_strict_nonneg_int(m.get("cited_count")) or 0,
+        quote_count=_strict_nonneg_int(m.get("quote_count")) or 0,
+        missing_pdf_count=_strict_nonneg_int(m.get("missing_pdf_count")) or 0,
+        retracted_count=_strict_nonneg_int(m.get("retracted_count")) or 0,
     )
 
 
@@ -539,7 +490,7 @@ class ActivityViewPayload:
     decision_checks: DecisionChecksSummary | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_dict(self)
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -1338,16 +1289,7 @@ def build_activity_view(
     decision_checks: DecisionChecksSummary | Mapping[str, Any] | None = None,
 ) -> ActivityViewPayload:
     """Build a plain-English, float-free Progress & Review view payload."""
-    lang_map = {
-        "en": "en",
-        "zh-hk": "zh-HK",
-        "yue": "zh-HK",
-        "zh-cn": "zh-CN",
-    }
-    lang = "en"
-    if isinstance(ui_language, str) and len(ui_language) <= 256:
-        cleaned = _strip_control_and_bidi(ui_language).strip().lower()
-        lang = lang_map.get(cleaned, "en")
+    lang = normalize_ui_language(ui_language)
 
     rev_index = _index_revisions(revisions)
     resolved_latest_sha = _str(latest_ir_sha256).strip() or rev_index.latest_sha

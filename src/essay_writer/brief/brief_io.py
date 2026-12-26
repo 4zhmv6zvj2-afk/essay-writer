@@ -57,6 +57,23 @@ _NAMED_BAND_TOKEN = re.compile(
     r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|"
     r"pass|fail|(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b"
 )
+BAND_RANK: dict[str, int] = {
+    "high distinction": 100,
+    "exemplary": 95,
+    "outstanding": 95,
+    "excellent": 90,
+    "distinction": 85,
+    "first class": 84,
+    "first": 80,
+    "1st": 80,
+    "merit": 70,
+    "credit": 65,
+    "2:1": 65,
+    "2:2": 55,
+    "pass": 50,
+    "3rd": 45,
+    "fail": 0,
+}
 AU_ABBREV_BAND_RANKS: dict[str, float] = {
     "HD": 100.0,
     "D": 85.0,
@@ -83,6 +100,10 @@ PLAIN_SECTION_STOP = re.compile(
 )
 PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 _MAX_BRIEF_TEXT_BYTES = 10 * 1024 * 1024
+
+
+def clean_label_text(text: str) -> str:
+    return unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
 
 
 def candidate_brief_folders(essay_id: str) -> list[Path]:
@@ -170,20 +191,6 @@ _AU_ABBREV_TIERS: dict[str, int] = {
 _CANONICAL_NAMED_BAND_RE = re.compile(
     r"(?i)\b(high\s+distinction|distinction|first\s+class|1st|first|merit|credit|2:1|2:2|3rd|pass|fail)\b"
 )
-_CANONICAL_NAMED_RANK: dict[str, float] = {
-    "high distinction": 100.0,
-    "distinction": 85.0,
-    "first class": 84.0,
-    "first": 80.0,
-    "1st": 80.0,
-    "merit": 70.0,
-    "credit": 65.0,
-    "2:1": 65.0,
-    "2:2": 55.0,
-    "pass": 50.0,
-    "3rd": 45.0,
-    "fail": 0.0,
-}
 _TRAILING_PROSE_WORD = re.compile(r"\b[a-z]{2,}\b")
 
 
@@ -260,7 +267,7 @@ def canonical_named_bands_in_line(line: str) -> list[str]:
     if not _valid_header_prefix(prefix) or _has_trailing_lowercase_prose(suffix):
         return []
     labels = [re.sub(r"\s+", " ", m.group(1)).strip() for m in matches]
-    ranks = [_CANONICAL_NAMED_RANK[lbl.casefold()] for lbl in labels]
+    ranks = [BAND_RANK[lbl.casefold()] for lbl in labels]
     if len(set(ranks)) < 3:
         return []
     strictly_desc = all(ranks[i] > ranks[i + 1] for i in range(len(ranks) - 1))

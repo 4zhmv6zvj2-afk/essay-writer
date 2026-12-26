@@ -9,6 +9,7 @@ both symlinks and Windows NTFS junctions via ``workspace.paths.is_link`` and
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from essay_writer.workspace.paths import (
 )
 
 MAX_UI_PROJECTS: Final[int] = 100
+SHA256_HEX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 
 INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
     frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | BIDI_CONTROL_CHARS
@@ -142,7 +144,15 @@ def strip_forbidden_unicode_chars(text: str, *, allow_multiline_ws: bool = False
     )
 
 
-def _parse_version_dirname(name: str) -> int | None:
+def parse_sha256(raw: object) -> str | None:
+    """Return a lowercase 64-character hex SHA-256 string, or ``None`` if invalid."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    return cleaned.lower() if SHA256_HEX_RE.fullmatch(cleaned) is not None else None
+
+
+def parse_version_dirname(name: str) -> int | None:
     if not name or not name.isascii() or not name.isdigit() or name.startswith("0"):
         return None
     num = int(name)
@@ -240,7 +250,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
             for child in version_children:
                 if is_link(child) or not child.is_dir():
                     continue
-                ver_num = _parse_version_dirname(child.name)
+                ver_num = parse_version_dirname(child.name)
                 if ver_num is None:
                     continue
                 numbered.append((ver_num, child))
@@ -342,6 +352,27 @@ def pick_default_project(projects: list[DiscoveredProject]) -> DiscoveredProject
     return candidates[0]
 
 
+def select_project(
+    essay_id: str | None,
+) -> tuple[list[DiscoveredProject], DiscoveredProject | None, str | None]:
+    """Discover projects and select the explicit or default entry plus any missing reason."""
+    projects = discover_projects_readonly()
+    if essay_id is not None:
+        req_id = validate_explicit_essay_id(essay_id)
+        selected = next((p for p in projects if p.option.essay_id == req_id), None)
+        if selected is None:
+            return projects, None, f"No readable essay project found for {req_id}."
+        return projects, selected, None
+    return projects, pick_default_project(projects), None
+
+
+def resolve_draft_approved(ro_store: SequenceStore, snap: SequenceSnapshot) -> bool:
+    """Return compile approval for archived snapshots or live cached approval otherwise."""
+    if snap.version_archived and snap.manuscript is not None:
+        return ro_store.is_draft_approved_for_compile(snap.manuscript.ir_sha256)
+    return snap.draft_approved_for_compile
+
+
 def validate_writable_essay(
     essay_id: object,
     *,
@@ -349,13 +380,12 @@ def validate_writable_essay(
     version_archived_next_step: str = "Start a new version if you want to make changes.",
 ) -> WritableEssay:
     """Validate an essay ID, link/junction safety, archive state, and open a writable store."""
-    if not isinstance(essay_id, str) or has_forbidden_single_line_chars(essay_id):
-        raise error_cls(
-            "invalid-input",
-            "Use a valid essay ID such as URB7010-1.",
-            "Choose a valid essay project ID such as URB7010-1 and try again.",
-        )
-    if any(ch in essay_id for ch in ("/", "\\")) or ".." in essay_id:
+    if (
+        not isinstance(essay_id, str)
+        or has_forbidden_single_line_chars(essay_id)
+        or any(ch in essay_id for ch in ("/", "\\"))
+        or ".." in essay_id
+    ):
         raise error_cls(
             "invalid-input",
             "Use a valid essay ID such as URB7010-1.",

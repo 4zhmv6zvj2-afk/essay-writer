@@ -6,11 +6,11 @@ import re
 import unicodedata
 from typing import Final
 
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
+BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
 _INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
-    frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
+    frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | BIDI_CONTROL_CHARS
 )
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 
