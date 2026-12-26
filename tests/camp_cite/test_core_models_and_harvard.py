@@ -428,6 +428,19 @@ def test_sentence_case_preserves_geographic_proper_nouns_and_phrases() -> None:
         to_sentence_case("Coastal Resilience in Guinea-Bissau and Timor-Leste")
         == "Coastal resilience in Guinea-Bissau and Timor-Leste"
     )
+    assert (
+        to_sentence_case("The Family Reunion Was Held In June")
+        == "The family reunion was held in june"
+    )
+    assert to_sentence_case("Care of Guinea Pigs") == "Care of guinea pigs"
+    assert (
+        to_sentence_case("Policies in Réunion and Papua New Guinea")
+        == "Policies in Réunion and Papua New Guinea"
+    )
+    assert (
+        to_sentence_case("Economic Reform in Guinea-Bissau and Equatorial Guinea")
+        == "Economic reform in Guinea-Bissau and Equatorial Guinea"
+    )
     parsed = "Urban Housing Affordability In Canada"
     assert to_sentence_case(parsed, provenance=FieldProvenance.PARSED_REFERENCE) == parsed
 
