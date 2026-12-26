@@ -6,7 +6,23 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.paths import essay_id_error, sequence_number, sequence_numbers
+from essay_writer.workspace.paths import (
+    essay_dir,
+    essay_id_error,
+    is_link,
+    refuse_absolute_symlink_chain,
+    sequence_number,
+    sequence_numbers,
+)
+
+
+def _checked_sequence_numbers(mod: str) -> list[int]:
+    mod_dir = essay_dir(mod)
+    refuse_absolute_symlink_chain(mod_dir)
+    versions_dir = mod_dir / "versions"
+    if is_link(versions_dir):
+        raise OSError("Refusing symlinked versions directory.")
+    return sequence_numbers(mod)
 
 
 def is_archive_probe_error(exc: BaseException) -> bool:
@@ -70,8 +86,9 @@ def find_archived_version(
             if not is_archive_probe_error(exc):
                 raise
             return None, {}, (seq_id, exc)
-        if sequence_number(seq_id) is None and essay_id_error(seq_id) is None:
-            modules_to_probe.append(seq_id)
+        canonical_mod = seq_id.upper()
+        if sequence_number(seq_id) is None and essay_id_error(canonical_mod) is None:
+            modules_to_probe.append(canonical_mod)
 
     if (
         isinstance(check_module_versions, str)
@@ -84,7 +101,7 @@ def find_archived_version(
 
     for mod in modules_to_probe:
         try:
-            nums = sequence_numbers(mod)
+            nums = _checked_sequence_numbers(mod)
         except Exception as exc:
             if not is_archive_probe_error(exc):
                 raise
@@ -109,7 +126,7 @@ def find_archived_delete_target(module: str, norm_ver: str | None) -> str | None
         (norm_ver,)
         if norm_ver
         else (
-            tuple(f"{module}-{num}" for num in sequence_numbers(module))
+            tuple(f"{module}-{num}" for num in _checked_sequence_numbers(module))
             if essay_id_error(module) is None
             else ()
         )

@@ -898,6 +898,14 @@ def test_bare_module_id_refused_when_child_version_archived_while_sibling_works(
     assert probed_ids == [mod, archived_id]
     monkeypatch.setattr(archive_guard, "probe_version_archived", real_probe)
 
+    lower_res = dispatch_writer_tool(
+        "essay_system", {"action": "backups", "essay_id": mod.lower(), "mode": "create"}
+    )
+    assert lower_res.is_error is True
+    assert lower_res.structured_content is not None
+    assert lower_res.structured_content["error_code"] == "version-archived-readonly"
+    assert lower_res.structured_content["essay_id"] == archived_id
+
     corrupt_mod = "MOD7702"
     corrupt_dir = sequence_dir(corrupt_mod, 1)
     corrupt_dir.mkdir(parents=True, exist_ok=True)
@@ -949,6 +957,13 @@ def test_bare_module_id_refused_when_child_version_archived_while_sibling_works(
         ("\x1b[31mred\x1b[0m", "red"),
         ("\x1b]0;title\x07hello", "hello"),
         ("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\", "link"),
+        ("\x1b\u200b[31mFAKE\x1b\u200b[0m", "FAKE"),
+        ("\x1b\u200b]8;;https://evil.example\x07CLICK\x1b\u200b]8;;\x07", "CLICK"),
+        ("\x1b[\x1b[31m31mcleaned", "cleaned"),
+        ("bare\x1besc", "bareesc"),
+        ("\x9b31mred\x9b0m", "red"),
+        ("\x9d8;;https://evil.example\x07click\x9d8;;\x07", "click"),
+        ("a\rb\x08c\x07d\u2028e\u2029f\ng", "abcd e f\ng"),
         ("alpha\u202ebeta\u202c", "alphabeta"),
         ("\u2066left\u2069\u200f\u200e\u061c\u200b\u180eright", "leftright"),
         ("Line 1\n\x1b[32mLine 2\x1b[0m\u202e", "Line 1\nLine 2"),
@@ -977,3 +992,78 @@ def test_sanitize_student_text_returns_fallback_when_only_controls_remain(
     from essay_writer.mcp.common import sanitize_student_text
 
     assert sanitize_student_text(only_controls, fallback="Fallback.") == "Fallback."
+
+
+@pytest.mark.parametrize("dangling", [True, False])
+def test_bare_module_id_fails_closed_on_symlinked_versions_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dangling: bool,
+) -> None:
+    from essay_writer.workspace.paths import essay_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    mod = "MOD7703" if dangling else "MOD7704"
+    mod_root = essay_dir(mod)
+    mod_root.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / (f"missing-{mod}" if dangling else f"empty-{mod}")
+    if not dangling:
+        target.mkdir(parents=True, exist_ok=True)
+    versions_link = mod_root / "versions"
+    try:
+        versions_link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("OS refused symlink creation")
+
+    ref = version_archived_refusal("essay_system", "backups", mod, {})
+    assert ref is not None and ref.is_error is True
+    assert ref.structured_content is not None
+    assert ref.structured_content["error_code"] == "symlink-refused"
+
+
+def test_restore_backup_clears_wiped_chat_fallback_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    mod = "MOD7705"
+    seq_id, _store, _folder = _seed_approved_essay(mod, 1, approve_plan=False)
+
+    backup_res = dispatch_writer_tool(
+        "essay_system",
+        {"action": "backups", "essay_id": seq_id, "mode": "create", "reason": "pre-stage"},
+    )
+    assert backup_res.is_error is False, backup_res.structured_content
+    assert backup_res.structured_content is not None
+    snapshot_id = str(backup_res.structured_content["data"]["snapshot_id"])
+
+    staged_plan = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+        client_capabilities=None,
+    )
+    assert staged_plan.is_error is False, staged_plan.structured_content
+    assert staged_plan.structured_content is not None
+    old_tx_id = str(staged_plan.structured_content["data"]["tx_id"])
+    assert is_chat_fallback(old_tx_id) is True
+
+    staged_restore = dispatch_writer_tool(
+        "essay_system",
+        {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": snapshot_id},
+        client_capabilities=None,
+    )
+    assert staged_restore.is_error is False, staged_restore.structured_content
+    assert staged_restore.structured_content is not None
+    restore_tx_id = str(staged_restore.structured_content["data"]["tx_id"])
+    assert is_chat_fallback(restore_tx_id) is True
+
+    confirmed = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": restore_tx_id},
+        client_capabilities=None,
+    )
+    assert confirmed.is_error is False, confirmed.structured_content
+    assert is_chat_fallback(restore_tx_id) is False
+    assert is_chat_fallback(old_tx_id) is False
+    fb_dir = workspace_root() / ".pending-chat-fallback"
+    remaining = sorted(p.name for p in fb_dir.iterdir()) if fb_dir.is_dir() else []
+    assert remaining == []
