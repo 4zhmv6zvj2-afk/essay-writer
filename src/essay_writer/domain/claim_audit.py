@@ -34,8 +34,6 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.domain.source_relevance import (
     SourceGroundingIndex,
-    extract_best_passage,
-    extract_full_page_text,
     tokenize_academic_terms,
 )
 
@@ -375,30 +373,6 @@ def short_citation_for_record(record: EvidenceRecord | None, source_id: str) -> 
     else:
         who = f"{_surname(authors[0])} et al."
     return f"{who} ({year})"
-
-
-def _content_tokens(text: str) -> set[str]:
-    return set(tokenize_academic_terms(strip_citation_markers(text)))
-
-
-def _extract_page_block(source_text: str, page: str) -> str | None:
-    """Locate the opened text segment for a cited printed page number (up to 12,000 chars)."""
-    raw = extract_full_page_text(source_text, page, max_page_chars=12_000)
-    if raw is None:
-        return None
-    joined = " ".join(raw.split()).strip()
-    return joined or None
-
-
-def _extract_keyword_block(source_text: str, sentence_text: str) -> str | None:
-    """Pick the highest keyword-overlapping window from ``source_text`` for ``sentence_text``."""
-    cleaned = strip_citation_markers(sentence_text)
-    if not tokenize_academic_terms(cleaned):
-        return None
-    passage = extract_best_passage(source_text, cleaned, page=None, max_chars=600)
-    if not passage.matched_terms or not passage.text:
-        return None
-    return passage.text
 
 
 def _has_direct_quote(sentence_text: str, origin: str) -> bool:

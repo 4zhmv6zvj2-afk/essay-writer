@@ -1,0 +1,877 @@
+{
+  "relocalize": {
+    "plan_summary_pattern": "^(?:Approve brief and argument plan for (.+?)|確認 (.+?) 的題目要求與論點計劃|確認 (.+?) 嘅題目要求同 plan|确认 (.+?) 的题目要求与论点计划)$",
+    "draft_summary_pattern": "^(?:Approve (?:AI-)?reviewed draft of (.+?) for final Word export|確認 (.+?) 已由 AI 審閱的草稿並匯出最終 Word 檔案|確認 (.+?) 由 AI reviewer check 完嘅 draft 並出 Word 檔|确认 (.+?) 已由 AI 审阅的草稿并导出最终 Word 文件)$",
+    "visuals_header_pattern": "^(?:Visuals \\(([0-9]{1,6})\\):|圖表（([0-9]{1,6})）：|图表（([0-9]{1,6})）：)$",
+    "visuals_more_pattern": "^- (?:\\.\\.\\. and ([0-9]{1,6}) more|……另有 ([0-9]{1,6}) 項|……仲有 ([0-9]{1,6}) 項|……另有 ([0-9]{1,6}) 项)$",
+    "plan_label_pairs": [
+      ["question", ["Question:", "題目：", "题目："]],
+      ["word_band", ["Word band:", "字數範圍：", "字数范围："]],
+      ["thesis", ["Thesis / purpose:", "中心論點／目的：", "中心論點／方向：", "中心论点／目的："]],
+      ["claims", ["Planned claims:", "計劃論點數：", "计划论点数："]],
+      ["disagree", ["Where opened papers disagree:", "已開啟文獻的分歧：", "已開文獻有分歧嘅地方：", "已打开文献的分歧："]],
+      ["warnings", ["Plan evidence checks to review:", "需檢視的計劃證據提示：", "plan 證據提提你：", "需检查的计划证据提示："]]
+    ],
+    "draft_label_pairs": [
+      ["title", ["Title:", "標題：", "标题："]],
+      ["words", ["Body words:", "正文字數：", "正文字数："]],
+      ["sections", ["Sections:", "章節數：", "章节数："]],
+      ["cited", ["Cited verified sources:", "已引用驗證文獻：", "已引用验证文献："]],
+      ["briefing", ["Examiner briefing:", "AI rubric briefing (not a grade):", "AI 評分準則簡報（非評分）：", "AI rubric 簡報（唔係分數）：", "AI 评分标准简报（非评分）："]]
+    ]
+  },
+  "locales": {
+    "en": {
+      "default_module_label": "this module",
+      "generic_empty_prefix": "Confirm this update: ",
+      "chat_fallback": "Preview ready: {summary}. Confirm to save or discard to cancel.",
+      "stage_labels": {
+        "1": "Brief and voice",
+        "2": "Evidence and plan",
+        "3": "Writing sheet and drafting",
+        "4": "Verify and revise"
+      },
+      "checkpoints": {
+        "approve_plan": {
+          "header": "Checkpoint 1 — Approve Essay Plan",
+          "decision_title": "Plan approval",
+          "decision_description": "Approve this essay plan to unlock drafting, or decline to make changes first.",
+          "option_titles": [
+            "Approve plan and start drafting",
+            "Not yet — request changes"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional feedback or requested changes to the plan."
+        },
+        "writing_sheet_skip": {
+          "header": "Checkpoint 3 — Micro Writing Sheet",
+          "decision_title": "Writing style sheet",
+          "decision_description": "Skip the short Micro Writing Sheet and start drafting now, or cancel to fill one out first.",
+          "option_titles": [
+            "Skip writing sheet and start drafting",
+            "Cancel — fill writing sheet first"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional reason or voice preference."
+        },
+        "approve_draft": {
+          "header": "Checkpoint 4 — Final Draft Approval",
+          "decision_title": "Final draft approval",
+          "decision_description": "Approve this AI-reviewed draft to create your final Word file, or decline to request revisions.",
+          "option_titles": [
+            "Approve final draft for Word export",
+            "Not yet — request revisions"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional revision note if you want changes first."
+        },
+        "delete_project": {
+          "header": "Delete Essay",
+          "decision_title": "Delete confirmation",
+          "decision_description": "Permanently delete this essay project, or cancel to keep it.",
+          "option_titles": [
+            "Permanently delete essay",
+            "Cancel — keep essay"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional note."
+        },
+        "delete_module": {
+          "header": "Delete Module",
+          "decision_title": "Delete module confirmation",
+          "decision_description": "Permanently delete this entire module and all its unarchived versions, or cancel to keep it.",
+          "option_titles": [
+            "Permanently delete module",
+            "Cancel — keep module"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional note."
+        },
+        "restore_backup": {
+          "header": "Restore Backup Snapshot",
+          "decision_title": "Restore confirmation",
+          "decision_description": "Restore this saved backup snapshot and overwrite your current draft state, or cancel to keep your current draft.",
+          "option_titles": [
+            "Restore backup (overwrite current draft)",
+            "Cancel — keep current draft"
+          ],
+          "note_title": "Optional note",
+          "note_description": "Optional note."
+        }
+      },
+      "generic": {
+        "header": "",
+        "decision_title": "Decision",
+        "decision_description": "Choose whether to save this change or discard the preview.",
+        "option_titles": [
+          "Confirm and save",
+          "Discard preview"
+        ],
+        "note_title": "Optional note",
+        "note_description": "Optional note or brief edit instruction."
+      },
+      "roll_forward_copy": {
+        "fresh_header": "Start Version {child_num} (Fresh start)",
+        "resume_header": "Start Version {child_num}",
+        "prefix_archived": "Your finished essay (Version {parent_num}) is safely archived and won't be changed. ",
+        "prefix_unarchived": "Version {parent_num} stays untouched. ",
+        "decision_title": "Starting stage",
+        "discard_title": "Cancel — keep Version {parent_num} as it is",
+        "other_stage_title": "Other stage (optional)",
+        "fresh_stage1": {
+          "lead": "{prefix}I'll start Version {child_num} fresh from Stage 1 (Brief and voice), keeping your research files and provenance while clearing the old plan and draft — or type Stage 2 (Evidence and plan) in Other stage.",
+          "decision_description": "Start Version {child_num} fresh from Stage 1 (Brief and voice) to update your brief or voice profile while keeping research files and provenance, or cancel to keep Version {parent_num} as it is.",
+          "confirm_title": "Stage 1 — Brief and voice (fresh start)",
+          "other_stage_description": "Optional: leave blank for Stage 1 (brief and voice), or type Stage 2 (Evidence and plan). Stages 3–5 are not available for a fresh start."
+        },
+        "fresh_stage2": {
+          "lead": "{prefix}I'll start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your brief, voice profile, research files, and provenance while clearing the old plan and draft — or type Stage 1 (brief and voice) in Other stage to change those too.",
+          "decision_description": "Start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your brief, voice profile, research files, and provenance while clearing the old plan and draft, or cancel to keep Version {parent_num} as it is.",
+          "confirm_title": "Stage 2 — Evidence and plan (Recommended)",
+          "other_stage_description": "Optional: leave blank for Stage 2 (Evidence and plan), or type Stage 1 (brief and voice) if you also want to change the brief or voice profile. Stages 3–5 are not available for a fresh start."
+        },
+        "resume": {
+          "lead_docx": "{prefix}I'll start Version {child_num} from your edited Word file — choose Stage 4 to check and review your edits, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage.",
+          "lead_saved": "{prefix}I'll start Version {child_num} from your saved essay — choose Stage 4 to check and revise your draft, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage.",
+          "decision_description": "Choose Stage 4 (Verify and revise) to check and review your edits, or cancel to keep Version {parent_num} as it is.",
+          "confirm_title": "Stage 4 — Verify and revise (Recommended)",
+          "other_stage_description": "Optional: leave blank for Stage 4, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting). Stage 5 (final Word export) is not allowed until edits are checked."
+        }
+      },
+      "reopen_module_copy": {
+        "header": "Reopen Archived Module — {module}",
+        "decision_title": "Reopen archived module",
+        "decision_description": "Reopen {module} and start Version {child_num} while keeping Version {parent_num} permanently archived, or cancel to leave both untouched.",
+        "confirm_title": "Reopen {module} and start Version {child_num} (Recommended)",
+        "discard_title": "Cancel — keep {module} and Version {parent_num} archived",
+        "other_stage_title": "Other stage (optional)",
+        "other_stage_description_fresh": "Optional: leave blank to keep the selected stage (Stage 1 or Stage 2; brief and voice stay as-is on Stage 2), or type Stage 1 if you also want to change the brief or voice. Stages 3–5 are not available for a fresh start.",
+        "other_stage_description_resume": "Optional: leave blank for the selected stage (default Stage 4), or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
+      },
+      "approve_plan_body": {
+        "summary": "Approve brief and argument plan for {essay_id}",
+        "word_band_value": "{min_words}-{max_words} words (target {target_words})",
+        "labels": {
+          "question": "Question: ",
+          "word_band": "Word band: ",
+          "thesis": "Thesis / purpose: ",
+          "claims": "Planned claims: ",
+          "disagree": "Where opened papers disagree:",
+          "warnings": "Plan evidence checks to review:"
+        }
+      },
+      "approve_draft_body": {
+        "summary": "Approve AI-reviewed draft of {essay_id} for final Word export",
+        "labels": {
+          "title": "Title: ",
+          "words": "Body words: ",
+          "sections": "Sections: ",
+          "cited": "Cited verified sources: ",
+          "briefing": "AI rubric briefing (not a grade): "
+        }
+      },
+      "visual_preview": {
+        "header": "Visuals ({count}):",
+        "more": "- ... and {remaining} more",
+        "chart_type_fmt": "{chart_type} chart",
+        "kind_table": null,
+        "kind_other": null,
+        "cites_some": ", cites {cites}",
+        "cites_none": ", no citations",
+        "cat_prefix": ": ",
+        "row_singular": "row",
+        "row_plural": "rows",
+        "bullet": "- {label} ({kind_desc}, in '{section_label}'{cites_part}, {row_count} {row_noun}{cat_part})"
+      },
+      "writing_sheet_skip_body": {
+        "summary": "Skip the Micro Writing Sheet and start drafting",
+        "lines": [
+          "You can skip the short Micro Writing Sheet and start drafting right away.",
+          "Plain academic style checks stay active automatically even when you skip."
+        ],
+        "reason_prefix": "Reason: "
+      },
+      "restore_backup_body": {
+        "target_with_id": "for {essay_id}",
+        "target_without_id": "for this essay",
+        "summary_with_ts": "Restore saved backup {target} ({saved_label})",
+        "preview_with_ts": "Restore the verified backup saved {saved_label} {target} and overwrite your current draft state.",
+        "summary_no_ts": "Restore saved backup {target}",
+        "preview_no_ts": "Restore the verified backup {target} and overwrite your current draft state."
+      },
+      "delete_body": {
+        "module_summary": "Delete module {module}",
+        "module_base": "Permanently delete module {module}.",
+        "version_summary": "Delete {target}",
+        "version_base": "Permanently delete {target}.",
+        "scope_header": "Scope:"
+      },
+      "reopen_module_body": {
+        "archived_lines": [
+          "Module {module} is currently archived.",
+          "Version {parent_num} ({parent_id}) will stay permanently archived and untouched."
+        ],
+        "fresh_stage_line": "Version {child_num} ({child_id}) will start fresh at Stage {target_stage} — {stage_label}.",
+        "fresh_keeps_line": "Keeps your brief, voice profile, research files, and provenance; clears the old plan and draft.",
+        "fresh_summary": "{module} is archived. Confirm to reopen {module} and start Version {child_num} ({child_id}) fresh at Stage {target_stage} ({stage_label}) — keeping your brief, voice profile, research files, and provenance while clearing the old plan and draft — and leaving Version {parent_num} ({parent_id}) permanently archived.",
+        "fresh_ret_summary": "{module} is archived. Confirm to reopen {module} and start Version {child_num} fresh at Stage {target_stage} ({stage_label}) while keeping Version {parent_num} permanently archived, or cancel to leave both untouched.",
+        "resume_stage_line": "Version {child_num} ({child_id}) will open at Stage {target_stage} — {stage_label}.",
+        "edited_docx_line": "Edited Word file: {edited_docx_name}",
+        "resume_summary": "{module} is archived. Confirm to reopen {module} and start Version {child_num} ({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived.",
+        "resume_ret_summary": "{module} is archived. Confirm to reopen {module} and start Version {child_num} while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
+      },
+      "roll_forward_body": {
+        "parent_archived_state": "archived and untouched",
+        "parent_unarchived_state": "unchanged",
+        "parent_line": "Parent version: {parent_id} ({parent_state})",
+        "child_line": "New version: {child_id}",
+        "fresh_stage_line": "Starting stage: Stage {target_stage} — {stage_label} (fresh start)",
+        "fresh_keeps_line": "Keeps: brief, voice profile, research files, and provenance.",
+        "fresh_clears_line": "Clears: old argument plan, writing sheet, draft, and review verdicts.",
+        "fresh_lead": "{prefix}Start Version {child_num} ({child_id}) fresh at Stage {target_stage} ({stage_label}), keeping your brief, voice profile, research files, and provenance while clearing the old plan and draft?",
+        "resume_stage_line": "Recommended stage: Stage {target_stage} — {stage_label}",
+        "edited_docx_line": "Edited Word file: {edited_docx_name}",
+        "resume_lead": "{prefix}Start Version {child_num} ({child_id}) at Stage {target_stage} ({stage_label})?"
+      }
+    },
+    "zh-HK": {
+      "default_module_label": "此科目",
+      "generic_empty_prefix": "確認這次更新：",
+      "chat_fallback": "預覽已就緒：{summary}。請確認以儲存，或放棄以取消。",
+      "stage_labels": {
+        "1": "題目及語氣",
+        "2": "資料與計劃",
+        "3": "微型寫作單與起草",
+        "4": "檢查與修改"
+      },
+      "checkpoints": {
+        "approve_plan": {
+          "header": "檢查點 1 — 確認文章計劃",
+          "decision_title": "確認計劃",
+          "decision_description": "確認這份文章大綱以開始起草英文草稿，或暫不確認以先作修改。",
+          "option_titles": [
+            "確認計劃並開始起草",
+            "暫不確認 — 先修改計劃"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填：希望調整的論點或修改意見。"
+        },
+        "writing_sheet_skip": {
+          "header": "檢查點 3 — 微型寫作單",
+          "decision_title": "微型寫作單",
+          "decision_description": "略過簡短的微型寫作單並立即開始起草，或取消以先填寫你的個人論點筆記。",
+          "option_titles": [
+            "略過微型寫作單並開始起草",
+            "取消 — 先填寫微型寫作單"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填：略過原因或語氣偏好。"
+        },
+        "approve_draft": {
+          "header": "檢查點 4 — 確認最終草稿",
+          "decision_title": "最終草稿確認",
+          "decision_description": "確認這份已由 AI 審閱的英文草稿以匯出最終 Word 檔案，或暫不確認以要求修改。",
+          "option_titles": [
+            "確認最終草稿並匯出 Word",
+            "暫不確認 — 要求修改"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填：如希望先修改，請簡述調整內容。"
+        },
+        "delete_project": {
+          "header": "刪除文章版本",
+          "decision_title": "確認刪除",
+          "decision_description": "永久刪除此文章項目，或取消以保留檔案。",
+          "option_titles": [
+            "永久刪除文章",
+            "取消 — 保留文章"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填備註。"
+        },
+        "delete_module": {
+          "header": "刪除整個科目",
+          "decision_title": "確認刪除科目",
+          "decision_description": "永久刪除此科目及其所有未封存的版本，或取消以保留科目。",
+          "option_titles": [
+            "永久刪除科目",
+            "取消 — 保留科目"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填備註。"
+        },
+        "restore_backup": {
+          "header": "還原備份快照",
+          "decision_title": "確認還原",
+          "decision_description": "還原此備份快照並覆寫目前草稿進度，或取消以保留現有草稿。",
+          "option_titles": [
+            "還原備份（覆寫目前草稿）",
+            "取消 — 保留現有草稿"
+          ],
+          "note_title": "備註（選填）",
+          "note_description": "選填備註。"
+        }
+      },
+      "generic": {
+        "header": "",
+        "decision_title": "確認決定",
+        "decision_description": "選擇是否儲存這次變更，或取消此預覽。",
+        "option_titles": [
+          "確認並儲存",
+          "放棄預覽"
+        ],
+        "note_title": "備註（選填）",
+        "note_description": "選填備註或簡短修改指示。"
+      },
+      "roll_forward_copy": {
+        "fresh_header": "開始第 {child_num} 版（重新開始）",
+        "resume_header": "開始第 {child_num} 版",
+        "prefix_archived": "你已完成的作品（第 {parent_num} 版）已安全封存且不會被修改。",
+        "prefix_unarchived": "第 {parent_num} 版會保持不變。",
+        "decision_title": "起始階段",
+        "discard_title": "取消 — 保留第 {parent_num} 版不變",
+        "other_stage_title": "其他階段（選填）",
+        "fresh_stage1": {
+          "lead": "{prefix}我會由階段 1（題目及語氣）重新開始第 {child_num} 版，保留你的研究檔案與紀錄，並清除舊計劃及草稿；你亦可在「其他階段」輸入「階段 2」（資料與計劃）。",
+          "decision_description": "由階段 1（題目及語氣）重新開始第 {child_num} 版以更新功課要求或文風（保留研究檔案與紀錄），或取消以保留第 {parent_num} 版。",
+          "confirm_title": "階段 1 — 題目及語氣（重新開始）",
+          "other_stage_description": "選填：留空以使用階段 1（題目及語氣），或輸入「階段 2」（資料與計劃）。重新開始不可跳至階段 3–5。"
+        },
+        "fresh_stage2": {
+          "lead": "{prefix}我會由階段 2（資料與計劃）重新開始第 {child_num} 版，保留你的功課要求、語氣設定、研究檔案與紀錄，並清除舊計劃及草稿；如需同時修改要求或語氣，可在「其他階段」輸入「階段 1」。",
+          "decision_description": "由階段 2（資料與計劃）重新開始第 {child_num} 版，保留要求、語氣、研究檔案與紀錄並清除舊計劃及草稿，或取消以保留第 {parent_num} 版。",
+          "confirm_title": "階段 2 — 資料與計劃（建議）",
+          "other_stage_description": "選填：留空以使用階段 2（資料與計劃），或輸入「階段 1」（題目及語氣）一併修改要求或文風。重新開始不可跳至階段 3–5。"
+        },
+        "resume": {
+          "lead_docx": "{prefix}我會根據你修改後的 Word 檔案建立第 {child_num} 版 — 選擇階段 4 以檢查及審閱修改內容，或在「其他階段」輸入階段 1（題目）、階段 2（資料與計劃）或階段 3（起草）。",
+          "lead_saved": "{prefix}我會根據你已儲存的文章建立第 {child_num} 版 — 選擇階段 4 以檢查及審閱修改內容，或在「其他階段」輸入階段 1（題目）、階段 2（資料與計劃）或階段 3（起草）。",
+          "decision_description": "選擇階段 4（檢查與修改）來核對修改內容，或取消以保留第 {parent_num} 版不變。",
+          "confirm_title": "階段 4 — 檢查與修改（建議）",
+          "other_stage_description": "選填：留空以使用階段 4，或輸入階段 1（題目）、階段 2（資料與計劃）或階段 3（起草）。未完成檢查前不可直接跳至階段 5（匯出 Word）。"
+        }
+      },
+      "reopen_module_copy": {
+        "header": "重新開啟已封存科目 — {module}",
+        "decision_title": "重新開啟已封存科目",
+        "decision_description": "重新開啟 {module} 並開始第 {child_num} 版，同時保持第 {parent_num} 版永久封存，或取消以保持兩者不變。",
+        "confirm_title": "重新開啟 {module} 並開始第 {child_num} 版（建議）",
+        "discard_title": "取消 — 保持 {module} 與第 {parent_num} 版封存",
+        "other_stage_title": "其他階段（選填）",
+        "other_stage_description_fresh": "選填：留空以保留所選階段（階段 1 或階段 2；選用階段 2 時要求與語氣維持不變），或輸入「階段 1」一併修改要求或語氣。重新開始不可跳至階段 3–5。",
+        "other_stage_description_resume": "選填：留空以使用所選階段（預設階段 4），或輸入階段 1（題目）、階段 2（資料與計劃）或階段 3（起草）。"
+      },
+      "approve_plan_body": {
+        "summary": "確認 {essay_id} 的題目要求與論點計劃",
+        "word_band_value": "{min_words}–{max_words} 字（目標 {target_words} 字）",
+        "labels": {
+          "question": "題目：",
+          "word_band": "字數範圍：",
+          "thesis": "中心論點／目的：",
+          "claims": "計劃論點數：",
+          "disagree": "已開啟文獻的分歧：",
+          "warnings": "需檢視的計劃證據提示："
+        }
+      },
+      "approve_draft_body": {
+        "summary": "確認 {essay_id} 已由 AI 審閱的草稿並匯出最終 Word 檔案",
+        "labels": {
+          "title": "標題：",
+          "words": "正文字數：",
+          "sections": "章節數：",
+          "cited": "已引用驗證文獻：",
+          "briefing": "AI 評分準則簡報（非評分）："
+        }
+      },
+      "visual_preview": {
+        "header": "圖表（{count}）：",
+        "more": "- ……另有 {remaining} 項",
+        "chart_type_fmt": "{chart_type} 圖表",
+        "kind_table": "表格",
+        "kind_other": "圖表",
+        "cites_some": "，引用 {cites}",
+        "cites_none": "，無引用",
+        "cat_prefix": "：",
+        "row_singular": "列",
+        "row_plural": "列",
+        "bullet": "- {label}（{kind_desc}，「{section_label}」{cites_part}，{row_count} {row_noun}{cat_part}）"
+      },
+      "writing_sheet_skip_body": {
+        "summary": "略過微型寫作單並開始起草",
+        "lines": [
+          "你可以略過簡短的微型寫作單並立即開始起草。",
+          "即使略過，簡明學術寫作風格檢查仍會自動維持運作。"
+        ],
+        "reason_prefix": "原因："
+      },
+      "restore_backup_body": {
+        "target_with_id": "{essay_id} ",
+        "target_without_id": "",
+        "summary_with_ts": "還原 {target}在 {saved_label} 儲存的備份",
+        "preview_with_ts": "這將還原 {target}於 {saved_label} 建立的已驗證備份，並覆寫目前的草稿進度。",
+        "summary_no_ts": "還原 {target}已儲存的備份",
+        "preview_no_ts": "這將還原 {target}的已驗證備份，並覆寫目前的草稿進度。"
+      },
+      "delete_body": {
+        "module_summary": "刪除科目 {module}",
+        "module_base": "永久刪除科目 {module} 及其所有未封存的版本。",
+        "version_summary": "刪除 {target}",
+        "version_base": "永久刪除文章版本 {target}。",
+        "scope_header": "刪除範圍："
+      },
+      "reopen_module_body": {
+        "archived_lines": [
+          "科目 {module} 目前已封存。",
+          "第 {parent_num} 版（{parent_id}）會保持永久封存且不會被修改。"
+        ],
+        "fresh_stage_line": "第 {child_num} 版（{child_id}）會從階段 {target_stage} — {stage_label} 重新開始。",
+        "fresh_keeps_line": "保留你的功課要求、語氣設定、研究檔案與紀錄；清除舊計劃及草稿。",
+        "fresh_summary": "{module} 已封存。確認以重新開啟 {module} 並從階段 {target_stage}（{stage_label}）重新開始第 {child_num} 版（{child_id}），同時保持第 {parent_num} 版（{parent_id}）永久封存。",
+        "fresh_ret_summary": "{module} 已封存。確認以重新開啟 {module} 並從階段 {target_stage}（{stage_label}）重新開始第 {child_num} 版，同時保持第 {parent_num} 版永久封存，或取消以保持兩者不變。",
+        "resume_stage_line": "第 {child_num} 版（{child_id}）會在階段 {target_stage} — {stage_label} 開啟。",
+        "edited_docx_line": "已修改的 Word 檔案：{edited_docx_name}",
+        "resume_summary": "{module} 已封存。確認以重新開啟 {module} 並開始第 {child_num} 版（{child_id}），同時保持第 {parent_num} 版（{parent_id}）永久封存。",
+        "resume_ret_summary": "{module} 已封存。確認以重新開啟 {module} 並開始第 {child_num} 版，同時保持第 {parent_num} 版永久封存，或取消以保持兩者不變。"
+      },
+      "roll_forward_body": {
+        "parent_archived_state": "已封存且不會被修改",
+        "parent_unarchived_state": "保持不變",
+        "parent_line": "上一版本：{parent_id}（{parent_state}）",
+        "child_line": "新版本：{child_id}",
+        "fresh_stage_line": "起始階段：階段 {target_stage} — {stage_label}（重新開始）",
+        "fresh_keeps_line": "保留：功課要求、語氣設定、研究檔案與紀錄。",
+        "fresh_clears_line": "清除：舊論點計劃、微型寫作單、草稿及審閱結果。",
+        "fresh_lead": "{prefix}要從階段 {target_stage}（{stage_label}）重新開始第 {child_num} 版（{child_id}），保留功課要求、語氣設定、研究檔案與紀錄，並清除舊計劃及草稿嗎？",
+        "resume_stage_line": "建議階段：階段 {target_stage} — {stage_label}",
+        "edited_docx_line": "已修改的 Word 檔案：{edited_docx_name}",
+        "resume_lead": "{prefix}要從階段 {target_stage}（{stage_label}）開始第 {child_num} 版（{child_id}）嗎？"
+      }
+    },
+    "yue": {
+      "default_module_label": "呢科",
+      "generic_empty_prefix": "確認下呢次更新：",
+      "chat_fallback": "預覽準備好：{summary}。確認就 save 低，或者取消就唔改。",
+      "stage_labels": {
+        "1": "題目同語氣",
+        "2": "資料同 plan",
+        "3": "微型寫作單同寫 draft",
+        "4": "檢查同修改"
+      },
+      "checkpoints": {
+        "approve_plan": {
+          "header": "檢查點 1 — 確認份文個 plan",
+          "decision_title": "確認個 plan",
+          "decision_description": "睇啱呢個 plan 就可以開始寫英文 draft，或者先唔確認、執下個 plan 先。",
+          "option_titles": [
+            "OK，照呢個 plan 開始寫",
+            "等陣 — 想執下個 plan 先"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "唔填都得：寫低你想改邊啲論點或者方向。"
+        },
+        "writing_sheet_skip": {
+          "header": "檢查點 3 — 微型寫作單",
+          "decision_title": "微型寫作單",
+          "decision_description": "可以直接飛咗張微型寫作單即刻開始寫，或者等等、寫返幾點你嘅諗法先。",
+          "option_titles": [
+            "飛咗張寫作單直接寫",
+            "等等 — 寫返幾點諗法先"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "唔填都得：講低點解飛咗，或者想要咩語氣。"
+        },
+        "approve_draft": {
+          "header": "檢查點 4 — 確認最終 draft",
+          "decision_title": "確認最終 draft",
+          "decision_description": "睇啱呢份由 AI reviewer check 完嘅英文 draft 就可以出 Word 檔，或者先唔確認、執多轉。",
+          "option_titles": [
+            "OK，照出 Word 檔",
+            "等陣 — 想執多轉先"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "唔填都得：如果想改，簡單寫低要執邊度就得。"
+        },
+        "delete_project": {
+          "header": "刪走呢份文",
+          "decision_title": "確認刪走",
+          "decision_description": "永久刪走呢份文，或者取消、留返佢喺度。",
+          "option_titles": [
+            "永久刪走呢份文",
+            "取消 — 留返呢份文"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "有需要可以寫低備註，唔填都得。"
+        },
+        "delete_module": {
+          "header": "刪走成科",
+          "decision_title": "確認刪走成科",
+          "decision_description": "永久刪走成科同埋入面所有未封存嘅版本，或者取消、留返佢喺度。",
+          "option_titles": [
+            "永久刪走成科",
+            "取消 — 留返呢科"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "有需要可以寫低備註，唔填都得。"
+        },
+        "restore_backup": {
+          "header": "還原 backup",
+          "decision_title": "確認還原 backup",
+          "decision_description": "還原返呢個 backup，會蓋過依家份 draft 進度，或者取消、留返依家呢份。",
+          "option_titles": [
+            "還原返個 backup（會蓋過依家份 draft）",
+            "取消 — 留返依家份 draft"
+          ],
+          "note_title": "備註（唔填都得）",
+          "note_description": "有需要可以寫低備註，唔填都得。"
+        }
+      },
+      "generic": {
+        "header": "",
+        "decision_title": "確認改動",
+        "decision_description": "揀要唔要 save 低呢次改動，定係算喇、唔改住。",
+        "option_titles": [
+          "OK，save 低改動",
+          "算喇 — 唔改住"
+        ],
+        "note_title": "備註（唔填都得）",
+        "note_description": "唔填都得：寫低備註或者簡單講點改。"
+      },
+      "roll_forward_copy": {
+        "fresh_header": "開第 {child_num} 版（由頭做過）",
+        "resume_header": "開第 {child_num} 版",
+        "prefix_archived": "你做完嗰份第 {parent_num} 版已經安全封存咗，完全唔會郁。",
+        "prefix_unarchived": "第 {parent_num} 版完全唔會郁。",
+        "decision_title": "由邊個階段開始",
+        "discard_title": "取消 — 留返第 {parent_num} 版唔郁",
+        "other_stage_title": "其他階段（唔填都得）",
+        "fresh_stage1": {
+          "lead": "{prefix}我會喺階段 1（題目同語氣）重新開第 {child_num} 版，留返你啲研究檔案同紀錄，清走舊 plan 同 draft；你都可以喺「其他階段」打「階段 2」（資料同 plan）。",
+          "decision_description": "喺階段 1（題目同語氣）重新開第 {child_num} 版去改功課要求或者文風（留返研究檔案同紀錄），或者取消、留返第 {parent_num} 版唔郁。",
+          "confirm_title": "階段 1 — 題目同語氣（由頭做過）",
+          "other_stage_description": "唔填都得：留空就用階段 1（題目同語氣），或者打「階段 2」（資料同 plan）。由頭做過唔可以直接跳去階段 3–5。"
+        },
+        "fresh_stage2": {
+          "lead": "{prefix}我會喺階段 2（資料同 plan）重新開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft；如果想連要求同語氣都改，可以喺「其他階段」打「階段 1」。",
+          "decision_description": "喺階段 2（資料同 plan）重新開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft，或者取消、留返第 {parent_num} 版唔郁。",
+          "confirm_title": "階段 2 — 資料同 plan（建議）",
+          "other_stage_description": "唔填都得：留空就用階段 2（資料同 plan），或者打「階段 1」（題目同語氣）一齊改要求或者文風。由頭做過唔可以直接跳去階段 3–5。"
+        },
+        "resume": {
+          "lead_docx": "{prefix}我會用你改過嘅 Word 檔開第 {child_num} 版 — 揀階段 4 去 check 返你改咗啲咩，或者喺「其他階段」打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。",
+          "lead_saved": "{prefix}我會用你 save 低咗嗰份文開第 {child_num} 版 — 揀階段 4 去 check 返你改咗啲咩，或者喺「其他階段」打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。",
+          "decision_description": "揀階段 4（檢查同修改）去 check 返你改咗嘅地方，或者取消、留返第 {parent_num} 版唔郁。",
+          "confirm_title": "階段 4 — 檢查同修改（建議）",
+          "other_stage_description": "唔填都得：留空就用階段 4，或者打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。未 check 好前唔可以直接跳去階段 5（出 Word 檔）。"
+        }
+      },
+      "reopen_module_copy": {
+        "header": "開返已封存嘅科 — {module}",
+        "decision_title": "開返已封存嘅科",
+        "decision_description": "開返 {module} 同開第 {child_num} 版，第 {parent_num} 版會繼續永久封存，或者取消、兩邊都完全唔會郁。",
+        "confirm_title": "開返 {module} 同開第 {child_num} 版（建議）",
+        "discard_title": "取消 — 留返 {module} 同第 {parent_num} 版封存唔郁",
+        "other_stage_title": "其他階段（唔填都得）",
+        "other_stage_description_fresh": "唔填都得：留空就照用揀咗嘅階段（階段 1 或者階段 2；用階段 2 時要求同語氣唔會變），或者打「階段 1」一齊改要求同語氣。由頭做過唔可以直接跳去階段 3–5。",
+        "other_stage_description_resume": "唔填都得：留空就用揀咗嘅階段（預設階段 4），或者打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
+      },
+      "approve_plan_body": {
+        "summary": "確認 {essay_id} 嘅題目要求同 plan",
+        "word_band_value": "{min_words}–{max_words} 字（目標 {target_words} 字）",
+        "labels": {
+          "question": "題目：",
+          "word_band": "字數範圍：",
+          "thesis": "中心論點／方向：",
+          "claims": "計劃論點數：",
+          "disagree": "已開文獻有分歧嘅地方：",
+          "warnings": "plan 證據提提你："
+        }
+      },
+      "approve_draft_body": {
+        "summary": "確認 {essay_id} 由 AI reviewer check 完嘅 draft 並出 Word 檔",
+        "labels": {
+          "title": "標題：",
+          "words": "正文字數：",
+          "sections": "章節數：",
+          "cited": "已引用驗證文獻：",
+          "briefing": "AI rubric 簡報（唔係分數）："
+        }
+      },
+      "visual_preview": {
+        "header": "圖表（{count}）：",
+        "more": "- ……仲有 {remaining} 項",
+        "chart_type_fmt": "{chart_type} 圖表",
+        "kind_table": "表格",
+        "kind_other": "圖表",
+        "cites_some": "，引用 {cites}",
+        "cites_none": "，未引用",
+        "cat_prefix": "：",
+        "row_singular": "行",
+        "row_plural": "行",
+        "bullet": "- {label}（{kind_desc}，「{section_label}」{cites_part}，{row_count} {row_noun}{cat_part}）"
+      },
+      "writing_sheet_skip_body": {
+        "summary": "飛咗張微型寫作單即刻開始寫",
+        "lines": [
+          "你可以直接飛咗張微型寫作單即刻開始寫。",
+          "就算飛咗，簡明學術寫作檢查都會自動繼續行。"
+        ],
+        "reason_prefix": "原因："
+      },
+      "restore_backup_body": {
+        "target_with_id": "{essay_id} ",
+        "target_without_id": "",
+        "summary_with_ts": "還原 {target}喺 {saved_label} save 低嘅 backup",
+        "preview_with_ts": "呢個會還原 {target}喺 {saved_label} 整好嘅 backup，會蓋過依家份 draft 進度。",
+        "summary_no_ts": "還原 {target}save 低咗嘅 backup",
+        "preview_no_ts": "呢個會還原 {target}嘅 backup，會蓋過依家份 draft 進度。"
+      },
+      "delete_body": {
+        "module_summary": "刪走成科 {module}",
+        "module_base": "永久刪走 {module} 成科同入面所有未封存嘅版本。",
+        "version_summary": "刪走 {target}",
+        "version_base": "永久刪走呢份文（{target}）。",
+        "scope_header": "刪除範圍："
+      },
+      "reopen_module_body": {
+        "archived_lines": [
+          "{module} 呢科依家已封存。",
+          "第 {parent_num} 版（{parent_id}）會繼續永久封存，完全唔會郁。"
+        ],
+        "fresh_stage_line": "第 {child_num} 版（{child_id}）會喺階段 {target_stage} — {stage_label} 重新開始。",
+        "fresh_keeps_line": "留返功課要求、語氣、研究檔案同紀錄；清走舊 plan 同 draft。",
+        "fresh_summary": "{module} 已封存。確認開返 {module} 兼喺階段 {target_stage}（{stage_label}）重新開第 {child_num} 版（{child_id}），第 {parent_num} 版（{parent_id}）會繼續永久封存。",
+        "fresh_ret_summary": "{module} 已封存。確認開返 {module} 兼喺階段 {target_stage}（{stage_label}）重新開第 {child_num} 版，第 {parent_num} 版繼續封存唔郁，或者取消、兩邊都唔郁。",
+        "resume_stage_line": "第 {child_num} 版（{child_id}）會喺階段 {target_stage} — {stage_label} 開。",
+        "edited_docx_line": "你改過嘅 Word 檔：{edited_docx_name}",
+        "resume_summary": "{module} 已封存。確認開返 {module} 兼開第 {child_num} 版（{child_id}），第 {parent_num} 版（{parent_id}）會繼續永久封存。",
+        "resume_ret_summary": "{module} 已封存。確認開返 {module} 兼開第 {child_num} 版，第 {parent_num} 版繼續封存唔郁，或者取消、兩邊都唔郁。"
+      },
+      "roll_forward_body": {
+        "parent_archived_state": "已封存，唔會郁",
+        "parent_unarchived_state": "唔會郁",
+        "parent_line": "上一版：{parent_id}（{parent_state}）",
+        "child_line": "新版：{child_id}",
+        "fresh_stage_line": "起始階段：階段 {target_stage} — {stage_label}（由頭做過）",
+        "fresh_keeps_line": "留返：功課要求、語氣、研究檔案同紀錄。",
+        "fresh_clears_line": "清走：舊 plan、微型寫作單、draft 同審閱結果。",
+        "fresh_lead": "{prefix}係咪要喺階段 {target_stage}（{stage_label}）重新開第 {child_num} 版（{child_id}），留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft？",
+        "resume_stage_line": "建議階段：階段 {target_stage} — {stage_label}",
+        "edited_docx_line": "你改過嘅 Word 檔：{edited_docx_name}",
+        "resume_lead": "{prefix}係咪要喺階段 {target_stage}（{stage_label}）開第 {child_num} 版（{child_id}）？"
+      }
+    },
+    "zh-CN": {
+      "default_module_label": "此课程",
+      "generic_empty_prefix": "确认这次更新：",
+      "chat_fallback": "预览已就绪：{summary}。请确认以保存，或放弃以取消。",
+      "stage_labels": {
+        "1": "题目与语气",
+        "2": "资料与计划",
+        "3": "微型写作单与起草",
+        "4": "检查与修改"
+      },
+      "checkpoints": {
+        "approve_plan": {
+          "header": "检查点 1 — 确认论文计划",
+          "decision_title": "确认计划",
+          "decision_description": "确认这份论文大纲以开始撰写英文草稿，或暂不确认以便先作修改。",
+          "option_titles": [
+            "确认计划并开始起草",
+            "暂不确认 — 先修改计划"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填：希望调整的论点或修改意见。"
+        },
+        "writing_sheet_skip": {
+          "header": "检查点 3 — 微型写作单",
+          "decision_title": "微型写作单",
+          "decision_description": "跳过简短的微型写作单并立即开始起草，或取消以先填写你的个人论点笔记。",
+          "option_titles": [
+            "跳过微型写作单并开始起草",
+            "取消 — 先填写微型写作单"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填：跳过原因或语气偏好。"
+        },
+        "approve_draft": {
+          "header": "检查点 4 — 确认最终草稿",
+          "decision_title": "最终草稿确认",
+          "decision_description": "确认这份已由 AI 审阅的英文草稿以导出最终 Word 文件，或暂不确认以要求修改。",
+          "option_titles": [
+            "确认最终草稿并导出 Word",
+            "暂不确认 — 要求修改"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填：如需先修改，请简述调整内容。"
+        },
+        "delete_project": {
+          "header": "删除论文版本",
+          "decision_title": "确认删除",
+          "decision_description": "永久删除此论文项目，或取消以保留文件。",
+          "option_titles": [
+            "永久删除论文",
+            "取消 — 保留论文"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填备注。"
+        },
+        "delete_module": {
+          "header": "删除整个课程",
+          "decision_title": "确认删除课程",
+          "decision_description": "永久删除此课程及其所有未归档的版本，或取消以保留课程。",
+          "option_titles": [
+            "永久删除课程",
+            "取消 — 保留课程"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填备注。"
+        },
+        "restore_backup": {
+          "header": "还原备份快照",
+          "decision_title": "确认还原",
+          "decision_description": "还原此备份快照并覆盖当前草稿进度，或取消以保留现有草稿。",
+          "option_titles": [
+            "还原备份（覆盖当前草稿）",
+            "取消 — 保留现有草稿"
+          ],
+          "note_title": "备注（选填）",
+          "note_description": "选填备注。"
+        }
+      },
+      "generic": {
+        "header": "",
+        "decision_title": "确认决定",
+        "decision_description": "选择是否保存这次变更，或放弃此预览。",
+        "option_titles": [
+          "确认并保存",
+          "放弃预览"
+        ],
+        "note_title": "备注（选填）",
+        "note_description": "选填备注或简短修改指示。"
+      },
+      "roll_forward_copy": {
+        "fresh_header": "开始第 {child_num} 版（重新开始）",
+        "resume_header": "开始第 {child_num} 版",
+        "prefix_archived": "你已完成的作品（第 {parent_num} 版）已安全归档且不会被修改。",
+        "prefix_unarchived": "第 {parent_num} 版将保持不变。",
+        "decision_title": "起始阶段",
+        "discard_title": "取消 — 保留第 {parent_num} 版不变",
+        "other_stage_title": "其他阶段（选填）",
+        "fresh_stage1": {
+          "lead": "{prefix}我将从阶段 1（题目与语气）重新开始第 {child_num} 版，保留你的研究文件与记录，并清除旧计划和草稿；你也可以在“其他阶段”中输入“阶段 2”（资料与计划）。",
+          "decision_description": "从阶段 1（题目与语气）重新开始第 {child_num} 版以更新作业要求或文风（保留研究文件与记录），或取消以保留第 {parent_num} 版。",
+          "confirm_title": "阶段 1 — 题目与语气（重新开始）",
+          "other_stage_description": "选填：留空以使用阶段 1（题目与语气），或输入“阶段 2”（资料与计划）。重新开始不可跳至阶段 3–5。"
+        },
+        "fresh_stage2": {
+          "lead": "{prefix}我将从阶段 2（资料与计划）重新开始第 {child_num} 版，保留你的作业要求、语气设置、研究文件与记录，并清除旧计划和草稿；如需同时修改要求或语气，可在“其他阶段”中输入“阶段 1”。",
+          "decision_description": "从阶段 2（资料与计划）重新开始第 {child_num} 版，保留要求、语气、研究文件与记录并清除旧计划和草稿，或取消以保留第 {parent_num} 版。",
+          "confirm_title": "阶段 2 — 资料与计划（建议）",
+          "other_stage_description": "选填：留空以使用阶段 2（资料与计划），或输入“阶段 1”（题目与语气）一并修改要求或文风。重新开始不可跳至阶段 3–5。"
+        },
+        "resume": {
+          "lead_docx": "{prefix}我将根据你修改后的 Word 文件创建第 {child_num} 版 — 选择阶段 4 以检查并审阅修改内容，或在“其他阶段”中输入阶段 1（题目）、阶段 2（资料与计划）或阶段 3（起草）。",
+          "lead_saved": "{prefix}我将根据你已保存的论文创建第 {child_num} 版 — 选择阶段 4 以检查并审阅修改内容，或在“其他阶段”中输入阶段 1（题目）、阶段 2（资料与计划）或阶段 3（起草）。",
+          "decision_description": "选择阶段 4（检查与修改）核对修改内容，或取消以保留第 {parent_num} 版不变。",
+          "confirm_title": "阶段 4 — 检查与修改（建议）",
+          "other_stage_description": "选填：留空以使用阶段 4，或输入阶段 1（题目）、阶段 2（资料与计划）或阶段 3（起草）。未完成检查前不可直接跳至阶段 5（导出 Word）。"
+        }
+      },
+      "reopen_module_copy": {
+        "header": "重新打开已归档课程 — {module}",
+        "decision_title": "重新打开已归档课程",
+        "decision_description": "重新打开 {module} 并开始第 {child_num} 版，同时保持第 {parent_num} 版永久归档，或取消以保持两者不变。",
+        "confirm_title": "重新打开 {module} 并开始第 {child_num} 版（建议）",
+        "discard_title": "取消 — 保持 {module} 与第 {parent_num} 版归档",
+        "other_stage_title": "其他阶段（选填）",
+        "other_stage_description_fresh": "选填：留空以保留所选阶段（阶段 1 或阶段 2；使用阶段 2 时要求与语气保持不变），或输入“阶段 1”一并修改要求或语气。重新开始不可跳至阶段 3–5。",
+        "other_stage_description_resume": "选填：留空以使用所选阶段（默认阶段 4），或输入阶段 1（题目）、阶段 2（资料与计划）或阶段 3（起草）。"
+      },
+      "approve_plan_body": {
+        "summary": "确认 {essay_id} 的题目要求与论点计划",
+        "word_band_value": "{min_words}–{max_words} 字（目标 {target_words} 字）",
+        "labels": {
+          "question": "题目：",
+          "word_band": "字数范围：",
+          "thesis": "中心论点／目的：",
+          "claims": "计划论点数：",
+          "disagree": "已打开文献的分歧：",
+          "warnings": "需检查的计划证据提示："
+        }
+      },
+      "approve_draft_body": {
+        "summary": "确认 {essay_id} 已由 AI 审阅的草稿并导出最终 Word 文件",
+        "labels": {
+          "title": "标题：",
+          "words": "正文字数：",
+          "sections": "章节数：",
+          "cited": "已引用验证文献：",
+          "briefing": "AI 评分标准简报（非评分）："
+        }
+      },
+      "visual_preview": {
+        "header": "图表（{count}）：",
+        "more": "- ……另有 {remaining} 项",
+        "chart_type_fmt": "{chart_type} 图表",
+        "kind_table": "表格",
+        "kind_other": "图表",
+        "cites_some": "，引用 {cites}",
+        "cites_none": "，无引用",
+        "cat_prefix": "：",
+        "row_singular": "行",
+        "row_plural": "行",
+        "bullet": "- {label}（{kind_desc}，“{section_label}”{cites_part}，{row_count} {row_noun}{cat_part}）"
+      },
+      "writing_sheet_skip_body": {
+        "summary": "跳过微型写作单并开始起草",
+        "lines": [
+          "你可以跳过简短的微型写作单并立即开始起草。",
+          "即使跳过，简明学术写作风格检查仍会自动保持运行。"
+        ],
+        "reason_prefix": "原因："
+      },
+      "restore_backup_body": {
+        "target_with_id": "{essay_id} ",
+        "target_without_id": "",
+        "summary_with_ts": "还原 {target}在 {saved_label} 保存的备份",
+        "preview_with_ts": "这将还原 {target}于 {saved_label} 创建的已验证备份，并覆盖当前的草稿进度。",
+        "summary_no_ts": "还原 {target}已保存的备份",
+        "preview_no_ts": "这将还原 {target}的已验证备份，并覆盖当前的草稿进度。"
+      },
+      "delete_body": {
+        "module_summary": "删除课程 {module}",
+        "module_base": "永久删除课程 {module} 及其所有未归档的版本。",
+        "version_summary": "删除 {target}",
+        "version_base": "永久删除论文版本 {target}。",
+        "scope_header": "删除范围："
+      },
+      "reopen_module_body": {
+        "archived_lines": [
+          "课程 {module} 当前已归档。",
+          "第 {parent_num} 版（{parent_id}）将保持永久归档且不会被修改。"
+        ],
+        "fresh_stage_line": "第 {child_num} 版（{child_id}）将从阶段 {target_stage} — {stage_label} 重新开始。",
+        "fresh_keeps_line": "保留你的作业要求、语气设置、研究文件与记录；清除旧计划和草稿。",
+        "fresh_summary": "{module} 已归档。确认以重新打开 {module} 并从阶段 {target_stage}（{stage_label}）重新开始第 {child_num} 版（{child_id}），同时保持第 {parent_num} 版（{parent_id}）永久归档。",
+        "fresh_ret_summary": "{module} 已归档。确认以重新打开 {module} 并从阶段 {target_stage}（{stage_label}）重新开始第 {child_num} 版，同时保持第 {parent_num} 版永久归档，或取消以保持两者不变。",
+        "resume_stage_line": "第 {child_num} 版（{child_id}）将在阶段 {target_stage} — {stage_label} 打开。",
+        "edited_docx_line": "已修改的 Word 文件：{edited_docx_name}",
+        "resume_summary": "{module} 已归档。确认以重新打开 {module} 并开始第 {child_num} 版（{child_id}），同时保持第 {parent_num} 版（{parent_id}）永久归档。",
+        "resume_ret_summary": "{module} 已归档。确认以重新打开 {module} 并开始第 {child_num} 版，同时保持第 {parent_num} 版永久归档，或取消以保持两者不变。"
+      },
+      "roll_forward_body": {
+        "parent_archived_state": "已归档且不会被修改",
+        "parent_unarchived_state": "保持不变",
+        "parent_line": "上一版本：{parent_id}（{parent_state}）",
+        "child_line": "新版本：{child_id}",
+        "fresh_stage_line": "起始阶段：阶段 {target_stage} — {stage_label}（重新开始）",
+        "fresh_keeps_line": "保留：作业要求、语气设置、研究文件与记录。",
+        "fresh_clears_line": "清除：旧论点计划、微型写作单、草稿及审阅结果。",
+        "fresh_lead": "{prefix}要从阶段 {target_stage}（{stage_label}）重新开始第 {child_num} 版（{child_id}），保留作业要求、语气设置、研究文件与记录，并清除旧计划和草稿吗？",
+        "resume_stage_line": "建议阶段：阶段 {target_stage} — {stage_label}",
+        "edited_docx_line": "已修改的 Word 文件：{edited_docx_name}",
+        "resume_lead": "{prefix}要从阶段 {target_stage}（{stage_label}）开始第 {child_num} 版（{child_id}）吗？"
+      }
+    }
+  }
+}

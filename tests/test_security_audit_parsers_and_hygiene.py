@@ -35,7 +35,7 @@ from essay_writer.citations import (
     writer_markers,
 )
 from essay_writer.diagnostics import redaction
-from essay_writer.domain import claim_audit, ir, manuscript_codec, stylometry
+from essay_writer.domain import claim_audit, ir, manuscript_codec, source_relevance, stylometry
 from essay_writer.engine import evidence_verify, gates, word_import
 from essay_writer.install import update
 from essay_writer.mcp import common as mcp_common
@@ -661,8 +661,8 @@ def test_redos_patterns_stay_linear_under_20k_adversarial_inputs() -> None:
             lambda: claim_audit.contains_numeric_grade_prediction("grade " * (n // 5)),
         ),
         (
-            "claim_audit.page_block",
-            lambda: claim_audit._extract_page_block("a" + " " * n + "b", "12"),
+            "source_relevance.extract_full_page_text",
+            lambda: source_relevance.extract_full_page_text("a" + " " * n + "b", "12"),
         ),
         (
             "manuscript_codec.margin",
