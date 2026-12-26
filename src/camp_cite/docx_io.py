@@ -10,7 +10,7 @@ import io
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -38,6 +38,7 @@ MAX_TABLE_CELLS: Final[int] = 20_000
 _MAX_XML_WALK_DEPTH: Final[int] = 64
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W_PREFIX: Final[str] = f"{{{_W_NS}}}"
 _MC_NS: Final[str] = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 _W_BODY: Final[str] = f"{{{_W_NS}}}body"
 _W_P: Final[str] = f"{{{_W_NS}}}p"
@@ -270,17 +271,54 @@ def is_appendix_stop_line(text: str, *, is_heading: bool = False) -> bool:
     return _APPENDIX_STOP_RE.fullmatch(cleaned) is not None
 
 
+def _raise_unsafe_xml() -> None:
+    raise DocxRefusalError(
+        "unsafe-xml",
+        "This Word document contains disallowed XML entity or DOCTYPE declarations.",
+        "Re-save a clean copy of the document in Word and try again.",
+    )
+
+
+def _is_tracked_change_tag(tag: Any) -> bool:
+    return tag in _TRACKED_CHANGE_TAGS or (
+        isinstance(tag, str) and tag.startswith(_W_PREFIX) and tag.endswith("Change")
+    )
+
+
+def _advance_field_char(
+    kind: str, field_depth: int, in_result: bool
+) -> tuple[int, bool, bool, bool]:
+    if kind == "begin":
+        began_top = field_depth == 0
+        return (field_depth + 1, False if began_top else in_result, began_top, False)
+    if kind == "separate" and field_depth == 1:
+        return (field_depth, True, False, False)
+    if kind == "end" and field_depth > 0:
+        new_depth = field_depth - 1
+        ended_top = new_depth == 0
+        return (new_depth, False if ended_top else in_result, False, ended_top)
+    return (field_depth, in_result, False, False)
+
+
+def _visible_leaf_text(ctag: Any, child: Any) -> str | None:
+    if ctag == _W_T:
+        return (_strip_control_and_bidi(child.text) or None) if child.text else None
+    if ctag == _W_NO_BREAK_HYPHEN:
+        return "-"
+    if ctag == _W_TAB:
+        return "\t"
+    if ctag in {_W_BR, _W_CR}:
+        return "\n"
+    return None
+
+
 def _parse_xml_safe(xml_bytes: bytes) -> Any:
     from lxml import etree
 
     upper_bytes = xml_bytes.upper()
     for token in _sec.UNSAFE_XML_TOKENS:
         if token in upper_bytes or token in xml_bytes:
-            raise DocxRefusalError(
-                "unsafe-xml",
-                "This Word document contains disallowed XML entity or DOCTYPE declarations.",
-                "Re-save a clean copy of the document in Word and try again.",
-            )
+            _raise_unsafe_xml()
     parser = etree.XMLParser(
         resolve_entities=False,
         no_network=True,
@@ -298,11 +336,7 @@ def _parse_xml_safe(xml_bytes: bytes) -> Any:
         ) from exc
     docinfo = root.getroottree().docinfo
     if docinfo.doctype or docinfo.internalDTD is not None or docinfo.externalDTD is not None:
-        raise DocxRefusalError(
-            "unsafe-xml",
-            "This Word document contains disallowed XML entity or DOCTYPE declarations.",
-            "Re-save a clean copy of the document in Word and try again.",
-        )
+        _raise_unsafe_xml()
     return root
 
 
@@ -381,6 +415,21 @@ def _merge_runs(runs: list[TextRun]) -> tuple[TextRun, ...]:
     return tuple(merged)
 
 
+_THIRD_PARTY_FIELD_MARKERS: Final[tuple[tuple[str, str], ...]] = (
+    ("ZOTERO", "Zotero"),
+    ("CSL_CITATION", "Zotero"),
+    ("EN.CITE", "EndNote"),
+    ("ENDNOTE", "EndNote"),
+    ("MENDELEY", "Mendeley"),
+    ("REFWORKS", "RefWorks"),
+)
+
+
+def _is_third_party_field_instr(instr: str) -> bool:
+    upper = instr.upper()
+    return any(marker in upper for marker, _label in _THIRD_PARTY_FIELD_MARKERS)
+
+
 def _classify_field_instruction(
     instr: str,
     visible: str,
@@ -392,18 +441,10 @@ def _classify_field_instruction(
     upper = instr.upper()
     native_inc = 0
     matched_manager = False
-    if "ZOTERO" in upper or "CSL_CITATION" in upper:
-        third_party_out.add("Zotero")
-        matched_manager = True
-    if "EN.CITE" in upper or "ENDNOTE" in upper:
-        third_party_out.add("EndNote")
-        matched_manager = True
-    if "MENDELEY" in upper:
-        third_party_out.add("Mendeley")
-        matched_manager = True
-    if "REFWORKS" in upper:
-        third_party_out.add("RefWorks")
-        matched_manager = True
+    for marker, label in _THIRD_PARTY_FIELD_MARKERS:
+        if marker in upper:
+            third_party_out.add(label)
+            matched_manager = True
 
     if not matched_manager and ("CITATION" in upper or "BIBLIOGRAPHY" in upper):
         native_inc = 1
@@ -501,71 +542,45 @@ def _extract_paragraph(
                 ctag = getattr(child, "tag", None)
                 if ctag == _W_FLD_CHAR:
                     kind = str(child.get(_W_FLD_CHAR_TYPE) or "")
-                    if kind == "begin":
-                        if field_depth == 0:
-                            instr_parts.clear()
-                            result_parts.clear()
-                            in_result = False
-                        field_depth += 1
-                    elif kind == "separate" and field_depth == 1:
-                        in_result = True
-                    elif kind == "end" and field_depth > 0:
-                        field_depth -= 1
-                        if field_depth == 0:
-                            native_fields += _classify_field_instruction(
-                                "".join(instr_parts),
-                                "".join(result_parts),
-                                location,
-                                third_party_out,
-                                mismatches_out,
-                            )
-                            instr_parts.clear()
-                            result_parts.clear()
-                            in_result = False
+                    field_depth, in_result, began_top, ended_top = _advance_field_char(
+                        kind, field_depth, in_result
+                    )
+                    if began_top:
+                        instr_parts.clear()
+                        result_parts.clear()
+                    elif ended_top:
+                        native_fields += _classify_field_instruction(
+                            "".join(instr_parts),
+                            "".join(result_parts),
+                            location,
+                            third_party_out,
+                            mismatches_out,
+                        )
+                        instr_parts.clear()
+                        result_parts.clear()
                 elif ctag == _W_INSTR_TEXT:
                     if field_depth >= 1 and not in_result and child.text:
                         instr_parts.append(child.text)
-                elif ctag == _W_T and child.text:
-                    cleaned = _strip_control_and_bidi(child.text)
-                    if cleaned:
-                        if field_depth > 0 and not in_result:
-                            continue
-                        if field_depth > 0 and in_result:
-                            result_parts.append(cleaned)
+                elif (piece := _visible_leaf_text(ctag, child)) is not None:
+                    if field_depth > 0 and not in_result:
+                        continue
+                    if field_depth > 0 and in_result:
+                        result_parts.append(piece)
+                    if ctag in {_W_T, _W_NO_BREAK_HYPHEN}:
                         runs.append(
                             TextRun(
-                                text=cleaned,
+                                text=piece,
                                 italic=italic,
                                 bold=bold,
                                 superscript=superscript,
                                 small_caps=small_caps,
                             )
                         )
-                elif ctag == _W_NO_BREAK_HYPHEN:
-                    if field_depth > 0 and not in_result:
-                        continue
-                    if field_depth > 0 and in_result:
-                        result_parts.append("-")
-                    runs.append(
-                        TextRun(
-                            text="-",
-                            italic=italic,
-                            bold=bold,
-                            superscript=superscript,
-                            small_caps=small_caps,
-                        )
-                    )
-                elif ctag in {_W_TAB, _W_BR, _W_CR}:
-                    piece = "\t" if ctag == _W_TAB else "\n"
-                    if field_depth > 0 and not in_result:
-                        continue
-                    if field_depth > 0 and in_result:
-                        result_parts.append(piece)
-                    runs.append(TextRun(text=piece))
+                    else:
+                        runs.append(TextRun(text=piece))
                 elif ctag == _W_TXBX_CONTENT:
                     txbx_count += 1
                 else:
-                    # Check nested drawing/txbxContent inside runs without emitting drawing text
                     for sub in child.iter(_W_TXBX_CONTENT):
                         del sub
                         txbx_count += 1
@@ -609,14 +624,19 @@ def _count_nonempty_notes(xml_bytes: bytes | None, item_tag: str) -> int:
 
 def _has_tracked_changes_in_xml(root: Any) -> bool:
     """Return True when an OOXML part contains any Word Track Changes revision element."""
-    w_prefix = f"{{{_W_NS}}}"
-    for el in root.iter():
-        tag = getattr(el, "tag", None)
-        if tag in _TRACKED_CHANGE_TAGS:
-            return True
-        if isinstance(tag, str) and tag.startswith(w_prefix) and tag.endswith("Change"):
-            return True
-    return False
+    return any(_is_tracked_change_tag(getattr(el, "tag", None)) for el in root.iter())
+
+
+def _iter_table_cell_paragraphs(tbl_el: Any, start_cells: int) -> tuple[int, list[Any]]:
+    cells_seen = start_cells
+    p_els: list[Any] = []
+    for tr in tbl_el.findall(_W_TR):
+        for tc in tr.findall(_W_TC):
+            if cells_seen >= MAX_TABLE_CELLS:
+                return cells_seen, p_els
+            cells_seen += 1
+            p_els.extend(tc.findall(_W_P))
+    return cells_seen, p_els
 
 
 def _is_header_or_footer_member(filename: str) -> bool:
@@ -820,41 +840,27 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
             if state == "references":
                 state = "post_references"
             table_count += 1
-            for tr in child.findall(_W_TR):
-                for tc in tr.findall(_W_TC):
-                    if tbl_cells_seen >= MAX_TABLE_CELLS:
-                        break
-                    tbl_cells_seen += 1
-                    for p_el in tc.findall(_W_P):
-                        para_idx = len(table_paras) if is_post_ref_tbl else body_table_para_idx
-                        para, tracked, txbx, native = _extract_paragraph(
-                            p_el,
-                            index=para_idx,
-                            style_names=style_names,
-                            in_table=True,
-                            location_prefix=f"Table {table_count} cell",
-                            third_party_out=third_party_set,
-                            mismatches_out=mismatches,
-                        )
-                        has_tracked_changes = has_tracked_changes or tracked
-                        text_box_count += txbx
-                        native_fields_total += native
-                        if para.text.strip():
-                            if is_post_ref_tbl:
-                                table_paras.append(
-                                    DocxParagraph(
-                                        index=para.index,
-                                        text=para.text,
-                                        runs=para.runs,
-                                        style_name=para.style_name,
-                                        in_table=True,
-                                        is_heading=para.is_heading,
-                                        in_post_references=True,
-                                    )
-                                )
-                            else:
-                                body_table_para_idx += 1
-                                table_paras.append(para)
+            tbl_cells_seen, cell_p_els = _iter_table_cell_paragraphs(child, tbl_cells_seen)
+            for p_el in cell_p_els:
+                para_idx = len(table_paras) if is_post_ref_tbl else body_table_para_idx
+                para, tracked, txbx, native = _extract_paragraph(
+                    p_el,
+                    index=para_idx,
+                    style_names=style_names,
+                    in_table=True,
+                    location_prefix=f"Table {table_count} cell",
+                    third_party_out=third_party_set,
+                    mismatches_out=mismatches,
+                )
+                has_tracked_changes = has_tracked_changes or tracked
+                text_box_count += txbx
+                native_fields_total += native
+                if para.text.strip():
+                    if is_post_ref_tbl:
+                        table_paras.append(replace(para, in_post_references=True))
+                    else:
+                        body_table_para_idx += 1
+                        table_paras.append(para)
 
     footnote_count = _count_nonempty_notes(members.get("word/footnotes.xml"), _W_FOOTNOTE)
     endnote_count = _count_nonempty_notes(members.get("word/endnotes.xml"), _W_ENDNOTE)
@@ -917,6 +923,92 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     )
 
 
+def _ensure_writable_dest(dest: Path, *, overwrite: bool, src: Path | None = None) -> None:
+    if src is not None:
+        reject_symlink_chain(src)
+    reject_symlink_chain(dest)
+    if src is not None and src.resolve() == dest.resolve():
+        raise DocxRefusalError(
+            "same-file-overwrite",
+            "Refused to overwrite the original Word file in place.",
+            "Choose a different output filename for the converted copy.",
+        )
+    if dest.exists() and not overwrite:
+        raise DocxRefusalError(
+            "file-exists",
+            f"Refused to overwrite existing file '{dest.name}'.",
+            "Choose a new output filename or pass overwrite=True to replace it.",
+        )
+
+
+def _alignment_map() -> dict[str, Any]:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    return {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+    }
+
+
+def _apply_heading_format(
+    para_obj: Any, layout: BibliographyLayout, align_map: Mapping[str, Any]
+) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    para_obj.alignment = align_map.get(layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
+    para_obj.paragraph_format.line_spacing = layout.line_spacing
+
+
+def _apply_entry_format(para_obj: Any, layout: BibliographyLayout) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Inches, Pt
+
+    para_obj.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    para_obj.paragraph_format.line_spacing = layout.line_spacing
+    if layout.hanging_indent_inches > 0:
+        para_obj.paragraph_format.left_indent = Inches(layout.hanging_indent_inches)
+        para_obj.paragraph_format.first_line_indent = Inches(-layout.hanging_indent_inches)
+    para_obj.paragraph_format.space_after = Pt(max(0.0, layout.space_after_pt))
+
+
+def _docx_archive_errors() -> tuple[type[BaseException], ...]:
+    from docx.opc.exceptions import PackageNotFoundError
+    from lxml import etree
+
+    return (
+        KeyError,
+        ValueError,
+        zipfile.BadZipFile,
+        PackageNotFoundError,
+        etree.LxmlError,
+        OSError,
+    )
+
+
+def _save_docx_atomic(
+    doc: Any,
+    dest: Path,
+    *,
+    overwrite: bool,
+    error_message: str | None = None,
+) -> None:
+    _drop_stale_styles_with_effects(doc)
+    buf = io.BytesIO()
+    if error_message is None:
+        doc.save(buf)
+    else:
+        try:
+            doc.save(buf)
+        except _docx_archive_errors() as exc:
+            raise DocxRefusalError(
+                "corrupt-docx",
+                error_message,
+                "Open the file in Word and re-save a clean .docx copy, then try converting again.",
+            ) from exc
+    _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
+
+
 def write_references_docx(
     entries: Sequence[ReferenceEntry],
     output_path: Path | str,
@@ -928,17 +1020,10 @@ def write_references_docx(
 ) -> Path:
     """Write a clean standalone ``.docx`` reference list preserving exact styled runs."""
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Inches, Pt, RGBColor
 
     dest = Path(output_path)
-    reject_symlink_chain(dest)
-    if dest.exists() and not overwrite:
-        raise DocxRefusalError(
-            "file-exists",
-            f"Refused to overwrite existing file '{dest.name}'.",
-            "Choose a new output filename or pass overwrite=True to replace it.",
-        )
+    _ensure_writable_dest(dest, overwrite=overwrite)
 
     doc = Document()
     normal = doc.styles["Normal"]
@@ -952,14 +1037,9 @@ def write_references_docx(
     section.top_margin = Inches(1.0)
     section.bottom_margin = Inches(1.0)
 
-    align_map = {
-        "left": WD_ALIGN_PARAGRAPH.LEFT,
-        "center": WD_ALIGN_PARAGRAPH.CENTER,
-        "right": WD_ALIGN_PARAGRAPH.RIGHT,
-    }
+    align_map = _alignment_map()
     heading_para = doc.add_paragraph()
-    heading_para.alignment = align_map.get(layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
-    heading_para.paragraph_format.line_spacing = layout.line_spacing
+    _apply_heading_format(heading_para, layout, align_map)
     h_run = heading_para.add_run(_strip_control_and_bidi(heading).strip() or "References")
     h_run.bold = layout.heading_bold
     h_run.font.name = "Arial"
@@ -968,12 +1048,7 @@ def write_references_docx(
 
     for entry in entries:
         p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.line_spacing = layout.line_spacing
-        if layout.hanging_indent_inches > 0:
-            p.paragraph_format.left_indent = Inches(layout.hanging_indent_inches)
-            p.paragraph_format.first_line_indent = Inches(-layout.hanging_indent_inches)
-        p.paragraph_format.space_after = Pt(max(0.0, layout.space_after_pt))
+        _apply_entry_format(p, layout)
         runs = entry.runs if entry.runs else (TextRun(entry.text),)
         _append_styled_runs_to_paragraph(
             p,
@@ -989,10 +1064,7 @@ def write_references_docx(
         f"Generated with Camp Cite ({_strip_control_and_bidi(style_display_name)})"
     )
 
-    _drop_stale_styles_with_effects(doc)
-    buf = io.BytesIO()
-    doc.save(buf)
-    _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
+    _save_docx_atomic(doc, dest, overwrite=overwrite)
     return dest
 
 
@@ -1000,19 +1072,6 @@ _XML_SPACE_ATTR: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
 _STALE_STYLES_WITH_EFFECTS_REL: Final[str] = (
     "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
 )
-_THIRD_PARTY_FIELD_MARKERS: Final[tuple[str, ...]] = (
-    "ZOTERO",
-    "CSL_CITATION",
-    "EN.CITE",
-    "ENDNOTE",
-    "MENDELEY",
-    "REFWORKS",
-)
-
-
-def _is_third_party_field_instr(instr: str) -> bool:
-    upper = instr.upper()
-    return any(marker in upper for marker in _THIRD_PARTY_FIELD_MARKERS)
 
 
 def _flatten_third_party_fields_in_paragraph(p_el: Any) -> None:
@@ -1082,29 +1141,10 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
                 ctag = getattr(child, "tag", None)
                 if ctag == _W_FLD_CHAR:
                     kind = str(child.get(_W_FLD_CHAR_TYPE) or "")
-                    if kind == "begin":
-                        if field_depth == 0:
-                            in_result = False
-                        field_depth += 1
-                    elif kind == "separate" and field_depth == 1:
-                        in_result = True
-                    elif kind == "end" and field_depth > 0:
-                        field_depth -= 1
-                        if field_depth == 0:
-                            in_result = False
-                elif ctag == _W_T and child.text:
-                    cleaned = _strip_control_and_bidi(child.text)
-                    if cleaned and not (field_depth > 0 and not in_result):
-                        end = pos + len(cleaned)
-                        segments.append((pos, end, cleaned, node, child))
-                        pos = end
-                elif ctag == _W_NO_BREAK_HYPHEN:
-                    if not (field_depth > 0 and not in_result):
-                        end = pos + 1
-                        segments.append((pos, end, "-", node, child))
-                        pos = end
-                elif ctag in {_W_TAB, _W_BR, _W_CR}:
-                    piece = "\t" if ctag == _W_TAB else "\n"
+                    field_depth, in_result, _began, _ended = _advance_field_char(
+                        kind, field_depth, in_result
+                    )
+                elif (piece := _visible_leaf_text(ctag, child)) is not None:
                     if not (field_depth > 0 and not in_result):
                         end = pos + len(piece)
                         segments.append((pos, end, piece, node, child))
@@ -1115,6 +1155,23 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
 
     _walk(p_el)
     return segments
+
+
+def _build_run_element(text: str, base_rpr: Any | None) -> Any:
+    from copy import deepcopy
+
+    from docx.oxml import OxmlElement
+
+    clean_text = _strip_control_and_bidi(text)
+    r_el = OxmlElement("w:r")
+    if base_rpr is not None:
+        r_el.append(deepcopy(base_rpr))
+    t_el = OxmlElement("w:t")
+    t_el.text = clean_text
+    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
+        t_el.set(_XML_SPACE_ATTR, "preserve")
+    r_el.append(t_el)
+    return r_el
 
 
 def _make_styled_run_element(
@@ -1128,21 +1185,9 @@ def _make_styled_run_element(
     parent_para: Any,
 ) -> Any:
     """Create a schema-valid ``<w:r>`` element inheriting font properties from ``base_rpr``."""
-    from copy import deepcopy
-
-    from docx.oxml import OxmlElement
     from docx.text.run import Run
 
-    clean_text = _strip_control_and_bidi(text)
-    r_el = OxmlElement("w:r")
-    if base_rpr is not None:
-        r_el.append(deepcopy(base_rpr))
-    t_el = OxmlElement("w:t")
-    t_el.text = clean_text
-    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
-        t_el.set(_XML_SPACE_ATTR, "preserve")
-    r_el.append(t_el)
-
+    r_el = _build_run_element(text, base_rpr)
     run_obj = Run(r_el, parent_para)
     run_obj.italic = italic
     if bold:
@@ -1161,21 +1206,7 @@ def _make_styled_run_element(
 
 
 def _clone_run_with_text(orig_r: Any, text: str) -> Any:
-    from copy import deepcopy
-
-    from docx.oxml import OxmlElement
-
-    clean_text = _strip_control_and_bidi(text)
-    new_r = OxmlElement("w:r")
-    orig_rpr = orig_r.find(_W_RPR)
-    if orig_rpr is not None:
-        new_r.append(deepcopy(orig_rpr))
-    t_el = OxmlElement("w:t")
-    t_el.text = clean_text
-    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
-        t_el.set(_XML_SPACE_ATTR, "preserve")
-    new_r.append(t_el)
-    return new_r
+    return _build_run_element(text, orig_r.find(_W_RPR))
 
 
 def _append_styled_runs_to_paragraph(
@@ -1427,22 +1458,14 @@ def _is_removable_blank_spacer(p_el: Any) -> bool:
     """
     if getattr(p_el, "tag", None) != _W_P:
         return False
-    w_prefix = f"{{{_W_NS}}}"
     for child in p_el:
         ctag = getattr(child, "tag", None)
         if ctag == _W_PPR:
-            for sub in child.iter():
-                stag = getattr(sub, "tag", None)
-                if (
-                    stag == _W_SECT_PR
-                    or stag in _TRACKED_CHANGE_TAGS
-                    or (
-                        isinstance(stag, str)
-                        and stag.startswith(w_prefix)
-                        and stag.endswith("Change")
-                    )
-                ):
-                    return False
+            if any(
+                (stag := getattr(sub, "tag", None)) == _W_SECT_PR or _is_tracked_change_tag(stag)
+                for sub in child.iter()
+            ):
+                return False
             continue
         if ctag == _W_PROOF_ERR:
             if len(child) != 0:
@@ -1452,14 +1475,10 @@ def _is_removable_blank_spacer(p_el: Any) -> bool:
             for r_child in child:
                 rtag = getattr(r_child, "tag", None)
                 if rtag == _W_RPR:
-                    for sub in r_child.iter():
-                        stag = getattr(sub, "tag", None)
-                        if stag in _TRACKED_CHANGE_TAGS or (
-                            isinstance(stag, str)
-                            and stag.startswith(w_prefix)
-                            and stag.endswith("Change")
-                        ):
-                            return False
+                    if any(
+                        _is_tracked_change_tag(getattr(sub, "tag", None)) for sub in r_child.iter()
+                    ):
+                        return False
                     continue
                 if rtag == _W_T:
                     if len(r_child) != 0 or (r_child.text or "").strip():
@@ -1495,28 +1514,11 @@ def convert_docx_copy(
     after References, and writes atomically via temp file + ``os.replace`` / ``os.link``.
     """
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.opc.exceptions import PackageNotFoundError
-    from docx.shared import Inches, Pt
     from docx.text.paragraph import Paragraph
-    from lxml import etree
 
     src = Path(input_path)
     dest = Path(output_path)
-    reject_symlink_chain(src)
-    reject_symlink_chain(dest)
-    if src.resolve() == dest.resolve():
-        raise DocxRefusalError(
-            "same-file-overwrite",
-            "Refused to overwrite the original Word file in place.",
-            "Choose a different output filename for the converted copy.",
-        )
-    if dest.exists() and not overwrite:
-        raise DocxRefusalError(
-            "file-exists",
-            f"Refused to overwrite existing file '{dest.name}'.",
-            "Choose a new output filename or pass overwrite=True to replace it.",
-        )
+    _ensure_writable_dest(dest, overwrite=overwrite, src=src)
 
     raw_bytes = _read_file_bytes_bounded(src)
     members = _validate_and_read_zip_members(raw_bytes)
@@ -1525,26 +1527,14 @@ def convert_docx_copy(
     style_names = _style_name_map(members.get("word/styles.xml"))
     try:
         doc = Document(io.BytesIO(raw_bytes))
-    except (
-        KeyError,
-        ValueError,
-        zipfile.BadZipFile,
-        PackageNotFoundError,
-        etree.LxmlError,
-        OSError,
-    ) as exc:
+    except _docx_archive_errors() as exc:
         raise DocxRefusalError(
             "corrupt-docx",
             "This Word archive is damaged or contains unsupported package relationships and cannot be converted safely.",
             "Open the file in Word and re-save a clean .docx copy, then try converting again.",
         ) from exc
     body_el = doc.element.body
-
-    align_map = {
-        "left": WD_ALIGN_PARAGRAPH.LEFT,
-        "center": WD_ALIGN_PARAGRAPH.CENTER,
-        "right": WD_ALIGN_PARAGRAPH.RIGHT,
-    }
+    align_map = _alignment_map()
 
     p_idx = 0
     table_para_idx = 0
@@ -1635,40 +1625,36 @@ def convert_docx_copy(
             if state != "body":
                 # Post-references / Appendix tables — NEVER touch or flatten!
                 continue
-            for tr in child.findall(_W_TR):
-                for tc in tr.findall(_W_TC):
-                    if tbl_cells_seen >= MAX_TABLE_CELLS:
-                        break
-                    tbl_cells_seen += 1
-                    for p_el in tc.findall(_W_P):
-                        para_snap, _tr, _tb, _nf = _extract_paragraph(
-                            p_el,
-                            index=table_para_idx,
-                            style_names=style_names,
-                            in_table=True,
-                            location_prefix="Table cell",
-                            third_party_out=dummy_tp,
-                            mismatches_out=dummy_mm,
-                        )
-                        if not para_snap.text.strip():
-                            continue
-                        cur_t_idx = table_para_idx
-                        table_para_idx += 1
-                        visited_table_indices.add(cur_t_idx)
-                        if flatten_fields:
-                            _flatten_third_party_fields_in_paragraph(p_el)
-                        reps = table_replacements.get(cur_t_idx)
-                        if reps:
-                            tbl_skipped: list[DocxSpanReplacement] = []
-                            _apply_span_replacements_to_paragraph(
-                                p_el,
-                                Paragraph(p_el, doc),
-                                reps,
-                                skipped_out=tbl_skipped,
-                            )
-                            if skipped_out is not None and tbl_skipped:
-                                loc = f"Table cell {cur_t_idx + 1}"
-                                skipped_out.extend((loc, r) for r in tbl_skipped)
+            tbl_cells_seen, cell_p_els = _iter_table_cell_paragraphs(child, tbl_cells_seen)
+            for p_el in cell_p_els:
+                para_snap, _tr, _tb, _nf = _extract_paragraph(
+                    p_el,
+                    index=table_para_idx,
+                    style_names=style_names,
+                    in_table=True,
+                    location_prefix="Table cell",
+                    third_party_out=dummy_tp,
+                    mismatches_out=dummy_mm,
+                )
+                if not para_snap.text.strip():
+                    continue
+                cur_t_idx = table_para_idx
+                table_para_idx += 1
+                visited_table_indices.add(cur_t_idx)
+                if flatten_fields:
+                    _flatten_third_party_fields_in_paragraph(p_el)
+                reps = table_replacements.get(cur_t_idx)
+                if reps:
+                    tbl_skipped: list[DocxSpanReplacement] = []
+                    _apply_span_replacements_to_paragraph(
+                        p_el,
+                        Paragraph(p_el, doc),
+                        reps,
+                        skipped_out=tbl_skipped,
+                    )
+                    if skipped_out is not None and tbl_skipped:
+                        loc = f"Table cell {cur_t_idx + 1}"
+                        skipped_out.extend((loc, r) for r in tbl_skipped)
 
     if skipped_out is not None:
         for b_idx, reps in body_replacements.items():
@@ -1688,18 +1674,13 @@ def convert_docx_copy(
 
         if ref_heading_el is not None:
             heading_p = Paragraph(ref_heading_el, doc)
-            heading_p.alignment = align_map.get(
-                target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT
-            )
-            heading_p.paragraph_format.line_spacing = target_layout.line_spacing
+            _apply_heading_format(heading_p, target_layout, align_map)
             heading_p.paragraph_format.page_break_before = bool(target_layout.page_break_before)
             for run in heading_p.runs:
                 run.bold = target_layout.heading_bold
         else:
-            # Create heading if references existed without a heading element
             h_p = doc.add_paragraph()
-            h_p.alignment = align_map.get(target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
-            h_p.paragraph_format.line_spacing = target_layout.line_spacing
+            _apply_heading_format(h_p, target_layout, align_map)
             h_p.paragraph_format.page_break_before = bool(target_layout.page_break_before)
             h_r = h_p.add_run(_strip_control_and_bidi(target_heading).strip() or "References")
             h_r.bold = target_layout.heading_bold
@@ -1710,14 +1691,7 @@ def convert_docx_copy(
 
         for entry in converted_references:
             new_p = doc.add_paragraph()
-            new_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            new_p.paragraph_format.line_spacing = target_layout.line_spacing
-            if target_layout.hanging_indent_inches > 0:
-                new_p.paragraph_format.left_indent = Inches(target_layout.hanging_indent_inches)
-                new_p.paragraph_format.first_line_indent = Inches(
-                    -target_layout.hanging_indent_inches
-                )
-            new_p.paragraph_format.space_after = Pt(max(0.0, target_layout.space_after_pt))
+            _apply_entry_format(new_p, target_layout)
             runs = entry.runs if entry.runs else (TextRun(entry.text),)
             _append_styled_runs_to_paragraph(new_p, runs, base_rpr=template_rpr)
 
@@ -1749,22 +1723,10 @@ def convert_docx_copy(
             if parent is not None:
                 parent.remove(old_ref_el)
 
-    _drop_stale_styles_with_effects(doc)
-    buf = io.BytesIO()
-    try:
-        doc.save(buf)
-    except (
-        KeyError,
-        ValueError,
-        zipfile.BadZipFile,
-        PackageNotFoundError,
-        etree.LxmlError,
-        OSError,
-    ) as exc:
-        raise DocxRefusalError(
-            "corrupt-docx",
-            "This Word archive could not be re-saved cleanly after conversion.",
-            "Open the file in Word and re-save a clean .docx copy, then try converting again.",
-        ) from exc
-    _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
+    _save_docx_atomic(
+        doc,
+        dest,
+        overwrite=overwrite,
+        error_message="This Word archive could not be re-saved cleanly after conversion.",
+    )
     return dest

@@ -82,6 +82,10 @@ _NUMERIC_EDITION_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
     re.IGNORECASE | re.ASCII,
 )
+_NUMERIC_EDITION_UNICODE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
+    re.IGNORECASE,
+)
 _FIRST_EDITION_TOKENS: Final[frozenset[str]] = frozenset(
     {"1st", "first", "1st ed", "1st edn", "first edition"}
 )
@@ -118,6 +122,7 @@ def format_edition_value(
     omit_first: bool = False,
     strip_trailing_dot: bool = False,
     allow_long_ordinal: bool = False,
+    allow_unicode_numeric: bool = False,
     clean_fn: Callable[[object], str] = _clean_str,
 ) -> str:
     """Format an ordinal/numeric edition string with style-specific suffix and 1st-edition policy."""
@@ -131,7 +136,8 @@ def format_edition_value(
         if omit_first and num == 1:
             return ""
         return f"{ordinal.group(1)}{ordinal.group(2).lower()} {suffix}"
-    numeric = _NUMERIC_EDITION_RE.fullmatch(text)
+    num_re = _NUMERIC_EDITION_UNICODE_RE if allow_unicode_numeric else _NUMERIC_EDITION_RE
+    numeric = num_re.fullmatch(text)
     if numeric is not None:
         num = int(numeric.group(1))
         if omit_first and num <= 1:

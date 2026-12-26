@@ -19,33 +19,19 @@ from camp_cite.coerce import (
 from camp_cite.model import FieldProvenance, Locator, SourceType, TextRun, TitleCasing
 from camp_cite.names import split_trailing_editor_paren
 from camp_cite.pages import format_locator
-from camp_cite.styles._field_common import (
-    EN_DASH as EN_DASH,
-)
-from camp_cite.styles._field_common import (
-    MONTH_NAMES as MONTH_NAMES,
-)
-from camp_cite.styles._field_common import (
-    ONGOING_YEAR_RANGE_RE as _ONGOING_YEAR_RANGE_RE,
-)
+from camp_cite.styles._field_common import EN_DASH as EN_DASH
+from camp_cite.styles._field_common import MONTH_NAMES as MONTH_NAMES
+from camp_cite.styles._field_common import ONGOING_YEAR_RANGE_RE as _ONGOING_YEAR_RANGE_RE
 from camp_cite.styles._field_common import (
     format_day_month_span,
     format_edition_value,
     format_version_value,
     normalize_page_ranges,
 )
-from camp_cite.styles._field_common import (
-    text_contains_year as text_contains_year,
-)
-from camp_cite.styles._shared_helpers import (
-    extract_embedded_year as extract_embedded_year,
-)
-from camp_cite.styles._style_common import (
-    expand_numeric_page_range as expand_numeric_page_range,
-)
-from camp_cite.styles._style_common import (
-    merge_runs as merge_runs,
-)
+from camp_cite.styles._field_common import text_contains_year as text_contains_year
+from camp_cite.styles._shared_helpers import extract_embedded_year as extract_embedded_year
+from camp_cite.styles._style_common import expand_numeric_page_range as expand_numeric_page_range
+from camp_cite.styles._style_common import merge_runs as merge_runs
 from camp_cite.styles.harvard_ctr._authors import (
     clean_genre_key,
     clean_str,
@@ -102,7 +88,13 @@ def edition_label(value: object) -> str | None:
     if text is None:
         return None
     return (
-        format_edition_value(text, suffix="edn.", allow_long_ordinal=True, clean_fn=clean_str)
+        format_edition_value(
+            text,
+            suffix="edn.",
+            allow_long_ordinal=True,
+            allow_unicode_numeric=True,
+            clean_fn=clean_str,
+        )
         or text
     )
 
