@@ -380,10 +380,10 @@ def test_ctr13_conference_dataset_software_locators_and_generative_ai() -> None:
     # G3.2: venue kept with en-dash date, publisher city dropped, pp. en-dash, sentence case proceedings
     assert (
         by_id["c1"].text
-        == "Garcia, E. (2024) 'Adaptive smart grids', in Proceedings of the european energy conference. Universitat Politècnica de València (Spain), 19\u201322 June. IEEE, pp. 683\u2013690."
+        == "Garcia, E. (2024) 'Adaptive smart grids', in Proceedings of the European energy conference. Universitat Politècnica de València (Spain), 19\u201322 June. IEEE, pp. 683\u2013690."
     )
     assert "New York:" not in by_id["c1"].text
-    assert _italic_spans(by_id["c1"].runs) == ["Proceedings of the european energy conference"]
+    assert _italic_spans(by_id["c1"].runs) == ["Proceedings of the European energy conference"]
 
     # G17.3: single-quoted roman title, no [Dataset], skip duplicate archive == author
     assert (

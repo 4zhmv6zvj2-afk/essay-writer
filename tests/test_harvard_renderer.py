@@ -1313,7 +1313,7 @@ def test_recorded_sources_render_in_list_order() -> None:
         "Analysis on management policies on water quantity conflict in transboundary rivers embedded with virtual water—Using ili river as the case (no date). Available at: https://doi.org/10.3390/su14159406",
         "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022 (no date). Available at: https://doi.org/10.1038/s41597-024-04123-0",
         "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review (no date). Available at: https://doi.org/10.3389/frwa.2022.1024055",
-        "The disappearing colorado river: historic and modern attempts to manage the lifeline of the united states southwest (no date). Available at: https://doi.org/10.4236/ojss.2021.1111027",
+        "The disappearing colorado river: historic and modern attempts to manage the lifeline of the United States southwest (no date). Available at: https://doi.org/10.4236/ojss.2021.1111027",
         "A strategic environmental water rights market for Colorado River reallocation (no date). Available at: https://doi.org/10.1038/s41893-025-01585-x",
         "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights (no date). Available at: https://doi.org/10.58590/leoh.2026.005",
         "Biocultural ethics for human–river–biosphere co-inhabitation (no date). Available at: https://doi.org/10.3390/philosophies11040123",
