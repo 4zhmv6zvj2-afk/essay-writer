@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.research.sources import token_overlap
-from essay_writer.workspace.durable import read_json, write_json
+from essay_writer.workspace.durable import read_json
 from essay_writer.workspace.paths import work_dir
 
 RECORD = "roll-forward.json"
@@ -34,11 +34,6 @@ def read_roll_record(folder: Path) -> dict[str, Any] | None:
 def load_roll_record(essay_id: str) -> dict[str, Any] | None:
     """Read and validate one sequence's roll-forward.json."""
     return read_roll_record(work_dir(essay_id))
-
-
-def write_roll_record(folder: Path, record: dict[str, Any]) -> None:
-    """Write roll-forward.json atomically inside a sequence or staging folder."""
-    write_json(roll_record_path(folder), record, mkdir=True)
 
 
 def as_source(row: Mapping[str, object]) -> dict[str, Any]:
