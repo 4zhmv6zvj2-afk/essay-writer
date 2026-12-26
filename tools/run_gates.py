@@ -1,8 +1,9 @@
 """Run the checkout gate and stamp a clean full pass.
 
 The fast gate is the checkout half of CI. ``--full`` runs the pytest step once
-with branch coverage (matching CI's Python 3.15 ``sys.monitoring`` cell) and
-adds the sdist job from ``.github/workflows/ci.yml``: it calls
+with branch coverage (matching CI's Python 3.15 ``sys.monitoring`` cell), runs
+the DSH Node tests and JS/TS strict typecheck (leaving UI browser checks
+CI-only), and adds the sdist job from ``.github/workflows/ci.yml``: it calls
 ``tools/reproducible_build.py`` (which normalizes the tarball through
 ``tools/normalize_sdist.py``), then extracts that sdist and runs pytest there.
 
@@ -54,7 +55,7 @@ FAST_STEPS = (
     "pin_audit",
     "pytest",
 )
-FULL_STEPS = FAST_STEPS + ("sdist",)
+FULL_STEPS = FAST_STEPS + ("dsh_node", "js_typecheck", "sdist")
 COVERAGE_ARGS = (
     "--cov=essay_writer",
     "--cov=camp_cite",
@@ -154,7 +155,14 @@ def stamp_problems(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--full", action="store_true", help="add coverage and the sdist job")
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help=(
+            "add coverage, DSH Node tests, JS/TS strict typecheck, and the sdist job "
+            "(UI browser checks stay CI-only)"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="print the machine-readable result")
     parser.add_argument(
         "--allow-dirty",
@@ -239,6 +247,10 @@ def _run_step(
     allow_dirty: bool = False,
     full: bool = False,
 ) -> tuple[int, str]:
+    if name == "dsh_node":
+        return _run_dsh_node(root)
+    if name == "js_typecheck":
+        return _run_js_typecheck(root)
     if name == "sdist":
         return _run_sdist(root)
     if name == "ruff":
@@ -290,6 +302,54 @@ def _run_step(
         [sys.executable, *flags[name]],
         cwd=root,
         env=_child_env(skip_subprocess_lint=(name == "pytest")),
+    )
+
+
+def _run_dsh_node(root: Path) -> tuple[int, str]:
+    return command(
+        ["node", "--test", "tests/dsh_bridge.test.mjs", "tests/dsh_launcher.test.mjs"],
+        cwd=root,
+        env=_child_env(),
+    )
+
+
+def _run_js_typecheck(root: Path) -> tuple[int, str]:
+    tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
+    tsc_bin = root / "ui" / "sources" / "node_modules" / ".bin" / tsc_name
+    if not tsc_bin.exists():
+        return (
+            127,
+            "missing ui/sources/node_modules TypeScript binary; "
+            "run `npm --prefix ui/sources ci --ignore-scripts`\n",
+        )
+    npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+    code, output = command(
+        [npm_cmd, "--prefix", "ui/sources", "run", "typecheck"],
+        cwd=root,
+        env=_child_env(),
+    )
+    if code != 0:
+        return code, output
+    return command(
+        [
+            str(tsc_bin),
+            "--strict",
+            "--noEmit",
+            "--allowJs",
+            "--checkJs",
+            "--module",
+            "nodenext",
+            "--moduleResolution",
+            "nodenext",
+            "--target",
+            "es2022",
+            "tools/dsh-types/dsh-bridge.d.ts",
+            "src/essay_writer/install/dsh_plugin/assets/host.mjs",
+            "src/essay_writer/install/dsh_plugin/assets/client.cjs",
+            "src/essay_writer/install/dsh_plugin/assets/launcher.mjs",
+        ],
+        cwd=root,
+        env=_child_env(),
     )
 
 
