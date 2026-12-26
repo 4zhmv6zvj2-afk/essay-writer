@@ -13,10 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from essay_writer.engine.fsm_models import Phase
-
 ROOT = Path(__file__).resolve().parents[1]
 TLA_REL = Path("docs/specs/workflow_protocol.tla")
+FSM_MODELS_REL = Path("src/essay_writer/engine/fsm_models.py")
 TRANSACTIONS_REL = Path("src/essay_writer/mcp/transactions.py")
 CONFIRM_MW_REL = Path("src/essay_writer/mcp/confirm_mw.py")
 TX_FALLBACK_REL = Path("src/essay_writer/mcp/tx_fallback.py")
@@ -613,6 +612,24 @@ def _extract_tla_set(tla_text: str, name: str) -> set[str]:
     return set(_TLA_QUOTED_RE.findall(match.group(1)))
 
 
+def _extract_phase_enum_values(fsm_path: Path) -> set[str]:
+    tree = ast.parse(fsm_path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "Phase":
+            values: set[str] = set()
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)
+                ):
+                    values.add(stmt.value.value)
+            return values
+    return set()
+
+
 def _extract_execute_confirmed_kinds(tx_path: Path) -> set[str]:
     tree = ast.parse(tx_path.read_text(encoding="utf-8"))
     for node in tree.body:
@@ -659,6 +676,7 @@ def _extract_module_str_constants(py_path: Path, names: tuple[str, ...]) -> set[
 def check_drift(*, repo_root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     tla_path = repo_root / TLA_REL
+    fsm_path = repo_root / FSM_MODELS_REL
     tx_path = repo_root / TRANSACTIONS_REL
 
     if not tla_path.is_file():
@@ -668,18 +686,24 @@ def check_drift(*, repo_root: Path = ROOT) -> list[str]:
         ]
     tla_text = tla_path.read_text(encoding="utf-8")
 
-    live_phases = {phase.value for phase in Phase}
-    tla_phases = _extract_tla_set(tla_text, "Phases")
-    if tla_phases != live_phases:
+    if not fsm_path.is_file():
         errors.append(
-            f"Phases drift between fsm_models.Phase {sorted(live_phases)} and "
-            f"{TLA_REL} {sorted(tla_phases)}: update Phases in docs/specs/workflow_protocol.tla"
+            f"missing {FSM_MODELS_REL}: provide src/essay_writer/engine/fsm_models.py "
+            "for Phase enum AST drift checks"
         )
-    if MODEL_PHASES != live_phases:
-        errors.append(
-            f"MODEL_PHASES drift between fsm_models.Phase {sorted(live_phases)} and "
-            f"tools/check_protocol_model.py {sorted(MODEL_PHASES)}: update MODEL_PHASES"
-        )
+    else:
+        live_phases = _extract_phase_enum_values(fsm_path)
+        tla_phases = _extract_tla_set(tla_text, "Phases")
+        if tla_phases != live_phases:
+            errors.append(
+                f"Phases drift between {FSM_MODELS_REL}:Phase {sorted(live_phases)} and "
+                f"{TLA_REL} {sorted(tla_phases)}: update Phases in docs/specs/workflow_protocol.tla"
+            )
+        if MODEL_PHASES != live_phases:
+            errors.append(
+                f"MODEL_PHASES drift between {FSM_MODELS_REL}:Phase {sorted(live_phases)} and "
+                f"tools/check_protocol_model.py {sorted(MODEL_PHASES)}: update MODEL_PHASES"
+            )
 
     if not tx_path.is_file():
         errors.append(

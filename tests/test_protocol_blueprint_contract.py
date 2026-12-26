@@ -51,6 +51,7 @@ def test_protocol_model_explores_rich_state_space_and_passes_invariants() -> Non
 def _copy_drift_inputs(tmp_path: Path) -> Path:
     for rel in (
         "docs/specs/workflow_protocol.tla",
+        "src/essay_writer/engine/fsm_models.py",
         "src/essay_writer/mcp/transactions.py",
         "src/essay_writer/mcp/confirm_mw.py",
         "src/essay_writer/mcp/tx_fallback.py",
@@ -87,6 +88,12 @@ def _copy_drift_inputs(tmp_path: Path) -> Path:
             '    if kind == "restore_backup":\n',
             '    if kind == "rogue_tx":\n        return {}\n    if kind == "restore_backup":\n',
             "transactions.py",
+        ),
+        (
+            "src/essay_writer/engine/fsm_models.py",
+            '    COMPLETE = "COMPLETE"\n',
+            '    COMPLETE = "COMPLETE"\n    ROGUE_PHASE = "ROGUE_PHASE"\n',
+            "fsm_models.py",
         ),
     ],
 )
