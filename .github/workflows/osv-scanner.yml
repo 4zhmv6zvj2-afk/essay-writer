@@ -11,13 +11,7 @@ on:
       - "ui/sources/package-lock.json"
       - ".github/workflows/osv-scanner.yml"
   pull_request:
-    paths:
-      - "pyproject.toml"
-      - "uv.lock"
-      - "requirements-*.txt"
-      - "requirements-*.in"
-      - "ui/sources/package-lock.json"
-      - ".github/workflows/osv-scanner.yml"
+    branches: ["main"]
   schedule:
     - cron: "0 2 * * 1"
   workflow_dispatch:
