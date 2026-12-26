@@ -79,7 +79,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/ui_draft.py": 1088,
     "src/essay_writer/engine/ui_sources.py": 861,
     "src/essay_writer/engine/ui_writing_sheet.py": 721,
-    "src/essay_writer/engine/word_import.py": 1546,
     "src/essay_writer/install/dsh_plugin/bundle.py": 660,
     "src/essay_writer/install/first_run_host.py": 534,
     "src/essay_writer/install/first_run_install.py": 1032,
@@ -117,7 +116,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/workspace/paths.py": 1225,
     "src/essay_writer/workspace/sequence_handoff.py": 1301,
     "src/essay_writer/workspace/vnext_projects.py": 834,
-    "src/essay_writer/workspace/voice_profile.py": 1587,
 }
 
 
