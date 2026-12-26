@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.10 — 2026-12-27
+
+- **Facade cleanup, locator regex deduplication, and country casing coverage** (PR #808):
+  - Removed the test-only monkeypatch proxy (`_SourceRelevanceModule` / `_PATCH_TARGETS`) and 19 private `# noqa: F401` re-export aliases from `domain/source_relevance.py` (`160,653` → `160,627 / 161,000` total `src/` Python lines), keeping all 42 public re-exports intact and updating tests to patch/import from their owning submodules (`passage_extract`, `grounding_index`, `relevance_scoring`, `relevance_models`, `source_page_extract`).
+  - Deduplicated identical `_SINGLE_LOCATOR_RE` and `_RANGE_ENDPOINT_RE` in `domain/page_map_lookup.py` into one `_PAGE_LOCATOR_RE` constant.
+  - Expanded `camp_cite/proper_nouns.py` (`GEOGRAPHIC_PROPER_NOUNS`: 423 entries; `GEOGRAPHIC_PROPER_NOUN_PHRASES`: 107 entries) to cover UN member states, widely recognized states/territories, and common English demonyms while excluding common-word homonyms `Reunion` and `Guinea` (preserving `Réunion`, `Equatorial Guinea`, `Papua New Guinea`, and `Guinea-Bissau`), with positive and negative-context regression tests.
+
 ## 0.20.9 — 2026-12-27
 
 - **Core hotspot modularization** (PRs #800–#805): split the six largest high-churn modules by responsibility into focused `<= 500`-line acyclic modules with zero behavior changes and zero new compartment edges, removing all six from `LEGACY_FILE_CEILINGS` (100 → 94 legacy ceilings; `160,653 / 161,000` total `src/` Python lines):
