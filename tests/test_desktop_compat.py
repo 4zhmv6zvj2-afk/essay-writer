@@ -512,10 +512,10 @@ def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     verify_step = _step(release_job, "Verify the Sigstore signatures with cosign")
     assert '"dist/desktop-compat.json"' in verify_step
     assert (
-        "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main"
+        '--certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main"'
         in verify_step
     )
-    assert "https://token.actions.githubusercontent.com" in verify_step
+    assert '--certificate-oidc-issuer "https://token.actions.githubusercontent.com"' in verify_step
 
     provenance_step = _step(release_job, "Verify the build provenance with gh attestation verify")
     assert 'verify_attestation "dist/desktop-compat.json"' in provenance_step
