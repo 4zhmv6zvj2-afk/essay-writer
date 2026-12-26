@@ -30,7 +30,6 @@ The where column is a file name. The test owns the codes.
 | files | that file is not in this essay | refuse | The reason sentence names the next step. | files.py |
 | cross-essay | (built at the tool) | refuse | Name a PDF file from this essay. | files.py |
 | invented | Do not invent a student folder path. | refuse | Name a folder you chose. I will not invent one. | files.py |
-| misses | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | topic | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | preview | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
