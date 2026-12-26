@@ -364,3 +364,97 @@ def test_find_plain_citations_and_read_citation_fields_end_to_end() -> None:
         cf.PlainCitation(text="(Smith, 2020)", paragraph_index=0),
         cf.PlainCitation(text="(Brown, 2022)", paragraph_index=0),
     )
+
+
+def test_deleted_field_markers_and_bidi_ruby_runs_stay_in_lockstep() -> None:
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    from essay_writer.word.docx_primitives import paragraph_text
+
+    # Track-changed <w:del> wrapping separate/end must balance field depth in both parsers.
+    p_del = parse_xml(
+        f"<w:p {nsdecls('w')}>"
+        "<w:r><w:t>Leading. </w:t></w:r>"
+        '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        '<w:del w:id="1" w:author="S">'
+        '<w:r><w:instrText xml:space="preserve"> CITATION S1 </w:instrText></w:r>'
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        "<w:r><w:delText>(Smith, 2020)</w:delText></w:r>"
+        '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+        "</w:del>"
+        "<w:r><w:t>Surviving </w:t></w:r>"
+        '<w:fldSimple w:instr=" CITATION S2 "><w:r><w:t>(Jones, 2021)</w:t></w:r></w:fldSimple>'
+        "<w:r><w:t> end.</w:t></w:r>"
+        "</w:p>"
+    )
+    segs = cf.paragraph_segments(SimpleNamespace(_p=p_del))
+    assert segs == [
+        ("text", "Leading. "),
+        ("text", "Surviving "),
+        ("field", ([("S2", "")], "(Jones, 2021)")),
+        ("text", " end."),
+    ]
+    no_cite = paragraph_text(p_del, exclude_citation_fields=True)
+    assert "Leading." in no_cite and "Surviving" in no_cite and "end." in no_cite
+    assert "Smith" not in no_cite and "Jones" not in no_cite
+
+    # Directional (<w:dir>, <w:bdo>) and <w:ruby> (<w:rubyBase> only, skipping phonetic <w:rt>).
+    p_dir = parse_xml(
+        f"<w:p {nsdecls('w')}>"
+        "<w:r><w:t>A </w:t></w:r>"
+        '<w:dir w:val="ltr"><w:r><w:t>DIR_TEXT</w:t></w:r></w:dir>'
+        "<w:r><w:t> </w:t></w:r>"
+        '<w:bdo w:val="rtl"><w:r><w:t>BDO_TEXT</w:t></w:r></w:bdo>'
+        "<w:r><w:t> </w:t></w:r>"
+        "<w:ruby>"
+        "<w:rt><w:r><w:t>FURIGANA_SKIP</w:t></w:r></w:rt>"
+        "<w:rubyBase><w:r><w:t>BASE_KANJI</w:t></w:r></w:rubyBase>"
+        "</w:ruby>"
+        "</w:p>"
+    )
+    dir_segs = cf.paragraph_segments(SimpleNamespace(_p=p_dir))
+    assert dir_segs == [("text", "A DIR_TEXT BDO_TEXT BASE_KANJI")]
+    assert paragraph_text(p_dir) == "A DIR_TEXT BDO_TEXT BASE_KANJI"
+    assert paragraph_text(p_dir, exclude_citation_fields=True) == "A DIR_TEXT BDO_TEXT BASE_KANJI"
+
+
+def test_extract_docx_body_and_read_citation_fields_include_sdt_body_paragraphs() -> None:
+    import zipfile
+
+    from docx.oxml.ns import nsdecls
+
+    from essay_writer.word.docx_primitives import extract_docx_body, open_docx_safe
+
+    base = Document()
+    raw_base = _doc_bytes(base)
+    with zipfile.ZipFile(io.BytesIO(raw_base), "r") as zin:
+        members = {name: zin.read(name) for name in zin.namelist()}
+    members["word/document.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:document {nsdecls('w')}><w:body>"
+        "<w:sdt><w:sdtContent>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Introduction</w:t></w:r></w:p>'
+        "<w:p>"
+        "<w:r><w:t>SDT body claim </w:t></w:r>"
+        '<w:fldSimple w:instr=" CITATION src-1 \\p 14 "><w:r><w:t>(Smith, 2020, p. 14)</w:t></w:r></w:fldSimple>'
+        "<w:r><w:t>.</w:t></w:r>"
+        "</w:p>"
+        "</w:sdtContent></w:sdt>"
+        "</w:body></w:document>"
+    ).encode()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in members.items():
+            zout.writestr(name, data)
+    sdt_bytes = out.getvalue()
+
+    body = extract_docx_body(open_docx_safe(sdt_bytes))
+    assert "SDT body claim (Smith, 2020, p. 14)." in body.text
+    assert "SDT body claim" in body.text_no_citations
+    assert "Smith, 2020" not in body.text_no_citations
+    assert len(body.sections) == 1 and body.sections[0]["heading"] == "Introduction"
+
+    read = cf.read_citation_fields(sdt_bytes, [{"source_id": "src-1", "short_id": "S1"}])
+    assert read.markers == ("[@S1, p. 14]",)
+    assert any("SDT body claim [@S1, p. 14]." in para for para in read.paragraphs)

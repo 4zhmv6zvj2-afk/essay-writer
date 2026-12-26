@@ -729,3 +729,88 @@ def test_voice_profile_regexes_linear_and_docx_revision_aware(workspace: Path) -
     assert "safe shaded footpaths" in excerpts[0]
     assert "DELETED_NOISE_TOKEN" not in excerpts[0]
     assert "MOVED_FROM_OLD_TEXT" not in excerpts[0]
+
+
+def test_voice_profile_extracts_sdt_paragraphs_and_keeps_narrative_citations(
+    workspace: Path,
+) -> None:
+    import io
+    import zipfile
+
+    from docx.oxml.ns import nsdecls
+
+    # 1. Body paragraphs wrapped in <w:sdt><w:sdtContent> must be extracted.
+    base_doc = Document()
+    buf = io.BytesIO()
+    base_doc.save(buf)
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zin:
+        members = {name: zin.read(name) for name in zin.namelist()}
+    members["word/document.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:document {nsdecls('w')}><w:body>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Introduction</w:t></w:r></w:p>'
+        "<w:sdt><w:sdtContent><w:p><w:r><w:t>"
+        "Public transit investments consistently reduce peak congestion across metropolitan corridors "
+        "when cities coordinate bus priority signals with affordable multimodal fare integration."
+        "</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+        "</w:body></w:document>"
+    ).encode()
+    sdt_path = workspace / "sdt-sample.docx"
+    with zipfile.ZipFile(sdt_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in members.items():
+            zout.writestr(name, data)
+    sdt_excerpts = extract_sample_excerpts(sdt_path)
+    assert len(sdt_excerpts) == 1
+    assert "Public transit investments consistently reduce" in sdt_excerpts[0]
+
+    # 2. Narrative-citation body paragraphs are kept while actual reference entries are skipped.
+    narr_doc = _write_docx(
+        workspace / "narrative-sample.docx",
+        [
+            (
+                "Smith (2020) demonstrates that dedicated bus priority corridors reduce commuter "
+                "travel times by nearly twenty percent across dense urban neighborhoods.",
+                None,
+            ),
+            (
+                "However, Jones and Lee (2021) observe that integrated fare policies encourage "
+                "commuters to shift away from private vehicles during peak weekday periods.",
+                None,
+            ),
+            (
+                "Smith, A. (2020) Urban Transit Governance. London: Example Press, pp. 12-40.",
+                None,
+            ),
+            (
+                "[1] Jones, B. (2021) Transit Pricing, Journal of Mobility, vol. 8, pp. 4-19.",
+                None,
+            ),
+        ],
+    )
+    narr_excerpts = extract_sample_excerpts(narr_doc)
+    assert len(narr_excerpts) == 2
+    assert "Smith (2020) demonstrates" in narr_excerpts[0]
+    assert "However, Jones and Lee (2021) observe" in narr_excerpts[1]
+    assert all(
+        "Example Press" not in item and "Journal of Mobility" not in item for item in narr_excerpts
+    )
+
+    from essay_writer.workspace.voice_profile import _is_reference_entry
+
+    initials_narrative = (
+        "Smith, J. (2020, p. 12) argues that buses reduce congestion across cities."
+    )
+    assert _is_reference_entry(initials_narrative) is False
+    assert (
+        _is_reference_entry(
+            "Smith, A. (2020) Urban Transit Governance. London: Example Press, pp. 12-40."
+        )
+        is True
+    )
+    assert (
+        _is_reference_entry(
+            "[1] Jones, B. (2021) Transit Pricing, Journal of Mobility, vol. 8, pp. 4-19."
+        )
+        is True
+    )
+    assert extract_sample_excerpts(initials_narrative, allow_file=False) == [initials_narrative]

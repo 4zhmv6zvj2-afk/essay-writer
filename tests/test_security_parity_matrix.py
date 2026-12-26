@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import tempfile
+import time
 import unicodedata
 import zipfile
 from collections.abc import Mapping
@@ -542,6 +543,7 @@ def test_writing_sheet_strip_markers_fixed_point(text: str) -> None:
     twice = strip_writing_sheet_markers(once)
     assert once == twice
     assert ZERO_WIDTH_RE.search(once) is None
+    assert not any(unicodedata.category(ch) == "Cf" or ch == "\u180e" for ch in once)
     assert not any(p.search(once) for p in WRITING_SHEET_MARKER_PATTERNS)
 
 
@@ -555,8 +557,70 @@ def test_writing_sheet_clean_text_fixed_point(text: str) -> None:
     twice = clean_writing_sheet_text(once)
     assert once == twice
     assert ZERO_WIDTH_RE.search(once) is None
-    assert not any(ch in BIDI_CONTROL_CHARS for ch in once)
+    assert not any(
+        unicodedata.category(ch) == "Cf" or ch == "\u180e" or ch in BIDI_CONTROL_CHARS
+        for ch in once
+    )
     assert not any(p.search(once) for p in WRITING_SHEET_MARKER_PATTERNS)
+
+
+@pytest.mark.contract
+def test_writing_sheet_sanitize_strips_cf_bypasses_and_runs_linear_time() -> None:
+    for sample, forbidden in (
+        ("[ins\u2060tructions] Keep prose", "instructions"),
+        ("[end\u00ad instructions] Keep prose", "instructions"),
+        ("[section\u180eguide] Keep prose", "guide"),
+    ):
+        stripped = strip_writing_sheet_markers(sample)
+        assert forbidden not in stripped.casefold()
+        assert "Keep prose" in stripped
+        assert not any(unicodedata.category(ch) == "Cf" or ch == "\u180e" for ch in stripped)
+
+    for sample in ("Avoid gpt\u2060zero scores.", "Check turn\u00aditin or detector\u180e%."):
+        cleaned = clean_writing_sheet_text(sample)
+        assert "gptzero" not in cleaned.casefold()
+        assert "turnitin" not in cleaned.casefold()
+        assert "detector%" not in cleaned.casefold()
+        assert not any(unicodedata.category(ch) == "Cf" or ch == "\u180e" for ch in cleaned)
+
+    nested_markers = ("[end" * 3000) + "[instructions]" + ("instructions]" * 3000)
+    nested_detector = ("detector " * 3000) + ("%" * 3000)
+    nested_orig = ("originality " * 3000) + (".ai " * 3000)
+    t0 = time.process_time()
+    out_markers = strip_writing_sheet_markers(nested_markers)
+    out_detector = clean_writing_sheet_text(nested_detector)
+    out_orig = clean_writing_sheet_text(nested_orig)
+    elapsed = time.process_time() - t0
+    assert elapsed < 1.0, f"writing_sheet_sanitize exceeded linear-time budget: {elapsed:.3f}s"
+    assert strip_writing_sheet_markers(out_markers) == out_markers
+    assert not any(p.search(out_markers) for p in WRITING_SHEET_MARKER_PATTERNS)
+    assert clean_writing_sheet_text(out_detector) == out_detector
+    assert "detector" not in out_detector.casefold()
+    assert clean_writing_sheet_text(out_orig) == out_orig
+    assert "originality.ai" not in out_orig.casefold()
+
+    # Five-deep nested placeholder markers around banned terms cannot bypass _BANNED_TERMS.
+    deep_placeholder = (
+        "detector "
+        + ("[instructions]" * 0)
+        + ("[end" * 6)
+        + "[instructions]"
+        + ("instructions]" * 6)
+        + " %"
+    )
+    nested_placeholder_pair = (
+        "originality " + ("[type or click dictate here to write this section.]" * 6) + " .ai"
+    )
+    interleaved_deep = "originality " + ("detector " * 6) + ("%" * 6) + " .ai"
+    for payload in (deep_placeholder, nested_placeholder_pair, interleaved_deep):
+        try:
+            res = clean_writing_sheet_text(payload)
+        except ValueError:
+            continue
+        assert clean_writing_sheet_text(res) == res
+        assert "detector%" not in res.casefold().replace(" ", "")
+        assert "originality.ai" not in res.casefold()
+        assert not any(p.search(res) for p in WRITING_SHEET_MARKER_PATTERNS)
 
 
 _REDACT_STRATEGY = st.lists(

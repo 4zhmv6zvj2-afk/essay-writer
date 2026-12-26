@@ -1422,3 +1422,478 @@ def test_win32_set_dir_dacl_opens_reparse_point_and_fails_closed(tmp_path: Path)
         )
     assert calls["set_calls"] == []
     assert calls["closed"] == 1
+
+
+def _seed_hot_rollback_journal(db_path: Path) -> None:
+    import sqlite3
+
+    conn = sqlite3.connect(str(db_path), isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA synchronous = FULL")
+        conn.execute("BEGIN")
+        for i in range(80):
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (f"durability_key_{i}", "COMMITTED_" + "A" * 4096),
+            )
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+
+    conn = sqlite3.connect(str(db_path), isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA synchronous = FULL")
+        conn.execute("PRAGMA cache_size = 10")
+        conn.execute("BEGIN EXCLUSIVE")
+        for i in range(80):
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = ?",
+                ("UNCOMMITTED_" + "B" * 4096, f"durability_key_{i}"),
+            )
+        journal_path = db_path.with_name(f"{db_path.name}-journal")
+        assert journal_path.is_file() and journal_path.stat().st_size > 0
+        dirty_db = db_path.read_bytes()
+        hot_journal = journal_path.read_bytes()
+        conn.execute("ROLLBACK")
+    finally:
+        conn.close()
+    db_path.write_bytes(dirty_db)
+    db_path.with_name(f"{db_path.name}-journal").write_bytes(hot_journal)
+
+
+def test_restore_db_bytes_preserves_hot_journal_on_replace_failure_and_refuses_symlink_sidecars(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    from essay_writer.store.sequence_db import SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("baseline", "ok")
+    backup = store.read_db_bytes()
+    assert backup is not None
+
+    _seed_hot_rollback_journal(store.db_path)
+    real_replace = os.replace
+
+    for exc_factory in (
+        lambda dst: PermissionError(errno.EACCES, "locked", str(dst)),
+        lambda dst: OSError(errno.ENOSPC, "no space left on device", str(dst)),
+    ):
+
+        def _fail_replace(src, dst, _make_exc=exc_factory):
+            if Path(dst).resolve() == store.db_path.resolve():
+                raise _make_exc(dst)
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", _fail_replace)
+        with pytest.raises(OSError):
+            store.restore_db_bytes(backup)
+        monkeypatch.setattr(os, "replace", real_replace)
+        assert store.db_path.with_name("sequence.db-journal").is_file()
+
+    # Hot rollback journal stayed intact and rolls back cleanly to committed rows.
+    assert (store.get_meta("durability_key_0") or "").startswith("COMMITTED_")
+    with store.open_connection() as conn:
+        assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+
+    # Symlink sidecar is refused before replace_bytes_fn ever runs.
+    decoy = workspace / "decoy.journal"
+    decoy.write_bytes(b"decoy")
+    sym_journal = store.db_path.with_name("sequence.db-journal")
+    sym_journal.symlink_to(decoy)
+    replace_called = False
+
+    def _spy_replace(src, dst):
+        nonlocal replace_called
+        if Path(dst).resolve() == store.db_path.resolve():
+            replace_called = True
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _spy_replace)
+    with pytest.raises(OSError, match="symlink"):
+        store.restore_db_bytes(backup)
+    assert replace_called is False
+    sym_journal.unlink()
+
+
+def test_compile_deliverables_seals_atomically_after_all_files_written(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+        ReviewVerdict,
+        RubricRow,
+        WordBand,
+    )
+    from essay_writer.engine import compiler as compiler_mod
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import module_code, uploads_dir
+
+    seq = open_sequence(ESSAY)
+    mod = module_code(seq)
+    src_dir = uploads_dir(mod)
+    src_dir.mkdir(parents=True, exist_ok=True)
+    src_file = src_dir / "smith-2023.txt"
+    src_file.write_text("Page 12: Congestion pricing cut peak traffic by 18%.", encoding="utf-8")
+
+    store = SequenceStore(seq)
+    c_sha = store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Evaluate urban transit pricing.",
+            word_band=WordBand(min_words=10, max_words=500, target_words=100),
+            cover_spec=CoverSpec(required_fields=(), title_required=True),
+            required_headings=("Introduction",),
+            rubric_criteria=(
+                RubricRow(criterion="Analysis", weight_percent=100.0, top_band_description="Clear"),
+            ),
+            gather_floor=1,
+        )
+    )
+    ev = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Pricing",
+                authors=("Smith, J.",),
+                year="2023",
+                doi="10.1000/s1",
+                locator=f"uploads/{mod}/smith-2023.txt",
+                printed_pages=("12",),
+                quotes=("Congestion pricing cut peak traffic by 18%.",),
+                key_findings=("Congestion pricing cut peak traffic by 18%.",),
+            ),
+        )
+    )
+    store.save_evidence(ev)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Transit pricing works.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Pricing cuts traffic.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
+    from essay_writer.domain.ir import ManuscriptIR
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+
+    ms = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=seq,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=ev.catalog_sha256,
+            title="Urban Transit Pricing",
+            sections=(
+                parse_section_markdown(
+                    "sec-1",
+                    "Introduction",
+                    "Urban transport planners evaluate congestion pricing because peak road demand "
+                    "creates delays. Congestion pricing cut peak traffic by eighteen percent "
+                    "[@S1, p. 12].",
+                ),
+            ),
+        )
+    )
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    store.approve_draft_for_compile(ms.ir_sha256, actor="student")
+
+    real_replace_text = compiler_mod.replace_text
+    for failing_suffix in ("-evidence-map.html", "-provenance.json"):
+
+        def _crash_on_suffix(path: Path, text: str, _suf=failing_suffix, **kwargs) -> None:
+            if Path(path).name.endswith(_suf):
+                raise OSError(f"simulated crash on {_suf}")
+            real_replace_text(path, text, **kwargs)
+
+        monkeypatch.setattr(compiler_mod, "replace_text", _crash_on_suffix)
+        with pytest.raises(OSError, match="simulated crash"):
+            compiler_mod.compile_deliverables(seq, store=store)
+        assert store.is_version_archived() is False
+        assert store.is_compiled_for(ms.ir_sha256) is False
+        monkeypatch.setattr(compiler_mod, "replace_text", real_replace_text)
+
+    # Clean retry succeeds and provenance.json matches sequence.db events verbatim.
+    result = compiler_mod.compile_deliverables(seq, store=store)
+    assert store.is_version_archived() is True
+    assert store.is_compiled_for(ms.ir_sha256) is True
+    assert result.provenance_path.is_file()
+    assert result.evidence_map_path is not None and result.evidence_map_path.is_file()
+    prov = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+    public_events = [e for e in store.list_provenance() if e["event_type"] != "gate_blockers"]
+    assert prov["provenance_events"] == public_events
+    assert prov["provenance_events"][-1]["event_type"] == "compiled"
+
+
+def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
+    workspace: Path,
+) -> None:
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceSpanRef,
+        PendingAction,
+        ReviewVerdict,
+        RubricRow,
+        WordBand,
+    )
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace import chat_fallback
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate transit.",
+        word_band=WordBand(min_words=10, max_words=500, target_words=100),
+        cover_spec=CoverSpec(required_fields=("title",)),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(criterion="Arg", weight_percent=100.0, top_band_description="Ok"),
+        ),
+        gather_floor=1,
+    )
+    evidence = EvidenceCatalog(records=())
+    graph = ClaimGraph(
+        thesis_or_purpose="Transit matters.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Transit matters.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="1"),),
+            ),
+        ),
+    )
+    store.save_contract(contract)
+    store.save_evidence(evidence)
+    store.save_claim_graph(graph)
+    store.approve_plan()
+
+    fallback_dir = workspace / ".pending-chat-fallback"
+
+    def _stage(tx_id: str, action: str, base_ir: str) -> Path:
+        store.save_pending_tx(
+            PendingAction(
+                tx_id=tx_id,
+                action=action,
+                summary=action,
+                diff_preview="diff",
+                base_ir_sha256=base_ir,
+                payload={"k": "v"},
+                created_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        fallback_dir.mkdir(parents=True, exist_ok=True)
+        marker = fallback_dir / f"{tx_id}.json"
+        marker.write_text(f'{{"tx_id": "{tx_id}"}}\n', encoding="utf-8")
+        return marker
+
+    # Pre-draft IR-bound pending_tx rows (base_ir == "") are pruned on rev 1 save
+    # along with their fallback markers, while non-protocol unbound rows survive.
+    m_commit = _stage("tx-0000000000000001", "commit_section", "")
+    m_sheet = _stage("tx-0000000000000002", "writing_sheet_import", "")
+    m_custom = _stage("tx-0000000000000003", "intake_note", "")
+
+    from dataclasses import replace
+
+    ms_seed = replace(
+        _sample_manuscript_for_store(seq, 1),
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=evidence.catalog_sha256,
+        ir_sha256="",
+    )
+    ms1 = store.save_manuscript(ms_seed)
+    assert store.load_pending_tx("tx-0000000000000001") is None
+    assert store.load_pending_tx("tx-0000000000000002") is None
+    assert not m_commit.exists() and not m_sheet.exists()
+    assert store.load_pending_tx("tx-0000000000000003") is not None
+    assert m_custom.is_file()
+    store.discard_pending_tx("tx-0000000000000003")
+    m_custom.unlink()
+
+    # Recording a REVISE verdict clears draft approval, compile seal, approve_draft tx, and marker.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms1.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    store.approve_draft_for_compile(ms1.ir_sha256)
+    store.record_compiled(ms1.ir_sha256, deliverables={"docx_path": "final.docx"})
+    m_approve = _stage("tx-0000000000000004", "approve_draft", ms1.ir_sha256)
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms1.ir_sha256,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    assert store.is_draft_approved_for_compile(ms1.ir_sha256) is False
+    assert store.is_compiled_for(ms1.ir_sha256) is False
+    assert store.load_compiled_deliverables(ms1.ir_sha256) == {}
+    assert store.load_pending_tx("tx-0000000000000004") is None
+    assert not m_approve.exists() and not fallback_dir.exists()
+
+    # Re-saving unchanged contract or unchanged evidence clears compiled seal even when
+    # _sync_latest_manuscript_binding is a no-op (ir_sha256 stays unchanged).
+    store.approve_plan()
+    store.approve_draft_for_compile(ms1.ir_sha256)
+    store.record_compiled(ms1.ir_sha256, deliverables={"docx_path": "final.docx"})
+    store.save_contract(contract)
+    latest_after_contract = store.load_latest_manuscript()
+    assert latest_after_contract is not None and latest_after_contract.ir_sha256 == ms1.ir_sha256
+    assert store.is_compiled_for(ms1.ir_sha256) is False
+    assert store.load_compiled_deliverables(ms1.ir_sha256) == {}
+
+    store.approve_plan()
+    store.approve_draft_for_compile(ms1.ir_sha256)
+    store.record_compiled(ms1.ir_sha256, deliverables={"docx_path": "final.docx"})
+    store.save_evidence(evidence)
+    latest_after_evidence = store.load_latest_manuscript()
+    assert latest_after_evidence is not None and latest_after_evidence.ir_sha256 == ms1.ir_sha256
+    assert store.is_compiled_for(ms1.ir_sha256) is False
+    assert store.load_compiled_deliverables(ms1.ir_sha256) == {}
+
+    # Security guards on clear_chat_fallback_markers: traversal, symlink dir, symlink leaf.
+    outside = workspace.parent / "keep-outside.json"
+    outside.write_text("do-not-delete\n", encoding="utf-8")
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+    sym_marker = fallback_dir / "tx-0000000000000005.json"
+    sym_marker.symlink_to(outside)
+    chat_fallback.clear_chat_fallback_markers(
+        workspace, ["../keep-outside", "tx-0000000000000005", "bad-id"]
+    )
+    assert outside.is_file()
+    assert sym_marker.is_symlink()
+    sym_marker.unlink()
+    fallback_dir.rmdir()
+
+    real_dir = workspace.parent / "real-fb"
+    real_dir.mkdir()
+    real_marker = real_dir / "tx-0000000000000006.json"
+    real_marker.write_text("{}\n", encoding="utf-8")
+    fallback_dir.symlink_to(real_dir, target_is_directory=True)
+    chat_fallback.clear_chat_fallback_markers(workspace, ["tx-0000000000000006"])
+    assert real_marker.is_file()
+    fallback_dir.unlink()
+
+
+def test_sidecar_cleanup_readonly_snapshot_retry_and_secret_dir_fsync(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store import sequence_db_recovery as recovery
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+    from essay_writer.workspace import durable
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("marker", "ok")
+
+    # Stray 0-byte -wal/-journal and non-empty orphan -shm are removed on writable recovery.
+    journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
+    wal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-wal")
+    shm_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-shm")
+    journal_path.write_bytes(b"")
+    wal_path.write_bytes(b"")
+    shm_path.write_bytes(b"\x00" * 4096)
+    assert store.get_meta("marker") == "ok"
+    assert not journal_path.exists() and not wal_path.exists() and not shm_path.exists()
+
+    # _cleanup_lingering_sidecars never deletes non-empty -journal/-wal or -shm paired with live -wal.
+    journal_path.write_bytes(b"active-hot-journal-bytes")
+    wal_path.write_bytes(b"nonempty-wal")
+    shm_path.write_bytes(b"\x00" * 32)
+    recovery._cleanup_lingering_sidecars(store.db_path)
+    assert journal_path.is_file() and wal_path.is_file() and shm_path.is_file()
+    journal_path.unlink()
+    wal_path.unlink()
+    shm_path.unlink()
+
+    # Read-only snapshot retries cleanly when a concurrent sidecar vanishes.
+    journal_path.write_bytes(b"transient-journal")
+    real_read_bytes = Path.read_bytes
+    vanished = 0
+
+    def _vanish_once(self: Path) -> bytes:
+        nonlocal vanished
+        if self == journal_path and vanished == 0:
+            vanished += 1
+            self.unlink(missing_ok=True)
+            raise FileNotFoundError(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _vanish_once)
+    ro = SequenceStore.open_readonly(seq)
+    raw = ro.read_db_bytes()
+    assert raw is not None and len(raw) >= 512 and vanished == 1
+
+    # Always-vanishing sidecar stays bounded at _READONLY_SIDECAR_RACE_ATTEMPTS.
+    journal_path.write_bytes(b"always-vanish")
+    attempts = 0
+
+    def _always_vanish(self: Path) -> bytes:
+        nonlocal attempts
+        if self == journal_path:
+            attempts += 1
+            raise FileNotFoundError(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _always_vanish)
+    with pytest.raises(FileNotFoundError):
+        ro.read_db_bytes()
+    assert attempts == recovery._READONLY_SIDECAR_RACE_ATTEMPTS
+    monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+    journal_path.unlink(missing_ok=True)
+
+    # Secret writes fsync the parent directory after atomic_replace.
+    secret_path = workspace / "setup.secrets.json"
+    fsynced: list[Path] = []
+    real_fsync_dir = durable._fsync_dir
+    monkeypatch.setattr(durable, "_fsync_dir", lambda d: (fsynced.append(d), real_fsync_dir(d))[1])
+    durable.replace_secret_bytes(secret_path, b'{"k": "v"}\n')
+    assert secret_path.parent in fsynced
+    assert secret_path.read_bytes() == b'{"k": "v"}\n'

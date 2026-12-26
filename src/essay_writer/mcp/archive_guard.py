@@ -7,6 +7,7 @@ from typing import Any
 
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     essay_dir,
     essay_id_error,
     is_link,
@@ -25,13 +26,24 @@ def _checked_sequence_numbers(mod: str) -> list[int]:
     return sequence_numbers(mod)
 
 
-def is_archive_probe_error(exc: BaseException) -> bool:
-    """Return True for exceptions raised by fail-closed archive probing."""
-    if isinstance(exc, (ValueError, OSError)):
-        return True
+def is_sqlite_error(exc: BaseException) -> bool:
+    """Return True when ``exc`` originates from SQLite."""
     exc_mod = type(exc).__module__ or ""
     exc_name = type(exc).__name__
     return exc_mod.startswith("sqlite3") or "sqlite" in exc_name.lower()
+
+
+def is_archive_probe_error(exc: BaseException) -> bool:
+    """Return True for exceptions raised by fail-closed archive probing."""
+    return isinstance(exc, (ValueError, OSError)) or is_sqlite_error(exc)
+
+
+def has_version_archive_marker(db_path: Path) -> bool:
+    """Return True when a version folder carries an on-disk ``archived.json`` marker or link."""
+    if db_path.parent.parent.name != "versions":
+        return False
+    marker = db_path.parent / ARCHIVED_NAME
+    return is_link(marker) or marker.exists()
 
 
 def probe_version_archived(
@@ -46,6 +58,9 @@ def probe_version_archived(
     database/parent cannot be safely inspected.
     """
     ro = SequenceStore.open_readonly(target_id, db_path=db_override)
+    if has_version_archive_marker(ro.db_path):
+        refuse_absolute_symlink_chain(ro.db_path.parent)
+        return target_id, {"archived": True, "archived_at": None, "ir_sha256": None}
     if ro.exists() and ro.is_version_archived():
         resolved_id = (ro.get_meta("sequence_id") or target_id) if db_override else target_id
         return resolved_id, ro.version_archived_info()

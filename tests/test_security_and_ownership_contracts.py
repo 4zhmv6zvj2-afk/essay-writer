@@ -537,3 +537,31 @@ def test_no_sub_500ms_timing_assertions_in_tests() -> None:
                                 )
                     lhs = rhs
     assert violations == []
+
+
+def test_no_unbounded_regex_sub_while_true_loops_in_src() -> None:
+    """Ban unbounded `while True:` loops containing `.sub(` under src/ to prevent quadratic CPU DoS."""
+    violations: list[str] = []
+    for path in _iter_python_files(ALL_SRC_ROOT, skip_vendor=True):
+        tree = _parse_python_file(path)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.While):
+                continue
+            is_while_true = (isinstance(node.test, ast.Constant) and node.test.value is True) or (
+                isinstance(node.test, ast.Name) and node.test.id == "True"
+            )
+            if not is_while_true:
+                continue
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr in {"sub", "subn"}
+                ):
+                    violations.append(
+                        f"{path.relative_to(REPO)}:{node.lineno}: unbounded `while True:` loop "
+                        f"calls `.{sub.func.attr}()` at line {sub.lineno}; replace with a bounded "
+                        "pass loop plus O(N) fail-closed cleanup."
+                    )
+                    break
+    assert violations == []

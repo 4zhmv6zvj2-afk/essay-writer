@@ -8,10 +8,6 @@ plus durable workspace-scoped previews for roll-forward and whole-module deletes
 from __future__ import annotations
 
 import json
-import os
-import re
-import secrets
-import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,9 +15,17 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import PendingAction, content_sha256
+from essay_writer.mcp.tx_durability import (
+    make_workspace_claim_hooks,
+    remove_empty_dir,
+    restore_pending_tx_if_recoverable,
+    roll_forward_child_exists,
+    sweep_stale_claimed_files,
+)
 from essay_writer.mcp.tx_snapshots import cleanup_delete_preview_ledger
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.durable import atomic_replace, refuse_repo_write, replace_text
+from essay_writer.workspace.chat_fallback import is_valid_tx_id as is_valid_tx_id
+from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
     essay_id_error,
     path_has_symlink_from,
@@ -35,12 +39,6 @@ ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
 MODULE_DELETE_STAGED_ACTIONS: Final[frozenset[str]] = frozenset({"delete_module"})
 _ROLL_FORWARD_PENDING_DIRNAME: Final[str] = ".pending-rollforward"
 _MODULE_DELETE_PENDING_DIRNAME: Final[str] = ".pending-module-delete"
-_TX_ID_RE: Final[re.Pattern[str]] = re.compile(r"^tx-[0-9a-f]{16}$")
-
-
-def is_valid_tx_id(tx_id: Any) -> bool:
-    """Return True when ``tx_id`` matches the strict ``tx-<16 hex>`` transaction format."""
-    return isinstance(tx_id, str) and _TX_ID_RE.fullmatch(tx_id.strip()) is not None
 
 
 ConfirmDecision = Literal["confirm", "discard"]
@@ -174,8 +172,10 @@ class _PendingTxLifecycle[T]:
     expected_sha256: str
     missing_resolution: Callable[[str], ConfirmResolution[T] | None] | None = None
     matches_scope: Callable[[PendingAction], bool] | None = None
+    is_stale: Callable[[PendingAction], bool] | None = None
     discard_before_stale: bool = False
     claim: Callable[[str, PendingAction], bool] | None = None
+    on_confirm_error: Callable[[str, PendingAction, Exception], object] | None = None
     cleanup_after_confirm: Callable[[str, PendingAction], object] | None = None
     finalize_confirmed: Callable[[str, PendingAction, T], ConfirmResolution[T]] | None = None
 
@@ -233,13 +233,18 @@ def _resolve_tx_lifecycle[T](
             message=lifecycle.stale_message,
         )
 
+    def _is_stale_pending() -> bool:
+        return pending.base_ir_sha256 != lifecycle.expected_sha256 or (
+            lifecycle.is_stale is not None and lifecycle.is_stale(pending)
+        )
+
     if lifecycle.discard_before_stale:
         if decision == "discard":
             return _handle_discard()
-        if pending.base_ir_sha256 != lifecycle.expected_sha256:
+        if _is_stale_pending():
             return _handle_stale()
     else:
-        if pending.base_ir_sha256 != lifecycle.expected_sha256:
+        if _is_stale_pending():
             return _handle_stale()
         if decision == "discard":
             return _handle_discard()
@@ -254,6 +259,10 @@ def _resolve_tx_lifecycle[T](
     unwrapped_payload = pending.to_dict()["payload"]
     try:
         result = on_confirm(unwrapped_payload)
+    except Exception as exc:
+        if lifecycle.on_confirm_error is not None:
+            lifecycle.on_confirm_error(cleaned_tx_id, pending, exc)
+        raise
     finally:
         if lifecycle.cleanup_after_confirm is not None:
             lifecycle.cleanup_after_confirm(cleaned_tx_id, pending)
@@ -278,6 +287,7 @@ def resolve_pending_action[T](
 ) -> ConfirmResolution[T]:
     """Resolve a staged ``PendingAction`` with strict ``base_ir_sha256`` freshness checks."""
     current_ir = _current_ir_sha256(store)
+    claimed_action: list[PendingAction] = []
 
     def _missing_if_invalidated(cleaned_tx_id: str) -> ConfirmResolution[T] | None:
         if not _was_invalidated_by_ir_change(store, cleaned_tx_id, current_ir):
@@ -311,17 +321,23 @@ def resolve_pending_action[T](
             },
         )
 
-    def _finalize(cleaned_tx_id: str, pending: PendingAction, result: T) -> ConfirmResolution[T]:
+    def _claim_db_tx(cleaned_tx_id: str, _pending: PendingAction) -> bool:
+        consumed = store.consume_pending_tx(cleaned_tx_id)
+        if consumed is None:
+            return False
+        claimed_action.append(consumed)
+        return True
+
+    def _finalize(_cleaned_tx_id: str, pending: PendingAction, result: T) -> ConfirmResolution[T]:
+        resolved_action = claimed_action[0] if claimed_action else pending
         if not store.db_path.parent.exists() or not store.db_path.exists():
             return ConfirmResolution(
                 status="confirmed",
-                tx_id=pending.tx_id,
-                action=pending,
+                tx_id=resolved_action.tx_id,
+                action=resolved_action,
                 result=result,
-                message=f"Confirmed: {pending.summary}.",
+                message=f"Confirmed: {resolved_action.summary}.",
             )
-        consumed = store.consume_pending_tx(cleaned_tx_id)
-        resolved_action = consumed if consumed is not None else pending
         store.append_provenance(
             "pending_tx_applied",
             actor="student",
@@ -356,6 +372,10 @@ def resolve_pending_action[T](
             confirm_message=lambda pending: f"Saved: {pending.summary}.",
             expected_sha256=current_ir,
             missing_resolution=_missing_if_invalidated,
+            claim=_claim_db_tx,
+            on_confirm_error=lambda _tid, _p, exc: restore_pending_tx_if_recoverable(
+                store, claimed_action, exc
+            ),
             finalize_confirmed=_finalize,
         ),
     )
@@ -427,13 +447,14 @@ def _load_workspace_action(
     if not isinstance(raw_tx_id, str):
         return None
     cleaned = raw_tx_id.strip()
-    if not _TX_ID_RE.fullmatch(cleaned):
+    if not is_valid_tx_id(cleaned):
         return None
     ws_root = workspace_root()
     pending_dir = _workspace_pending_dir(dirname)
     target = pending_dir / f"{cleaned}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         raise OSError(f"{label} preview folder cannot be or sit inside a symlink.")
+    sweep_stale_claimed_files(pending_dir, ws_root)
     if not target.is_file():
         return None
     try:
@@ -446,30 +467,23 @@ def _load_workspace_action(
     return pending
 
 
-def _remove_empty_dir(pending_dir: Path) -> None:
-    try:
-        if pending_dir.is_dir() and not any(pending_dir.iterdir()):
-            pending_dir.rmdir()
-    except OSError:
-        pass
-
-
 def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
     raw_tx_id: object = tx_id
     if not isinstance(raw_tx_id, str):
         return False
     cleaned = raw_tx_id.strip()
-    if not _TX_ID_RE.fullmatch(cleaned):
+    if not is_valid_tx_id(cleaned):
         return False
     ws_root = workspace_root()
     pending_dir = _workspace_pending_dir(dirname)
     target = pending_dir / f"{cleaned}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         return False
+    sweep_stale_claimed_files(pending_dir, ws_root)
     if not target.is_file():
         return False
     target.unlink(missing_ok=True)
-    _remove_empty_dir(pending_dir)
+    remove_empty_dir(pending_dir)
     return True
 
 
@@ -515,9 +529,6 @@ def load_roll_forward_action(tx_id: str) -> PendingAction | None:
 def delete_roll_forward_action(tx_id: str) -> bool:
     """Remove a staged roll-forward preview cleanly without touching any essay folder."""
     return _delete_workspace_action(tx_id, dirname=_ROLL_FORWARD_PENDING_DIRNAME)
-
-
-_MODULE_DELETE_CLAIM_LOCK = threading.Lock()
 
 
 def stage_module_delete_action(
@@ -571,37 +582,16 @@ def resolve_module_delete_action[T](
     on_confirm: Callable[[dict[str, Any]], T],
 ) -> ConfirmResolution[T]:
     """Resolve a staged whole-module delete preview with strict module and snapshot checks."""
-    claimed: list[tuple[Path, Path]] = []
 
     def _discard_with_ledger(cleaned_tx_id: str, pending: PendingAction) -> None:
         delete_module_delete_action(cleaned_tx_id)
         cleanup_delete_preview_ledger(pending.payload.get("internal_preview_fp"))
 
-    def _claim(cleaned_tx_id: str, _pending: PendingAction) -> bool:
-        ws_root = workspace_root()
-        pending_dir = _workspace_pending_dir(_MODULE_DELETE_PENDING_DIRNAME)
-        target = pending_dir / f"{cleaned_tx_id}.json"
-        claim_path = (
-            pending_dir / f".claimed-{cleaned_tx_id}-{os.getpid()}-{secrets.token_hex(4)}.json"
-        )
-        if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
-            raise OSError("Module delete preview folder cannot be or sit inside a symlink.")
-        with _MODULE_DELETE_CLAIM_LOCK:
-            if not target.is_file():
-                return False
-            try:
-                atomic_replace(target, claim_path)
-            except FileNotFoundError:
-                return False
-        claimed.append((pending_dir, claim_path))
-        return True
-
-    def _cleanup(_cleaned_tx_id: str, pending: PendingAction) -> None:
-        pending_dir, claim_path = claimed[0]
-        claim_path.unlink(missing_ok=True)
-        cleanup_delete_preview_ledger(pending.payload.get("internal_preview_fp"))
-        _remove_empty_dir(pending_dir)
-
+    claim_fn, cleanup_fn = make_workspace_claim_hooks(
+        _MODULE_DELETE_PENDING_DIRNAME,
+        "Module delete",
+        after_cleanup=lambda p: cleanup_delete_preview_ledger(p.payload.get("internal_preview_fp")),
+    )
     return _resolve_tx_lifecycle(
         tx_id,
         decision=decision,
@@ -625,8 +615,8 @@ def resolve_module_delete_action[T](
             confirm_message=lambda _pending: f"Deleted {expected_module}.",
             expected_sha256=current_snapshot_sha256,
             discard_before_stale=True,
-            claim=_claim,
-            cleanup_after_confirm=_cleanup,
+            claim=claim_fn,
+            cleanup_after_confirm=cleanup_fn,
         ),
     )
 
@@ -640,6 +630,10 @@ def resolve_roll_forward_action[T](
     on_confirm: Callable[[dict[str, Any]], T],
 ) -> ConfirmResolution[T]:
     """Resolve a non-mutating staged roll-forward/reopen preview with zero writes to ``versions/N``."""
+    claim_fn, cleanup_fn = make_workspace_claim_hooks(
+        _ROLL_FORWARD_PENDING_DIRNAME,
+        "Roll-forward",
+    )
     return _resolve_tx_lifecycle(
         tx_id,
         decision=decision,
@@ -649,6 +643,7 @@ def resolve_roll_forward_action[T](
             matches_scope=lambda pending: (
                 str(pending.payload.get("parent_id") or "") == expected_parent_id
             ),
+            is_stale=roll_forward_child_exists,
             discard=lambda cleaned_tx_id, _p: delete_roll_forward_action(cleaned_tx_id),
             stale=lambda cleaned_tx_id, _p: delete_roll_forward_action(cleaned_tx_id),
             missing_id_message="No preview ID was supplied. Start the new version request again to continue.",
@@ -662,8 +657,7 @@ def resolve_roll_forward_action[T](
             ),
             confirm_message=lambda pending: f"Confirmed: {pending.summary}.",
             expected_sha256=current_ir_sha256,
-            cleanup_after_confirm=lambda cleaned_tx_id, _p: delete_roll_forward_action(
-                cleaned_tx_id
-            ),
+            claim=claim_fn,
+            cleanup_after_confirm=cleanup_fn,
         ),
     )

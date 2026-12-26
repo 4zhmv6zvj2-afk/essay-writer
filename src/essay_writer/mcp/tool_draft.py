@@ -12,7 +12,6 @@ from essay_writer.domain.consistency import check_citation_safe_trim
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
-    WorkflowGateError,
     apply_micro_writing_sheet,
     commit_section,
     compute_phase,
@@ -34,6 +33,7 @@ from essay_writer.mcp.confirm_mw import stage_pending_action
 from essay_writer.mcp.draft_writing_sheet import (
     has_inline_writing_sheet_args,
     parse_seed_notes_from_args,
+    require_plan_approved_for_sheet,
     stage_writing_sheet_import,
 )
 from essay_writer.mcp.elicitation import (
@@ -143,6 +143,7 @@ def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
 
 
 def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
+    plan_sha = require_plan_approved_for_sheet(ctx.store, "skipping the writing sheet")
     reason = optional_str(ctx.args, "reason") or ""
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -161,7 +162,11 @@ def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
             action="writing_sheet_skip",
             summary=f"Skip the Micro Writing Sheet for {ctx.seq_id} and start drafting",
             diff_preview="\n".join(preview_lines),
-            payload={"kind": "writing_sheet_skip", "reason": reason},
+            payload={
+                "kind": "writing_sheet_skip",
+                "plan_sha256": plan_sha,
+                "reason": reason,
+            },
         )
         prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
         return make_result(
@@ -195,12 +200,7 @@ def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
 
 
 def _action_writing_sheet_import(ctx: _DraftContext) -> types.CallToolResult:
-    if not ctx.store.exists() or not ctx.store.is_plan_approved():
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Approve your essay plan first before importing writing-sheet notes.",
-            next_step="Review and approve your assignment summary and section argument plan, then import your notes again.",
-        )
+    require_plan_approved_for_sheet(ctx.store, "importing writing-sheet notes")
 
     inline_supplied = has_inline_writing_sheet_args(ctx.args)
     notes = parse_seed_notes_from_args(ctx.args, store=ctx.store)

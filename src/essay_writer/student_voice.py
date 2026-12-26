@@ -53,10 +53,22 @@ _WORD_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bCursor\b", re.IGNORECASE), ""),
 )
 
-_INVENT = re.compile(
-    r"[^.!?\n]*(?:invent-forbid|\bdo not invent\b|\bdon't invent\b)[^.!?\n]*[.!?]?",
+_INVENT_TRIGGER = re.compile(
+    r"invent-forbid|\bdo not invent\b|\bdon't invent\b",
     re.IGNORECASE,
 )
+_INVENT_CLAUSE = re.compile(r"[^.!?\n]+[.!?]?|[.!?\n]")
+
+
+def _drop_invent_clauses(text: str) -> str:
+    if "invent" not in text.casefold():
+        return text
+    return "".join(
+        " " if _INVENT_TRIGGER.search(m.group(0)) is not None else m.group(0)
+        for m in _INVENT_CLAUSE.finditer(text)
+    )
+
+
 _DIG_WORD = re.compile(r"\bdig\b", re.IGNORECASE)
 _INVENT_TOKEN = re.compile(r"invent-forbid", re.IGNORECASE)
 _EQR_WORD = re.compile(r"\bEQR\b")
@@ -329,7 +341,7 @@ def for_word(text: str) -> str:
     cleaned = _drop_student_identifiers(cleaned)
     for pattern, replacement in _WORD_SWAPS:
         cleaned = pattern.sub(replacement, cleaned)
-    cleaned = _tidy(_INVENT.sub(" ", cleaned))
+    cleaned = _tidy(_drop_invent_clauses(cleaned))
     return _tidy(_DIG_WORD.sub("look-up", cleaned))
 
 

@@ -108,7 +108,11 @@ def handle_ui_writing_sheet(
                     action="writing_sheet_skip",
                     summary=f"Skip the Micro Writing Sheet for {cleaned_id} and start drafting",
                     diff_preview="\n".join(preview_lines),
-                    payload={"kind": "writing_sheet_skip", "reason": clean_reason},
+                    payload={
+                        "kind": "writing_sheet_skip",
+                        "plan_sha256": store.current_plan_sha256(),
+                        "reason": clean_reason,
+                    },
                 )
                 prompt = build_confirmation_prompt(pending, client_capabilities)
                 return make_result(

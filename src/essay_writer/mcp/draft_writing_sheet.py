@@ -228,13 +228,29 @@ def stage_writing_sheet_import(
     )
 
 
-def execute_writing_sheet_import(
+def require_plan_approved_for_sheet(store: SequenceStore, action_verb: str) -> str:
+    """Require an approved current plan before writing-sheet import or skip and return its SHA."""
+    plan_sha = store.current_plan_sha256() if store.exists() else None
+    if not plan_sha or not store.is_plan_approved():
+        raise WorkflowGateError(
+            "plan-approval-required",
+            f"Approve your essay plan first before {action_verb}.",
+            next_step=(
+                "Review and approve your assignment summary and section argument plan, "
+                f"then try {action_verb} again."
+            ),
+        )
+    return plan_sha
+
+
+def verify_writing_sheet_plan(
     store: SequenceStore,
     payload: Mapping[str, Any],
     *,
+    retry_action: str,
     tx_id: str | None = None,
-) -> dict[str, Any]:
-    """Confirm and apply a staged inline ``writing_sheet_import`` payload."""
+) -> None:
+    """Verify plan approval and ``plan_sha256`` binding before confirming a writing-sheet action."""
     raw_plan_sha = payload.get("plan_sha256")
     expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
     current_plan_sha = store.current_plan_sha256() if store.exists() else None
@@ -249,9 +265,25 @@ def execute_writing_sheet_import(
             store.discard_pending_tx(tx_id)
         raise WorkflowGateError(
             "plan-approval-required",
-            "Your assignment summary or argument plan is unapproved or changed after this writing-sheet preview was created. Review and approve the plan, then import your notes again.",
-            next_step="Review and approve your assignment summary and section argument plan, then import your notes again.",
+            (
+                "Your assignment summary or argument plan is unapproved or changed after this "
+                f"writing-sheet preview was created. Review and approve the plan, then {retry_action} again."
+            ),
+            next_step=(
+                "Review and approve your assignment summary and section argument plan, "
+                f"then {retry_action} again."
+            ),
         )
+
+
+def execute_writing_sheet_import(
+    store: SequenceStore,
+    payload: Mapping[str, Any],
+    *,
+    tx_id: str | None = None,
+) -> dict[str, Any]:
+    """Confirm and apply a staged inline ``writing_sheet_import`` payload."""
+    verify_writing_sheet_plan(store, payload, retry_action="import your notes", tx_id=tx_id)
     raw_notes = payload.get("notes")
     if not isinstance(raw_notes, Sequence) or isinstance(raw_notes, (str, bytes)):
         raise ValueError("Staged writing-sheet notes are missing or invalid.")

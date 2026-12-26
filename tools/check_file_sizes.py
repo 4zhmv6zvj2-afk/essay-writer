@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 165_000
+MAX_TOTAL_SRC_LINES: int = 166_500
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -89,7 +89,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/ui_draft.py": 1172,
     "src/essay_writer/engine/ui_sources.py": 890,
     "src/essay_writer/engine/ui_writing_sheet.py": 735,
-    "src/essay_writer/engine/word_import.py": 1645,
+    "src/essay_writer/engine/word_import.py": 1591,
     "src/essay_writer/install/dsh_plugin/bundle.py": 660,
     "src/essay_writer/install/first_run_host.py": 534,
     "src/essay_writer/install/first_run_install.py": 1081,
@@ -99,7 +99,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/setup.py": 811,
     "src/essay_writer/install/update.py": 1084,
     "src/essay_writer/mcp/common.py": 966,
-    "src/essay_writer/mcp/confirm_mw.py": 669,
+    "src/essay_writer/mcp/confirm_mw.py": 663,
     "src/essay_writer/mcp/popup_copy.py": 1737,
     "src/essay_writer/mcp/schemas.py": 1122,
     "src/essay_writer/mcp/server_vnext.py": 1012,
@@ -118,8 +118,8 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/saved_sources.py": 1209,
     "src/essay_writer/research/search.py": 1835,
     "src/essay_writer/research/sources.py": 1211,
-    "src/essay_writer/store/sequence_db.py": 2782,
-    "src/essay_writer/word/docx_primitives.py": 1377,
+    "src/essay_writer/store/sequence_db.py": 2739,
+    "src/essay_writer/word/docx_primitives.py": 1348,
     "src/essay_writer/word/essay_draft.py": 1005,
     "src/essay_writer/word/render.py": 1617,
     "src/essay_writer/word/track_changes.py": 524,

@@ -779,12 +779,9 @@ def replace_secret_bytes(path: Path, data: bytes) -> None:
             target.parent, prefix, suffix
         )
     else:
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=prefix,
-            suffix=suffix,
-            dir=target.parent,
-        )
+        fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=target.parent)
         tmp_path = Path(tmp_name)
+    replaced = False
     try:
         if not already_hardened:
             harden_private_fd(fd, 0o600)
@@ -797,12 +794,15 @@ def replace_secret_bytes(path: Path, data: bytes) -> None:
         if is_link(target):
             raise OSError("refusing symlink secret path")
         atomic_replace(tmp_path, target)
+        replaced = True
+        _fsync_dir(target.parent)
     except BaseException:
         if fd >= 0:
             with contextlib.suppress(OSError):
                 os.close(fd)
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
+        if not replaced:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
         raise
 
 
