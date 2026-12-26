@@ -1067,3 +1067,29 @@ def test_restore_backup_clears_wiped_chat_fallback_markers(
     fb_dir = workspace_root() / ".pending-chat-fallback"
     remaining = sorted(p.name for p in fb_dir.iterdir()) if fb_dir.is_dir() else []
     assert remaining == []
+
+
+def test_strip_ansi_escapes_is_bounded_on_deeply_nested_payloads() -> None:
+    import time
+
+    from essay_writer.diagnostics.log_io import strip_ansi_escapes
+
+    payloads = (
+        "\x1b[" * 5000 + "m" * 5000,
+        "\x9b" * 5000 + "m" * 5000,
+        "\x9d" * 5000 + "\x07" * 5000,
+    )
+    for payload in payloads:
+        started = time.process_time()
+        cleaned = strip_ansi_escapes(payload)
+        elapsed = time.process_time() - started
+        assert elapsed < 1.0
+        assert "\x1b" not in cleaned
+        assert "\x9b" not in cleaned
+        assert "\x9d" not in cleaned
+        assert strip_ansi_escapes(cleaned) == cleaned
+
+    for bare in ("\x1b", "\x9b", "\x9d"):
+        assert strip_ansi_escapes(bare) == ""
+
+    assert strip_ansi_escapes("\x1b[\x1b[\x1b[31m31m31mhello") == "hello"
