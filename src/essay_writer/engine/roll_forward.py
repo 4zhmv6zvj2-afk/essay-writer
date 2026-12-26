@@ -887,7 +887,6 @@ def roll_forward_sequence(
                 fresh_start=fresh_start,
             )
 
-            # Remove transient staging lock file before publishing.
             staging_lock = staging / ".sequence.db.lock"
             if staging_lock.is_file() and not staging_lock.is_symlink():
                 staging_lock.unlink()
@@ -1311,6 +1310,7 @@ def execute_roll_forward_payload(
             target_stage=effective_stage,
             edited_docx_path=edited_path,
             edited_docx_bytes=verified_edited_bytes,
+            child_number=expected_child_num,
             fresh_start=fresh_start,
         )
     except BaseException:
