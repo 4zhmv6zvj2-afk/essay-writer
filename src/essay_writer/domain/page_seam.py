@@ -92,15 +92,18 @@ _PUNCT_FOOTNOTE_SUP_RE = re.compile(
 _EDITORIAL_CAP_BRACKET_RE = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE = re.compile(r"(?i)\[sic\]")
 ZERO_WIDTH_TRANS = str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")
+LIGATURE_SOFT_HYPHEN_TRANS: dict[int, str | None] = {
+    **{0xFB00 + i: lig for i, lig in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
+    0x00AD: None,
+}
 _QUOTE_NORM_TRANS: dict[int, int | str | None] = {
     **str.maketrans(
         "\u201c\u201d\u201e\u201f\u2018\u2019\u201a\u201b"
         "\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
         "\u2010\u2011\u2012\u2013\u2014\u2015\u2212",
         "\"\"\"\"''''               -------",
-        "\u00ad",
     ),
-    **{0xFB00 + i: lig for i, lig in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
+    **LIGATURE_SOFT_HYPHEN_TRANS,
 }
 
 

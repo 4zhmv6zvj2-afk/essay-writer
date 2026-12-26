@@ -42,8 +42,8 @@ from essay_writer.domain.manuscript_codec import (
     strip_punctuation_footnote_superscripts,
 )
 from essay_writer.domain.numeric_grounding import (
-    HYPHEN_LINEWRAP_EXT_RE,
     extract_numeric_facts_v2,
+    unwrap_line_hyphens,
 )
 from essay_writer.domain.relevance_lexicon import (
     ACADEMIC_BOILERPLATE_TERMS as _ACADEMIC_BOILERPLATE_TERMS,
@@ -401,7 +401,7 @@ def tokenize_academic_terms(text: str) -> list[str]:
     """Extract normalized academic content terms from ``text`` in linear O(N) time."""
     if not isinstance(text, str) or not text:
         return []
-    unwrapped = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text).replace("\u00ad", "")
+    unwrapped = unwrap_line_hyphens(text, strip_soft_hyphen=True)
     cleaned = transliterate_unicode(_POSSESSIVE_RE.sub("", _sanitize_remote_text(unwrapped)))
     tokens: list[str] = []
     for raw in ACADEMIC_TERM_RE.findall(cleaned):
@@ -1438,7 +1438,7 @@ def extract_best_passage(
             page_clipped = clipped
 
     # Rejoin hyphenated PDF line-wraps ("-\n" before lowercase letters) in O(N).
-    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", scope_text)
+    dehyphenated = unwrap_line_hyphens(scope_text)
     segments = _split_into_segments(dehyphenated, max_chars)
     if not segments:
         fallback = " ".join(dehyphenated.split())
@@ -1612,7 +1612,7 @@ def assess_claim_grounding(
             cached = source_token_cache.get(sid)
             if cached is not None:
                 return cached
-        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(unwrap_line_hyphens(text)))
         if source_token_cache is not None and sid:
             source_token_cache[sid] = tokens
         return tokens
@@ -1646,7 +1646,7 @@ def assess_claim_grounding(
             max_page_chars=12_000,
         )
         if extracted_page is not None:
-            page_text = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted_page)
+            page_text = unwrap_line_hyphens(extracted_page)
 
     match_mode: MatchMode
     excerpt = ""
@@ -1842,7 +1842,7 @@ class SourceGroundingIndex:
         text = self._texts.get(source_id)
         if text is None:
             return frozenset()
-        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(unwrap_line_hyphens(text)))
         self._token_cache[source_id] = tokens
         return tokens
 

@@ -109,10 +109,12 @@ def is_bare_roman_front_matter(token: str) -> bool:
 
 def _looks_like_sentence_case_prose(line: str) -> bool:
     words = line.split()
-    if len(words) < 3 or ":" in line:
+    if len(words) < 3 or not (words[0][0].isalpha() and words[0][0].isupper()):
+        return False
+    if ":" in line and not line.endswith(":"):
         return False
     tail_alpha = [w for w in words[1:] if w and w[0].isalpha()]
-    return bool(tail_alpha) and all(w[0].islower() for w in tail_alpha)
+    return len(tail_alpha) >= 2 and all(w[0].islower() for w in tail_alpha)
 
 
 def has_header_footer_structure(line: str, skeleton: str) -> bool:
@@ -121,12 +123,12 @@ def has_header_footer_structure(line: str, skeleton: str) -> bool:
         return True
     if _ends_like_sentence_for_header(line) or contains_negation_cue(line):
         return False
-    if "#" in skeleton:
-        return True
     if _HEADER_STRUCTURAL_SEP_RE.search(line) is not None:
         return True
     if _looks_like_sentence_case_prose(line):
         return False
+    if "#" in skeleton:
+        return True
     return len(line) <= 64
 
 
@@ -134,6 +136,7 @@ def select_edge_line_indices(
     lines: Sequence[str],
     *,
     min_lines_for_third: int = 5,
+    max_edge_chars: int = 200,
 ) -> set[int]:
     """Return top/bottom 2 edge indices plus 3rd edge lines carrying header/DOI/page-of metadata."""
     non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
@@ -159,6 +162,7 @@ def select_edge_line_indices(
                 or parse_page_of_line(cand) is not None
                 or (
                     outer_has_meta
+                    and len(cand) <= max_edge_chars
                     and _SENTENCE_END_RE.search(cand) is None
                     and has_header_footer_structure(cand, re.sub(r"\d+", "#", cand))
                 )
@@ -241,7 +245,12 @@ def repeated_edge_skeletons_for_pages(
             if skel in repeated or "#" not in skel:
                 continue
             raws = skeleton_raws[skel]
-            if any(_ends_like_sentence_for_header(r) or contains_negation_cue(r) for r in raws):
+            if any(
+                _ends_like_sentence_for_header(r)
+                or contains_negation_cue(r)
+                or _looks_like_sentence_case_prose(r)
+                for r in raws
+            ):
                 continue
             tokens = other_token_sets[skel]
             if not (1 <= len(tokens) <= 6):

@@ -1603,6 +1603,33 @@ def test_candidate_dedupe_is_linear_on_large_batches() -> None:
     assert paper5["cited_by_count"] == 42
     assert "municipal bus corridors" in paper5["abstract"]
 
+    shared_title_cands = [
+        {
+            "title": "Urban Congestion Pricing Evaluation",
+            "abstract": "Urban congestion pricing study across municipal bus corridors.",
+            "doi": f"10.1000/shared-{i}",
+            "authors": [f"Author{i}, A."],
+            "cited_by_count": i % 7,
+        }
+        for i in range(1_200)
+    ]
+    shared_title_cands.append(
+        {
+            "title": "Urban Congestion Pricing Evaluation",
+            "abstract": "",
+            "doi": "10.48550/arxiv.2401.00010",
+            "authors": ["Author10, A."],
+            "cited_by_count": 99,
+        }
+    )
+    t1 = time.process_time()
+    ranked_shared = rank_and_filter_candidates(shared_title_cands, ctx, dedupe_by_doi=True)
+    elapsed_shared = time.process_time() - t1
+    assert elapsed_shared < 2.0, f"Shared-title distinct-DOI dedupe took {elapsed_shared:.3f}s"
+    assert len(ranked_shared) == 1_200
+    merged_10 = next(c for c in ranked_shared if c.get("doi") == "10.1000/shared-10")
+    assert merged_10["cited_by_count"] == 99
+
 
 def test_ligatures_soft_hyphens_diacritics_and_cjk_tokenization_and_grounding() -> None:
     """Ligatures, soft hyphens, Latin diacritics, and CJK scripts tokenize and ground cleanly."""
@@ -1680,3 +1707,8 @@ def test_numeric_ranges_preserve_positive_upper_bounds_and_keep_unary_negatives(
         ).support_signal
         == "grounded"
     )
+
+    t0 = time.process_time()
+    assert extract_key_numeric_facts(")-1% " * 20_000) == ("-1%",)
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Repeated signed percentage extraction took {elapsed:.3f}s"

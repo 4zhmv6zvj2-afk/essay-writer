@@ -174,25 +174,38 @@ _SPACING_TO_COMBINING = {
 
 _GRAVE_VOWELS = frozenset("AaEeIiOoUu")
 _ACUTE_VOWELS = frozenset("AaEeIiOoUuYy")
+_ACUTE_CLITIC_LETTERS = frozenset("cjly")
 
 
 def _combine_spacing_diacritic(match: re.Match[str]) -> str:
     mark = match.group("mark")
     base = match.group("base")
-    if mark == "\u00b4" and base not in _ACUTE_VOWELS:
-        return match.group(0)
-    if mark == "\u0060":
-        if base not in _GRAVE_VOWELS:
+    text = match.string
+    start = match.start()
+    end = match.end()
+    prev_ch = text[start - 1] if start > 0 else ""
+    next_ch = text[end] if end < len(text) else ""
+    if mark == "\u00b4":
+        if base not in _ACUTE_VOWELS:
             return match.group(0)
-        text = match.string
-        start = match.start()
-        end = match.end()
-        prev_ch = text[start - 1] if start > 0 else ""
-        if prev_ch == "\u0060":
+        if prev_ch.isalpha():
+            if base.isupper() and next_ch.islower():
+                return match.group(0)
+            prev_prev = text[start - 2] if start >= 2 else ""
+            if not prev_prev.isalpha():
+                prev_cf = prev_ch.casefold()
+                if prev_cf in _ACUTE_CLITIC_LETTERS or (prev_cf == "d" and base.casefold() != "e"):
+                    return match.group(0)
+    elif mark == "\u0060":
+        if base not in _GRAVE_VOWELS or prev_ch == "\u0060":
             return match.group(0)
         if not prev_ch.isalpha():
-            next_ch = text[end] if end < len(text) else ""
             if next_ch.isalpha() or next_ch in ("'", "\u2019", "\u0060"):
+                return match.group(0)
+            after_next = text[end + 1] if end + 1 < len(text) else ""
+            if next_ch in (".", ",", ":", ";", "!", "?") and (
+                after_next.isalpha() or after_next in ("'", "\u2019")
+            ):
                 return match.group(0)
     combining = _SPACING_TO_COMBINING[mark]
     composed = unicodedata.normalize("NFC", base + combining)

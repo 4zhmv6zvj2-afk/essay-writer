@@ -17,14 +17,7 @@ _INLINE_ABBREV_WORDS: Final[frozenset[str]] = frozenset(
 _CLAUSE_BOUNDARY_RE: Final[re.Pattern[str]] = re.compile(r"[!?;]|\.(?=\s|$)|:(?=\s|$)")
 _PREFIX_NEGATION_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|[\s(\[\"'])(non|un)\s*-\s*$")
 _BIBLIO_NO_AFTER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:\.\s*(?:\d+|[ivxlc]+\b)|\s*#\s*\d+)", re.IGNORECASE
-)
-_HANGING_NEGATION_BEFORE_COLON_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:not|no|never|without|cannot|none|neither|nor|rarely|seldom|hardly|barely|scarcely|"
-    r"fail(?:s|ed|ing)?\s+to|unable\s+to|lack(?:s|ed|ing)?(?:\s+of)?|"
-    r"(?:little|no|insufficient|scant)\s+evidence(?:\s+(?:of|that))?|"
-    r"contrary\s+to|contradict(?:s|ed)?|refut(?:e|es|ed)|disprov(?:e|es|ed)|[a-z]+n['\u2019]t))\s*$",
-    re.IGNORECASE,
+    r"(?:\.\s*(?:\d+|[ivxlc]+\b)|\s*#\s*\d+)", re.IGNORECASE
 )
 _CLAUSE_NEGATION_CUES: Final[tuple[str, ...]] = (
     "insufficient evidence",
@@ -72,10 +65,15 @@ def _cue_pattern(cue: str) -> str:
     return r"\s+".join(re.escape(part) for part in cue.split())
 
 
+_CLAUSE_NEGATION_BODY: Final[str] = (
+    "|".join(_cue_pattern(cue) for cue in _CLAUSE_NEGATION_CUES) + r"|[a-z]+n['\u2019]t"
+)
 _CLAUSE_NEGATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:"
-    + "|".join(_cue_pattern(cue) for cue in _CLAUSE_NEGATION_CUES)
-    + r"|[a-z]+n['\u2019]t)\b",
+    rf"\b(?:{_CLAUSE_NEGATION_BODY})\b",
+    re.IGNORECASE,
+)
+_HANGING_NEGATION_BEFORE_COLON_RE: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:{_CLAUSE_NEGATION_BODY})(?:\s+(?:of|that))?\s*$",
     re.IGNORECASE,
 )
 _ELLIPSIS_NEGATION_CUES: Final[tuple[str, ...]] = (
@@ -208,7 +206,7 @@ def _is_inline_abbrev_dot(text: str, dot_pos: int) -> bool:
 
 def _has_real_negation(pattern: re.Pattern[str], text: str) -> bool:
     for match in pattern.finditer(text):
-        if match.group(0).casefold() == "no" and _BIBLIO_NO_AFTER_RE.match(text[match.end() :]):
+        if match.group(0).casefold() == "no" and _BIBLIO_NO_AFTER_RE.match(text, match.end()):
             continue
         return True
     return False

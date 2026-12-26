@@ -801,13 +801,56 @@ def test_three_page_edge_strip_preserves_repeated_negation_and_sentence_prose() 
     ]
     assert strip_repeated_edge_headers(prose_pages).count("The authors observed that") == 3
 
+    digit_prose_pages = [
+        "The authors observed 3 findings\nin cohort A across urban sites.",
+        "The authors observed 3 findings\nin cohort B across rural sites.",
+        "The authors observed 3 findings\nin cohort C across coastal sites.",
+    ]
+    assert (
+        strip_repeated_edge_headers(digit_prose_pages).count("The authors observed 3 findings") == 3
+    )
+
+    colon_prose_pages = [
+        "The authors observed that:\ncohort A retention improved.",
+        "The authors observed that:\ncohort B retention improved.",
+        "The authors observed that:\ncohort C retention improved.",
+    ]
+    assert strip_repeated_edge_headers(colon_prose_pages).count("The authors observed that:") == 3
+
+    from essay_writer.citations.pdf_grounding_helpers import (
+        has_header_footer_structure,
+        select_edge_line_indices,
+    )
+
+    overlong_third = [
+        "DOI: 10.1000/edge.1",
+        "Journal of Policy",
+        "Long body paragraph " + ("no. 1 " * 60),
+        "Middle body line.",
+        "Closing body line.",
+    ]
+    assert 2 not in select_edge_line_indices(overlong_third)
+    assert has_header_footer_structure("2024", "#") is True
+    assert (
+        has_header_footer_structure(
+            "The authors observed 3 findings", "the authors observed # findings"
+        )
+        is False
+    )
+    assert (
+        has_header_footer_structure("The authors observed that:", "the authors observed that:")
+        is False
+    )
+
     header_pages = [
-        "Journal of Policy, Vol. 12, No. 4\nCohort A outcomes improved.\n10",
-        "Journal of Policy, Vol. 12, No. 4\nCohort B outcomes improved.\n11",
-        "Journal of Policy, Vol. 12, No. 4\nCohort C outcomes improved.\n12",
+        "Journal of Policy, Vol. 12, No. 4\nPage 3\nCohort A outcomes improved.\nDOI: 10.1000/j.2024\n10",
+        "Journal of Policy, Vol. 12, No. 4\nPage 4\nCohort B outcomes improved.\nDOI: 10.1000/j.2024\n11",
+        "Journal of Policy, Vol. 12, No. 4\nPage 5\nCohort C outcomes improved.\nDOI: 10.1000/j.2024\n12",
     ]
     stripped_headers = strip_repeated_edge_headers(header_pages, printed_pages=("10", "11", "12"))
     assert "Journal of Policy" not in stripped_headers
+    assert "Page 4" not in stripped_headers
+    assert "DOI: 10.1000/j.2024" not in stripped_headers
     assert "Cohort B outcomes improved." in stripped_headers
 
 
@@ -867,6 +910,25 @@ def test_expanded_negation_cues_and_false_positive_guards() -> None:
         )
         is False
     )
+    assert quote_appears_in_text(
+        "recovery improved across clinics.",
+        "The failure analysis confirmed that recovery improved across clinics.",
+    )
+    assert quote_appears_in_text(
+        "notable gains across clinics.",
+        "The protocol showed notable gains across clinics.",
+    )
+    assert quote_appears_in_text(
+        "improved outcomes across sites.",
+        "The study resolved earlier contradictions and improved outcomes across sites.",
+    )
+
+    from essay_writer.domain.quote_grounding import contains_negation_cue
+
+    t0 = time.process_time()
+    assert contains_negation_cue("no. 1 " * 20_000) is False
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Bibliographic 'no. 1' negation scan took {elapsed:.3f}s"
 
 
 def test_question_polarity_flip_guards_across_trailing_context_and_omitted_punct() -> None:

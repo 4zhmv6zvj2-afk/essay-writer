@@ -5,6 +5,7 @@ Depends solely on stdlib, ``camp_cite.identifiers``, and ``essay_writer.domain.m
 
 from __future__ import annotations
 
+import heapq
 import html
 import re
 import unicodedata
@@ -137,6 +138,8 @@ def strip_jats_html(text: object) -> str:
 
 def transliterate_unicode(value: str) -> str:
     """NFC + Latin diacritic/Nordic transliteration while preserving non-Latin scripts (e.g. CJK)."""
+    if value.isascii():
+        return value.lower()
     nfc = unicodedata.normalize("NFC", value).translate(_LATIN_TRANSLIT_TABLE)
     nfkd = unicodedata.normalize("NFKD", nfc)
     stripped = "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
@@ -352,6 +355,76 @@ def find_matching_dedup_slot(
     return None
 
 
+_ELIGIBLE_DOI_KINDS: Final[tuple[tuple[int, ...], ...]] = ((0, 1, 2), (0, 2), (0, 1))
+
+
+def _doi_kind(doi_key: str) -> int:
+    return 0 if not doi_key else (1 if is_preprint_doi(doi_key) else 2)
+
+
+class _TitleDedupIndex:
+    def __init__(self) -> None:
+        self._slot_kind: list[int] = []
+        self._slot_surnames: list[frozenset[str]] = []
+        self._slot_titles: list[set[str]] = []
+        self._heaps: dict[tuple[str, int, str | None], list[int]] = {}
+
+    def _push(self, title_key: str, slot: int, kind: int, surnames: frozenset[str]) -> None:
+        heapq.heappush(self._heaps.setdefault((title_key, kind, None), []), slot)
+        if not surnames:
+            heapq.heappush(self._heaps.setdefault((title_key, kind, ""), []), slot)
+            return
+        for surname in surnames:
+            heapq.heappush(self._heaps.setdefault((title_key, kind, surname), []), slot)
+
+    def add(self, slot: int, title_key: str, kind: int, surnames: frozenset[str]) -> None:
+        self._slot_kind.append(kind)
+        self._slot_surnames.append(surnames)
+        titles = {title_key} if title_key else set()
+        self._slot_titles.append(titles)
+        if title_key:
+            self._push(title_key, slot, kind, surnames)
+
+    def update(self, slot: int, title_key: str, kind: int, surnames: frozenset[str]) -> None:
+        changed = kind != self._slot_kind[slot] or surnames != self._slot_surnames[slot]
+        self._slot_kind[slot] = kind
+        self._slot_surnames[slot] = surnames
+        titles = self._slot_titles[slot]
+        if changed:
+            if title_key:
+                titles.add(title_key)
+            for tk in titles:
+                self._push(tk, slot, kind, surnames)
+        elif title_key and title_key not in titles:
+            titles.add(title_key)
+            self._push(title_key, slot, kind, surnames)
+
+    def _peek(self, title_key: str, kind: int, key: str | None) -> int | None:
+        heap = self._heaps.get((title_key, kind, key))
+        while heap:
+            slot = heap[0]
+            if self._slot_kind[slot] == kind and (
+                key is None
+                or (key == "" and not self._slot_surnames[slot])
+                or (key != "" and key in self._slot_surnames[slot])
+            ):
+                return slot
+            heapq.heappop(heap)
+        return None
+
+    def find(self, title_key: str, kind: int, surnames: frozenset[str]) -> int | None:
+        if not title_key:
+            return None
+        best: int | None = None
+        keys: tuple[str | None, ...] = (None,) if not surnames else ("", *surnames)
+        for target_kind in _ELIGIBLE_DOI_KINDS[kind]:
+            for key in keys:
+                hit = self._peek(title_key, target_kind, key)
+                if hit is not None and (best is None or hit < best):
+                    best = hit
+        return best
+
+
 def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
     entries: Sequence[EntryT],
     *,
@@ -363,39 +436,39 @@ def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
 ) -> list[EntryT]:
     """Single-owner deduplication preserving distinct non-preprint DOIs and merging twin metadata."""
     deduped: list[EntryT] = []
-    deduped_cands: list[CandidateT] = []
     doi_to_slot: dict[str, int] = {}
-    title_to_slots: dict[str, list[int]] = {}
+    title_index = _TitleDedupIndex()
     for entry in entries:
         cand = get_candidate(entry)
         doi_key = canonical_doi(cand.get("doi"))
         title_key = title_key_fn(cand.get("title"))
-        existing_slot = find_matching_dedup_slot(
-            cand,
-            doi_key,
-            title_key,
-            doi_to_slot,
-            title_to_slots,
-            deduped_cands,
+        kind = _doi_kind(doi_key)
+        surnames = frozenset(candidate_author_surnames(cand))
+        existing_slot = (
+            doi_to_slot[doi_key]
+            if (doi_key and doi_key in doi_to_slot)
+            else title_index.find(title_key, kind, surnames)
         )
         if existing_slot is None:
             slot = len(deduped)
             deduped.append(entry)
-            deduped_cands.append(cand)
             if doi_key:
                 doi_to_slot[doi_key] = slot
-            if title_key:
-                title_to_slots.setdefault(title_key, []).append(slot)
+            title_index.add(slot, title_key, kind, surnames)
             continue
         merged_entry = merge_entries(
             deduped[existing_slot], entry, merge_duplicate_candidate_metadata
         )
         deduped[existing_slot] = merged_entry
         winner_cand = get_candidate(merged_entry)
-        deduped_cands[existing_slot] = winner_cand
-        for key_doi in (doi_key, canonical_doi(winner_cand.get("doi"))):
+        winner_doi = canonical_doi(winner_cand.get("doi"))
+        for key_doi in (doi_key, winner_doi):
             if key_doi and key_doi not in doi_to_slot:
                 doi_to_slot[key_doi] = existing_slot
-        if title_key and existing_slot not in title_to_slots.get(title_key, ()):
-            title_to_slots.setdefault(title_key, []).append(existing_slot)
+        title_index.update(
+            existing_slot,
+            title_key,
+            _doi_kind(winner_doi),
+            frozenset(candidate_author_surnames(winner_cand)),
+        )
     return deduped

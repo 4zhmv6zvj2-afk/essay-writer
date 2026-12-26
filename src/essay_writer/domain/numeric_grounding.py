@@ -12,20 +12,10 @@ from collections.abc import Callable, Collection, Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
+from essay_writer.domain.page_seam import LIGATURE_SOFT_HYPHEN_TRANS
+
 HYPHEN_LINEWRAP_EXT_RE: Final[re.Pattern[str]] = re.compile(
     r"([A-Za-z])[-\u2010\u2011\u00ad][ \t]*+\r?\n[ \t]*+([a-z])"
-)
-_LIGATURE_SOFT_HYPHEN_TRANS: Final[dict[int, str | None]] = str.maketrans(
-    {
-        "\ufb00": "ff",
-        "\ufb01": "fi",
-        "\ufb02": "fl",
-        "\ufb03": "ffi",
-        "\ufb04": "ffl",
-        "\ufb05": "st",
-        "\ufb06": "st",
-        "\u00ad": None,
-    }
 )
 _RANGE_LHS_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:%|percent|per\s+cent|\d(?:[ \t]*+"
@@ -126,13 +116,21 @@ def round_half_up_signed_int(raw_num: str, sign: str = "") -> str | None:
     return str(mag)
 
 
+def unwrap_line_hyphens(text: str, *, strip_soft_hyphen: bool = False) -> str:
+    """Join hyphen/soft-hyphen line-wraps in O(N), skipping regex work on single-line text."""
+    out = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text) if "\n" in text else text
+    if strip_soft_hyphen and "\u00ad" in out:
+        return out.replace("\u00ad", "")
+    return out
+
+
 def _unary_sign(cleaned: str, sign_pos: int, sign_char: str, *, gap: str) -> str:
     if not sign_char:
         return ""
     if sign_char in ("-", "\u2212"):
         tight_left = sign_pos > 0 and cleaned[sign_pos - 1] not in (" ", "\t")
         if gap or tight_left:
-            prev = cleaned[:sign_pos].rstrip(" \t")
+            prev = cleaned[max(0, sign_pos - 64) : sign_pos].rstrip(" \t")
             if prev and _RANGE_LHS_RE.search(prev) is not None:
                 return ""
     return sign_char
@@ -183,7 +181,7 @@ def extract_numeric_facts_v2(
     """Extract signed, scaled, half-up-rounded numeric facts in linear O(N) time."""
     if not isinstance(text, str) or not text:
         return ()
-    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text).translate(_LIGATURE_SOFT_HYPHEN_TRANS)
+    dehyphenated = unwrap_line_hyphens(text).translate(LIGATURE_SOFT_HYPHEN_TRANS)
     dehyphenated = _THIN_THOUSANDS_RE.sub("", dehyphenated)
     cleaned = clean_text_fn(dehyphenated) if clean_text_fn is not None else dehyphenated
     cleaned = unicodedata.normalize("NFC", cleaned)

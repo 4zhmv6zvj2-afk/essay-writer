@@ -1051,12 +1051,19 @@ def test_two_column_extraction_excludes_rotated_vertical_margin_watermarks() -> 
 def test_normalize_page_text_preserves_tex_quotes_and_acute_apostrophes() -> None:
     """TeX backtick quotes and acute apostrophes stay intact while real diacritics recompose."""
     got = pdf_extract.normalize_page_text(
-        "The policy proved `effective' and ``available''. It\u00b4s Smith\u00b4s view on `a'."
+        "The policy proved `effective' and ``available''. It\u00b4s Smith\u00b4s view on `a', `e.g.' and `i.e.'."
     )
     assert "`effective'" in got
     assert "``available''" in got
     assert "It\u00b4s Smith\u00b4s" in got
     assert "`a'" in got
+    assert "`e.g.'" in got
+    assert "`i.e.'" in got
+
+    clitics = pdf_extract.normalize_page_text(
+        "c\u00b4est d\u00b4accord for y\u00b4all and D\u00b4Angelo."
+    )
+    assert clitics == "c\u00b4est d\u00b4accord for y\u00b4all and D\u00b4Angelo."
 
     accented = pdf_extract.normalize_page_text(
         "M\u00a8uller wrote a r\u00b4esum\u00b4e at a caf\u00b4e tr\u0060es d\u00b4ej\u0060a \u0060a la carte fran\u00b8cais."
