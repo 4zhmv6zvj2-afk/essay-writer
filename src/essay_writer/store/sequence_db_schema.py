@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -234,6 +235,76 @@ def stream_sha256_regular_nofollow(
         return None
     finally:
         os.close(fd)
+
+
+_DELIVERABLE_PATH_SHA_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("docx_path", "docx_sha256"),
+    ("findings_path", "findings_sha256"),
+    ("comments_path", "comments_sha256"),
+    ("track_changes_path", "track_changes_sha256"),
+    ("provenance_path", "provenance_sha256"),
+)
+_DELIVERABLE_FILE_SHA_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("docx_file", "docx_sha256"),
+    ("findings_file", "findings_sha256"),
+    ("comments_file", "comments_sha256"),
+    ("track_changes_file", "track_changes_sha256"),
+    ("provenance_file", "provenance_sha256"),
+)
+
+
+def _record_paired_hashes(
+    target: dict[str, str],
+    source: Mapping[str, Any],
+    pairs: Sequence[tuple[str, str]],
+) -> None:
+    for path_key, sha_key in pairs:
+        raw_path = source.get(path_key)
+        raw_sha = source.get(sha_key)
+        if (
+            isinstance(raw_path, str)
+            and raw_path.strip()
+            and isinstance(raw_sha, str)
+            and raw_sha.strip()
+        ):
+            target.setdefault(Path(raw_path.strip()).name, raw_sha.strip().lower())
+
+
+def extract_compiled_deliverable_hashes(
+    deliverables_raw: str | None,
+    *,
+    compiled_event_details_json: str | None,
+    target_sha: str,
+) -> dict[str, str]:
+    """Extract recorded deliverable SHA-256 hex digests keyed by filename."""
+    hashes: dict[str, str] = {}
+    if deliverables_raw is not None:
+        try:
+            parsed = json.loads(deliverables_raw)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            raw_hashes = parsed.get("sha256")
+            if isinstance(raw_hashes, dict):
+                for name, digest in raw_hashes.items():
+                    if (
+                        isinstance(name, str)
+                        and name.strip()
+                        and isinstance(digest, str)
+                        and digest.strip()
+                    ):
+                        hashes[Path(name.strip()).name] = digest.strip().lower()
+            _record_paired_hashes(hashes, parsed, _DELIVERABLE_PATH_SHA_PAIRS)
+    if compiled_event_details_json is not None:
+        try:
+            details = json.loads(compiled_event_details_json)
+        except json.JSONDecodeError:
+            details = None
+        if isinstance(details, dict):
+            ev_ir = details.get("ir_sha256")
+            if isinstance(ev_ir, str) and bool(target_sha) and ev_ir.strip() == target_sha:
+                _record_paired_hashes(hashes, details, _DELIVERABLE_FILE_SHA_PAIRS)
+    return hashes
 
 
 def lookup_expected_deliverable_sha256(
