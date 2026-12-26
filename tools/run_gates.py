@@ -1,7 +1,8 @@
 """Run the checkout gate and stamp a clean full pass.
 
-The fast gate is the checkout half of CI. ``--full`` adds the Python 3.12
-coverage run and the sdist job from ``.github/workflows/ci.yml``: it calls
+The fast gate is the checkout half of CI. ``--full`` runs the pytest step once
+with branch coverage (matching CI's Python 3.15 ``sys.monitoring`` cell) and
+adds the sdist job from ``.github/workflows/ci.yml``: it calls
 ``tools/reproducible_build.py`` (which normalizes the tarball through
 ``tools/normalize_sdist.py``), then extracts that sdist and runs pytest there.
 
@@ -14,10 +15,10 @@ not the worktree:
     python tools/run_gates.py --json
 
 Exit 1 when a step fails. Exit 2 when the environment cannot run the gate
-(not a git repo, Python older than 3.12, or ``--full`` without uv / Python 3.12).
-A failing step deletes a previous stamp for the same HEAD. A missing or stale
-stamp is not a reason to keep going; ``tools/tag_release.py`` reads the file
-and refuses on its own.
+(not a git repo, Python older than 3.12, or ``--full`` without coverage /
+pytest-cov). A failing step deletes a previous stamp for the same HEAD. A
+missing or stale stamp is not a reason to keep going; ``tools/tag_release.py``
+reads the file and refuses on its own.
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,7 +54,15 @@ FAST_STEPS = (
     "pin_audit",
     "pytest",
 )
-FULL_STEPS = FAST_STEPS + ("coverage312", "sdist")
+FULL_STEPS = FAST_STEPS + ("sdist",)
+COVERAGE_ARGS = (
+    "--cov=essay_writer",
+    "--cov=camp_cite",
+    "--cov=decision_model",
+    "--cov=essay_ui",
+    "--cov-report=term",
+    "--cov-fail-under=83",
+)
 SDIST_REQUIRED = (
     "tests/conftest.py",
     "tests/helpers.py",
@@ -166,12 +174,13 @@ def main(argv: list[str] | None = None) -> int:
     if root is None:
         return _finish(2, [root_error], args.json, mode, {}, started)
 
-    if args.full and shutil.which("uv") is None:
-        return _finish(2, ["run_gates --full needs uv on PATH"], args.json, mode, {}, started)
-    if args.full and not _python_312_available():
+    if args.full and (
+        importlib.util.find_spec("coverage") is None
+        or importlib.util.find_spec("pytest_cov") is None
+    ):
         return _finish(
             2,
-            ["run_gates --full needs a Python 3.12 interpreter (uv python find 3.12)"],
+            ["run_gates --full needs coverage and pytest-cov in the current interpreter"],
             args.json,
             mode,
             {},
@@ -200,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     names = FULL_STEPS if args.full else FAST_STEPS
     for name in names:
         step_started = time.perf_counter()
-        code, output = _run_step(name, root, allow_dirty=args.allow_dirty)
+        code, output = _run_step(name, root, allow_dirty=args.allow_dirty, full=args.full)
         elapsed = time.perf_counter() - step_started
         state = "pass" if code == 0 else "fail"
         results[name] = state
@@ -223,9 +232,13 @@ def main(argv: list[str] | None = None) -> int:
     return _finish(0, [line, f"stamp {stamp_path}"], args.json, mode, results, started)
 
 
-def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int, str]:
-    if name == "coverage312":
-        return _run_coverage(root)
+def _run_step(
+    name: str,
+    root: Path,
+    *,
+    allow_dirty: bool = False,
+    full: bool = False,
+) -> tuple[int, str]:
     if name == "sdist":
         return _run_sdist(root)
     if name == "ruff":
@@ -258,6 +271,7 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
         "pytest",
         "-q",
         *_pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None),
+        *(COVERAGE_ARGS if full else ()),
     ]
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
@@ -277,83 +291,6 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
         cwd=root,
         env=_child_env(skip_subprocess_lint=(name == "pytest")),
     )
-
-
-def _run_coverage(root: Path) -> tuple[int, str]:
-    """Run the 3.12 coverage command without replacing the project environment.
-
-    ``uv run --python 3.12`` otherwise recreates ``.venv`` and drops the dev
-    extra, which removes pytest-cov and the build tools the sdist step needs.
-    """
-    env = _child_env()
-    with tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-") as venv_tmp:
-        os.chmod(venv_tmp, 0o700)
-        code, text = command(
-            ["uv", "venv", "--python", "3.12", venv_tmp],
-            cwd=root,
-            env=env,
-        )
-        if code != 0:
-            return code, text
-        venv_python = (
-            Path(venv_tmp)
-            / ("Scripts" if os.name == "nt" else "bin")
-            / ("python.exe" if os.name == "nt" else "python")
-        )
-        code, text = command(
-            [
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                str(venv_python),
-                "--require-hashes",
-                "-r",
-                "requirements-build.txt",
-                "-r",
-                "requirements-ci.txt",
-            ],
-            cwd=root,
-            env=env,
-        )
-        if code != 0:
-            return code, text
-        code, text = command(
-            [
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                str(venv_python),
-                "--no-build-isolation",
-                "--no-deps",
-                "-e",
-                ".",
-            ],
-            cwd=root,
-            env=env,
-        )
-        if code != 0:
-            return code, text
-        return command(
-            [
-                str(venv_python),
-                "-m",
-                "pytest",
-                "-q",
-                "-n",
-                "auto",
-                "--dist=worksteal",
-                "--cov=essay_writer",
-                "--cov=camp_cite",
-                "--cov=decision_model",
-                "--cov=essay_ui",
-                "--cov-report=term",
-                "--cov-fail-under=83",
-            ],
-            cwd=root,
-            env=_child_env(skip_subprocess_lint=True),
-        )
 
 
 def _run_sdist(root: Path) -> tuple[int, str]:
@@ -541,11 +478,6 @@ def head(root: Path) -> str | None:
     if code != 0 or not text.strip():
         return None
     return text.strip()
-
-
-def _python_312_available() -> bool:
-    code, text = command(["uv", "python", "find", "3.12"])
-    return code == 0 and bool(text.strip())
 
 
 def _pytest_parallel_args(*, xdist_available: bool) -> list[str]:
