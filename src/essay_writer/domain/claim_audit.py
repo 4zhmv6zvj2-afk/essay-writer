@@ -188,9 +188,6 @@ _PAGE_RANGE_PART_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
-# Deterministic anti-score / anti-grade-prediction patterns.
-# Legitimate rubric criterion weights (e.g. "Critical evaluation (30%)", "weight 40%",
-# "Band: Distinction (75%)") and empirical percentages ("fell 18%") remain cleanly allowed.
 _MARK_OUT_OF_100_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\d)(?:100|\d{1,2})\s*(?:/|out\s+of)\s*100\b"
     r"(?!\s+(?:participants?|patients?|respondents?|subjects?|cases?|people|individuals?|"
@@ -465,7 +462,6 @@ def extract_source_disagreements(
             }
         )
 
-    # 1. Explicit counter_evidence and method_critique nodes.
     for node in claim_graph.nodes:
         if node.rhetorical_move not in {"counter_evidence", "method_critique"}:
             continue
@@ -478,7 +474,6 @@ def extract_source_disagreements(
         involved = [*contrasting[:1], *node_sids[:2]] if contrasting else node_sids[:2]
         _add_tension(node=node, sids=involved, kind="counter_evidence")
 
-    # 2. Multi-source tension / synthesis nodes comparing 2+ opened papers.
     for node in claim_graph.nodes:
         node_sids = list(dict.fromkeys(ref.source_id for ref in node.evidence_refs))
         if len(node_sids) < 2:
@@ -494,12 +489,16 @@ def extract_claim_audit_items(
     evidence: EvidenceCatalog | None,
     source_texts_by_id: Mapping[str, str] | None = None,
     *,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
     max_excerpt_chars: int = 600,
 ) -> list[dict[str, Any]]:
     """Pair every cited sentence (``@S#``) with bounded opened-paper excerpts for review."""
     if max_excerpt_chars <= 0:
         raise ValueError("max_excerpt_chars must be positive")
-    grounding_index = SourceGroundingIndex(source_texts_by_id)
+    grounding_index = SourceGroundingIndex(
+        source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
+    )
     items: list[dict[str, Any]] = []
 
     for section in manuscript.sections:
@@ -1264,7 +1263,6 @@ def build_examiner_briefing(
     if custom_summary and not contains_numeric_grade_prediction(custom_summary):
         return custom_summary
 
-    # Synthesize a crisp 2-3 sentence qualitative briefing from rubric_rows & contract criteria.
     weak_parts: list[str] = []
     fix_parts: list[str] = []
     for row in verdict.rubric_rows:

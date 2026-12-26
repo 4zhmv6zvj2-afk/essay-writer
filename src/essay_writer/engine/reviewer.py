@@ -220,7 +220,10 @@ def inspect_for_review(
     gate_report = evaluation.gate_report
 
     raw_claim_items = extract_claim_audit_items(
-        manuscript, evidence, evaluation.loaded_evidence.texts_by_source_id
+        manuscript,
+        evidence,
+        evaluation.loaded_evidence.texts_by_source_id,
+        page_maps_by_source_id=evaluation.loaded_evidence.page_maps_by_source_id,
     )
     eligible_sids = [
         unit.sentence_id
@@ -385,7 +388,6 @@ def build_review_verdict(
                 f"claim_support_notes[{idx}] must be ClaimSupportNote, got {type(note).__name__}"
             )
 
-    # Anti-score guard: refuse numeric marks out of 100 or grade predictions before sealing.
     cleaned_summary = examiner_summary.strip()
     if cleaned_summary and contains_numeric_grade_prediction(cleaned_summary):
         raise RubricNumericScoreError(
@@ -427,8 +429,6 @@ def build_review_verdict(
             seen_keys.add(key)
             merged_findings.append(finding)
 
-    # Surface hard gate blockers, then blocker claim-source contradictions,
-    # then Gate 3/4 voice & stylometry advisories, then reviewer-supplied craft findings.
     for finding in context.gate_report.blockers:
         _add_finding(finding)
     for note in blocker_claim_notes:

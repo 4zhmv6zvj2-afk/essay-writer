@@ -313,6 +313,7 @@ def save_draft_section_free_edit(
         gathered_texts=loaded.gathered_texts,
         source_texts_by_id=loaded.texts_by_source_id,
         edge_stripped_source_texts_by_id=loaded.edge_stripped_texts_by_source_id,
+        page_maps_by_source_id=loaded.page_maps_by_source_id,
         disk_blockers=(),
     )
 
