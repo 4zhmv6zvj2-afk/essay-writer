@@ -392,37 +392,29 @@ def _floor_record(
     if isinstance(clash, str) and clash.strip():
         notes.append(clash.strip())
     if counts:
-        return {
-            "floor": counts[0],
-            "floor_from": "stated",
-            "words": words,
-            "stated_counts": counts,
-            "writing_limit": limit,
-            "length_note": "",
-            "word_clash": clash or "",
-            "word_totals": totals,
-            "notes": notes,
-        }
-    if isinstance(words, int) and words > 0:
-        return {
-            "floor": rate_for_words(words),
-            "floor_from": "word_rate",
-            "words": words,
-            "stated_counts": [],
-            "writing_limit": limit,
-            "length_note": "",
-            "word_clash": clash or "",
-            "word_totals": totals,
-            "notes": notes,
-        }
-    notes.insert(0, NO_LENGTH)
+        floor_val, floor_from, stated_words, length_note = counts[0], "stated", words, ""
+    elif isinstance(words, int) and words > 0:
+        floor_val, floor_from, stated_words, length_note = (
+            rate_for_words(words),
+            "word_rate",
+            words,
+            "",
+        )
+    else:
+        notes.insert(0, NO_LENGTH)
+        floor_val, floor_from, stated_words, length_note = (
+            rate_for_words(None),
+            "no_length",
+            None,
+            NO_LENGTH,
+        )
     return {
-        "floor": rate_for_words(None),
-        "floor_from": "no_length",
-        "words": None,
-        "stated_counts": [],
+        "floor": floor_val,
+        "floor_from": floor_from,
+        "words": stated_words,
+        "stated_counts": counts if floor_from == "stated" else [],
         "writing_limit": limit,
-        "length_note": NO_LENGTH,
+        "length_note": length_note,
         "word_clash": clash or "",
         "word_totals": totals,
         "notes": notes,
@@ -569,13 +561,12 @@ def _number(token: str) -> int:
 
 
 def _span_is_word_or_percent(sentence: str, start: int, end: int) -> bool:
-    for match in _WORD_COUNT.finditer(sentence):
-        if match.span(1) == (start, end):
-            return True
-    for match in _WORD_RANGE.finditer(sentence):
-        if match.span(1) == (start, end) or match.span(2) == (start, end):
-            return True
-    return any(match.span(1) == (start, end) for match in _PERCENT.finditer(sentence))
+    span = (start, end)
+    return (
+        any(m.span(1) == span for m in _WORD_COUNT.finditer(sentence))
+        or any(span in (m.span(1), m.span(2)) for m in _WORD_RANGE.finditer(sentence))
+        or any(m.span(1) == span for m in _PERCENT.finditer(sentence))
+    )
 
 
 def _wordish(sentence: str) -> bool:
@@ -583,28 +574,22 @@ def _wordish(sentence: str) -> bool:
 
 
 def _reply_strings(reply: Any) -> list[str]:
-    if reply is None:
-        return []
     if isinstance(reply, list):
         return [item for item in reply if isinstance(item, str)]
-    if isinstance(reply, str):
-        text = reply.strip()
-        if not text:
-            return []
-        if text.startswith("["):
-            try:
-                parsed = json.loads(text)
-            except json.JSONDecodeError:
-                parsed = None
-            if isinstance(parsed, list):
-                return [item for item in parsed if isinstance(item, str)]
-        lines = []
-        for line in text.splitlines():
-            cleaned = re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip()
-            if cleaned:
-                lines.append(cleaned)
-        return lines
-    return []
+    if not isinstance(reply, str) or not (text := reply.strip()):
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, str)]
+    return [
+        cleaned
+        for line in text.splitlines()
+        if (cleaned := re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip())
+    ]
 
 
 def _norm(text: str) -> str:
@@ -616,46 +601,41 @@ def _called(block: object) -> bool:
 
 
 def _discovery_refused(questions: list[dict[str, Any]]) -> bool:
-    for item in questions:
-        for key in ("openalex", "consensus"):
-            block = item.get(key)
-            if isinstance(block, dict) and isinstance(block.get("refused"), dict):
-                return True
-    return False
+    return any(
+        isinstance((block := item.get(key)), dict) and isinstance(block.get("refused"), dict)
+        for item in questions
+        for key in ("openalex", "consensus")
+    )
 
 
 def _any_hits(questions: list[dict[str, Any]]) -> bool:
-    for item in questions:
-        for key in ("openalex", "consensus"):
-            block = item.get(key)
-            hits = block.get("hits") if isinstance(block, dict) else None
-            if isinstance(hits, list) and hits:
-                return True
-    return False
+    return any(
+        isinstance((block := item.get(key)), dict)
+        and isinstance((hits := block.get("hits")), list)
+        and bool(hits)
+        for item in questions
+        for key in ("openalex", "consensus")
+    )
 
 
 def _all_empty(questions: list[dict[str, Any]]) -> bool:
-    if not questions:
-        return False
-    return not _any_hits(questions)
+    return bool(questions) and not _any_hits(questions)
 
 
 def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
-
     lines: list[str] = []
     for item in questions:
         for name, key in (("OpenAlex", "openalex"), ("Consensus", "consensus")):
             block = item.get(key)
-            if not isinstance(block, dict):
-                continue
-            refused = block.get("refused")
+            refused = block.get("refused") if isinstance(block, dict) else None
             if not isinstance(refused, dict):
                 continue
-            detail = refused.get("detail")
-            if not isinstance(detail, str) or not detail.strip():
-                detail = "no reason given"
-            else:
-                detail = debug_log.scrub(detail)
+            raw_detail = refused.get("detail")
+            detail = (
+                debug_log.scrub(raw_detail)
+                if isinstance(raw_detail, str) and raw_detail.strip()
+                else "no reason given"
+            )
             status = refused.get("status")
             code = (
                 f"HTTP {status}: "
@@ -673,9 +653,7 @@ def _empty_sentence(
 ) -> str:
     parts: list[str] = []
     called = [
-        name
-        for name, flag in (("OpenAlex", openalex_called), ("Consensus", consensus_called))
-        if flag
+        n for n, flag in (("OpenAlex", openalex_called), ("Consensus", consensus_called)) if flag
     ]
     if len(called) == 1:
         parts.append(f"{called[0]} was called.")
@@ -690,16 +668,14 @@ def _empty_sentence(
 
 
 def _unpaywall_missing(questions: list[dict[str, Any]]) -> bool:
-    for item in questions:
-        rows = item.get("unpaywall")
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if isinstance(row, dict) and row.get("skipped") == "no-email":
-                return True
-        if item.get("unpaywall_skipped") == "no-email":
-            return True
-    return False
+    return any(
+        item.get("unpaywall_skipped") == "no-email"
+        or (
+            isinstance((rows := item.get("unpaywall")), list)
+            and any(isinstance(row, dict) and row.get("skipped") == "no-email" for row in rows)
+        )
+        for item in questions
+    )
 
 
 def _is_brief_locator(locator: str) -> bool:

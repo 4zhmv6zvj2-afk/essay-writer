@@ -41,6 +41,7 @@ from typing import Any, Literal
 
 from decision_model.types import MAX_POST_BODY_BYTES as MAX_POST_BODY_BYTES
 from essay_writer.diagnostics.incident import note
+from essay_writer.research.oa_links import clean_http_url
 from essay_writer.research.safe_url_read import (
     QUOTA_INSPECT_BYTES as _QUOTA_INSPECT_BYTES,
 )
@@ -536,25 +537,19 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         new = super().redirect_request(req, fp, code, msg, headers, clean)
         if new is not None:
             new._safe_url_addresses = addresses  # type: ignore[attr-defined]
-            if allowed_hosts is not None:
-                new._safe_url_allowed_hosts = allowed_hosts  # type: ignore[attr-defined]
             new._safe_url_allow_redirects = getattr(req, "_safe_url_allow_redirects", True)  # type: ignore[attr-defined]
+            for attr in ("_safe_url_allowed_hosts", "_safe_url_clock", "_safe_url_dns_clock"):
+                if (val := getattr(req, attr, None)) is not None:
+                    setattr(new, attr, val)
             if isinstance(deadline_at, (int, float)) and not isinstance(deadline_at, bool):
                 new._safe_url_deadline_at = deadline_at  # type: ignore[attr-defined]
-            if remaining is not None:
-                c_timeout = _cap_timeout(getattr(req, "_connect_timeout", None), remaining)
-                r_timeout = _cap_timeout(getattr(req, "_read_timeout", None), remaining)
-                new._connect_timeout = c_timeout  # type: ignore[attr-defined]
-                new._read_timeout = r_timeout  # type: ignore[attr-defined]
-            else:
-                if hasattr(req, "_connect_timeout"):
-                    new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
-                if hasattr(req, "_read_timeout"):
-                    new._read_timeout = req._read_timeout  # type: ignore[attr-defined]
-            if clock is not None:
-                new._safe_url_clock = clock  # type: ignore[attr-defined]
-            if dns_clock is not None:
-                new._safe_url_dns_clock = dns_clock  # type: ignore[attr-defined]
+            for timeout_attr in ("_connect_timeout", "_read_timeout"):
+                if remaining is not None:
+                    setattr(
+                        new, timeout_attr, _cap_timeout(getattr(req, timeout_attr, None), remaining)
+                    )
+                elif hasattr(req, timeout_attr):
+                    setattr(new, timeout_attr, getattr(req, timeout_attr))
             if (target.hostname or "").casefold() != (base.hostname or "").casefold():
                 for key in list(new.headers):
                     if key.casefold() in _SENSITIVE_HEADERS:
@@ -570,57 +565,50 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Any,
     ) -> Any:
-        if getattr(req, "_safe_url_allow_redirects", True) is False:
-            if fp is not None:
-                _close(fp)
-            raise BlockedURL("redirects are not allowed")
-        if "location" in headers:
-            newurl = headers["location"]
-        elif "uri" in headers:
-            newurl = headers["uri"]
-        else:
-            return None
-        if (
-            not isinstance(newurl, str)
-            or not newurl.strip()
-            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in newurl)
-            or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in newurl.strip())
-        ):
-            if fp is not None:
-                _close(fp)
-            raise BlockedURL("the redirect target contains a control character")
         try:
-            urlparts = urllib.parse.urlparse(newurl)
-        except ValueError:
-            if fp is not None:
-                _close(fp)
-            raise BlockedURL("the redirect target could not be parsed") from None
-        if urlparts.scheme.casefold() not in ("http", "https", ""):
-            if fp is not None:
-                _close(fp)
-            raise BlockedURL("only http and https are allowed")
-        if not urlparts.path and urlparts.netloc:
-            urlparts = urlparts._replace(path="/")
-        newurl = urllib.parse.urlunparse(urlparts)
-        newurl = urllib.parse.quote(newurl, encoding="utf-8", safe=string.punctuation)
-        newurl = urllib.parse.urljoin(req.full_url, newurl)
-        try:
+            if getattr(req, "_safe_url_allow_redirects", True) is False:
+                raise BlockedURL("redirects are not allowed")
+            if "location" in headers:
+                newurl = headers["location"]
+            elif "uri" in headers:
+                newurl = headers["uri"]
+            else:
+                return None
+            if (
+                not isinstance(newurl, str)
+                or not newurl.strip()
+                or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in newurl)
+                or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in newurl.strip())
+            ):
+                raise BlockedURL("the redirect target contains a control character")
+            try:
+                urlparts = urllib.parse.urlparse(newurl)
+            except ValueError:
+                raise BlockedURL("the redirect target could not be parsed") from None
+            if urlparts.scheme.casefold() not in ("http", "https", ""):
+                raise BlockedURL("only http and https are allowed")
+            if not urlparts.path and urlparts.netloc:
+                urlparts = urlparts._replace(path="/")
+            newurl = urllib.parse.urlunparse(urlparts)
+            newurl = urllib.parse.quote(newurl, encoding="utf-8", safe=string.punctuation)
+            newurl = urllib.parse.urljoin(req.full_url, newurl)
             new = self.redirect_request(req, fp, code, msg, headers, newurl)
+            if new is None:
+                return None
+            if hasattr(req, "redirect_dict"):
+                visited = new.redirect_dict = req.redirect_dict  # type: ignore[attr-defined]
+                if (
+                    visited.get(newurl, 0) >= self.max_repeats
+                    or len(visited) >= self.max_redirections
+                ):
+                    raise BlockedURL(REDIRECT_COPY)
+            else:
+                visited = new.redirect_dict = req.redirect_dict = {}  # type: ignore[attr-defined]
+            visited[newurl] = visited.get(newurl, 0) + 1
         except BaseException:
             if fp is not None:
                 _close(fp)
             raise
-        if new is None:
-            return None
-        if hasattr(req, "redirect_dict"):
-            visited = new.redirect_dict = req.redirect_dict  # type: ignore[attr-defined]
-            if visited.get(newurl, 0) >= self.max_repeats or len(visited) >= self.max_redirections:
-                if fp is not None:
-                    _close(fp)
-                raise BlockedURL(REDIRECT_COPY)
-        else:
-            visited = new.redirect_dict = req.redirect_dict = {}  # type: ignore[attr-defined]
-        visited[newurl] = visited.get(newurl, 0) + 1
         # Close without reading so an attacker's redirect response cannot bypass max_bytes.
         if fp is not None:
             _close(fp)
@@ -854,37 +842,34 @@ class _PinningHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req, context=self._pin_context)
 
 
+def _make_opener(
+    *, cookie_jar: http.cookiejar.CookieJar | None = None
+) -> urllib.request.OpenerDirector:
+    opener = urllib.request.OpenerDirector()
+    handlers: list[Any] = [
+        _GuardedRedirectHandler(),
+        _PinningHTTPHandler(),
+        _PinningHTTPSHandler(context=_ssl_context()),
+    ]
+    if cookie_jar is not None:
+        handlers.append(urllib.request.HTTPCookieProcessor(cookie_jar))
+    handlers.extend((urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()))
+    for handler in handlers:
+        opener.add_handler(handler)
+    return opener
+
+
 def _opener() -> urllib.request.OpenerDirector:
     """One private opener with only HTTP/HTTPS pinning handlers and no proxy/file/ftp/data."""
     global _DEFAULT_OPENER
     if _DEFAULT_OPENER is None:
-        opener = urllib.request.OpenerDirector()
-        for handler in (
-            _GuardedRedirectHandler(),
-            _PinningHTTPHandler(),
-            _PinningHTTPSHandler(context=_ssl_context()),
-            urllib.request.HTTPDefaultErrorHandler(),
-            urllib.request.HTTPErrorProcessor(),
-        ):
-            opener.add_handler(handler)
-        _DEFAULT_OPENER = opener
+        _DEFAULT_OPENER = _make_opener()
     return _DEFAULT_OPENER
 
 
 def _build_ephemeral_cookie_opener() -> urllib.request.OpenerDirector:
     """Fresh per-call opener with a bounded in-memory cookie jar. Never mutates _DEFAULT_OPENER."""
-    jar = _BoundedCookieJar()
-    opener = urllib.request.OpenerDirector()
-    for handler in (
-        _GuardedRedirectHandler(),
-        _PinningHTTPHandler(),
-        _PinningHTTPSHandler(context=_ssl_context()),
-        urllib.request.HTTPCookieProcessor(jar),
-        urllib.request.HTTPDefaultErrorHandler(),
-        urllib.request.HTTPErrorProcessor(),
-    ):
-        opener.add_handler(handler)
-    return opener
+    return _make_opener(cookie_jar=_BoundedCookieJar())
 
 
 class _BoundedCookieJar(http.cookiejar.CookieJar):
@@ -951,33 +936,13 @@ class _BoundedCookieJar(http.cookiejar.CookieJar):
         super().set_cookie(cookie)
 
 
-def _clean_response_url(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    if not stripped or len(stripped) > MAX_URL_LENGTH:
-        return None
-    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in stripped):
-        return None
-    try:
-        parts = urllib.parse.urlsplit(stripped)
-        _ = parts.port
-    except ValueError:
-        return None
-    if parts.scheme.casefold() not in HTTP_SCHEMES:
-        return None
-    if not parts.hostname or "@" in parts.netloc:
-        return None
-    return stripped
-
-
 def _response_url(raw: Any, fallback: str) -> str:
-    candidate = _clean_response_url(getattr(raw, "url", None))
+    candidate = clean_http_url(getattr(raw, "url", None))
     if candidate is not None:
         return candidate
     getter = getattr(raw, "geturl", None)
     if callable(getter):
-        got = _clean_response_url(getter())
+        got = clean_http_url(getter())
         if got is not None:
             return got
     return fallback
@@ -1010,32 +975,6 @@ def _read_capped(
         deadline_at=deadline_at,
         truncate=truncate,
     )
-
-
-def _read_error_body(
-    exc: urllib.error.HTTPError,
-    max_bytes: int,
-    *,
-    clock: Clock | None = None,
-    read_budget: float | None = None,
-    deadline_at: float | None = None,
-    truncate: bool = False,
-) -> bytes:
-    try:
-        return _read_capped(
-            exc,
-            exc.headers,
-            max_bytes,
-            clock=clock,
-            read_budget=read_budget,
-            deadline_at=deadline_at,
-            truncate=truncate,
-        )
-    finally:
-        try:
-            exc.close()
-        except OSError:
-            pass
 
 
 def _close(raw: Any) -> None:
@@ -1302,77 +1241,24 @@ def open_url(
                 request._safe_url_deadline_at = deadline_at  # type: ignore[attr-defined]
             try:
                 raw = opener(request, attempt_connect)
+                status = int(getattr(raw, "status", 200) or 200)
+                response_headers = getattr(raw, "headers", None)
+                body_budget = read_budget
             except urllib.error.HTTPError as exc:
+                raw = exc
                 status = int(exc.code or 0)
-                last_status = status
-                if not allow_redirects and status in {301, 302, 303, 307, 308}:
-                    _close(exc)
-                    raise BlockedURL("redirects are not allowed") from None
-                if status == 429:
-                    error_body = _read_error_body(
-                        exc,
-                        min(max_bytes, _QUOTA_INSPECT_BYTES),
-                        clock=timer,
-                        read_budget=error_budget,
-                        deadline_at=deadline_at,
-                        truncate=True,
-                    )
-                    if is_quota_cap_body(error_body):
-                        return Response(
-                            status, exc.headers, error_body, url=_response_url(exc, clean)
-                        )
-                    action = _status_action(
-                        status,
-                        attempt,
-                        attempts,
-                        timer,
-                        exc,
-                        exc.headers,
-                        deadline_at=deadline_at,
-                    )
-                    if action == "retry":
-                        continue
-                    if action == "gave_up":
-                        raise GaveUp(
-                            _status_copy(status), status=status, headers=exc.headers
-                        ) from None
-                    return Response(status, exc.headers, error_body, url=_response_url(exc, clean))
-                action = _status_action(
-                    status,
-                    attempt,
-                    attempts,
-                    timer,
-                    exc,
-                    exc.headers,
-                    deadline_at=deadline_at,
-                )
-                if action == "retry":
-                    continue
-                if action == "gave_up":
-                    raise GaveUp(_status_copy(status), status=status, headers=exc.headers) from None
-                return Response(
-                    status,
-                    exc.headers,
-                    _read_error_body(
-                        exc,
-                        max_bytes,
-                        clock=timer,
-                        read_budget=error_budget,
-                        deadline_at=deadline_at,
-                    ),
-                    url=_response_url(exc, clean),
-                )
+                response_headers = exc.headers
+                body_budget = error_budget
             except (ssl.SSLError, OSError):
                 raise
             except ValueError:
                 raise BlockedURL("invalid request header") from None
-            status = int(getattr(raw, "status", 200) or 200)
+            last_status = status
             if not allow_redirects and status in {301, 302, 303, 307, 308}:
                 _close(raw)
                 raw = None
                 raise BlockedURL("redirects are not allowed")
-            last_status = status
-            response_headers = getattr(raw, "headers", None)
+            final_url = _response_url(raw, clean)
             if status == 429:
                 body = _read_capped(
                     raw,
@@ -1384,26 +1270,25 @@ def open_url(
                     truncate=True,
                 )
                 _close(raw)
+                raw = None
                 if is_quota_cap_body(body):
-                    return Response(status, response_headers, body, url=_response_url(raw, clean))
+                    return Response(status, response_headers, body, url=final_url)
                 action = _status_action(
                     status,
                     attempt,
                     attempts,
                     timer,
-                    raw,
+                    None,
                     response_headers,
                     deadline_at=deadline_at,
                 )
                 if action == "retry":
-                    raw = None
                     continue
                 if action == "gave_up":
-                    raw = None
                     raise GaveUp(
                         _status_copy(status), status=status, headers=response_headers
                     ) from None
-                return Response(status, response_headers, body, url=_response_url(raw, clean))
+                return Response(status, response_headers, body, url=final_url)
             action = _status_action(
                 status,
                 attempt,
@@ -1426,10 +1311,10 @@ def open_url(
                 response_headers,
                 max_bytes,
                 clock=timer,
-                read_budget=read_budget,
+                read_budget=body_budget,
                 deadline_at=deadline_at,
             )
-            return Response(status, response_headers, body, url=_response_url(raw, clean))
+            return Response(status, response_headers, body, url=final_url)
         except GaveUp:
             raise
         except Refused as exc:

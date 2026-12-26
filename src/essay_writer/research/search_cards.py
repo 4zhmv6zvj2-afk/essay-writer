@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from essay_writer.domain.source_relevance import RelevanceContext
-from essay_writer.research.download_state import BUCKET_LABELS
+from essay_writer.research.download_state import BUCKET_LABELS, cite_text
 from essay_writer.research.min_sources import question_lines
 from essay_writer.research.search_helpers import compact_slot_hit
 from essay_writer.research.search_state import (
@@ -38,7 +38,7 @@ def http_url(value: object) -> str | None:
     return None
 
 
-def _append_unique_urls(target: list[str], values: object) -> None:
+def append_unique_urls(target: list[str], values: object) -> None:
     if not isinstance(values, list):
         return
     for entry in values:
@@ -80,17 +80,6 @@ def hit_lines(hits: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def download_name(item: dict[str, Any]) -> str:
-    return next(
-        (
-            v.strip()
-            for k in ("doi", "title", "url")
-            if isinstance((v := item.get(k)), str) and v.strip()
-        ),
-        "Untitled download",
-    )
-
-
 def download_lines(card: dict[str, Any]) -> list[str]:
     report = card.get("downloads")
     if not isinstance(report, dict):
@@ -99,11 +88,9 @@ def download_lines(card: dict[str, Any]) -> list[str]:
     if not papers and not failures and not report.get("stopped"):
         return []
     lines = ["", "## Downloads"]
+    lines.extend([f"- {cite_text(item)}: saved PDF." for item in papers] or ["- No PDF was saved."])
     lines.extend(
-        [f"- {download_name(item)}: saved PDF." for item in papers] or ["- No PDF was saved."]
-    )
-    lines.extend(
-        f"- {download_name(item)}: {BUCKET_LABELS.get(str(item.get('bucket')), 'Not saved')}. Not a paper."
+        f"- {cite_text(item)}: {BUCKET_LABELS.get(str(item.get('bucket')), 'Not saved')}. Not a paper."
         for item in failures
     )
     if report.get("stopped"):
@@ -287,8 +274,8 @@ def card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
         if oa_url and doi_key not in unpaywall_oa:
             unpaywall_oa[doi_key] = oa_url
         bucket_mirrors = unpaywall_mirrors.setdefault(doi_key, [])
-        _append_unique_urls(bucket_mirrors, item.get("oa_urls"))
-        _append_unique_urls(bucket_mirrors, [oa_url])
+        append_unique_urls(bucket_mirrors, item.get("oa_urls"))
+        append_unique_urls(bucket_mirrors, [oa_url])
 
     hits: list[dict[str, Any]] = []
     for bucket in ("openalex", "consensus"):
@@ -319,7 +306,7 @@ def card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
                 copied.get("oa_urls"),
                 extra,
             ):
-                _append_unique_urls(merged, seq)
+                append_unique_urls(merged, seq)
             if merged:
                 copied["oa_urls"] = merged[:8]
             hits.append(copied)

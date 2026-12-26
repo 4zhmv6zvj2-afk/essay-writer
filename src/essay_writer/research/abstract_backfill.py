@@ -276,63 +276,46 @@ def backfill_missing_abstracts(
             s2_result: tuple[Mapping[str, Any] | None, bool] | None = None
             cr_results: list[tuple[str, tuple[Mapping[str, Any] | None, bool]]] = []
 
+            def _fetch_s2(
+                doi: str, timeout: float = req_timeout
+            ) -> tuple[Mapping[str, Any] | None, bool]:
+                return _backfill_fetch_one(
+                    _s2_url(doi),
+                    allowed_hosts=SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+                    path_prefix="/graph/v1/paper/",
+                    registry_name="Semantic Scholar",
+                    extra_secrets=extra_secrets,
+                    fetch_json=fetch_json,
+                    timeout_seconds=timeout,
+                )
+
+            def _fetch_cr(
+                doi: str, timeout: float = req_timeout
+            ) -> tuple[Mapping[str, Any] | None, bool]:
+                return _backfill_fetch_one(
+                    _crossref_url(doi),
+                    allowed_hosts=CROSSREF_ALLOWED_HOSTS,
+                    path_prefix="/works/",
+                    registry_name="Crossref",
+                    extra_secrets=extra_secrets,
+                    fetch_json=fetch_json,
+                    timeout_seconds=timeout,
+                )
+
             if wave_size == 1:
                 if s2_doi is not None:
-                    s2_result = _backfill_fetch_one(
-                        _s2_url(s2_doi),
-                        allowed_hosts=SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
-                        path_prefix="/graph/v1/paper/",
-                        registry_name="Semantic Scholar",
-                        extra_secrets=extra_secrets,
-                        fetch_json=fetch_json,
-                        timeout_seconds=req_timeout,
-                    )
+                    s2_result = _fetch_s2(s2_doi)
                 else:
                     only_doi = cr_batch[0]
-                    cr_results.append(
-                        (
-                            only_doi,
-                            _backfill_fetch_one(
-                                _crossref_url(only_doi),
-                                allowed_hosts=CROSSREF_ALLOWED_HOSTS,
-                                path_prefix="/works/",
-                                registry_name="Crossref",
-                                extra_secrets=extra_secrets,
-                                fetch_json=fetch_json,
-                                timeout_seconds=req_timeout,
-                            ),
-                        )
-                    )
+                    cr_results.append((only_doi, _fetch_cr(only_doi)))
             else:
                 if pool is None:
                     pool = ThreadPoolExecutor(max_workers=min(_BACKFILL_MAX_WORKERS, max_lookups))
-                s2_future: Future[tuple[Mapping[str, Any] | None, bool]] | None = None
-                if s2_doi is not None:
-                    s2_future = pool.submit(
-                        _backfill_fetch_one,
-                        _s2_url(s2_doi),
-                        allowed_hosts=SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
-                        path_prefix="/graph/v1/paper/",
-                        registry_name="Semantic Scholar",
-                        extra_secrets=extra_secrets,
-                        fetch_json=fetch_json,
-                        timeout_seconds=req_timeout,
-                    )
+                s2_future: Future[tuple[Mapping[str, Any] | None, bool]] | None = (
+                    pool.submit(_fetch_s2, s2_doi) if s2_doi is not None else None
+                )
                 cr_futures: list[tuple[str, Future[tuple[Mapping[str, Any] | None, bool]]]] = [
-                    (
-                        doi,
-                        pool.submit(
-                            _backfill_fetch_one,
-                            _crossref_url(doi),
-                            allowed_hosts=CROSSREF_ALLOWED_HOSTS,
-                            path_prefix="/works/",
-                            registry_name="Crossref",
-                            extra_secrets=extra_secrets,
-                            fetch_json=fetch_json,
-                            timeout_seconds=req_timeout,
-                        ),
-                    )
-                    for doi in cr_batch
+                    (doi, pool.submit(_fetch_cr, doi)) for doi in cr_batch
                 ]
                 if s2_future is not None:
                     s2_result = s2_future.result()

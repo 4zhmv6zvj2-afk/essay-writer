@@ -43,7 +43,6 @@ DEFAULT_OPENALEX_WORK_SELECT: Final[str] = (
     "primary_location,locations,primary_topic,open_access,best_oa_location,"
     "is_retracted,abstract_inverted_index"
 )
-_HTTP_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 _OPENALEX_CITES_FILTER_RE: Final[re.Pattern[str]] = re.compile(r"^cites:W\d{1,15}(?:\|W\d{1,15})*$")
 
 
@@ -87,45 +86,39 @@ def validated_openalex_cited_by_url(
     return rebuilt
 
 
-def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
-    if not isinstance(raw, str):
-        return False
-    cleaned = raw.strip()
-    if not cleaned or len(cleaned) > safe_url.MAX_URL_LENGTH:
-        return False
-    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
-        return False
-    if UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
-        return False
-    try:
-        parsed = urllib.parse.urlsplit(cleaned)
-        _ = parsed.port
-    except ValueError:
-        return False
-    if parsed.scheme.casefold() not in _HTTP_SCHEMES:
-        return False
-    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
-        return False
-    secrets = [item for item in extra_secrets if item]
-    folded = cleaned.casefold()
+def url_contains_secret(url: str, secrets: Sequence[str]) -> bool:
+    """True when any secret (plain or URL-encoded) appears in ``url``."""
+    folded = url.casefold()
     for secret in secrets:
-        if secret in cleaned:
-            return False
+        if not secret:
+            continue
+        if secret in url:
+            return True
         if len(secret) >= 4:
             encoded = (
                 secret,
                 urllib.parse.quote(secret, safe=""),
                 urllib.parse.quote_plus(secret),
             )
-            if any(variant in cleaned or variant.casefold() in folded for variant in encoded):
-                return False
+            if any(variant in url or variant.casefold() in folded for variant in encoded):
+                return True
+    return False
+
+
+def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
+    cleaned = clean_http_url(raw)
+    if cleaned is None or UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
+        return False
+    secrets = [item for item in extra_secrets if item]
+    if url_contains_secret(cleaned, secrets):
+        return False
     return redaction.scrub_preserving_paths(cleaned, secrets) == cleaned
 
 
 def valid_lookup_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> str | None:
     """Return a clean, BiDi-free, secret-free http(s) lookup URL or None."""
     cleaned = clean_http_url(raw)
-    if not cleaned or UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
+    if not cleaned:
         return None
     secrets = tuple(s for s in extra_secrets if s)
     return cleaned if _is_safe_oa_url(cleaned, extra_secrets=secrets) else None

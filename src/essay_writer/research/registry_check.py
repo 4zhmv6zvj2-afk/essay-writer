@@ -137,6 +137,50 @@ def is_pinned_registry_url(
     )
 
 
+_JSON_FETCH_ERRORS: Final[tuple[type[BaseException], ...]] = (
+    safe_url.Refused,
+    urllib.error.URLError,
+    http.client.HTTPException,
+    TimeoutError,
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    RecursionError,
+    ValueError,
+)
+
+
+def fetch_json_object(
+    url: str,
+    *,
+    timeout: float,
+    max_bytes: int = MAX_LOOKUP_BYTES,
+    allowed_hosts: frozenset[str] | None = None,
+    extra_secrets: Sequence[str] = (),
+) -> tuple[dict[str, Any] | None, int, str | None]:
+    """GET one JSON object through ``safe_url``; returns ``(payload, status, error_detail)``."""
+    try:
+        with safe_url.open_url(
+            url,
+            timeout=timeout,
+            deadline_seconds=timeout,
+            max_bytes=max_bytes,
+            headers={"User-Agent": USER_AGENT},
+            max_attempts=1,
+            allowed_hosts=allowed_hosts,
+        ) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            if status < 200 or status >= 300:
+                return None, status, None
+            payload = json.loads(response.read().decode("utf-8"))
+    except _JSON_FETCH_ERRORS as exc:
+        detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
+        return None, 0, detail[:220]
+    if not isinstance(payload, dict):
+        return None, status, "unexpected payload"
+    return payload, status, None
+
+
 def registry_fetch_json(
     url: str,
     *,
@@ -148,41 +192,24 @@ def registry_fetch_json(
 ) -> tuple[dict[str, Any] | None, str | None]:
     if not is_pinned_registry_url(url, allowed_hosts=allowed_hosts, path_prefix=path_prefix):
         return None, f"{registry_name}: refused unpinned URL."
-    effective_timeout = clamp_registry_timeout(timeout_seconds)
-    try:
-        with safe_url.open_url(
-            url,
-            timeout=effective_timeout,
-            deadline_seconds=effective_timeout,
-            max_bytes=MAX_LOOKUP_BYTES,
-            headers={"User-Agent": USER_AGENT},
-            max_attempts=1,
-            allowed_hosts=allowed_hosts,
-        ) as response:
-            status = int(getattr(response, "status", 200) or 200)
-            if status == 404:
-                return None, None
-            if status < 200 or status >= 300:
-                return None, f"{registry_name}: HTTP {status}."
-            payload = json.loads(response.read().decode("utf-8"))
-    except (
-        safe_url.Refused,
-        urllib.error.URLError,
-        http.client.HTTPException,
-        TimeoutError,
-        OSError,
-        UnicodeDecodeError,
-        json.JSONDecodeError,
-        RecursionError,
-        ValueError,
-    ) as exc:
-        detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
-        return None, f"{registry_name}: {detail[:220] or 'lookup failed.'}"
-    return (
-        (payload, None)
-        if isinstance(payload, dict)
-        else (None, f"{registry_name}: unexpected payload.")
+    payload, status, err = fetch_json_object(
+        url,
+        timeout=clamp_registry_timeout(timeout_seconds),
+        allowed_hosts=allowed_hosts,
+        extra_secrets=extra_secrets,
     )
+    if payload is not None:
+        return payload, None
+    if status == 404:
+        return None, None
+    if status:
+        return (
+            None,
+            f"{registry_name}: HTTP {status}."
+            if err is None
+            else f"{registry_name}: unexpected payload.",
+        )
+    return None, f"{registry_name}: {err or 'lookup failed.'}"
 
 
 def _nonempty_str(value: object) -> bool:

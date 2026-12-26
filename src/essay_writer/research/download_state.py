@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
@@ -18,7 +17,7 @@ from essay_writer.research.sources import (
     token_overlap,
 )
 from essay_writer.student_voice import say
-from essay_writer.workspace.durable import file_lock, replace_text
+from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.paths import is_link, uploads_dir, work_dir
 
 STATE_NAME = "download-run.json"
@@ -36,11 +35,26 @@ BUCKET_LABELS = {
 }
 
 _COLLISION_SUFFIX = re.compile(r"-\d+$")
+_URL_KEYS = ("url", "oa_url", "pdf_url")
+_GENERIC_PDF_FILENAMES = frozenset(
+    {
+        "article.pdf",
+        "download.pdf",
+        "document.pdf",
+        "file.pdf",
+        "fulltext.pdf",
+        "index.pdf",
+        "main.pdf",
+        "manuscript.pdf",
+        "paper.pdf",
+        "pdf.pdf",
+        "report.pdf",
+        "viewcontent.pdf",
+    }
+)
 
 
 class DownloadCandidate(TypedDict, total=False):
-    """Normalized open-copy download candidate."""
-
     url: Required[str]
     doi: str
     title: str
@@ -48,8 +62,6 @@ class DownloadCandidate(TypedDict, total=False):
 
 
 class SavedPaperRow(TypedDict, total=False):
-    """Saved PDF record stored in download-run.json and download run summaries."""
-
     url: Required[str]
     path: Required[str]
     bucket: Required[str]
@@ -59,8 +71,6 @@ class SavedPaperRow(TypedDict, total=False):
 
 
 class DownloadFailureRow(TypedDict, total=False):
-    """Classified failed download record stored in download-run.json."""
-
     url: Required[str]
     bucket: Required[str]
     attempts: Required[int]
@@ -73,13 +83,6 @@ class DownloadFailureRow(TypedDict, total=False):
 
 
 class DownloadStateRecord(TypedDict):
-    """Persisted open-copy download state in download-run.json.
-
-    ``failures`` and ``papers`` hold ``DownloadFailureRow`` and ``SavedPaperRow``
-    entries; they stay ``list[Any]`` on the persisted record so callers passing
-    them to untyped dict helpers remain compatible.
-    """
-
     attempts: dict[str, int]
     seen_urls: list[str]
     failures: list[Any]
@@ -91,8 +94,6 @@ class DownloadStateRecord(TypedDict):
 
 
 class DownloadRunSummary(TypedDict):
-    """Result returned by run_downloads when a run completes without refusal."""
-
     ok: bool
     essay_id: str
     wrote: bool
@@ -113,7 +114,6 @@ class DownloadRunSummary(TypedDict):
 
 
 def empty_download_state() -> DownloadStateRecord:
-    """Initial empty open-copy download tracking state."""
     return {
         "attempts": {},
         "seen_urls": [],
@@ -127,15 +127,26 @@ def empty_download_state() -> DownloadStateRecord:
 
 
 def download_state_path(essay_id: str) -> Path:
-    """Path to the sequence's download-run.json state file."""
     return work_dir(essay_id) / STATE_NAME
 
 
 @contextmanager
 def download_state_lock(essay_id: str) -> Iterator[None]:
-    """Exclusive cross-process lock for this sequence's download-run.json."""
     with file_lock(download_state_path(essay_id).with_name(_STATE_LOCK)):
         yield
+
+
+def _clean_failure_row(item: object) -> DownloadFailureRow | None:
+    if not isinstance(item, dict):
+        return None
+    raw_url = item.get("url")
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return None
+    cleaned = dict(item)
+    raw_attempts = cleaned.get("attempts", 0)
+    if isinstance(raw_attempts, bool) or not isinstance(raw_attempts, int) or raw_attempts < 0:
+        cleaned["attempts"] = 0
+    return cast(DownloadFailureRow, cleaned)
 
 
 def load_download_state(
@@ -151,43 +162,22 @@ def load_download_state(
     else:
         return empty_download_state()
     state = empty_download_state()
-    if not path.is_file():
-        return state
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return state
+    data = read_json(path)
     if not isinstance(data, dict):
         return state
-    attempts = data.get("attempts")
-    if isinstance(attempts, dict):
+    if isinstance((attempts := data.get("attempts")), dict):
         state["attempts"] = {
-            str(key): int(value)
-            for key, value in attempts.items()
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            str(key): int(val)
+            for key, val in attempts.items()
+            if isinstance(val, int) and not isinstance(val, bool) and val >= 0
         }
-    seen = data.get("seen_urls")
-    if isinstance(seen, list):
+    if isinstance((seen := data.get("seen_urls")), list):
         state["seen_urls"] = [item for item in seen if isinstance(item, str)]
-    failures = data.get("failures")
-    if isinstance(failures, list):
-        clean_failures: list[DownloadFailureRow] = []
-        for item in failures:
-            if not isinstance(item, dict):
-                continue
-            raw_url = item.get("url")
-            if not isinstance(raw_url, str) or not raw_url.strip():
-                continue
-            cleaned = dict(item)
-            raw_attempts = cleaned.get("attempts", 0)
-            if isinstance(raw_attempts, bool) or not isinstance(raw_attempts, int):
-                cleaned["attempts"] = 0
-            elif raw_attempts < 0:
-                cleaned["attempts"] = 0
-            clean_failures.append(cast(DownloadFailureRow, cleaned))
-        state["failures"] = clean_failures
-    papers = data.get("papers")
-    if isinstance(papers, list):
+    if isinstance((failures := data.get("failures")), list):
+        state["failures"] = [
+            row for item in failures if (row := _clean_failure_row(item)) is not None
+        ]
+    if isinstance((papers := data.get("papers")), list):
         state["papers"] = [
             cast(SavedPaperRow, item)
             for item in papers
@@ -195,15 +185,11 @@ def load_download_state(
             and isinstance(item.get("url"), str)
             and bool(item["url"].strip())
         ]
-    started_at = data.get("started_at")
-    if isinstance(started_at, str):
-        state["started_at"] = started_at
-    last_useful_at = data.get("last_useful_at")
-    if isinstance(last_useful_at, str):
-        state["last_useful_at"] = last_useful_at
+    for ts_key in ("started_at", "last_useful_at"):
+        if isinstance((ts := data.get(ts_key)), str):
+            state[ts_key] = ts
     state["stopped"] = bool(data.get("stopped"))
-    reason = data.get("stop_reason")
-    if reason in {"retries", "idle", "budget"}:
+    if (reason := data.get("stop_reason")) in {"retries", "idle", "budget"}:
         state["stop_reason"] = reason
     return state
 
@@ -216,7 +202,7 @@ def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
     with download_state_lock(essay_id):
         if is_link(path):
             return
-        replace_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n", mkdir=True)
+        write_json(path, cast(dict[str, Any], state), mkdir=True)
 
 
 def http_url(url: str) -> bool:
@@ -229,12 +215,10 @@ def http_url(url: str) -> bool:
 
 
 def bucket_label(bucket: str) -> str:
-    """Human-readable label for a download failure or leftover bucket."""
     return BUCKET_LABELS.get(bucket, bucket)
 
 
 def cite_text(item: Mapping[str, object]) -> str:
-    """Best display string for a candidate download row."""
     for key in ("doi", "title", "url"):
         value = item.get(key)
         if isinstance(value, str) and value.strip():
@@ -243,13 +227,10 @@ def cite_text(item: Mapping[str, object]) -> str:
 
 
 def web_address(value: object) -> str:
-    """Return a clean HTTP/HTTPS URL string or empty string."""
     if not isinstance(value, str):
         return ""
     token = value.strip()
-    if http_url(token):
-        return token
-    return ""
+    return token if http_url(token) else ""
 
 
 def doi_url(value: object) -> str:
@@ -266,11 +247,7 @@ def doi_url(value: object) -> str:
 
 
 def row_url(item: Mapping[str, object]) -> str:
-    """Best direct HTTP URL on a download row, falling back to its doi.org link."""
-    direct = web_address(item.get("url"))
-    if direct:
-        return direct
-    return doi_url(item.get("doi"))
+    return web_address(item.get("url")) or doi_url(item.get("doi"))
 
 
 def pdf_stem(doi: str | None, url: str) -> str:
@@ -281,27 +258,18 @@ def pdf_stem(doi: str | None, url: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")[:80] or "download"
 
 
+def _pdf_basename(raw_path: object, *, require_pdf: bool = False) -> str:
+    if not isinstance(raw_path, str):
+        return ""
+    cleaned = raw_path.strip().replace("\\", "/")
+    if not cleaned or (require_pdf and not cleaned.casefold().endswith(".pdf")):
+        return ""
+    return Path(cleaned).name.casefold()
+
+
 def _base_pdf_stem(filename: str) -> str:
     stem = Path(filename.replace("\\", "/")).stem.casefold()
     return _COLLISION_SUFFIX.sub("", stem)
-
-
-_GENERIC_PDF_FILENAMES = frozenset(
-    {
-        "article.pdf",
-        "download.pdf",
-        "document.pdf",
-        "file.pdf",
-        "fulltext.pdf",
-        "index.pdf",
-        "main.pdf",
-        "manuscript.pdf",
-        "paper.pdf",
-        "pdf.pdf",
-        "report.pdf",
-        "viewcontent.pdf",
-    }
-)
 
 
 def _url_pdf_filename(url: str) -> str:
@@ -310,9 +278,33 @@ def _url_pdf_filename(url: str) -> str:
     except ValueError:
         return ""
     name = raw_path.rsplit("/", 1)[-1].strip().casefold()
-    if name.endswith(".pdf") and name not in _GENERIC_PDF_FILENAMES:
-        return name
-    return ""
+    return name if (name.endswith(".pdf") and name not in _GENERIC_PDF_FILENAMES) else ""
+
+
+def _identifier_matches_stem(
+    raw_value: object,
+    stem: str,
+    base_slug: str,
+    raw_pdf_stem: str,
+    *,
+    require_doi_prefix: bool = False,
+) -> bool:
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        return False
+    canon = (
+        canonical_doi(raw_value)
+        if (not require_doi_prefix or raw_value.strip().casefold().startswith("doi:"))
+        else ""
+    )
+    if canon:
+        canon_slug = slug(canon)
+        return len(canon_slug) >= TOKEN_MIN and (
+            stem == canon_slug
+            or base_slug == canon_slug
+            or doi_matches_text_bounded(canon, raw_pdf_stem)
+        )
+    token = slug(raw_value)
+    return len(token) >= TOKEN_MIN and (stem == token or base_slug == token)
 
 
 def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
@@ -322,38 +314,11 @@ def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     stem = slug(pdf.stem)
     if len(stem) < TOKEN_MIN:
         return False
-    base_stem_raw = _base_pdf_stem(pdf.name)
-    base_slug = slug(base_stem_raw)
-    raw_doi = row.get("doi")
-    if isinstance(raw_doi, str) and raw_doi.strip():
-        canon = canonical_doi(raw_doi)
-        if canon:
-            canon_slug = slug(canon)
-            if len(canon_slug) >= TOKEN_MIN and (
-                stem == canon_slug
-                or base_slug == canon_slug
-                or doi_matches_text_bounded(canon, pdf.stem)
-            ):
-                return True
-        else:
-            token = slug(raw_doi)
-            if len(token) >= TOKEN_MIN and (stem == token or base_slug == token):
-                return True
-    raw_id = row.get("id")
-    if isinstance(raw_id, str) and raw_id.strip():
-        id_doi = canonical_doi(raw_id) if raw_id.strip().casefold().startswith("doi:") else ""
-        if id_doi:
-            id_slug = slug(id_doi)
-            if len(id_slug) >= TOKEN_MIN and (
-                stem == id_slug
-                or base_slug == id_slug
-                or doi_matches_text_bounded(id_doi, pdf.stem)
-            ):
-                return True
-        else:
-            token = slug(raw_id)
-            if len(token) >= TOKEN_MIN and (stem == token or base_slug == token):
-                return True
+    base_slug = slug(_base_pdf_stem(pdf.name))
+    if _identifier_matches_stem(row.get("doi"), stem, base_slug, pdf.stem):
+        return True
+    if _identifier_matches_stem(row.get("id"), stem, base_slug, pdf.stem, require_doi_prefix=True):
+        return True
     for key in ("title", "url"):
         token = slug(row.get(key))
         if len(token) < TOKEN_MIN:
@@ -383,23 +348,23 @@ class SavedPdfIndex:
         pdf_known_dois: dict[str, str] = {}
 
         for item in self._papers:
-            for key in ("url", "oa_url", "pdf_url"):
-                raw_url = web_address(item.get(key))
-                if raw_url:
-                    urls.add(raw_url)
+            urls.update(addr for key in _URL_KEYS if (addr := web_address(item.get(key))))
             doi_key = canonical_doi(item.get("doi"))
             if doi_key:
                 dois.add(doi_key)
             for key in ("path", "locator"):
                 raw_path = item.get(key)
-                if isinstance(raw_path, str) and raw_path.strip().casefold().endswith(".pdf"):
-                    pdf_path = Path(raw_path.strip().replace("\\", "/"))
-                    pdfs.append(pdf_path)
-                    if pdf_path.name:
-                        folded_name = pdf_path.name.casefold()
-                        filenames.add(folded_name)
-                        if doi_key:
-                            pdf_known_dois[folded_name] = doi_key
+                if not isinstance(raw_path, str):
+                    continue
+                cleaned = raw_path.strip().replace("\\", "/")
+                if not cleaned.casefold().endswith(".pdf"):
+                    continue
+                pdf_path = Path(cleaned)
+                pdfs.append(pdf_path)
+                if folded_name := pdf_path.name.casefold():
+                    filenames.add(folded_name)
+                    if doi_key:
+                        pdf_known_dois[folded_name] = doi_key
 
         self._pdfs: tuple[Path, ...] = tuple(pdfs)
         self._pdf_known_dois: dict[str, str] = pdf_known_dois
@@ -422,41 +387,36 @@ class SavedPdfIndex:
         loaded_state: Mapping[str, object] = (
             load_download_state(essay_id) if state is None else state
         )
-        paper_rows: list[Mapping[str, object]] = []
-        raw_papers = loaded_state.get("papers")
-        if isinstance(raw_papers, list):
-            paper_rows.extend(item for item in raw_papers if isinstance(item, Mapping))
+        paper_sources: list[object] = [loaded_state.get("papers")]
         if isinstance(card, Mapping):
-            downloads_block = card.get("downloads")
-            if isinstance(downloads_block, Mapping):
-                card_papers = downloads_block.get("papers")
-                if isinstance(card_papers, list):
-                    paper_rows.extend(item for item in card_papers if isinstance(item, Mapping))
-            pdf_files = card.get("pdf_files")
-            if isinstance(pdf_files, list):
-                paper_rows.extend(item for item in pdf_files if isinstance(item, Mapping))
-
-        good_paper_names: set[str] = set()
-        for item in paper_rows:
-            for key in ("path", "locator"):
-                raw_path = item.get(key)
-                if isinstance(raw_path, str) and raw_path.strip():
-                    good_paper_names.add(Path(raw_path.strip().replace("\\", "/")).name.casefold())
-
+            dl_block = card.get("downloads")
+            if isinstance(dl_block, Mapping):
+                paper_sources.append(dl_block.get("papers"))
+            paper_sources.append(card.get("pdf_files"))
+        paper_rows: list[Mapping[str, object]] = [
+            item
+            for raw_list in paper_sources
+            if isinstance(raw_list, list)
+            for item in raw_list
+            if isinstance(item, Mapping)
+        ]
+        good_paper_names = {
+            name
+            for item in paper_rows
+            for key in ("path", "locator")
+            if (name := _pdf_basename(item.get(key)))
+        }
         gap_failed_names: set[str] = set()
         gap_failed_stems: set[str] = set()
         raw_failures = loaded_state.get("failures")
-        if isinstance(raw_failures, list):
-            for fail in raw_failures:
-                if not isinstance(fail, Mapping) or fail.get("bucket") != "read-gap":
-                    continue
-                fail_path = fail.get("path")
-                if isinstance(fail_path, str) and fail_path.strip():
-                    gap_failed_names.add(Path(fail_path.strip().replace("\\", "/")).name.casefold())
-                f_doi = canonical_doi(fail.get("doi"))
-                f_url = web_address(fail.get("url"))
-                if f_doi or f_url:
-                    gap_failed_stems.add(pdf_stem(f_doi or None, f_url).casefold())
+        for fail in raw_failures if isinstance(raw_failures, list) else ():
+            if not isinstance(fail, Mapping) or fail.get("bucket") != "read-gap":
+                continue
+            if fail_name := _pdf_basename(fail.get("path")):
+                gap_failed_names.add(fail_name)
+            f_doi, f_url = canonical_doi(fail.get("doi")), web_address(fail.get("url"))
+            if f_doi or f_url:
+                gap_failed_stems.add(pdf_stem(f_doi or None, f_url).casefold())
 
         saved_pdfs: list[Path] = []
         folder = uploads_dir(essay_id)
@@ -475,51 +435,39 @@ class SavedPdfIndex:
 
     def matches(self, record: Mapping[str, object]) -> bool:
         """True when ``record`` already matches a saved PDF by URL, DOI, filename, stem, or tokens."""
-        candidate_urls: list[str] = []
-        for key in ("url", "oa_url", "pdf_url"):
-            raw_url = web_address(record.get(key))
-            if raw_url:
-                if raw_url in self._urls:
-                    return True
-                candidate_urls.append(raw_url)
+        candidate_urls = [addr for key in _URL_KEYS if (addr := web_address(record.get(key)))]
+        if any(raw_url in self._urls for raw_url in candidate_urls):
+            return True
         url_text = candidate_urls[0] if candidate_urls else ""
-
         doi_key = canonical_doi(record.get("doi")) or (canonical_doi(url_text) if url_text else "")
         if doi_key and doi_key in self._dois:
             return True
-
-        for key in ("locator", "path"):
-            raw_path = record.get(key)
-            if isinstance(raw_path, str) and raw_path.strip().casefold().endswith(".pdf"):
-                name = Path(raw_path.strip().replace("\\", "/")).name.casefold()
-                if name in self._filenames:
-                    return True
-
+        if any(
+            name in self._filenames
+            for key in ("locator", "path")
+            if (name := _pdf_basename(record.get(key), require_pdf=True))
+        ):
+            return True
         if doi_key or url_text:
             candidate_stem = pdf_stem(doi_key or None, url_text).casefold()
             if f"{candidate_stem}.pdf" in self._filenames or candidate_stem in self._base_stems:
                 return True
-
         for raw_url in candidate_urls:
-            url_name = _url_pdf_filename(raw_url)
-            if url_name and (
+            if (url_name := _url_pdf_filename(raw_url)) and (
                 url_name in self._filenames or _base_pdf_stem(url_name) in self._base_stems
             ):
                 return True
-
         for path in self._pdfs:
             known_doi = self._pdf_known_dois.get(path.name.casefold())
-            if doi_key and known_doi and known_doi != doi_key:
-                continue
-            if pdf_matches_row(path, record):
+            if not (doi_key and known_doi and known_doi != doi_key) and pdf_matches_row(
+                path, record
+            ):
                 return True
-        for paper in self._papers:
-            paper_doi = canonical_doi(paper.get("doi"))
-            if doi_key and paper_doi and paper_doi != doi_key:
-                continue
-            if token_overlap(record, paper):
-                return True
-        return False
+        return any(
+            not (doi_key and (p_doi := canonical_doi(paper.get("doi"))) and p_doi != doi_key)
+            and token_overlap(record, paper)
+            for paper in self._papers
+        )
 
 
 def record_is_opened(
@@ -527,7 +475,6 @@ def record_is_opened(
     saved_pdfs: Sequence[Path],
     papers: Sequence[Mapping[str, object]] | None = None,
 ) -> bool:
-    """True when this row already has a saved PDF. Filename or the same doi, title, or URL."""
     return SavedPdfIndex(saved_pdfs, papers).matches(record)
 
 
@@ -544,18 +491,18 @@ def partition_download_list[
 ) -> tuple[list[LeftoverT], list[FailureT], list[SkippedT]]:
     """Cannot-open rows only. A saved PDF is not a leftover."""
     index = SavedPdfIndex(pdfs or (), opened)
-
-    def keep(item: Mapping[str, object]) -> bool:
-        return not index.matches(item)
-
-    failed: list[FailureT] = [item for item in failures if isinstance(item, dict) and keep(item)]
-    held: list[SkippedT] = [item for item in skipped if isinstance(item, dict) and keep(item)]
+    failed: list[FailureT] = [
+        item for item in failures if isinstance(item, dict) and not index.matches(item)
+    ]
+    held: list[SkippedT] = [
+        item for item in skipped if isinstance(item, dict) and not index.matches(item)
+    ]
     blocked: list[Mapping[str, object]] = [*failed, *held]
     waiting: list[LeftoverT] = [
         item
-        for item in (leftovers or [])
+        for item in (leftovers or ())
         if isinstance(item, dict)
-        and keep(item)
+        and not index.matches(item)
         and not any(token_overlap(item, other) for other in blocked)
     ]
     return waiting, failed, held
@@ -571,8 +518,10 @@ def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
         url = row_url(item)
         cite = say(cite_text(item)) or cite_text(item)
         title_raw = item.get("title")
-        title = title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite
-        title = say(title) or title
+        title = (
+            say(title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite)
+            or cite
+        )
         key = (url or cite).casefold()
         if not key or key in seen:
             continue
@@ -581,9 +530,8 @@ def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
             "title": title,
             "cite": cite,
             "label": bucket_label(str(item.get("bucket") or "leftover")),
+            **({"url": url} if url else {}),
         }
-        if url:
-            entry["url"] = url
         items.append(entry)
     text = (
         "These sources still need a PDF. Each line has the title and a link. "
@@ -608,7 +556,5 @@ def download_links(
     opened: Sequence[Mapping[str, object]] | None = None,
     pdfs: Sequence[Path] | None = None,
 ) -> dict[str, object]:
-    """Build a deduplicated links chat card for waiting, failed, and held downloads."""
     waiting, failed, held = partition_download_list(failures, skipped, leftovers, opened, pdfs)
-    combined: list[Mapping[str, object]] = [*waiting, *failed, *held]
-    return links_card(combined)
+    return links_card([*waiting, *failed, *held])
