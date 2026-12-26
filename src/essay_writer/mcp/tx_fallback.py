@@ -15,7 +15,7 @@ from typing import Any, Final, Literal
 from mcp import types
 
 from essay_writer.mcp.archive_guard import has_version_archive_marker
-from essay_writer.mcp.common import format_student_error, make_result, store_for
+from essay_writer.mcp.common import exception_result, store_for
 from essay_writer.mcp.confirm_mw import load_module_delete_action, load_roll_forward_action
 from essay_writer.workspace.chat_fallback import clear_chat_fallback_markers, is_valid_tx_id
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
@@ -123,24 +123,6 @@ def record_dispatch_chat_fallback(result: types.CallToolResult) -> None:
         clear_chat_fallback(tx_id)
 
 
-def _fallback_error_result(
-    tool: str,
-    action: str,
-    essay_id: str | None,
-    exc: BaseException,
-) -> types.CallToolResult:
-    code, message, next_step = format_student_error(exc)
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code=code,
-        summary=message,
-        next_step=next_step,
-        essay_id=essay_id,
-    )
-
-
 def safe_mark_chat_fallback(
     tx_id: str,
     *,
@@ -153,7 +135,7 @@ def safe_mark_chat_fallback(
     try:
         mark_chat_fallback(tx_id, reason=reason)
     except (OSError, RepoSaveRefused) as exc:
-        return _fallback_error_result(tool, action, essay_id, exc)
+        return exception_result(tool, action, exc, essay_id=essay_id)
     return None
 
 
@@ -168,5 +150,5 @@ def safe_record_dispatch_chat_fallback(
     try:
         record_dispatch_chat_fallback(result)
     except (OSError, RepoSaveRefused) as exc:
-        return _fallback_error_result(tool, action, essay_id, exc)
+        return exception_result(tool, action, exc, essay_id=essay_id)
     return result

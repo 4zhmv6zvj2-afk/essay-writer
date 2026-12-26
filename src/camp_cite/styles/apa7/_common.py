@@ -8,7 +8,8 @@ so both ``_extended.py`` and ``_format.py`` can depend on it with zero cycles or
 from __future__ import annotations
 
 import re
-from typing import Final
+from collections.abc import Mapping
+from typing import Any, Final
 
 from camp_cite.casing import format_title
 from camp_cite.coerce import (
@@ -22,13 +23,50 @@ from camp_cite.model import (
     SourceType,
     TextRun,
 )
-from camp_cite.names import fold_sort_text
 from camp_cite.pages import clean_issue_value, page_prefix
+from camp_cite.styles._field_common import (
+    ARTICLE_PREFIX_RE as _ARTICLE_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    EN_DASH as EN_DASH,
+)
+from camp_cite.styles._field_common import (
+    HAS_RANGE_DASH_RE as _HAS_RANGE_DASH,
+)
+from camp_cite.styles._field_common import (
+    MONTH_NAMES as MONTH_NAMES,
+)
+from camp_cite.styles._field_common import (
+    PAGE_LABEL_PREFIX_RE as _PAGE_LABEL_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    VOLUME_PREFIX_RE as _VOLUME_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    append_translated_title_common,
+    base_year_label_common,
+    effective_bib_date_obj_common,
+    extract_legal_sort_year,
+    extract_raw_sort_year,
+    format_accessed_date_common,
+    format_edition_value,
+    format_version_value,
+    normalize_page_ranges,
+)
+from camp_cite.styles._field_common import (
+    same_entity as same_entity,
+)
+from camp_cite.styles._field_common import (
+    text_contains_year as text_contains_year,
+)
 from camp_cite.styles._shared_helpers import (
     EMBEDDED_YEAR_RE as EMBEDDED_YEAR_RE,
 )
 from camp_cite.styles._shared_helpers import (
     clean_genre_key as clean_genre_key,
+)
+from camp_cite.styles._shared_helpers import (
+    collect_bracket_labels,
 )
 from camp_cite.styles._shared_helpers import (
     extract_embedded_year as extract_embedded_year,
@@ -72,49 +110,12 @@ from camp_cite.styles._style_common import (
 from camp_cite.styles.apa7._authors import (
     clean_str,
     format_natural_contributors_list,
+    format_reference_authors,
     group_display_name,
     primary_creators,
 )
 
-EN_DASH: Final[str] = "\u2013"
-MONTH_NAMES: Final[tuple[str, ...]] = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
 _NUMERIC_YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:ca\.\s+)?\d{1,4}(?:\u2013\d{1,4})?$")
-_RAW_FOUR_DIGIT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.ASCII)
-_RAW_SHORT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{1,3})(?!\d)", re.ASCII)
-_PAGE_LABEL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
-_PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
-    re.ASCII,
-)
-_HAS_RANGE_DASH: Final[re.Pattern[str]] = re.compile(r"[-\u2010\u2011\u2012\u2013\u2014]")
-_ORDINAL_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,4})(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE | re.ASCII,
-)
-_NUMERIC_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE | re.ASCII,
-)
-_ARTICLE_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"^article\s*+(?:no\.?|number)?\s*+[:.]?\s*+", re.IGNORECASE
-)
-_VOLUME_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"^(?:volumes?|vols?)(?:\.\s*+|\s++)", re.IGNORECASE
-)
 _SUPPL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^suppl(?:ement)?\.?\s*+", re.IGNORECASE)
 _CLOSING_DOUBLE_QUOTES: Final[str] = '"\u201d'
 _SEASON_WORDS_RE: Final[re.Pattern[str]] = re.compile(
@@ -127,19 +128,6 @@ _SEASON_SORT_MONTH: Final[dict[str, int]] = {
     "autumn": 9,
     "winter": 12,
 }
-_LOWER_V_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^v(\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?)$",
-    re.ASCII,
-)
-_UPPER_V_OR_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^V?\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?$",
-    re.ASCII,
-)
-_LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
-_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
-    re.IGNORECASE,
-)
 _BLOG_TYPE_ALIASES: Final[frozenset[str]] = frozenset(
     {"post-weblog", "blog", "blog_post", "weblog"}
 )
@@ -197,30 +185,20 @@ class RunBuilder(BaseRunBuilder):
             return
         self.append(".")
 
-    def space_if_needed(self) -> None:
-        if self._runs and not self.text.endswith(" "):
-            self.append(" ")
+    def finish_title_with_date(self, date_display: str, *, has_creators: bool) -> None:
+        self.ensure_period()
+        if not has_creators:
+            self.append(f" ({date_display}).")
 
 
 def format_edition_apa(value: str) -> str:
     """Format an edition string in APA 7th style (e.g. ``2nd ed.``, never ``2nd edn.``)."""
-    text = clean_str(value)
-    if not text:
-        return ""
-    ordinal = _ORDINAL_EDITION.fullmatch(text)
-    if ordinal is not None:
-        return f"{ordinal.group(1)}{ordinal.group(2).lower()} ed."
-    numeric = _NUMERIC_EDITION.fullmatch(text)
-    if numeric is not None:
-        num = int(numeric.group(1))
-        if num >= 1:
-            return f"{num}{ordinal_suffix(num)} ed."
-    return text
+    return format_edition_value(value, suffix="ed.", clean_fn=clean_str)
 
 
 def normalize_dashes_apa(value: str) -> str:
     """Normalize hyphens/dashes in numeric or Roman spans to en-dashes without expanding."""
-    return _PAGE_RANGE_SEP.sub(rf"\1{EN_DASH}\2", value)
+    return normalize_page_ranges(value, dash=EN_DASH, expand=False)
 
 
 def format_pages_apa(value: str) -> str:
@@ -228,27 +206,18 @@ def format_pages_apa(value: str) -> str:
     text = _PAGE_LABEL_PREFIX.sub("", clean_str(value)).strip()
     if not text:
         return ""
-
-    def _replace_range(match: re.Match[str]) -> str:
-        start, end = match.group(1), match.group(2)
-        return f"{start}{EN_DASH}{expand_numeric_page_range(start, end)}"
-
-    return _PAGE_RANGE_SEP.sub(_replace_range, text)
+    return normalize_page_ranges(text, dash=EN_DASH, expand=True)
 
 
 def format_version_apa(value: str, *, allow_verbatim_non_numeric: bool = True) -> str:
     """Format a version string for APA 7th: prepend ``Version `` for numeric/semver tokens."""
-    cleaned = sanitize_text_field(clean_str(value), max_len=120)
-    if not cleaned:
-        return ""
-    if _LEADING_VERSION_WORD_RE.match(cleaned):
-        return cleaned[0].upper() + cleaned[1:]
-    low_v = _LOWER_V_SEMVER_RE.fullmatch(cleaned)
-    if low_v is not None:
-        return f"Version {low_v.group(1)}"
-    if _UPPER_V_OR_NUMERIC_VERSION_RE.fullmatch(cleaned):
-        return f"Version {cleaned}"
-    return cleaned if allow_verbatim_non_numeric else f"Version {cleaned}"
+    return format_version_value(
+        value,
+        prefix_word="Version",
+        strip_upper_v=False,
+        allow_verbatim_non_numeric=allow_verbatim_non_numeric,
+        clean_fn=clean_str,
+    )
 
 
 def date_sort_group(date: PartialDate | None) -> int:
@@ -264,26 +233,7 @@ def date_sort_group(date: PartialDate | None) -> int:
 
 def base_year_label(date: PartialDate | None, missing_year: str = "n.d.") -> str:
     """Return base year/status text without disambiguation suffix."""
-    if date is None or date.status == "no_date":
-        return missing_year
-    if date.status == "in_press":
-        return "in press"
-    if date.status == "forthcoming":
-        return "forthcoming"
-    if date.year is not None:
-        prefix = "ca. " if date.circa else ""
-        if date.end_year is not None and date.end_year != date.year:
-            return f"{prefix}{date.year}{EN_DASH}{date.end_year}"
-        ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(clean_str(date.raw))
-        if ongoing is not None:
-            return f"{prefix}{date.year}{EN_DASH}{ongoing.group(2).lower()}"
-        return f"{prefix}{date.year}"
-    raw = clean_str(date.raw)
-    ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(raw)
-    if ongoing is not None:
-        prefix = "ca. " if date.circa or raw.casefold().startswith("ca.") else ""
-        return f"{prefix}{int(ongoing.group(1))}{EN_DASH}{ongoing.group(2).lower()}"
-    return raw or missing_year
+    return base_year_label_common(date, missing_year, range_dash=EN_DASH, clean_fn=clean_str)
 
 
 def attach_year_suffix(base: str, suffix: str) -> str:
@@ -321,20 +271,7 @@ def season_sort_month(raw: str) -> int:
 
 def effective_bib_date_obj(card: SourceCard) -> PartialDate | None:
     """Choose the best date object for rendering (falling back to ``conference_date``)."""
-    date = card.published_date
-    if (
-        normalize_source_type(card.source_type) == SourceType.CONFERENCE_PAPER
-        and card.conference_date is not None
-    ):
-        if date is None:
-            return card.conference_date
-        if (
-            is_unpublished_conference(card)
-            and date.month is None
-            and card.conference_date.month is not None
-        ):
-            return card.conference_date
-    return date
+    return effective_bib_date_obj_common(card, clean_fn=clean_str)
 
 
 def uses_full_date_apa(card: SourceCard) -> bool:
@@ -349,6 +286,13 @@ def uses_full_date_apa(card: SourceCard) -> bool:
     return False
 
 
+def _fmt_month_day(month: int, day: int | None) -> str:
+    month_name = MONTH_NAMES[month - 1]
+    if day is not None and 1 <= day <= 31:
+        return f"{month_name} {day}"
+    return month_name
+
+
 def format_bib_date(
     card: SourceCard,
     *,
@@ -358,82 +302,55 @@ def format_bib_date(
     """Format the parenthesized date content for an APA 7th reference entry."""
     date = effective_bib_date_obj(card)
     base = attach_year_suffix(base_year_label(date, missing_year), year_suffix)
-    if (
+    if not (
         uses_full_date_apa(card)
         and date is not None
         and date.year is not None
         and date.status in {"published", "advance_online"}
     ):
-        same_year = date.end_year is None or date.end_year == date.year
-        if (
-            not same_year
-            and date.end_year is not None
-            and date.month is not None
-            and 1 <= date.month <= 12
-        ):
+        return base
+    same_year = date.end_year is None or date.end_year == date.year
+    if date.month is not None and 1 <= date.month <= 12:
+        start_md = _fmt_month_day(date.month, date.day)
+        if not same_year and date.end_year is not None:
             prefix = "ca. " if date.circa else ""
-            start_md = (
-                f"{MONTH_NAMES[date.month - 1]} {date.day}"
-                if (date.day is not None and 1 <= date.day <= 31)
-                else MONTH_NAMES[date.month - 1]
-            )
             start_full = f"{prefix}{date.year}, {start_md}"
             end_yr = attach_year_suffix(str(date.end_year), year_suffix)
             if date.end_month is not None and 1 <= date.end_month <= 12:
-                end_md = (
-                    f"{MONTH_NAMES[date.end_month - 1]} {date.end_day}"
-                    if (date.end_day is not None and 1 <= date.end_day <= 31)
-                    else MONTH_NAMES[date.end_month - 1]
+                return (
+                    f"{start_full}{EN_DASH}{end_yr}, {_fmt_month_day(date.end_month, date.end_day)}"
                 )
-                return f"{start_full}{EN_DASH}{end_yr}, {end_md}"
             return f"{start_full}{EN_DASH}{end_yr}"
-        if date.month is not None and 1 <= date.month <= 12:
-            month_name = MONTH_NAMES[date.month - 1]
-            has_end_month = (
-                same_year
-                and date.end_month is not None
-                and 1 <= date.end_month <= 12
-                and date.end_month != date.month
+        has_end_month = (
+            same_year
+            and date.end_month is not None
+            and 1 <= date.end_month <= 12
+            and date.end_month != date.month
+        )
+        if has_end_month and date.end_month is not None:
+            end_md = (
+                _fmt_month_day(date.end_month, date.end_day)
+                if (date.day is not None and 1 <= date.day <= 31)
+                else MONTH_NAMES[date.end_month - 1]
             )
-            end_month_name = (
-                MONTH_NAMES[date.end_month - 1]
-                if has_end_month and date.end_month is not None
-                else ""
-            )
-            if date.day is not None and 1 <= date.day <= 31:
-                if has_end_month:
-                    if date.end_day is not None and 1 <= date.end_day <= 31:
-                        return f"{base}, {month_name} {date.day}{EN_DASH}{end_month_name} {date.end_day}"
-                    return f"{base}, {month_name} {date.day}{EN_DASH}{end_month_name}"
-                if (
-                    same_year
-                    and date.end_day is not None
-                    and 1 <= date.end_day <= 31
-                    and date.end_day != date.day
-                ):
-                    return f"{base}, {month_name} {date.day}{EN_DASH}{date.end_day}"
-                return f"{base}, {month_name} {date.day}"
-            if has_end_month:
-                return f"{base}, {month_name}{EN_DASH}{end_month_name}"
-            return f"{base}, {month_name}"
-        season = format_season_apa(date.season or "")
-        if season:
-            return f"{base}, {season}"
-    return base
+            return f"{base}, {start_md}{EN_DASH}{end_md}"
+        if (
+            date.day is not None
+            and 1 <= date.day <= 31
+            and same_year
+            and date.end_day is not None
+            and 1 <= date.end_day <= 31
+            and date.end_day != date.day
+        ):
+            return f"{base}, {MONTH_NAMES[date.month - 1]} {date.day}{EN_DASH}{date.end_day}"
+        return f"{base}, {start_md}"
+    season = format_season_apa(date.season or "")
+    return f"{base}, {season}" if season else base
 
 
 def format_accessed_date_us(date: PartialDate | None) -> str:
     """Format an accessed/retrieval date in US APA 7th form (e.g. ``May 14, 2020``)."""
-    if date is None:
-        return ""
-    if date.year is not None:
-        if date.month is not None and 1 <= date.month <= 12:
-            month_name = MONTH_NAMES[date.month - 1]
-            if date.day is not None and 1 <= date.day <= 31:
-                return f"{month_name} {date.day}, {date.year}"
-            return f"{month_name} {date.year}"
-        return str(date.year)
-    return clean_str(date.raw)
+    return format_accessed_date_common(date, us_style=True, clean_fn=clean_str)
 
 
 def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, int, int, int, str]:
@@ -441,29 +358,19 @@ def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, in
     date = effective_bib_date_obj(card)
     group = date_sort_group(date)
     if group == 0 or date is None:
-        stype = normalize_source_type(card.source_type)
-        if stype in {SourceType.CASE_LAW, SourceType.LEGISLATION}:
-            embedded = extract_embedded_year(
-                clean_str(card.legal_citation)
-            ) or extract_embedded_year(clean_str(card.title))
-            if embedded:
-                return (1, int(embedded), 0, 0, "")
-        return (0, 0, 0, 0, "")
+        legal_year = extract_legal_sort_year(card, clean_fn=clean_str)
+        return (1, legal_year, 0, 0, "") if legal_year is not None else (0, 0, 0, 0, "")
     if group == 2:
         return (2, 999_999, 0, 0, base_year_label(date, missing_year).casefold())
-    if date.year is not None:
-        year_val = date.year
-    else:
-        raw_date = clean_str(date.raw)
-        raw_m = _RAW_FOUR_DIGIT_YEAR_RE.search(raw_date) or _RAW_SHORT_YEAR_RE.search(raw_date)
-        year_val = int(raw_m.group(1)) if raw_m is not None else 0
+    year_val = (
+        date.year if date.year is not None else (extract_raw_sort_year(clean_str(date.raw)) or 0)
+    )
     if uses_full_date_apa(card):
-        if date.month is not None:
-            month_val = date.month
-        elif date.season:
-            month_val = season_sort_month(date.season)
-        else:
-            month_val = 0
+        month_val = (
+            date.month
+            if date.month is not None
+            else (season_sort_month(date.season) if date.season else 0)
+        )
         day_val = date.day if date.day is not None else 0
     else:
         month_val = 0
@@ -538,11 +445,39 @@ def format_doi_or_url_apa(card: SourceCard) -> str:
     return ""
 
 
-def same_entity(author_text: str, publisher_or_site: str) -> bool:
-    """True when publisher/site name duplicates the sole author name (APA 7th 9.29 & 9.33)."""
-    if not author_text or not publisher_or_site:
+def append_doi_or_url_apa(builder: RunBuilder, card: SourceCard) -> None:
+    """Append APA 7th DOI or URL element without a trailing period."""
+    doi_or_url = format_doi_or_url_apa(card)
+    if doi_or_url:
+        builder.space_if_needed()
+        builder.append(doi_or_url)
+
+
+def append_standard_author_and_date(
+    builder: RunBuilder,
+    card: SourceCard,
+    *,
+    date_display: str,
+    style: Mapping[str, Any],
+) -> bool:
+    """Emit standard APA creators + (Date). Returns True if creators were present."""
+    creators, role_label = primary_creators(card)
+    if not creators:
         return False
-    return fold_sort_text(author_text.rstrip(".")) == fold_sort_text(publisher_or_site.rstrip("."))
+    author_text = format_reference_authors(
+        creators,
+        max_authors=int(style.get("max_reference_authors", 20)),
+        use_first=int(style.get("reference_ellipsis_use_first", 19)),
+        ellipsis=str(style.get("reference_ellipsis", ", ... ")),
+        has_et_al=card.has_et_al,
+    )
+    if role_label:
+        builder.append(f"{author_text} ({role_label}).")
+    else:
+        builder.append(author_text)
+        builder.ensure_period()
+    builder.append(f" ({date_display}).")
+    return True
 
 
 def sole_org_author_name(card: SourceCard) -> str:
@@ -615,9 +550,7 @@ def format_sentence_volume_title(card: SourceCard) -> str:
 
 def append_translated_title(builder: RunBuilder, card: SourceCard) -> None:
     """Append user-supplied roman ``[Translated Title]`` immediately after title (APA §9.38)."""
-    trans = strip_stray_trailing_period(sanitize_text_field(clean_str(card.translated_title)))
-    if trans:
-        builder.append(f" [{trans}]")
+    append_translated_title_common(builder, card, sanitize=True, clean_fn=clean_str)
 
 
 def append_stacked_brackets(
@@ -627,25 +560,11 @@ def append_stacked_brackets(
     default_genre: str = "",
 ) -> None:
     """Append deduplicated stacked bracketed descriptors + genre (``[Image attached] [Post]``)."""
-    labels: list[str] = []
-    seen: set[str] = set()
-    for desc in card.descriptors:
-        cleaned = sanitize_text_field(clean_str(desc), max_len=120).strip("[]").strip()
-        if cleaned and cleaned.casefold() not in seen:
-            seen.add(cleaned.casefold())
-            labels.append(cleaned)
-    genre = sanitize_text_field(clean_str(card.genre), max_len=120).strip("[]").strip()
-    if genre and genre.casefold() not in seen:
-        seen.add(genre.casefold())
-        labels.append(genre)
-    if not labels and default_genre:
-        labels.append(default_genre.strip("[]").strip())
-    for label in labels:
-        if not label:
-            continue
-        formatted = label[0].upper() + label[1:] if label[0].islower() else label
+    for label in collect_bracket_labels(
+        card.descriptors, card.genre, default_label=default_genre, clean_fn=clean_str
+    ):
         builder.space_if_needed()
-        builder.append(f"[{formatted}]")
+        builder.append(f"[{label}]")
 
 
 def append_publisher(
@@ -681,16 +600,20 @@ def append_journal_source(builder: RunBuilder, card: SourceCard) -> None:
     pages = format_pages_apa(card.pages)
 
     has_serial_any = False
+
+    def _serial_sep() -> None:
+        if has_serial_any:
+            builder.append(", ")
+        else:
+            builder.space_if_needed()
+
     if journal:
         builder.space_if_needed()
         builder.append(journal, italic=True)
         has_serial_any = True
 
     if vol or issue or suppl:
-        if has_serial_any:
-            builder.append(", ")
-        else:
-            builder.space_if_needed()
+        _serial_sep()
         if vol:
             builder.append(vol, italic=True)
         paren_parts: list[str] = []
@@ -703,19 +626,10 @@ def append_journal_source(builder: RunBuilder, card: SourceCard) -> None:
             builder.append(f"({', '.join(paren_parts)})")
         has_serial_any = True
 
-    if article_num:
-        if has_serial_any:
-            builder.append(f", {article_num}")
-        else:
-            builder.space_if_needed()
-            builder.append(article_num)
-        has_serial_any = True
-    elif pages:
-        if has_serial_any:
-            builder.append(f", {pages}")
-        else:
-            builder.space_if_needed()
-            builder.append(pages)
+    locator_piece = article_num or pages
+    if locator_piece:
+        _serial_sep()
+        builder.append(locator_piece)
         has_serial_any = True
 
     if has_serial_any:
@@ -770,12 +684,3 @@ def append_book_chapter_source(builder: RunBuilder, card: SourceCard) -> None:
         if id_parts:
             builder.append(f" ({', '.join(id_parts)})")
         builder.ensure_period()
-
-
-def text_contains_year(text: str, year_str: str) -> bool:
-    """True when the 4-digit year in ``year_str`` already appears in ``text`` (ASCII or full-width)."""
-    m = EMBEDDED_YEAR_RE.search(year_str)
-    if m is None or not text:
-        return False
-    year_digits = m.group(1)
-    return re.search(rf"(?<!\d){re.escape(year_digits)}(?!\d)", text) is not None

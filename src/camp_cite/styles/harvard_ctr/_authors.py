@@ -32,6 +32,7 @@ from camp_cite.names import (
     surname_start_index,
     title_caps_surname_word,
 )
+from camp_cite.styles._author_common import normalize_role as _normalize_role
 
 __all__ = [
     "PARTICLES",
@@ -399,6 +400,19 @@ def _has_ambiguous_comma_join(items: Sequence[str]) -> bool:
     return False
 
 
+def _format_no_comma_chunk(chunk: str) -> tuple[str | None, bool]:
+    """Format one comma-free author chunk; returns ``(formatted_or_None, was_converted)``."""
+    if is_organisation_name(chunk):
+        return (chunk, False)
+    split = split_natural_person_parts(chunk)
+    if split is not None:
+        family, given, gen_suffix = split
+        return (_format_person_entry(family, given, gen_suffix), True)
+    if len(chunk.split()) == 1:
+        return (chunk, False)
+    return (None, False)
+
+
 def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     """Format personal authors as ``Family, Initials.`` while keeping organisations intact."""
     if not isinstance(author, str) or not author.strip():
@@ -426,6 +440,7 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     else:
         head = body
     tail_suffix = suffix + ed_suffix
+    fallback = f"{head}{tail_suffix}" if tail_suffix else normalized
     if not head or is_organisation_name(head):
         return f"{head}{tail_suffix}" if (head and tail_suffix) else normalized
     if ";" in head:
@@ -445,19 +460,12 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
             if not chunk_clean:
                 continue
             if "," not in chunk_clean:
-                if is_organisation_name(chunk_clean):
-                    rendered_items.append(chunk_clean)
-                    continue
-                split = split_natural_person_parts(chunk_clean)
-                if split is not None:
-                    family, given, gen_suffix = split
-                    rendered_items.append(_format_person_entry(family, given, gen_suffix))
-                    converted = True
-                    continue
-                if len(chunk_clean.split()) == 1:
-                    rendered_items.append(chunk_clean)
-                    continue
-                return f"{head}{tail_suffix}" if tail_suffix else normalized
+                item_str, was_conv = _format_no_comma_chunk(chunk_clean)
+                if item_str is None:
+                    return fallback
+                rendered_items.append(item_str)
+                converted = converted or was_conv
+                continue
             subparts = [part.strip() for part in chunk_clean.split(",") if part.strip()]
             allow_words = (len(raw_chunks) == 1 and len(subparts) <= 3) or all_chunks_have_comma
             inv = _parse_inverted_sequence(subparts, allow_given_words=allow_words)
@@ -472,13 +480,12 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
             if len(subparts) >= 2 and all(item is not None for item in natural_splits):
                 for item in natural_splits:
                     if item is not None:
-                        family, given, gen_suffix = item
-                        rendered_items.append(_format_person_entry(family, given, gen_suffix))
+                        rendered_items.append(_format_person_entry(*item))
                 converted = True
                 continue
-            return f"{head}{tail_suffix}" if tail_suffix else normalized
+            return fallback
         if not rendered_items or not converted or _has_ambiguous_comma_join(rendered_items):
-            return f"{head}{tail_suffix}" if tail_suffix else normalized
+            return fallback
         return join_authors(rendered_items) + tail_suffix
 
     chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
@@ -487,40 +494,65 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     rendered: list[str] = []
     converted = False
     for chunk in chunks:
-        if is_organisation_name(chunk):
-            rendered.append(chunk)
-            continue
-        split = split_natural_person_parts(chunk)
-        if split is not None:
-            family, given, gen_suffix = split
-            rendered.append(_format_person_entry(family, given, gen_suffix))
-            converted = True
-            continue
-        if len(chunk.split()) == 1:
-            rendered.append(chunk)
-            continue
-        return f"{head}{tail_suffix}" if tail_suffix else normalized
+        item_str, was_conv = _format_no_comma_chunk(chunk)
+        if item_str is None:
+            return fallback
+        rendered.append(item_str)
+        converted = converted or was_conv
     if not converted or _has_ambiguous_comma_join(rendered):
-        return f"{head}{tail_suffix}" if tail_suffix else normalized
+        return fallback
     return join_authors(rendered) + tail_suffix
 
 
-def _record_text(record: Mapping[str, Any]) -> str:
-    organisation = record.get("organisation")
-    if isinstance(organisation, str) and organisation.strip():
-        return organisation.strip()
-    family = clean_text(record.get("family"))
-    given = clean_text(record.get("given"))
+def _parse_record_mapping(
+    record: Mapping[str, Any], *, strip_suffix: bool = False
+) -> tuple[bool, str, str, str, bool]:
+    """Parse a structured author mapping into ``(is_org, family_or_org, given, suffix, has_et_al)``."""
+    has_et_al = record.get("et_al") is True
+    org = record.get("organisation")
+    if isinstance(org, str) and org.strip():
+        return (True, org.strip(), "", "", has_et_al)
+    family = clean_text(record.get("family")) or ""
+    given = clean_text(record.get("given")) or ""
     suffix = clean_text(record.get("suffix")) or ""
     if given and family:
         given_core, inline_suffix = split_given_suffix(given)
-        if not suffix and inline_suffix:
+        if strip_suffix or (not suffix and inline_suffix):
             given = given_core
-            suffix = inline_suffix
+            suffix = suffix or inline_suffix
+    return (False, family, given, suffix, has_et_al)
+
+
+def _record_text(record: Mapping[str, Any]) -> str:
+    is_org, family, given, suffix, _has_et_al = _parse_record_mapping(record)
+    if is_org:
+        return family
+    if given and family:
         return _format_person_entry(family, given, suffix)
     if family and suffix:
         return f"{family}, {suffix}"
-    return family or ""
+    return family
+
+
+def _iter_structured_records(
+    records: Sequence[Any],
+) -> tuple[list[tuple[bool, str | Mapping[str, Any]]], bool]:
+    """Normalize ``source['authors']`` entries into ``(items, has_et_al)``."""
+    items: list[tuple[bool, str | Mapping[str, Any]]] = []
+    has_et_al = False
+    for record in records:
+        if isinstance(record, str):
+            raw = record.strip()
+            if _ET_AL.search(raw) is not None:
+                has_et_al = True
+                raw = _ET_AL.sub("", raw).strip()
+            if raw:
+                items.append((True, raw))
+        elif isinstance(record, Mapping):
+            if record.get("et_al") is True:
+                has_et_al = True
+            items.append((False, record))
+    return (items, has_et_al)
 
 
 def structured_author_text(
@@ -531,23 +563,16 @@ def structured_author_text(
     records = source.get("authors")
     if not isinstance(records, (list, tuple)) or not records:
         return ""
-    parts: list[str] = []
-    has_et_al = False
-    for record in records:
-        if isinstance(record, str):
-            raw = record.strip()
-            if _ET_AL.search(raw) is not None:
-                has_et_al = True
-                raw = _ET_AL.sub("", raw).strip()
-            piece = format_harvard_author(raw) if raw else ""
-        elif isinstance(record, Mapping):
-            if record.get("et_al") is True:
-                has_et_al = True
-            piece = _record_text(record)
-        else:
-            continue
-        if piece:
-            parts.append(piece)
+    items, has_et_al = _iter_structured_records(records)
+    parts = [
+        piece
+        for is_str, item in items
+        if (
+            piece := format_harvard_author(item)
+            if is_str and isinstance(item, str)
+            else (_record_text(item) if isinstance(item, Mapping) else "")
+        )
+    ]
     joined = join_authors(parts, style)
     if has_et_al and joined:
         label = str(style["et_al_label"]) if style is not None else "et al."
@@ -812,27 +837,76 @@ def _spaced_initials(raw_initials: str) -> str:
     return _SPACED_INITIAL_DOT.sub(". ", raw_initials)
 
 
+def _parse_single_person_chunk(
+    cleaned: str,
+    *,
+    fallback_comma_split: bool = True,
+) -> tuple[str, str, str] | None:
+    """Parse one non-organisation author chunk into ``(family, given, suffix)``, or ``None``."""
+    if "," in cleaned:
+        subparts = _comma_parts(cleaned)
+        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
+        if inv is not None and len(inv) == 1:
+            return inv[0]
+        if fallback_comma_split:
+            family, given = (part.strip() for part in cleaned.split(",", 1))
+            if family and given:
+                given_core, inline_suffix = split_given_suffix(given)
+                return (family, given_core, inline_suffix)
+    return split_natural_person_parts(cleaned)
+
+
 def _person_slot_from_text(chunk: str) -> tuple[str, str]:
     cleaned = strip_trailing_editor_paren(chunk.strip())
     if not cleaned:
         return ("", "")
     if is_organisation_name(cleaned):
         return (cleaned, "")
-    if "," in cleaned:
-        subparts = _comma_parts(cleaned)
-        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
-        if inv is not None and len(inv) == 1:
-            fam, giv, _suf = inv[0]
-            return (normalize_surname_case(fam), _spaced_initials(given_initials(giv)))
-        family, given = (part.strip() for part in cleaned.split(",", 1))
-        if family and given:
-            given_core, _suf = split_given_suffix(given)
-            return (normalize_surname_case(family), _spaced_initials(given_initials(given_core)))
-    split = split_natural_person_parts(cleaned)
-    if split is not None:
-        family, given, _suf = split
+    parsed = _parse_single_person_chunk(cleaned)
+    if parsed is not None:
+        family, given, _suf = parsed
         return (normalize_surname_case(family), _spaced_initials(given_initials(given)))
     return (_one_author(cleaned), "")
+
+
+def _prepare_ctr_author_source(
+    source: Mapping[str, Any],
+) -> tuple[SourceType, str, Mapping[str, Any]]:
+    """Classify special CTR lead-slot sources and promote AV/editor views."""
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        return (stype, "legal", source)
+    if is_ctr_film_or_tv_title_led(source):
+        return (stype, "film_tv", source)
+    effective = _effective_av_or_social_source(source)
+    ed_view = _standalone_editor_source(effective)
+    if ed_view is not None:
+        effective = ed_view
+    if is_anonymous_periodical(effective):
+        return (stype, "periodical", effective)
+    return (stype, "", effective)
+
+
+def _extract_flat_author_chunks(
+    source: Mapping[str, Any],
+) -> tuple[bool, list[str], bool]:
+    """Split a flat ``source['author']`` into ``(is_single_org, chunks, has_et_al)``."""
+    raw_author = clean_text(source.get("author")) or ""
+    if not raw_author:
+        return (False, [], False)
+    is_org = source.get("organisation") is True
+    if is_org or _is_plain_organisation(raw_author):
+        return (True, [raw_author], False)
+    normalized = strip_trailing_editor_paren(normalize_author(raw_author, organisation=False))
+    has_et_al = _ET_AL.search(normalized) is not None
+    head = _ET_AL.sub("", normalized).strip() if has_et_al else normalized
+    if not head:
+        return (False, [], has_et_al)
+    if is_organisation_name(head):
+        return (True, [head], has_et_al)
+    return (False, _split_identity_authors(head), has_et_al)
 
 
 _FILM_GENRES = frozenset({"film", "movie", "motion picture"})
@@ -846,7 +920,7 @@ def clean_genre_key(value: object) -> str:
 
 def normalize_role_ctr(value: object) -> str:
     """Normalize contributor role tokens across hyphens, underscores, and spaces."""
-    return "_".join(clean_str(value).casefold().replace("-", " ").replace("_", " ").split())
+    return _normalize_role(value, clean_fn=clean_str)
 
 
 def is_ctr_tv_source(source: Mapping[str, Any]) -> bool:
@@ -930,74 +1004,37 @@ def cite_author_slots(
 ) -> tuple[tuple[tuple[str, str], ...], bool]:
     """Return ``(slots, has_et_al)`` of ``(family_or_org, spaced_initials)`` for disambiguation."""
     del style
-    stype = normalize_source_type(
-        clean_str(source.get("source_type")) or clean_str(source.get("type"))
-    )
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW} or is_ctr_film_or_tv_title_led(
-        source
-    ):
-        return ((), False)
-    source = _effective_av_or_social_source(source)
-    ed_view = _standalone_editor_source(source)
-    if ed_view is not None:
-        source = ed_view
-    if is_anonymous_periodical(source):
+    _stype, special, source = _prepare_ctr_author_source(source)
+    if special:
         return ((), False)
 
     records = source.get("authors")
     if isinstance(records, (list, tuple)) and records:
+        items, has_et_al = _iter_structured_records(records)
         slots: list[tuple[str, str]] = []
-        has_et_al = False
-        for record in records:
-            if isinstance(record, str):
-                raw = record.strip()
-                if _ET_AL.search(raw) is not None:
-                    has_et_al = True
-                    raw = _ET_AL.sub("", raw).strip()
-                if raw:
-                    fam, inits = _person_slot_from_text(normalize_author(raw))
-                    if fam:
-                        slots.append((fam, inits))
-            elif isinstance(record, Mapping):
-                if record.get("et_al") is True:
-                    has_et_al = True
-                org = record.get("organisation")
-                if isinstance(org, str) and org.strip():
-                    slots.append((org.strip(), ""))
-                    continue
-                family = clean_text(record.get("family")) or ""
-                given = clean_text(record.get("given")) or ""
-                if family:
-                    if given:
-                        given_core, _suf = split_given_suffix(given)
-                        slots.append(
-                            (
-                                normalize_surname_case(family),
-                                _spaced_initials(given_initials(given_core)),
-                            )
-                        )
-                    else:
-                        slots.append((family, ""))
+        for is_str, item in items:
+            if is_str and isinstance(item, str):
+                fam, inits = _person_slot_from_text(normalize_author(item))
+                if fam:
+                    slots.append((fam, inits))
+            elif isinstance(item, Mapping):
+                is_org, family, given, _suf, _et = _parse_record_mapping(item, strip_suffix=True)
+                if is_org:
+                    slots.append((family, ""))
+                elif family:
+                    slots.append(
+                        (normalize_surname_case(family), _spaced_initials(given_initials(given)))
+                        if given
+                        else (family, "")
+                    )
         return (tuple(slots), has_et_al)
 
-    raw_author = clean_text(source.get("author")) or ""
-    if not raw_author:
-        return ((), False)
-    is_org = source.get("organisation") is True
-    if is_org or _is_plain_organisation(raw_author):
-        return (((raw_author, ""),), False)
-    normalized = strip_trailing_editor_paren(normalize_author(raw_author, organisation=False))
-    has_et_al = _ET_AL.search(normalized) is not None
-    head = _ET_AL.sub("", normalized).strip() if has_et_al else normalized
-    if not head:
+    is_org, chunks, has_et_al = _extract_flat_author_chunks(source)
+    if not chunks:
         return ((), has_et_al)
-    if is_organisation_name(head):
-        return (((head, ""),), has_et_al)
-    slots = []
-    for chunk in _split_identity_authors(head):
-        fam, inits = _person_slot_from_text(chunk)
-        if fam:
-            slots.append((fam, inits))
+    if is_org:
+        return (((chunks[0], ""),), has_et_al)
+    slots = [pair for chunk in chunks if (pair := _person_slot_from_text(chunk))[0]]
     return (tuple(slots), has_et_al)
 
 
@@ -1031,28 +1068,22 @@ def format_cite_slots(
 
 def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     """In-text author label for one source."""
-    stype = normalize_source_type(
-        clean_str(source.get("source_type")) or clean_str(source.get("type"))
-    )
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+    stype, special, source = _prepare_ctr_author_source(source)
+    if special == "legal":
         return (
             clean_text(source.get("short_title"))
             or clean_text(source.get("title"))
             or clean_text(source.get("legal_citation"))
             or ""
         )
-    if is_ctr_film_or_tv_title_led(source):
+    if special == "film_tv":
         return (
             clean_text(source.get("short_title"))
             or clean_text(source.get("title"))
             or clean_text(source.get("container"))
             or ""
         )
-    source = _effective_av_or_social_source(source)
-    ed_view = _standalone_editor_source(source)
-    if ed_view is not None:
-        source = ed_view
-    if is_anonymous_periodical(source):
+    if special == "periodical":
         return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
     raw_author = clean_text(source.get("author")) or ""
@@ -1062,9 +1093,7 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
         and (source.get("organisation") is True or _is_plain_organisation(raw_author))
     ):
         return raw_author
-    author = raw_author
-    if not structured and author:
-        author = normalize_author(author)
+    author = normalize_author(raw_author) if (not structured and raw_author) else raw_author
     if not structured and author and _ET_AL.search(author):
         names = parse_authors(_ET_AL.sub("", author))
         first = names[0] if names else author
@@ -1088,18 +1117,12 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 
 def sort_name(source: Mapping[str, Any]) -> str:
     """Lead author or title sort key for alphabetical ordering."""
-    stype = normalize_source_type(
-        clean_str(source.get("source_type")) or clean_str(source.get("type"))
-    )
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+    stype, special, source = _prepare_ctr_author_source(source)
+    if special == "legal":
         return clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
-    if is_ctr_film_or_tv_title_led(source):
+    if special == "film_tv":
         return clean_text(source.get("title")) or clean_text(source.get("container")) or ""
-    source = _effective_av_or_social_source(source)
-    ed_view = _standalone_editor_source(source)
-    if ed_view is not None:
-        source = ed_view
-    if is_anonymous_periodical(source):
+    if special == "periodical":
         return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
     raw_author = clean_text(source.get("author")) or ""
@@ -1144,21 +1167,9 @@ def _person_sort_tuple(text: str) -> tuple[str, str, str]:
         return ("", "", "")
     if is_organisation_name(cleaned):
         return (fold_sort_text(cleaned), "", "")
-    if "," in cleaned:
-        subparts = _comma_parts(cleaned)
-        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
-        if inv is not None and len(inv) == 1:
-            fam, giv, _suf = inv[0]
-            main, particle = _demote_surname_particles(normalize_surname_case(fam))
-            return (main, particle, fold_sort_text(given_initials(giv)))
-        family, given = (part.strip() for part in cleaned.split(",", 1))
-        if family and given:
-            given_core, _suf = split_given_suffix(given)
-            main, particle = _demote_surname_particles(normalize_surname_case(family))
-            return (main, particle, fold_sort_text(given_initials(given_core)))
-    split = split_natural_person_parts(cleaned)
-    if split is not None:
-        family, given, _suf = split
+    parsed = _parse_single_person_chunk(cleaned)
+    if parsed is not None:
+        family, given, _suf = parsed
         main, particle = _demote_surname_particles(normalize_surname_case(family))
         return (main, particle, fold_sort_text(given_initials(given)))
     main, particle = _demote_surname_particles(normalize_surname_case(cleaned))
@@ -1171,75 +1182,45 @@ def reference_sort_key(
 ) -> tuple[tuple[str, str, str], int, tuple[tuple[str, str, str], ...]]:
     """Structured A-Z sort key: folded diacritics, demoted particles, and full author-group order."""
     del style
-    stype = normalize_source_type(
-        clean_str(source.get("source_type")) or clean_str(source.get("type"))
-    )
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+    stype, special, source = _prepare_ctr_author_source(source)
+    if special == "legal":
         lead = clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
         return ((fold_sort_text(lead), "", ""), 1, ())
-    if is_ctr_film_or_tv_title_led(source):
+    if special == "film_tv":
         lead = clean_text(source.get("title")) or clean_text(source.get("container")) or ""
         return ((fold_sort_text(lead), "", ""), 1, ())
-    source = _effective_av_or_social_source(source)
-    ed_view = _standalone_editor_source(source)
-    if ed_view is not None:
-        source = ed_view
-    if is_anonymous_periodical(source):
+    if special == "periodical":
         container = clean_text(source.get("container")) or ""
         return ((fold_sort_text(container), "", ""), 1, ())
     records = source.get("authors")
     if isinstance(records, (list, tuple)) and records:
+        items, has_et_al = _iter_structured_records(records)
         tuples: list[tuple[str, str, str]] = []
-        has_et_al = False
-        for record in records:
-            if isinstance(record, str):
-                raw = record.strip()
-                if _ET_AL.search(raw) is not None:
-                    has_et_al = True
-                    raw = _ET_AL.sub("", raw).strip()
-                if raw:
-                    tuples.append(_person_sort_tuple(normalize_author(raw)))
-            elif isinstance(record, Mapping):
-                if record.get("et_al") is True:
-                    has_et_al = True
-                org = record.get("organisation")
-                if isinstance(org, str) and org.strip():
-                    tuples.append((fold_sort_text(org.strip()), "", ""))
-                else:
-                    family = clean_text(record.get("family")) or ""
-                    given = clean_text(record.get("given")) or ""
-                    if family:
-                        if given:
-                            given_core, _suf = split_given_suffix(given)
-                            main, particle = _demote_surname_particles(
-                                normalize_surname_case(family)
-                            )
-                            tuples.append(
-                                (main, particle, fold_sort_text(given_initials(given_core)))
-                            )
-                        else:
-                            main, particle = _demote_surname_particles(family)
-                            tuples.append((main, particle, ""))
+        for is_str, item in items:
+            if is_str and isinstance(item, str):
+                tuples.append(_person_sort_tuple(normalize_author(item)))
+            elif isinstance(item, Mapping):
+                is_org, family, given, _suf, _et = _parse_record_mapping(item, strip_suffix=True)
+                if is_org:
+                    tuples.append((fold_sort_text(family), "", ""))
+                elif family:
+                    main, particle = _demote_surname_particles(
+                        normalize_surname_case(family) if given else family
+                    )
+                    tuples.append(
+                        (main, particle, fold_sort_text(given_initials(given)) if given else "")
+                    )
         if tuples:
             count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
             return (tuples[0], count, tuple(tuples[1:]))
-    raw_author = clean_text(source.get("author")) or ""
-    if raw_author:
-        is_org = source.get("organisation") is True
-        if is_org or _is_plain_organisation(raw_author):
-            return ((fold_sort_text(raw_author), "", ""), 1, ())
-        norm = normalize_author(raw_author, organisation=False)
-        norm = strip_trailing_editor_paren(norm)
-        has_et_al = _ET_AL.search(norm) is not None
-        head = _ET_AL.sub("", norm).strip() if has_et_al else norm
-        if head:
-            if is_organisation_name(head):
-                return ((fold_sort_text(head), "", ""), 4 if has_et_al else 1, ())
-            chunks = _split_identity_authors(head)
-            tuples = [_person_sort_tuple(chunk) for chunk in chunks if chunk.strip()]
-            if tuples:
-                count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
-                return (tuples[0], count, tuple(tuples[1:]))
+    is_org, chunks, has_et_al = _extract_flat_author_chunks(source)
+    if chunks:
+        if is_org:
+            return ((fold_sort_text(chunks[0]), "", ""), 4 if has_et_al else 1, ())
+        tuples = [_person_sort_tuple(chunk) for chunk in chunks if chunk.strip()]
+        if tuples:
+            count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
+            return (tuples[0], count, tuple(tuples[1:]))
     if stype == SourceType.SOCIAL_MEDIA:
         handle = normalize_handle(clean_str(source.get("handle")))
         if handle:
@@ -1253,22 +1234,11 @@ def reference_sort_key(
 
 def _format_natural_initial_person(chunk: str) -> str:
     cleaned = chunk.strip()
-    if not cleaned:
-        return ""
-    if is_organisation_name(cleaned):
+    if not cleaned or is_organisation_name(cleaned):
         return cleaned
-    if "," in cleaned:
-        subparts = _comma_parts(cleaned)
-        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
-        if inv is not None and len(inv) == 1:
-            fam, giv, gen_suffix = inv[0]
-            fam_norm = normalize_surname_case(fam)
-            inits = given_initials(giv)
-            base = f"{inits} {fam_norm}" if inits else fam_norm
-            return f"{base} {gen_suffix}" if gen_suffix else base
-    split = split_natural_person_parts(cleaned)
-    if split is not None:
-        family, given, gen_suffix = split
+    parsed = _parse_single_person_chunk(cleaned, fallback_comma_split=False)
+    if parsed is not None:
+        family, given, gen_suffix = parsed
         fam_norm = normalize_surname_case(family)
         inits = given_initials(given)
         base = f"{inits} {fam_norm}" if inits else fam_norm
@@ -1287,20 +1257,14 @@ def format_natural_initials_list(
             if isinstance(item, str) and item.strip():
                 parts.append(_format_natural_initial_person(normalize_author(item.strip())))
             elif isinstance(item, Mapping):
-                org = item.get("organisation")
-                if isinstance(org, str) and org.strip():
-                    parts.append(org.strip())
-                    continue
-                family = clean_text(item.get("family")) or ""
-                given = clean_text(item.get("given")) or ""
-                suffix = clean_text(item.get("suffix")) or ""
-                if family and given:
-                    given_core, inline_suffix = split_given_suffix(given)
-                    eff_suffix = suffix or inline_suffix
-                    inits = given_initials(given_core)
+                is_org, family, given, suffix, _et = _parse_record_mapping(item, strip_suffix=True)
+                if is_org:
+                    parts.append(family)
+                elif family and given:
+                    inits = given_initials(given)
                     fam_norm = normalize_surname_case(family)
                     base = f"{inits} {fam_norm}" if inits else fam_norm
-                    parts.append(f"{base} {eff_suffix}" if eff_suffix else base)
+                    parts.append(f"{base} {suffix}" if suffix else base)
                 elif family:
                     parts.append(family)
         parts = [p for p in parts if p]
@@ -1311,8 +1275,9 @@ def format_natural_initials_list(
     if is_organisation_name(text):
         return (text, 1)
     chunks = _split_identity_authors(normalize_author(text))
-    parts = [_format_natural_initial_person(chunk) for chunk in chunks if chunk.strip()]
-    parts = [p for p in parts if p]
+    parts = [
+        p for chunk in chunks if chunk.strip() and (p := _format_natural_initial_person(chunk))
+    ]
     return (join_authors(parts, style), len(parts))
 
 
@@ -1337,11 +1302,10 @@ def _organisation_name(source: Mapping[str, Any]) -> str:
                 continue
             if not isinstance(record, Mapping):
                 continue
-            organisation = record.get("organisation")
-            if isinstance(organisation, str) and organisation.strip():
-                names.append(organisation.strip())
-                continue
-            if clean_text(record.get("family")) or clean_text(record.get("given")):
+            is_org, family, given, _suf, _et = _parse_record_mapping(record)
+            if is_org:
+                names.append(family)
+            elif family or given:
                 return ""
         if names:
             return join_authors(names)
@@ -1354,24 +1318,11 @@ def _organisation_name(source: Mapping[str, Any]) -> str:
 def _canonical_person_identity(text: str) -> str:
     """Normalize a personal author to ``family, initials[, suffix]``."""
     cleaned = text.strip()
-    if not cleaned:
-        return ""
-    if is_organisation_name(cleaned):
+    if not cleaned or is_organisation_name(cleaned):
         return cleaned
-    if "," in cleaned:
-        subparts = _comma_parts(cleaned)
-        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
-        if inv is not None and len(inv) == 1:
-            fam, giv, gen_suffix = inv[0]
-            return _format_person_entry(fam, giv, gen_suffix)
-        family, given = (part.strip() for part in cleaned.split(",", 1))
-        if family and given:
-            given_core, inline_suffix = split_given_suffix(given)
-            return _format_person_entry(family, given_core, inline_suffix)
-    split = split_natural_person_parts(cleaned)
-    if split is not None:
-        family, given, gen_suffix = split
-        return _format_person_entry(family, given, gen_suffix)
+    parsed = _parse_single_person_chunk(cleaned)
+    if parsed is not None:
+        return _format_person_entry(*parsed)
     return _normalize_person_string(cleaned)
 
 
@@ -1405,61 +1356,25 @@ def _split_identity_authors(text: str) -> list[str]:
 def _identity_author(source: Mapping[str, Any]) -> str:
     records = source.get("authors")
     if isinstance(records, (list, tuple)) and records:
-        parts: list[str] = []
-        has_et_al = False
-        for record in records:
-            if isinstance(record, str):
-                raw = record.strip()
-                if _ET_AL.search(raw) is not None:
-                    has_et_al = True
-                    raw = _ET_AL.sub("", raw).strip()
-                piece = _canonical_person_identity(normalize_author(raw)) if raw else ""
-            elif isinstance(record, Mapping):
-                if record.get("et_al") is True:
-                    has_et_al = True
-                organisation = record.get("organisation")
-                if isinstance(organisation, str) and organisation.strip():
-                    piece = organisation.strip()
-                else:
-                    family = clean_text(record.get("family"))
-                    given = clean_text(record.get("given"))
-                    gen_suffix = clean_text(record.get("suffix")) or ""
-                    if given and family:
-                        given_core, inline_suffix = split_given_suffix(given)
-                        if not gen_suffix and inline_suffix:
-                            given = given_core
-                            gen_suffix = inline_suffix
-                        piece = _format_person_entry(family, given, gen_suffix)
-                    else:
-                        piece = (
-                            f"{family}, {gen_suffix}" if family and gen_suffix else (family or "")
-                        )
-            else:
-                continue
-            if piece:
-                parts.append(piece)
+        items, has_et_al = _iter_structured_records(records)
+        parts = [
+            piece
+            for is_str, item in items
+            if (
+                piece := _canonical_person_identity(normalize_author(item))
+                if is_str and isinstance(item, str)
+                else (_record_text(item) if isinstance(item, Mapping) else "")
+            )
+        ]
         if not parts:
             return ""
-        if has_et_al or len(parts) >= 4:
-            return f"{parts[0]} et al."
-        return " and ".join(parts)
-    author = clean_text(source.get("author")) or ""
-    if not author:
+        return f"{parts[0]} et al." if (has_et_al or len(parts) >= 4) else " and ".join(parts)
+    is_org, chunks, has_et_al = _extract_flat_author_chunks(source)
+    if not chunks:
         return ""
-    is_org = source.get("organisation") is True
-    author = normalize_author(author, organisation=is_org)
-    author = strip_trailing_editor_paren(author)
-    has_et_al = _ET_AL.search(author) is not None
-    head = _ET_AL.sub("", author).strip() if has_et_al else author
-    if not head:
-        return ""
-    if is_org or is_organisation_name(head):
-        return f"{head} et al." if has_et_al else head
-    parts = [
-        ident
-        for chunk in _split_identity_authors(head)
-        if (ident := _canonical_person_identity(chunk))
-    ]
+    if is_org:
+        return f"{chunks[0]} et al." if has_et_al else chunks[0]
+    parts = [ident for chunk in chunks if (ident := _canonical_person_identity(chunk))]
     if not parts:
         return ""
     if has_et_al or len(parts) >= 4:
@@ -1469,20 +1384,14 @@ def _identity_author(source: Mapping[str, Any]) -> str:
 
 def author_identity_key(source: Mapping[str, Any]) -> str:
     """Identity key grouping works by the same author for year-letter disambiguation."""
-    stype = normalize_source_type(
-        clean_str(source.get("source_type")) or clean_str(source.get("type"))
-    )
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+    stype, special, source = _prepare_ctr_author_source(source)
+    if special == "legal":
         lead = clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
         return "legal:" + lead.casefold()
-    if is_ctr_film_or_tv_title_led(source):
+    if special == "film_tv":
         lead = clean_text(source.get("title")) or clean_text(source.get("container")) or ""
         return "title:" + lead.casefold()
-    source = _effective_av_or_social_source(source)
-    ed_view = _standalone_editor_source(source)
-    if ed_view is not None:
-        source = ed_view
-    if is_anonymous_periodical(source):
+    if special == "periodical":
         return "periodical:" + (clean_text(source.get("container")) or "").casefold()
     organisation = _organisation_name(source)
     if organisation:

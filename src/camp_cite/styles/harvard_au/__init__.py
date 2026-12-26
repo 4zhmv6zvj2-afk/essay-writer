@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal
 
 from camp_cite.model import (
-    BibliographyLayout,
     CheckCoverage,
     CheckIssue,
     CheckReport,
@@ -23,12 +22,20 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._cluster_render import (
+    InTextAuthorSlot,
+    cluster_item_sort_key_common,
+    make_group_mention_recorder,
+    render_author_date_cluster,
+    resolve_group_in_text_slot,
+)
 from camp_cite.styles._parse_common import lead_author_key, normalize_year_token, org_acronym
 from camp_cite.styles._style_common import (
+    build_bibliography_layout,
+    collect_cited_cards,
+    compute_card_year_suffixes,
     compute_lead_initial_disambiguation,
     render_bibliography_entries,
-    sole_group_org_key,
-    year_suffix_letter,
 )
 from camp_cite.styles._style_common import (
     validate_citation_form as validate_citation_form,
@@ -76,7 +83,6 @@ from camp_cite.styles.harvard_au._format import (
     format_locator_unsw,
     format_reference_styled,
     is_supported_source_type,
-    merge_runs,
     title_sort_key,
 )
 from camp_cite.styles.harvard_au._parse import (
@@ -101,74 +107,17 @@ _UNPAREN_NO_DATE_SLOT_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def _compute_year_suffixes(
-    ordered_cards: Sequence[SourceCard],
-    *,
-    lead_initials_ids: frozenset[str],
-    et_al_from: int,
-    missing_year: str,
-    et_al_label: str = "et al.",
-    parenthetical_and: str = "&",
-    narrative_and: str = "and",
-) -> dict[str, str]:
-    """Assign ``a``/``b``/... suffixes in bibliography order when rendered in-text citations collide."""
-    groups: dict[tuple[str, str], list[str]] = {}
-    for card in ordered_cards:
-        sid = card.source_id
-        org_info = sole_group_org_key(
-            card,
-            primary_creators_fn=primary_creators,
-            verified_group_abbreviation_fn=verified_group_abbreviation,
-            group_in_text_name_fn=group_in_text_name,
-        )
-        if org_info is not None:
-            creator_key = f"org:{org_info[0]}"
-        else:
-            creators, _role = primary_creators(card)
-            if len(creators) == 1 and not card.has_et_al and creators[0].is_organisation:
-                full_name = group_in_text_name(creators[0])
-                creator_key = f"org:{fold_sort_text(full_name)}"
-            elif creators:
-                rendered_auth = format_in_text_authors(
-                    creators,
-                    parenthetical=True,
-                    include_lead_initials=(sid in lead_initials_ids),
-                    has_et_al=card.has_et_al,
-                    et_al_from=et_al_from,
-                    et_al_label=et_al_label,
-                    parenthetical_and=parenthetical_and,
-                    narrative_and=narrative_and,
-                )
-                creator_key = f"a:{fold_sort_text(rendered_auth)}"
-            elif is_legal_source(card):
-                _runs, legal_key = format_legal_in_text_runs(card)
-                creator_key = f"l:{fold_sort_text(legal_key)}"
-            else:
-                runs, is_quoted, _comma = format_anonymous_in_text_title(card)
-                title_txt = fold_sort_text("".join(r.text for r in runs))
-                creator_key = ("q:" if is_quoted else "i:") + title_txt
-
-        date_key = format_in_text_date(card, year_suffix="", missing_year=missing_year)
-        groups.setdefault((creator_key, date_key), []).append(sid)
-
-    suffixes: dict[str, str] = {}
-    for sids in groups.values():
-        if len(sids) < 2:
-            continue
-        for idx, sid in enumerate(sids):
-            suffixes[sid] = year_suffix_letter(idx)
-    return suffixes
-
-
 class HarvardAuPlugin(BaseStylePlugin):
     """Two-pass Australian Harvard (UNSW / Classic Australian) referencing plugin."""
 
     def __init__(self, style: Mapping[str, Any] | None = None) -> None:
         self._style: dict[str, Any] = dict(style) if style is not None else load_style()
-        layout_cfg = self._style.get("bibliography_layout")
-        layout = layout_cfg if isinstance(layout_cfg, Mapping) else {}
-        heading_alignment: Literal["left", "center", "right"] = (
-            "center" if layout.get("heading_centered", False) else "left"
+        default_heading, layout = build_bibliography_layout(
+            self._style,
+            default_heading_centered=False,
+            default_line_spacing=1.5,
+            default_page_break_before=False,
+            default_space_after_pt=6.0,
         )
         self._metadata = StyleMetadata(
             style_id="harvard_au",
@@ -183,15 +132,8 @@ class HarvardAuPlugin(BaseStylePlugin):
                 "agps_harvard",
                 "harvard_agps",
             ),
-            default_heading=str(layout.get("heading", "References")),
-            bibliography_layout=BibliographyLayout(
-                heading_alignment=heading_alignment,
-                heading_bold=bool(layout.get("heading_bold", True)),
-                line_spacing=float(layout.get("line_spacing", 1.5)),
-                page_break_before=bool(layout.get("page_break_before", False)),
-                hanging_indent_inches=float(layout.get("hanging_indent_inches", 0.5)),
-                space_after_pt=float(layout.get("space_after_pt", 6.0)),
-            ),
+            default_heading=default_heading,
+            bibliography_layout=layout,
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=True,
@@ -230,37 +172,20 @@ class HarvardAuPlugin(BaseStylePlugin):
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
     ) -> DocumentCitationPlan:
-        card_map: dict[str, SourceCard] = {}
-        for card in cards:
-            if not card.source_id or card.source_id in card_map:
-                continue
-            card_map[card.source_id] = card
-
         group_first_mention: dict[str, str] = {}
-        if clusters:
-            cited_ids: list[str] = []
-            seen: set[str] = set()
-            for cluster in sorted(clusters, key=lambda c: c.position_index):
-                for item in cluster.items:
-                    if item.source_id not in card_map:
-                        raise ValueError(f"{item.source_id} is not in the list.")
-                    if item.source_id not in seen:
-                        seen.add(item.source_id)
-                        cited_ids.append(item.source_id)
-                    if not cluster.suppress_author:
-                        org_info = sole_group_org_key(
-                            card_map[item.source_id],
-                            primary_creators_fn=primary_creators,
-                            verified_group_abbreviation_fn=verified_group_abbreviation,
-                            group_in_text_name_fn=group_in_text_name,
-                        )
-                        if org_info is not None and org_info[0] not in group_first_mention:
-                            group_first_mention[org_info[0]] = cluster.occurrence_id
-        else:
-            cited_ids = list(card_map.keys())
-
-        active_cards = [card_map[sid] for sid in cited_ids]
-        ordered_cards = sorted(active_cards, key=self._bibliography_sort_key)
+        card_map, cited_ids = collect_cited_cards(
+            cards,
+            clusters,
+            on_item=make_group_mention_recorder(
+                group_first_mention,
+                primary_creators_fn=primary_creators,
+                verified_group_abbreviation_fn=verified_group_abbreviation,
+                group_in_text_name_fn=group_in_text_name,
+            ),
+        )
+        ordered_cards = sorted(
+            (card_map[sid] for sid in cited_ids), key=self._bibliography_sort_key
+        )
 
         missing_year = str(self._style.get("missing_year", "n.d."))
         et_al_from = int(self._style.get("et_al_from", 4))
@@ -269,14 +194,30 @@ class HarvardAuPlugin(BaseStylePlugin):
             ordered_cards,
             lead_author_fn=lead_author_surname_and_initials,
         )
-        year_suffixes = _compute_year_suffixes(
+        et_al_label = str(self._style.get("et_al_label", "et al."))
+        paren_and = str(self._style.get("parenthetical_and", "&"))
+        narr_and = str(self._style.get("narrative_and", "and"))
+        year_suffixes = compute_card_year_suffixes(
             ordered_cards,
-            lead_initials_ids=lead_initial_ids,
-            et_al_from=et_al_from,
             missing_year=missing_year,
-            et_al_label=str(self._style.get("et_al_label", "et al.")),
-            parenthetical_and=str(self._style.get("parenthetical_and", "&")),
-            narrative_and=str(self._style.get("narrative_and", "and")),
+            primary_creators_fn=primary_creators,
+            verified_group_abbreviation_fn=verified_group_abbreviation,
+            group_in_text_name_fn=group_in_text_name,
+            render_creators_fn=lambda card, creators: format_in_text_authors(
+                creators,
+                parenthetical=True,
+                include_lead_initials=(card.source_id in lead_initial_ids),
+                has_et_al=card.has_et_al,
+                et_al_from=et_al_from,
+                et_al_label=et_al_label,
+                parenthetical_and=paren_and,
+                narrative_and=narr_and,
+            ),
+            is_legal_source_fn=is_legal_source,
+            format_legal_runs_fn=format_legal_in_text_runs,
+            format_anonymous_title_fn=lambda card: format_anonymous_in_text_title(card)[:2],
+            format_in_text_date_fn=format_in_text_date,
+            separate_sole_org_key=True,
         )
 
         return DocumentCitationPlan(
@@ -288,7 +229,7 @@ class HarvardAuPlugin(BaseStylePlugin):
             group_first_mention=group_first_mention,
         )
 
-    def _in_text_author_runs(
+    def _in_text_author_slot(
         self,
         card: SourceCard,
         *,
@@ -297,43 +238,45 @@ class HarvardAuPlugin(BaseStylePlugin):
         plan: DocumentCitationPlan,
         introduced_orgs: set[str] | None = None,
         record_org_intro: bool = True,
-    ) -> tuple[tuple[TextRun, ...], str, bool, bool]:
-        """Return ``(author_runs, collapse_key, is_quoted_title, use_comma_before_year)``.
-
-        UNSW group abbreviations:
-        - First mention spells out full organisation name: ``(Australian Bureau of Statistics 2005)``.
-        - Subsequent mentions use verified abbreviation: ``(ABS 2005)``.
-        """
+    ) -> InTextAuthorSlot:
         if is_legal_source(card):
             runs, key = format_legal_in_text_runs(card)
-            return (runs, key, False, False)
+            return InTextAuthorSlot(runs=runs, collapse_key=key, use_comma=False)
 
-        org_info = sole_group_org_key(
+        group_slot = resolve_group_in_text_slot(
             card,
+            occurrence_id=occurrence_id,
+            parenthetical=parenthetical,
+            plan=plan,
             primary_creators_fn=primary_creators,
             verified_group_abbreviation_fn=verified_group_abbreviation,
             group_in_text_name_fn=group_in_text_name,
+            introduced_orgs=introduced_orgs,
+            record_org_intro=record_org_intro,
+            introduce_abbr_inline=False,
+            use_comma=False,
         )
-        if org_info is not None:
-            org_key, full_name, abbr = org_info
-            first_occ = plan.group_first_mention.get(org_key)
-            already_introduced = introduced_orgs is not None and org_key in introduced_orgs
-            is_first = (first_occ is None or first_occ == occurrence_id) and not already_introduced
-            if is_first:
-                if record_org_intro and introduced_orgs is not None:
-                    introduced_orgs.add(org_key)
-                return ((TextRun(full_name),), f"org:{org_key}", False, False)
-            return ((TextRun(abbr),), f"org:{org_key}", False, False)
+        if group_slot is not None:
+            return group_slot
 
         creators, _role = primary_creators(card)
         if not creators:
             runs, is_quoted, use_comma = format_anonymous_in_text_title(card)
             key = ("q:" if is_quoted else "i:") + "".join(r.text for r in runs)
-            return (runs, key, is_quoted, use_comma)
+            return InTextAuthorSlot(
+                runs=runs,
+                collapse_key=key,
+                is_quoted=is_quoted,
+                use_comma=use_comma,
+            )
         if len(creators) == 1 and not card.has_et_al and creators[0].is_organisation:
             full_name = group_in_text_name(creators[0])
             if full_name:
-                return ((TextRun(full_name),), f"org:{fold_sort_text(full_name)}", False, False)
+                return InTextAuthorSlot(
+                    runs=(TextRun(full_name),),
+                    collapse_key=f"org:{fold_sort_text(full_name)}",
+                    use_comma=False,
+                )
 
         include_lead = card.source_id in plan.author_initial_disambiguation
         text = format_in_text_authors(
@@ -346,7 +289,11 @@ class HarvardAuPlugin(BaseStylePlugin):
             parenthetical_and=str(self._style.get("parenthetical_and", "&")),
             narrative_and=str(self._style.get("narrative_and", "and")),
         )
-        return ((TextRun(text),), f"{author_identity_key(card)}\x1f{text}", False, False)
+        return InTextAuthorSlot(
+            runs=(TextRun(text),),
+            collapse_key=f"{author_identity_key(card)}\x1f{text}",
+            use_comma=False,
+        )
 
     def _cluster_item_sort_key(
         self,
@@ -355,25 +302,19 @@ class HarvardAuPlugin(BaseStylePlugin):
         index: int,
         plan: DocumentCitationPlan,
     ) -> tuple[Any, ...]:
-        missing_year = str(self._style.get("missing_year", "n.d."))
-        if item.secondary_of is not None and clean_str(item.secondary_of.author):
-            prim_author = fold_sort_text(clean_str(item.secondary_of.author))
-            prim_year = clean_str(item.secondary_of.year)
-            is_ascii_year = prim_year.isascii() and prim_year.isdigit() and len(prim_year) <= 4
-            return (
-                ((prim_author, ""),),
-                (0, int(prim_year), "") if is_ascii_year else (1, 0, prim_year.casefold()),
-                "",
-                fold_sort_text(clean_str(item.secondary_of.title)),
-                index,
-            )
-        t_key = title_sort_key(card)
-        return (
-            author_list_sort_key(card, fallback_title_sort=t_key),
-            date_sort_key(card, missing_year=missing_year),
-            plan.year_suffixes.get(card.source_id, ""),
-            t_key,
+        return cluster_item_sort_key_common(
+            item,
+            card,
             index,
+            plan,
+            missing_year=str(self._style.get("missing_year", "n.d.")),
+            title_sort_key_fn=title_sort_key,
+            author_list_sort_key_fn=author_list_sort_key,
+            date_sort_key_fn=date_sort_key,
+            secondary_year_key_fn=lambda yr, is_num: (
+                (0, int(yr), "") if is_num else (1, 0, yr.casefold())
+            ),
+            clean_fn=clean_str,
         )
 
     def render_cluster(
@@ -381,298 +322,20 @@ class HarvardAuPlugin(BaseStylePlugin):
         cluster: CitationCluster,
         plan: DocumentCitationPlan,
     ) -> RenderedCitation:
-        form = validate_citation_form(cluster.form)
-        if not cluster.items:
-            return RenderedCitation(inline_runs=())
-
-        missing_year = str(self._style.get("missing_year", "n.d."))
-        secondary_conn = str(self._style.get("secondary_connector", "cited in"))
-        sep = str(self._style.get("citation_separator", "; "))
-
-        rows: list[tuple[int, CitationItem, SourceCard]] = []
-        for idx, item in enumerate(cluster.items):
-            card = plan.cards.get(item.source_id)
-            if card is None:
-                raise ValueError(f"{item.source_id} is not in the list.")
-            rows.append((idx, item, card))
-
-        if len(rows) > 1:
-            rows.sort(key=lambda row: self._cluster_item_sort_key(row[1], row[2], row[0], plan))
-
-        introduced_orgs: set[str] = set()
-
-        def _render_author_year_runs(
-            item: CitationItem,
-            card: SourceCard,
-            *,
-            parenthetical: bool,
-            suppress_author: bool,
-            record_org_intro: bool = True,
-        ) -> tuple[list[TextRun], str, str, str]:
-            date_str = format_in_text_date(
-                card,
-                year_suffix=plan.year_suffixes.get(card.source_id, ""),
-                missing_year=missing_year,
-            )
-            loc_str = format_locator_unsw(item.locator)
-            prefix = clean_str(item.prefix)
-            suffix = clean_str(item.suffix)
-            sec = item.secondary_of
-            prim_author = clean_str(sec.author) if sec is not None else ""
-            prim_year = clean_str(sec.year) if sec is not None else ""
-            prim_loc = format_locator_unsw(sec.locator) if sec is not None else ""
-
-            out: list[TextRun] = []
-            if prefix:
-                out.append(TextRun(f"{prefix} "))
-
-            should_record = record_org_intro and (not suppress_author or bool(prim_author))
-            author_runs, collapse_key, is_quoted, use_comma = self._in_text_author_runs(
-                card,
-                occurrence_id=cluster.occurrence_id,
-                parenthetical=parenthetical,
-                plan=plan,
-                introduced_orgs=introduced_orgs,
-                record_org_intro=should_record,
-            )
-
-            if prim_author:
-                # Official UNSW secondary citation:
-                # (Gibbs 1981, p. 39, cited in Bowden & Marton 1998, p. 35)
-                prim_head = f"{prim_author} {prim_year}" if prim_year else prim_author
-                if prim_loc:
-                    prim_head = f"{prim_head}, {prim_loc}"
-                out.append(TextRun(f"{prim_head}, {secondary_conn} "))
-                _append_item_core(
-                    out,
-                    author_runs,
-                    is_quoted,
-                    use_comma,
-                    date_str,
-                    loc_str,
-                    suppress=False,
-                )
-                collapse_key = ""
-            else:
-                _append_item_core(
-                    out,
-                    author_runs,
-                    is_quoted,
-                    use_comma,
-                    date_str,
-                    loc_str,
-                    suppress=suppress_author,
-                )
-
-            if suffix:
-                sep_s = "" if suffix[0] in ",;:" else ", "
-                out.append(TextRun(f"{sep_s}{suffix}"))
-            return (out, collapse_key, date_str, loc_str)
-
-        # Narrative form (single or same-author multi-item)
-        if form == "narrative" and not cluster.suppress_author:
-            if len(rows) == 1:
-                _idx, item, card = rows[0]
-                date_str = format_in_text_date(
-                    card,
-                    year_suffix=plan.year_suffixes.get(card.source_id, ""),
-                    missing_year=missing_year,
-                )
-                loc_str = format_locator_unsw(item.locator)
-                prefix = clean_str(item.prefix)
-                suffix = clean_str(item.suffix)
-                sec = item.secondary_of
-                prim_author = clean_str(sec.author) if sec is not None else ""
-                prim_year = clean_str(sec.year) if sec is not None else ""
-                prim_loc = format_locator_unsw(sec.locator) if sec is not None else ""
-
-                if prim_author:
-                    sec_author_runs, _ck, sec_quoted, sec_comma = self._in_text_author_runs(
-                        card,
-                        occurrence_id=cluster.occurrence_id,
-                        parenthetical=True,
-                        plan=plan,
-                        introduced_orgs=introduced_orgs,
-                    )
-                    runs: list[TextRun] = [TextRun(f"{prim_author} (")]
-                    if prefix:
-                        runs.append(TextRun(f"{prefix} "))
-                    prim_inner_parts: list[str] = []
-                    if prim_year:
-                        prim_inner_parts.append(prim_year)
-                    if prim_loc:
-                        prim_inner_parts.append(prim_loc)
-                    if prim_inner_parts:
-                        runs.append(TextRun(f"{', '.join(prim_inner_parts)}, {secondary_conn} "))
-                    else:
-                        runs.append(TextRun(f"{secondary_conn} "))
-                    _append_item_core(
-                        runs,
-                        sec_author_runs,
-                        sec_quoted,
-                        sec_comma,
-                        date_str,
-                        loc_str,
-                        suppress=False,
-                    )
-                    if suffix:
-                        sep_s = "" if suffix[0] in ",;:" else ", "
-                        runs.append(TextRun(f"{sep_s}{suffix}"))
-                    runs.append(TextRun(")"))
-                    return RenderedCitation(inline_runs=merge_runs(runs))
-
-                author_runs, _ck, is_quoted, _use_comma = self._in_text_author_runs(
-                    card,
-                    occurrence_id=cluster.occurrence_id,
-                    parenthetical=False,
-                    plan=plan,
-                    introduced_orgs=introduced_orgs,
-                )
-                runs = []
-                if is_quoted:
-                    runs.append(TextRun("'"))
-                    runs.extend(author_runs)
-                    runs.append(TextRun("'"))
-                else:
-                    runs.extend(author_runs)
-                inner_parts: list[str] = []
-                if prefix:
-                    inner_parts.append(prefix)
-                if date_str:
-                    date_piece = f"{date_str}, {loc_str}" if loc_str else date_str
-                else:
-                    date_piece = loc_str
-                if suffix:
-                    if date_piece:
-                        sep_s = "" if suffix[0] in ",;:" else ", "
-                        date_piece = f"{date_piece}{sep_s}{suffix}"
-                    else:
-                        date_piece = suffix
-                if date_piece:
-                    inner_parts.append(date_piece)
-                if inner_parts:
-                    runs.append(TextRun(f" ({' '.join(inner_parts)})"))
-                return RenderedCitation(inline_runs=merge_runs(runs))
-
-            # Multi-item same-author narrative collapse: Smith (1981, 1984, 1985)
-            if all(item.secondary_of is None for _i, item, _c in rows):
-                first_runs, first_ckey, first_quoted, _fc = self._in_text_author_runs(
-                    rows[0][2],
-                    occurrence_id=cluster.occurrence_id,
-                    parenthetical=False,
-                    plan=plan,
-                    introduced_orgs=introduced_orgs,
-                    record_org_intro=False,
-                )
-                all_same = bool(first_ckey) and all(
-                    self._in_text_author_runs(
-                        c,
-                        occurrence_id=cluster.occurrence_id,
-                        parenthetical=False,
-                        plan=plan,
-                        introduced_orgs=introduced_orgs,
-                        record_org_intro=False,
-                    )[1]
-                    == first_ckey
-                    for _i, _it, c in rows[1:]
-                )
-                if all_same:
-                    runs = []
-                    if first_quoted:
-                        runs.append(TextRun("'"))
-                        runs.extend(first_runs)
-                        runs.append(TextRun("'"))
-                    else:
-                        runs.extend(first_runs)
-                    pieces: list[str] = []
-                    prev_had_detail = False
-                    for r_idx, (_orig_i, item, card) in enumerate(rows):
-                        date_str = format_in_text_date(
-                            card,
-                            year_suffix=plan.year_suffixes.get(card.source_id, ""),
-                            missing_year=missing_year,
-                        )
-                        loc_str = format_locator_unsw(item.locator)
-                        prefix = clean_str(item.prefix)
-                        suffix = clean_str(item.suffix)
-                        piece = f"{prefix} {date_str}" if prefix else date_str
-                        if loc_str:
-                            piece = f"{piece}, {loc_str}"
-                        if suffix:
-                            sep_s = "" if suffix[0] in ",;:" else ", "
-                            piece = f"{piece}{sep_s}{suffix}"
-                        if r_idx > 0:
-                            joiner = "; " if (prev_had_detail or prefix) else ", "
-                            pieces.append(joiner + piece)
-                        else:
-                            pieces.append(piece)
-                        prev_had_detail = bool(loc_str or suffix)
-                    runs.append(TextRun(f" ({''.join(pieces)})"))
-                    return RenderedCitation(inline_runs=merge_runs(runs))
-
-        # Parenthetical (single or multi-source with UNSW same-author year collapsing)
-        grouped_runs: list[list[TextRun]] = []
-        i = 0
-        while i < len(rows):
-            _idx, item, card = rows[i]
-            can_collapse = (
-                item.secondary_of is None
-                and item.locator is None
-                and not clean_str(item.prefix)
-                and not clean_str(item.suffix)
-            )
-            item_runs, ckey, _first_date, _first_loc = _render_author_year_runs(
-                item,
-                card,
-                parenthetical=True,
-                suppress_author=cluster.suppress_author,
-            )
-            if can_collapse and ckey:
-                extra_dates: list[str] = []
-                j = i + 1
-                while j < len(rows):
-                    _jdx, nxt_item, nxt_card = rows[j]
-                    nxt_collapsible = (
-                        nxt_item.secondary_of is None
-                        and not clean_str(nxt_item.prefix)
-                        and not clean_str(nxt_item.suffix)
-                    )
-                    if not nxt_collapsible:
-                        break
-                    _nxt_runs, nxt_ckey, nxt_date, nxt_loc = _render_author_year_runs(
-                        nxt_item,
-                        nxt_card,
-                        parenthetical=True,
-                        suppress_author=cluster.suppress_author,
-                        record_org_intro=False,
-                    )
-                    if nxt_ckey != ckey:
-                        break
-                    if nxt_loc:
-                        extra_dates.append(f"{nxt_date}, {nxt_loc}")
-                        j += 1
-                        break
-                    extra_dates.append(nxt_date)
-                    j += 1
-                if extra_dates:
-                    item_runs.append(TextRun(", " + ", ".join(extra_dates)))
-                grouped_runs.append(item_runs)
-                i = j
-            else:
-                grouped_runs.append(item_runs)
-                i += 1
-
-        final_runs: list[TextRun] = [TextRun("(")]
-        for idx, segment in enumerate(grouped_runs):
-            if idx > 0:
-                final_runs.append(TextRun(sep))
-            final_runs.extend(segment)
-        final_runs.append(TextRun(")"))
-        return RenderedCitation(
-            inline_runs=merge_runs(final_runs),
-            note_runs=(),
-            placement="inline",
-            replaces_sentence_author=False,
+        return render_author_date_cluster(
+            cluster,
+            plan,
+            style=self._style,
+            default_secondary_connector="cited in",
+            quote_char="'",
+            comma_inside_quote=False,
+            secondary_primary_comma=False,
+            include_primary_locator=True,
+            format_date_fn=format_in_text_date,
+            format_locator_fn=format_locator_unsw,
+            sort_key_fn=self._cluster_item_sort_key,
+            author_slot_fn=self._in_text_author_slot,
+            clean_fn=clean_str,
         )
 
     def render_bibliography(
@@ -747,11 +410,7 @@ class HarvardAuPlugin(BaseStylePlugin):
         clusters: Sequence[CitationCluster] = (),
         references: Sequence[str] = (),
     ) -> CheckReport:
-        """Run standalone UNSW style validation over structured cards/clusters and raw references.
-
-        Delegates reference-entry validation to ``check_reference_entry`` so direct
-        ``plugin.check()`` and ``camp_cite.check(style_id='harvard_au')`` share one rule owner.
-        """
+        """Run standalone UNSW style validation over structured cards/clusters and raw references."""
         issues: list[CheckIssue] = []
         card_ids = {card.source_id for card in cards}
         for cluster in clusters:
@@ -836,43 +495,3 @@ class HarvardAuPlugin(BaseStylePlugin):
 
     def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
         return _parse_unsw_references(text)
-
-
-def _append_item_core(
-    out: list[TextRun],
-    author_runs: tuple[TextRun, ...],
-    is_quoted: bool,
-    use_comma: bool,
-    date_str: str,
-    loc_str: str,
-    *,
-    suppress: bool,
-) -> None:
-    """Append author + year + optional locator into ``out``.
-
-    UNSW rules:
-    - Author-led entries have NO comma between author and year: ``(Karskens 1997, p. 23)``
-    - Title-led films have a comma before the year: ``(*My Brilliant Career*, 1979)``
-    - Legislation with embedded year omits duplicate year: ``(*Privacy Act 1988* (Cth), s. 13)``
-    """
-    if suppress:
-        if date_str:
-            out.append(TextRun(date_str))
-            if loc_str:
-                out.append(TextRun(f", {loc_str}"))
-        elif loc_str:
-            out.append(TextRun(loc_str))
-        return
-
-    if is_quoted:
-        out.append(TextRun("'"))
-        out.extend(author_runs)
-        out.append(TextRun("'"))
-    else:
-        out.extend(author_runs)
-
-    if date_str:
-        sep = ", " if use_comma else " "
-        out.append(TextRun(f"{sep}{date_str}"))
-    if loc_str:
-        out.append(TextRun(f", {loc_str}"))

@@ -20,8 +20,14 @@ from essay_writer.engine.fsm import (
     skip_micro_writing_sheet,
 )
 from essay_writer.engine.sequence_eval import evaluate_sequence
+from essay_writer.mcp.action_helpers import (
+    dispatch_tool_action,
+    staged_preview_result,
+    wants_stage_preview,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
+    error_result,
     make_result,
     optional_str,
     parse_visuals,
@@ -35,11 +41,9 @@ from essay_writer.mcp.draft_writing_sheet import (
     parse_seed_notes_from_args,
     require_plan_approved_for_sheet,
     stage_writing_sheet_import,
+    stage_writing_sheet_skip,
 )
-from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
-    supports_elicitation,
-)
+from essay_writer.mcp.elicitation import supports_elicitation
 from essay_writer.mcp.transactions import resolve_staged_tx
 from essay_writer.mcp.tx_fallback import is_chat_fallback
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -145,46 +149,23 @@ def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
 def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
     plan_sha = require_plan_approved_for_sheet(ctx.store, "skipping the writing sheet")
     reason = optional_str(ctx.args, "reason") or ""
-    stage_preview = (
-        coerce_bool(ctx.args.get("stage_preview"), default=False)
-        or optional_str(ctx.args, "step") == "preview"
-        or supports_elicitation(ctx.client_capabilities)
-    )
-    if stage_preview:
-        preview_lines = [
-            "You can skip the short Micro Writing Sheet and start drafting right away.",
-            "Plain academic style checks stay active automatically even when you skip.",
-        ]
-        if reason:
-            preview_lines.append(f"Reason: {reason}")
-        pending = stage_pending_action(
+    phase = compute_phase(ctx.store).value if ctx.store.exists() else "MICRO_SHEET_AND_DRAFTING"
+    if wants_stage_preview(
+        ctx.args,
+        client_capabilities=ctx.client_capabilities,
+        include_elicitation=True,
+    ):
+        return stage_writing_sheet_skip(
             ctx.store,
-            action="writing_sheet_skip",
-            summary=f"Skip the Micro Writing Sheet for {ctx.seq_id} and start drafting",
-            diff_preview="\n".join(preview_lines),
-            payload={
-                "kind": "writing_sheet_skip",
-                "plan_sha256": plan_sha,
-                "reason": reason,
-            },
-        )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
-        return make_result(
             tool="essay_draft",
             action=ctx.action,
-            ok=True,
-            summary=(
-                f"Ready to skip the Micro Writing Sheet for {ctx.seq_id} and unlock drafting. "
-                "Confirm to start drafting now, or cancel to fill out the writing sheet first."
-            ),
-            essay_id=ctx.seq_id,
-            phase=compute_phase(ctx.store).value
-            if ctx.store.exists()
-            else "MICRO_SHEET_AND_DRAFTING",
-            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            seq_id=ctx.seq_id,
+            plan_sha256=plan_sha,
+            reason=reason,
+            phase=phase,
+            client_capabilities=ctx.client_capabilities,
         )
     status = skip_micro_writing_sheet(ctx.store, actor="student", reason=reason)
-    phase = compute_phase(ctx.store).value if ctx.store.exists() else "MICRO_SHEET_AND_DRAFTING"
     return make_result(
         tool="essay_draft",
         action=ctx.action,
@@ -194,7 +175,7 @@ def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
             "Plain academic style checks stay active automatically."
         ),
         essay_id=ctx.seq_id,
-        phase=phase,
+        phase=compute_phase(ctx.store).value if ctx.store.exists() else "MICRO_SHEET_AND_DRAFTING",
         data={"writing_sheet_status": status},
     )
 
@@ -299,10 +280,7 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
     wc_ack = ctx.args.get("word_count_acknowledged")
     wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
 
-    stage_preview = coerce_bool(ctx.args.get("stage_preview"), default=False) or (
-        optional_str(ctx.args, "step") == "preview"
-    )
-    if stage_preview:
+    if wants_stage_preview(ctx.args):
         require_drafting_stops(ctx.store)
         payload: dict[str, Any] = {
             "kind": "commit_section",
@@ -323,15 +301,14 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
             diff_preview=body_markdown[:500],
             payload=payload,
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
-        return make_result(
+        return staged_preview_result(
+            pending,
             tool="essay_draft",
             action=ctx.action,
-            ok=True,
-            summary=(f"Preview saved for '{heading}'. Confirm to apply it or discard to cancel."),
+            summary=f"Preview saved for '{heading}'. Confirm to apply it or discard to cancel.",
             essay_id=ctx.seq_id,
             phase=compute_phase(ctx.store).value,
-            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            client_capabilities=ctx.client_capabilities,
         )
 
     commit_res = commit_section(
@@ -349,20 +326,17 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
     blockers_n = len(commit_res.gate_report.blockers)
     highlights_n = len(commit_res.polish_highlights)
     if blockers_n > 0:
-        summary = (
-            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
-            f"{blockers_n} required check(s) need fixing before independent review."
-        )
+        status_note = f"{blockers_n} required check(s) need fixing before independent review."
     elif highlights_n > 0:
-        summary = (
-            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+        status_note = (
             f"All required checks passed, with {highlights_n} optional polish suggestion(s)."
         )
     else:
-        summary = (
-            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
-            "All required checks passed cleanly."
-        )
+        status_note = "All required checks passed cleanly."
+    summary = (
+        f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+        f"{status_note}"
+    )
     commit_dict = commit_res.to_dict()
     return make_result(
         tool="essay_draft",
@@ -440,12 +414,11 @@ def _action_trim_check(ctx: _DraftContext) -> types.CallToolResult:
             "Please provide the candidate trimmed section text (body_markdown) to check."
         )
     if not ctx.store.exists():
-        return make_result(
-            tool="essay_draft",
-            action=ctx.action,
-            ok=False,
-            error_code="missing-sequence",
-            summary=(
+        return error_result(
+            "essay_draft",
+            ctx.action,
+            "missing-sequence",
+            (
                 f"No saved essay record exists yet for {ctx.seq_id}. "
                 "Save a section draft before running a trim check."
             ),
@@ -454,23 +427,21 @@ def _action_trim_check(ctx: _DraftContext) -> types.CallToolResult:
         )
     manuscript = ctx.store.load_latest_manuscript()
     if manuscript is None:
-        return make_result(
-            tool="essay_draft",
-            action=ctx.action,
-            ok=False,
-            error_code="missing-manuscript",
-            summary="No draft has been saved yet. Save a section before running a trim check.",
+        return error_result(
+            "essay_draft",
+            ctx.action,
+            "missing-manuscript",
+            "No draft has been saved yet. Save a section before running a trim check.",
             essay_id=ctx.seq_id,
             phase=compute_phase(ctx.store).value,
         )
     section = next((sec for sec in manuscript.sections if sec.section_id == section_id), None)
     if section is None:
-        return make_result(
-            tool="essay_draft",
-            action=ctx.action,
-            ok=False,
-            error_code="not-found",
-            summary=f"Section '{section_id}' does not exist in the saved draft yet.",
+        return error_result(
+            "essay_draft",
+            ctx.action,
+            "not-found",
+            f"Section '{section_id}' does not exist in the saved draft yet.",
             essay_id=ctx.seq_id,
             phase=compute_phase(ctx.store).value,
             data={"available_section_ids": [sec.section_id for sec in manuscript.sections]},
@@ -532,12 +503,11 @@ def handle_draft(
             and supports_elicitation(client_capabilities)
             and not is_chat_fallback(tx_id)
         ):
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=False,
-                error_code="elicitation-required",
-                summary=(
+            return error_result(
+                "essay_draft",
+                action,
+                "elicitation-required",
+                (
                     "This host supports native confirmation popups, so this preview must be "
                     "confirmed in the popup instead of through confirm_action."
                 ),
@@ -560,31 +530,22 @@ def handle_draft(
             tx_kind="auto",
             essay_project_delete_fn=essay_project_delete_fn,
         )
-    if action in _ARCHIVED_GUARDED_ACTIONS:
-        archived_refused = version_archived_refusal("essay_draft", action, seq_id, args)
-        if archived_refused is not None:
-            return archived_refused
-    store = store_for(seq_id, args, read_only=(action in _READONLY_ACTIONS))
-
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
-                "writing_sheet_skip, next_section, commit_section, confirm_action, "
-                "discard_action, acknowledge_word_count, gates, or trim_check."
-            ),
-            essay_id=seq_id,
-        )
-    ctx = _DraftContext(
-        action=action,
-        seq_id=seq_id,
-        args=args,
-        store=store,
-        client_capabilities=client_capabilities,
+    return dispatch_tool_action(
+        "essay_draft",
+        args,
+        _ACTION_HANDLERS,
+        lambda act, eid: _DraftContext(
+            action=act,
+            seq_id=eid or "",
+            args=args,
+            store=store_for(eid or "", args, read_only=(act in _READONLY_ACTIONS)),
+            client_capabilities=client_capabilities,
+        ),
+        unknown_action_summary=(
+            "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
+            "writing_sheet_skip, next_section, commit_section, confirm_action, "
+            "discard_action, acknowledge_word_count, gates, or trim_check."
+        ),
+        require_essay_id=True,
+        archived_actions=_ARCHIVED_GUARDED_ACTIONS,
     )
-    return handler(ctx)

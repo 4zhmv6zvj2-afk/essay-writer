@@ -8,7 +8,7 @@ from typing import Any, Final
 from mcp import types
 
 from essay_writer.engine.ui_access import UiActionError
-from essay_writer.mcp.common import make_result
+from essay_writer.mcp.common import error_result
 
 INVALID_ESSAY_ID_MSG: Final[str] = "Use a valid essay ID such as URB7010-1."
 INVALID_ESSAY_ID_NEXT: Final[str] = (
@@ -23,15 +23,7 @@ def invalid_essay_id_result(
     next_step: str = INVALID_ESSAY_ID_NEXT,
 ) -> types.CallToolResult:
     """Return a uniform ``invalid-input`` MCP result for bad or missing essay IDs."""
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code="invalid-input",
-        summary=INVALID_ESSAY_ID_MSG,
-        next_step=next_step,
-        essay_id=None,
-    )
+    return error_result(tool, action, "invalid-input", INVALID_ESSAY_ID_MSG, next_step=next_step)
 
 
 def ui_action_error_result(
@@ -42,12 +34,11 @@ def ui_action_error_result(
     fallback_essay_id: str | None = None,
 ) -> types.CallToolResult:
     """Translate a ``UiActionError`` (or subclass) into a structured MCP failure result."""
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code=exc.code,
-        summary=exc.message,
+    return error_result(
+        tool,
+        action,
+        exc.code,
+        exc.message,
         next_step=exc.next_step or None,
         essay_id=exc.essay_id or fallback_essay_id,
         phase=exc.phase,

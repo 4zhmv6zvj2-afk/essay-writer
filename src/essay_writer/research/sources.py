@@ -22,75 +22,33 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from camp_cite.identifiers import (
-    canonical_doi as canonical_doi,
-)
-from camp_cite.names import (
-    AUTHOR_PARTICLES as AUTHOR_PARTICLES,
-)
-from camp_cite.names import (
-    ET_AL_TAIL as ET_AL_TAIL,
-)
-from camp_cite.names import (
-    GENERATIONAL_SUFFIXES as GENERATIONAL_SUFFIXES,
-)
+from camp_cite.identifiers import canonical_doi as canonical_doi
+from camp_cite.names import AUTHOR_PARTICLES as AUTHOR_PARTICLES
+from camp_cite.names import ET_AL_TAIL as ET_AL_TAIL
+from camp_cite.names import GENERATIONAL_SUFFIXES as GENERATIONAL_SUFFIXES
 from camp_cite.names import (
     KNOWN_ORGANISATIONS,
     fold_name,
     is_initials_only,
     is_personal_given_token,
 )
-from camp_cite.names import (
-    author_year_present as author_year_present,
-)
-from camp_cite.names import (
-    family_name as family_name,
-)
-from camp_cite.names import (
-    fold_sort_text as fold_sort_text,
-)
-from camp_cite.names import (
-    is_all_caps_surname_word as is_all_caps_surname_word,
-)
-from camp_cite.names import (
-    is_capitalized_surname_particle as is_capitalized_surname_particle,
-)
-from camp_cite.names import (
-    is_generational_suffix as is_generational_suffix,
-)
-from camp_cite.names import (
-    is_organisation_name as is_organisation_name,
-)
-from camp_cite.names import (
-    is_surname_particle as is_surname_particle,
-)
-from camp_cite.names import (
-    normalize_surname_case as normalize_surname_case,
-)
-from camp_cite.names import (
-    split_given_suffix as split_given_suffix,
-)
-from camp_cite.names import (
-    split_natural_person as split_natural_person,
-)
-from camp_cite.names import (
-    split_natural_person_parts as split_natural_person_parts,
-)
-from camp_cite.names import (
-    split_trailing_editor_paren as split_trailing_editor_paren,
-)
-from camp_cite.names import (
-    strip_trailing_editor_paren as strip_trailing_editor_paren,
-)
-from camp_cite.names import (
-    surname as surname,
-)
-from camp_cite.names import (
-    title_caps_surname_word as title_caps_surname_word,
-)
-from essay_writer.domain.source_identity import (
-    is_retracted_source as is_retracted_source,
-)
+from camp_cite.names import author_year_present as author_year_present
+from camp_cite.names import family_name as family_name
+from camp_cite.names import fold_sort_text as fold_sort_text
+from camp_cite.names import is_all_caps_surname_word as is_all_caps_surname_word
+from camp_cite.names import is_capitalized_surname_particle as is_capitalized_surname_particle
+from camp_cite.names import is_generational_suffix as is_generational_suffix
+from camp_cite.names import is_organisation_name as is_organisation_name
+from camp_cite.names import is_surname_particle as is_surname_particle
+from camp_cite.names import normalize_surname_case as normalize_surname_case
+from camp_cite.names import split_given_suffix as split_given_suffix
+from camp_cite.names import split_natural_person as split_natural_person
+from camp_cite.names import split_natural_person_parts as split_natural_person_parts
+from camp_cite.names import split_trailing_editor_paren as split_trailing_editor_paren
+from camp_cite.names import strip_trailing_editor_paren as strip_trailing_editor_paren
+from camp_cite.names import surname as surname
+from camp_cite.names import title_caps_surname_word as title_caps_surname_word
+from essay_writer.domain.source_identity import is_retracted_source as is_retracted_source
 from essay_writer.domain.source_identity import (
     strip_jats_html,
     transliterate_unicode,
@@ -230,55 +188,43 @@ _SOURCE_RECORD_UNSAFE_RE = re.compile(r'[\\/:<>"|?*]')
 _SOURCE_RECORD_DIGEST_CHARS = frozenset('_\\~:<>"|?*')
 
 
-def legacy_source_record_stem(source_id: str) -> str | None:
-    """Previous POSIX filename stem (read-only backward compatibility on macOS/Linux)."""
-    if (
-        not isinstance(source_id, str)
-        or "\x00" in source_id
-        or "\r" in source_id
-        or "\n" in source_id
-    ):
+def _source_record_stem(source_id: str, *, windows_safe: bool) -> str | None:
+    if not isinstance(source_id, str) or any(ch in source_id for ch in ("\x00", "\r", "\n")):
         return None
     raw = source_id.strip()
     if not raw or raw in {".", ".."}:
         return None
-    ident = raw.replace("\\", "_").replace("/", "_")
-    if not ident or ident in {".", ".."}:
+    ident = (
+        _SOURCE_RECORD_UNSAFE_RE.sub("_", raw)
+        if windows_safe
+        else raw.replace("\\", "_").replace("/", "_")
+    )
+    cleaned = ident.rstrip(". ") if windows_safe else ident
+    if not cleaned or cleaned in {".", ".."}:
         return None
-    ident_bytes = ident.encode("utf-8")
-    if "_" in raw or "\\" in raw or "~" in raw or len(ident_bytes) > 180:
+    ident_bytes = cleaned.encode("utf-8")
+    needs_digest = (
+        (cleaned != ident or any(ch in _SOURCE_RECORD_DIGEST_CHARS for ch in raw))
+        if windows_safe
+        else ("_" in raw or "\\" in raw or "~" in raw)
+    ) or len(ident_bytes) > 180
+    if needs_digest:
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
         prefix = ident_bytes[:160].decode("utf-8", errors="ignore")
+        if windows_safe:
+            prefix = prefix.rstrip(". ")
         return f"{prefix}~{digest}"
-    return ident
+    return cleaned
+
+
+def legacy_source_record_stem(source_id: str) -> str | None:
+    """Previous POSIX filename stem (read-only backward compatibility on macOS/Linux)."""
+    return _source_record_stem(source_id, windows_safe=False)
 
 
 def safe_source_record_stem(source_id: str) -> str | None:
     """Windows-safe, collision-free filename stem for ``output/source-records/<stem>.record.json``."""
-    if (
-        not isinstance(source_id, str)
-        or "\x00" in source_id
-        or "\r" in source_id
-        or "\n" in source_id
-    ):
-        return None
-    raw = source_id.strip()
-    if not raw or raw in {".", ".."}:
-        return None
-    ident = _SOURCE_RECORD_UNSAFE_RE.sub("_", raw)
-    stripped = ident.rstrip(". ")
-    if not stripped or stripped in {".", ".."}:
-        return None
-    ident_bytes = stripped.encode("utf-8")
-    if (
-        stripped != ident
-        or any(ch in _SOURCE_RECORD_DIGEST_CHARS for ch in raw)
-        or len(ident_bytes) > 180
-    ):
-        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-        prefix = ident_bytes[:160].decode("utf-8", errors="ignore").rstrip(". ")
-        return f"{prefix}~{digest}"
-    return stripped
+    return _source_record_stem(source_id, windows_safe=True)
 
 
 def valid_doi(value: object, *, strict_prefix: bool = True) -> str:
@@ -496,19 +442,6 @@ def _fit_work(author: str, title: str, year: str) -> str:
     return "work:" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
 
 
-def _ids_author(record: Mapping[str, Any]) -> str:
-    authors = record.get("authors")
-    if isinstance(authors, list):
-        names = [item.strip() for item in authors if isinstance(item, str) and item.strip()]
-        if names:
-            return " and ".join(names)
-    return text(record.get("author"))
-
-
-def _ids_year(record: Mapping[str, Any]) -> str:
-    return parse_calendar_year(record.get("year"))
-
-
 def stable_source_id(record: Mapping[str, Any]) -> str:
     """Id of this work. Empty when the record has nothing stable to name.
 
@@ -518,16 +451,14 @@ def stable_source_id(record: Mapping[str, Any]) -> str:
     """
     if not isinstance(record, dict):
         return ""
-    doi = canonical_doi(record.get("doi"))
-    if doi:
+    if doi := canonical_doi(record.get("doi")):
         return "doi:" + doi
     title = fold_piece(text(record.get("title")))
-    year = _ids_year(record)
-    author = fold_piece(_ids_author(record))
+    year = year_text(record)
+    author = fold_piece(author_text(record) or text(record.get("author")))
     if title and year and author:
         return _fit_work(author, title, year)
-    locator = text(record.get("locator")).replace("\\", "/")
-    if locator:
+    if locator := text(record.get("locator")).replace("\\", "/"):
         return "loc:" + locator.casefold()
     return ""
 
@@ -674,15 +605,12 @@ _LEADING_ARTICLE = re.compile(r"^(?:the|a|an)\s+(?=\S+\s+\S+)")
 
 
 def _norm_title_for_match(value: str) -> str:
-    no_tags = strip_jats_html(value)
-    folded = transliterate_unicode(no_tags).replace("&", " and ")
-    cleaned = re.sub(r"[^\w]+|_", " ", folded).strip()
+    cleaned = fold_piece(strip_jats_html(value).replace("&", " and "))
     return _LEADING_ARTICLE.sub("", cleaned)
 
 
 def _norm_author_piece(value: str) -> str:
-    folded = transliterate_unicode(html.unescape(value))
-    return re.sub(r"[^\w]+|_", " ", folded).strip()
+    return fold_piece(html.unescape(value))
 
 
 def _given_tokens(given: str) -> list[str]:

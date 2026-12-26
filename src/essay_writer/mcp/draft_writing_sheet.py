@@ -16,9 +16,9 @@ from essay_writer.engine.fsm import (
     apply_micro_writing_sheet,
     compute_phase,
 )
-from essay_writer.mcp.common import make_result, optional_str
+from essay_writer.mcp.action_helpers import staged_preview_result
+from essay_writer.mcp.common import optional_str
 from essay_writer.mcp.confirm_mw import stage_pending_action
-from essay_writer.mcp.elicitation import build_confirmation_prompt
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.writing_sheet import extract_student_seed_notes
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
@@ -208,23 +208,61 @@ def stage_writing_sheet_import(
             "notes": [note.to_dict() for note in notes],
         },
     )
-    prompt = build_confirmation_prompt(pending, client_capabilities)
-    return make_result(
+    return staged_preview_result(
+        pending,
         tool="essay_draft",
         action="writing_sheet_import",
-        ok=True,
         summary=(
             f"Ready to import {len(notes)} writing-sheet note(s) for {seq_id}. "
             "Confirm to save these notes as your voice anchor, or discard to cancel."
         ),
         essay_id=seq_id,
         phase=compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
-        data={
-            "staged": True,
-            "tx_id": pending.tx_id,
-            "confirmation": prompt,
-            "imported_count": len(notes),
+        client_capabilities=client_capabilities,
+        extra_data={"imported_count": len(notes)},
+    )
+
+
+def stage_writing_sheet_skip(
+    store: SequenceStore,
+    *,
+    tool: str,
+    action: str,
+    seq_id: str,
+    plan_sha256: str | None,
+    reason: str,
+    phase: str | None,
+    client_capabilities: Mapping[str, Any] | None,
+) -> types.CallToolResult:
+    """Stage a durable ``pending_tx`` for ``writing_sheet_skip`` confirmation."""
+    preview_lines = [
+        "You can skip the short Micro Writing Sheet and start drafting right away.",
+        "Plain academic style checks stay active automatically even when you skip.",
+    ]
+    if reason:
+        preview_lines.append(f"Reason: {reason}")
+    pending = stage_pending_action(
+        store,
+        action="writing_sheet_skip",
+        summary=f"Skip the Micro Writing Sheet for {seq_id} and start drafting",
+        diff_preview="\n".join(preview_lines),
+        payload={
+            "kind": "writing_sheet_skip",
+            "plan_sha256": plan_sha256,
+            "reason": reason,
         },
+    )
+    return staged_preview_result(
+        pending,
+        tool=tool,
+        action=action,
+        summary=(
+            f"Ready to skip the Micro Writing Sheet for {seq_id} and unlock drafting. "
+            "Confirm to start drafting now, or cancel to fill out the writing sheet first."
+        ),
+        essay_id=seq_id,
+        phase=phase,
+        client_capabilities=client_capabilities,
     )
 
 

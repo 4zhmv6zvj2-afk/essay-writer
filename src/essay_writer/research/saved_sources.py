@@ -7,13 +7,6 @@ stored when the entry is written. Later steps copy them. They do not compose
 a second wording. A newer uploaded file is the exception: the opened source,
 the research note, and the saved sources all take the new source id, DOI,
 author, year, and title, and the stored short form is taken from that refresh.
-
-A saved entry also keeps a short id and structured authors. The short id
-is assigned once and is not changed or reused. Authors are copied from the
-look-up fields. An empty author list is filled when a later supply brings
-an author or structured names. The official refresh fills it only from the
-display author on the opened gathered source, because a gathered source
-keeps no authors list.
 """
 
 from __future__ import annotations
@@ -21,7 +14,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -35,7 +28,11 @@ from essay_writer.research.saved_sources_format import (
 from essay_writer.research.saved_sources_format import (
     same_lookup_value as same_lookup_value,
 )
-from essay_writer.research.search_state import load_gather_record, load_search_card
+from essay_writer.research.search_state import (
+    iter_research_sources,
+    load_gather_record,
+    load_search_card,
+)
 from essay_writer.research.sources import (
     assign_short_ids,
     author_text,
@@ -54,10 +51,7 @@ from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import is_link, locator_target, work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
-from essay_writer.workspace.state import load_state
 
-# Fields the Harvard line is built from. The list keeps them so a later check
-# reads the same journal, report, or plan the line was printed from.
 _PRINT_FIELDS = (
     "container",
     "place",
@@ -82,6 +76,12 @@ _FROZEN = (
     *_PRINT_FIELDS,
 )
 _OFFICIAL = ("source_id", "doi", "author", "year", "title")
+_CORE_ENRICH_FIELDS = ("author", "year", "title")
+_BIBLIO_ENRICH_FIELDS = ("locator", "doi", *_PRINT_FIELDS)
+_VERIFIED_MARKS = frozenset({"lookup", "file", "opened", "note"})
+_ET_AL_AUTHOR_RE = re.compile(r"(?i)\bet\s+al\.?(?:\s|$)")
+_DUP_PDF_SUFFIX_RE = re.compile(r"-\d+$")
+
 MISSING_NOTE = "The research note for {label} is missing."
 FIELD_CONFLICT = (
     "The stored details for {label} do not agree across the opened source, "
@@ -91,7 +91,6 @@ NOTE_DETAIL_GAP = "The research note for {label} is missing a stored detail."
 EMPTY_GAP = "No gathered source was saved."
 ALREADY = "This source was already on the citation list: {label}."
 
-
 _SOURCES_LOCK = "sources.json.lock"
 SOURCES_NAME = "sources.json"
 NO_PAPERS = (
@@ -99,6 +98,9 @@ NO_PAPERS = (
     "so no sourced essay will be written."
 )
 UNFINISHED = "The gather is not finished."
+
+_text = _fmt.text
+_label = _fmt.source_label
 
 
 def sources_path(essay_id: str) -> Path:
@@ -118,38 +120,28 @@ def read_sources_entries(folder: Path) -> list[dict[str, Any]]:
         return []
     data = read_json(path)
     entries = data.get("entries") if isinstance(data, dict) else None
-    if not isinstance(entries, list):
-        return []
-    return [dict(item) for item in entries if isinstance(item, dict)]
-
-
-def _path(essay_id: str) -> Path:
-    return sources_path(essay_id)
+    return (
+        [dict(item) for item in entries if isinstance(item, dict)]
+        if isinstance(entries, list)
+        else []
+    )
 
 
 @contextmanager
 def sources_lock(essay_id: str) -> Iterator[None]:
     """Exclusive cross-process lock for this sequence's sources.json."""
-    with file_lock(_path(essay_id).with_name(_SOURCES_LOCK)):
+    with file_lock(sources_path(essay_id).with_name(_SOURCES_LOCK)):
         yield
 
 
 def saved_research_works(essay_id: str) -> bool:
     """True when a gathered source, a source record, or a citation entry exists."""
-
-    state = load_state(essay_id)
-    research = state.get("research") if isinstance(state, dict) else None
-    if isinstance(research, dict):
-        for depth in ("summary", "full"):
-            record = research.get(depth)
-            sources = record.get("sources") if isinstance(record, dict) else None
-            if isinstance(sources, list) and any(isinstance(item, dict) for item in sources):
-                return True
+    if any(True for _ in iter_research_sources(essay_id)):
+        return True
     folder = work_dir(essay_id) / "output" / "source-records"
     if folder.is_dir() and any(path.is_file() for path in folder.glob("*.record.json")):
         return True
-    entries = read_sources_entries(work_dir(essay_id))
-    return bool(entries)
+    return bool(read_sources_entries(work_dir(essay_id)))
 
 
 def empty_saved_gather(essay_id: str) -> bool:
@@ -164,23 +156,16 @@ def record_empty_gather(essay_id: str) -> None:
     """Remember an empty gather without writing a sourced saved sources."""
     path = sources_path(essay_id)
     with sources_lock(essay_id):
-        if path.is_file():
-            return
-        write_json(path, _blank(), mkdir=True)
+        if not path.is_file():
+            write_json(path, _blank(), mkdir=True)
 
 
 def draft_block_reason(essay_id: str) -> str | None:
     """Why a sourced list or a sourced draft must wait. None when it may proceed."""
-
     gather = load_gather_record(essay_id)
     if isinstance(gather, dict) and gather.get("blocked") is True:
-        note = gather.get("note")
-        if isinstance(note, str) and note.strip():
-            return note.strip()
-        return UNFINISHED
-    if empty_saved_gather(essay_id):
-        return NO_PAPERS
-    return None
+        return _text(gather.get("note")) or UNFINISHED
+    return NO_PAPERS if empty_saved_gather(essay_id) else None
 
 
 def _blank() -> dict[str, Any]:
@@ -188,18 +173,19 @@ def _blank() -> dict[str, Any]:
 
 
 def _raw(essay_id: str) -> dict[str, Any]:
-    data = read_json(_path(essay_id))
+    data = read_json(sources_path(essay_id))
     if not isinstance(data, dict):
         return _blank()
     entries = data.get("entries")
-    record = _blank()
-    record["written"] = data.get("written") is True
-    if isinstance(entries, list):
-        record["entries"] = [dict(item) for item in entries if isinstance(item, dict)]
-    gap = data.get("gap")
-    if isinstance(gap, str):
+    record: dict[str, Any] = {
+        "written": data.get("written") is True,
+        "entries": [dict(i) for i in entries if isinstance(i, dict)]
+        if isinstance(entries, list)
+        else [],
+        "short_ids_issued": issued_count(data.get("short_ids_issued")),
+    }
+    if isinstance((gap := data.get("gap")), str):
         record["gap"] = gap
-    record["short_ids_issued"] = issued_count(data.get("short_ids_issued"))
     return record
 
 
@@ -208,30 +194,21 @@ def _source_lookup(source: Mapping[str, Any] | None) -> object:
     if not isinstance(source, Mapping):
         return None
     authors = source.get("authors")
-    if isinstance(authors, list) and authors:
-        return authors
-    if isinstance(authors, dict):
+    if (isinstance(authors, list) and authors) or isinstance(authors, dict):
         return authors
     author = source.get("author")
-    if isinstance(author, str) and author.strip():
-        return author
-    return None
+    return author if isinstance(author, str) and author.strip() else None
 
 
 def _save(essay_id: str, record: dict[str, Any]) -> None:
-    """Store the entries as given. An id already on an entry is kept, and a new one takes the next.
-
-    Each shipped caller carries a stored short id and a stored author list into
-    this save: ``receive_sources`` through ``_freeze``, and ``_store_list_official``
-    with the entries already on disk. So this writes what it is handed. An entry's
-    authors come from its own look-up fields, and the issue count never goes backwards.
-    """
     with sources_lock(essay_id):
         previous = _raw(essay_id)
-        issued = issued_count(previous.get("short_ids_issued"))
-        issued = max(issued, issued_count(record.get("short_ids_issued")))
+        issued = max(
+            issued_count(previous.get("short_ids_issued")),
+            issued_count(record.get("short_ids_issued")),
+        )
         prepared: list[dict[str, Any]] = []
-        for item in record.get("entries") or []:
+        for item in record.get("entries") or ():
             if not isinstance(item, dict):
                 continue
             entry = dict(item)
@@ -241,12 +218,11 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
         stored: dict[str, Any] = {
             "written": record.get("written") is True,
             "entries": entries,
+            "short_ids_issued": issued,
         }
-        gap = record.get("gap")
-        if isinstance(gap, str) and gap.strip():
-            stored["gap"] = gap.strip()
-        stored["short_ids_issued"] = issued
-        write_json(_path(essay_id), stored, mkdir=True)
+        if gap := _text(record.get("gap")):
+            stored["gap"] = gap
+        write_json(sources_path(essay_id), stored, mkdir=True)
 
 
 def list_written(essay_id: str) -> bool:
@@ -258,11 +234,11 @@ def raw_saved_entries(essay_id: str) -> list[dict[str, Any]]:
     record = _raw(essay_id)
     if record.get("written") is not True:
         return []
-    return [dict(item) for item in record.get("entries") or [] if isinstance(item, dict)]
+    return [dict(item) for item in record.get("entries") or () if isinstance(item, dict)]
 
 
-_text = _fmt.text
-_label = _fmt.source_label
+def review_dir(essay_id: str) -> Path:
+    return work_dir(essay_id) / "output" / "reviews"
 
 
 def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
@@ -298,10 +274,6 @@ def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
     return resolved
 
 
-def review_dir(essay_id: str) -> Path:
-    return work_dir(essay_id) / "output" / "reviews"
-
-
 def _read_note(path: Path | None) -> str:
     if path is None or not path.is_file():
         return ""
@@ -312,18 +284,13 @@ def _read_note(path: Path | None) -> str:
 
 
 def _norm_official(value: str, key: str) -> str:
-    if key == "doi":
-        return canonical_doi(value)
-    return re.sub(r"\s+", " ", value).strip().casefold()
+    return canonical_doi(value) if key == "doi" else re.sub(r"\s+", " ", value).strip().casefold()
 
 
 def _official_from_source(source: dict[str, Any]) -> dict[str, str]:
     return {
         "source_id": _text(source.get("id")),
-        "doi": _text(source.get("doi")),
-        "author": _text(source.get("author")),
-        "year": _text(source.get("year")),
-        "title": _text(source.get("title")),
+        **{key: _text(source.get(key)) for key in _OFFICIAL if key != "source_id"},
     }
 
 
@@ -332,47 +299,44 @@ def _official_from_entry(entry: dict[str, Any]) -> dict[str, str]:
 
 
 def _note_record_path(note_raw: str, essay_id: str | None = None) -> Path | None:
-    """The note's own record. It is not stored inside the saved sources."""
     if not note_raw.strip():
         return None
     path = _resolve_note(note_raw, essay_id)
-    if path is None:
-        return None
-    return path.with_name(f"{path.stem}.record.json")
+    return path.with_name(f"{path.stem}.record.json") if path is not None else None
+
+
+def _record_path_with_stem(
+    essay_id: str, source_id: str, stem_fn: Callable[[str], str | None]
+) -> Path | None:
+    ident = stem_fn(source_id)
+    return (
+        (work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json")
+        if ident
+        else None
+    )
 
 
 def _source_record_path(essay_id: str, source_id: str) -> Path | None:
-    """The opened source's own record. It is not stored inside the saved sources."""
-    ident = safe_source_record_stem(source_id)
-    if not ident:
-        return None
-    return work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json"
-
-
-def _legacy_source_record_path(essay_id: str, source_id: str) -> Path | None:
-    """Read-only POSIX fallback for legacy colon-containing source-record filenames."""
-    ident = legacy_source_record_stem(source_id)
-    if not ident:
-        return None
-    return work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json"
+    return _record_path_with_stem(essay_id, source_id, safe_source_record_stem)
 
 
 def _existing_source_record_path(essay_id: str, source_id: str) -> Path | None:
-    """Locate an existing source record, checking the legacy POSIX stem if absent on POSIX."""
     path = _source_record_path(essay_id, source_id)
     if path is not None and path.is_file():
         return path
     if sys.platform != "win32":
-        legacy = _legacy_source_record_path(essay_id, source_id)
+        legacy = _record_path_with_stem(essay_id, source_id, legacy_source_record_stem)
         if legacy is not None and legacy != path and legacy.is_file():
             return legacy
     return None
 
 
 def _present_official(data: dict[str, Any] | None) -> dict[str, str]:
-    if not isinstance(data, dict):
-        return {}
-    return {key: _text(data.get(key)) for key in _OFFICIAL if key in data}
+    return (
+        {key: _text(data.get(key)) for key in _OFFICIAL if key in data}
+        if isinstance(data, dict)
+        else {}
+    )
 
 
 def _file_digest(locator: str, essay_id: str | None = None) -> str:
@@ -380,10 +344,9 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
         return ""
     if essay_id:
         try:
-            _kind, target = locator_target(essay_id, locator)
+            _kind, path = locator_target(essay_id, locator)
         except ValueError:
             return ""
-        path = target
     else:
         path = _resolve_note(locator)
     if path is None or is_link(path) or not path.is_file():
@@ -395,54 +358,60 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
 
 
 def _source_payload(official: dict[str, str], locator: str, digest: str) -> dict[str, str]:
-    body = {key: _text(official.get(key)) for key in _OFFICIAL}
-    body["locator"] = locator
-    body["file_sha256"] = digest
-    return body
+    return {
+        **{key: _text(official.get(key)) for key in _OFFICIAL},
+        "locator": locator,
+        "file_sha256": digest,
+    }
+
+
+def _fill_note_record(
+    note_raw: str,
+    incoming: Mapping[str, str],
+    essay_id: str | None = None,
+    *,
+    only_present_keys: bool = False,
+) -> dict[str, str] | None:
+    record_path = _note_record_path(note_raw, essay_id)
+    if record_path is None:
+        return None
+    current = read_json(record_path)
+    fields = _present_official(current if isinstance(current, dict) else None)
+    changed = not record_path.is_file()
+    for key in _OFFICIAL:
+        if key in fields:
+            continue
+        if only_present_keys and key not in incoming:
+            continue
+        fields[key] = _text(incoming.get(key))
+        changed = True
+    if changed and (fields or not only_present_keys):
+        write_json(record_path, {k: fields[k] for k in _OFFICIAL if k in fields}, mkdir=True)
+    return fields
 
 
 def _ensure_note_record(
     note_raw: str, official: dict[str, str], essay_id: str | None = None
 ) -> None:
-    """Store the note's own copy when the note is written.
-
-    A later heading is not read, and a stored field is not replaced from it.
-    """
-    record_path = _note_record_path(note_raw, essay_id)
-    if record_path is None:
-        return
-    current = read_json(record_path)
-    data = current if isinstance(current, dict) else {}
-    stored: dict[str, str] = {}
-    changed = not record_path.is_file()
-    for key in _OFFICIAL:
-        if key in data:
-            stored[key] = _text(data.get(key))
-            continue
-        stored[key] = _text(official.get(key))
-        changed = True
-    if changed:
-        write_json(record_path, stored, mkdir=True)
+    _fill_note_record(note_raw, official, essay_id, only_present_keys=False)
 
 
 def _ensure_source_record(essay_id: str, source: dict[str, Any]) -> None:
-    """Store the opened source's own copy once. A later edit does not move it."""
     source_id = _text(source.get("id"))
     path = _source_record_path(essay_id, source_id)
     if path is None or _existing_source_record_path(essay_id, source_id) is not None:
         return
     locator = _text(source.get("locator"))
-    payload = _source_payload(
-        _official_from_source(source), locator, _file_digest(locator, essay_id)
+    write_json(
+        path,
+        _source_payload(_official_from_source(source), locator, _file_digest(locator, essay_id)),
+        mkdir=True,
     )
-    write_json(path, payload, mkdir=True)
 
 
 def _load_source_record(essay_id: str, source_id: str) -> dict[str, Any] | None:
     path = _existing_source_record_path(essay_id, source_id)
-    if path is None:
-        return None
-    data = read_json(path)
+    data = read_json(path) if path is not None else None
     return data if isinstance(data, dict) else None
 
 
@@ -451,17 +420,10 @@ def _opened_source(
     entry: dict[str, Any],
     gathered: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """The opened source for this entry. Heading text is not used.
-
-    The source id is the link. A stored id that no longer matches is still the
-    opened file when the locator is the one on the list, so that id can disagree.
-    """
     source_id = _text(entry.get("source_id"))
     locator = _text(entry.get("locator"))
-    found_id = None
-    found_locator = None
-    pool = all_gathered(essay_id) if gathered is None else gathered
-    for source in pool:
+    found_id = found_locator = None
+    for source in all_gathered(essay_id) if gathered is None else gathered:
         if source_id and _text(source.get("id")) == source_id and found_id is None:
             found_id = source
         if locator and _text(source.get("locator")) == locator and found_locator is None:
@@ -480,37 +442,6 @@ def _opened_source(
     return found_locator
 
 
-def _refresh_official(entry: dict[str, Any], opened: dict[str, Any]) -> dict[str, str]:
-    """Official fields for a newer file. The note heading is not read."""
-    official = _official_from_source(opened)
-    if not official["source_id"]:
-        official["source_id"] = _text(entry.get("source_id"))
-    return official
-
-
-def _store_source_official(
-    essay_id: str,
-    official: dict[str, str],
-    locator: str,
-    digest: str,
-) -> bool:
-    path = _source_record_path(essay_id, official["source_id"])
-    if path is None:
-        return False
-    write_json(path, _source_payload(official, locator, digest), mkdir=True)
-    return True
-
-
-def _store_note_official(
-    note_raw: str, official: dict[str, str], essay_id: str | None = None
-) -> bool:
-    record_path = _note_record_path(note_raw, essay_id)
-    if record_path is None:
-        return False
-    write_json(record_path, {key: official[key] for key in _OFFICIAL}, mkdir=True)
-    return True
-
-
 def _store_list_official(
     essay_id: str,
     entry: dict[str, Any],
@@ -518,27 +449,23 @@ def _store_list_official(
     opened: dict[str, Any],
     locator: str,
 ) -> dict[str, str] | None:
-    """Write the refreshed official fields and short form onto the saved list."""
     with sources_lock(essay_id):
         record = _raw(essay_id)
-        entries = [dict(item) for item in record.get("entries") or []]
-        source_id = _text(entry.get("source_id"))
-        previous_locator = _text(entry.get("locator"))
+        entries = [dict(item) for item in record.get("entries") or ()]
+        source_id, previous_locator = _text(entry.get("source_id")), _text(entry.get("locator"))
         found = next(
-            (item for item in entries if source_id and _text(item.get("source_id")) == source_id),
-            None,
+            (i for i in entries if source_id and _text(i.get("source_id")) == source_id), None
         ) or next(
             (
-                item
-                for item in entries
-                if previous_locator and _text(item.get("locator")) == previous_locator
+                i
+                for i in entries
+                if previous_locator and _text(i.get("locator")) == previous_locator
             ),
             None,
         )
         if found is None:
             return None
-        for key in _OFFICIAL:
-            found[key] = official[key]
+        found.update({key: official[key] for key in _OFFICIAL})
         if locator:
             found["locator"] = locator
         propagate_retraction(found, opened)
@@ -558,10 +485,9 @@ def _store_list_official(
             found[key] = _text(opened.get(key))
         record["entries"] = entries
         _save(essay_id, record)
-        stored = {key: _text(found.get(key)) for key in _OFFICIAL}
-        for key in ("in_text", "reference", "locator"):
-            stored[key] = _text(found.get(key))
-        return stored
+        return {
+            key: _text(found.get(key)) for key in (*_OFFICIAL, "in_text", "reference", "locator")
+        }
 
 
 def _refresh_source_record(
@@ -569,12 +495,6 @@ def _refresh_source_record(
     entry: dict[str, Any],
     gathered: Sequence[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str] | None]:
-    """The opened source's stored details, and the list copy when a newer file refreshed it.
-
-    A published source does not change on its own. A newer file refreshes the
-    opened source, the research note, and the saved sources together. The note
-    heading is not read. A record that cannot be written stays as it was.
-    """
     source_id = _text(entry.get("source_id"))
     opened = _opened_source(essay_id, entry, gathered=gathered)
     stored = _load_source_record(essay_id, source_id)
@@ -589,10 +509,15 @@ def _refresh_source_record(
     digest = _file_digest(locator, essay_id)
     if not digest or digest == _text(stored.get("file_sha256")):
         return _present_official(stored), None
-    official = _refresh_official(entry, opened)
-    if not _store_source_official(essay_id, official, locator, digest):
+    official = _official_from_source(opened)
+    if not official["source_id"]:
+        official["source_id"] = source_id
+    target_path = _source_record_path(essay_id, official["source_id"])
+    if target_path is None:
         return _present_official(stored), None
-    _store_note_official(_text(entry.get("note")), official, essay_id)
+    write_json(target_path, _source_payload(official, locator, digest), mkdir=True)
+    if note_path := _note_record_path(_text(entry.get("note")), essay_id):
+        write_json(note_path, {key: official[key] for key in _OFFICIAL}, mkdir=True)
     listed = _store_list_official(essay_id, entry, official, opened, locator)
     return {key: official[key] for key in _OFFICIAL}, listed
 
@@ -600,28 +525,8 @@ def _refresh_source_record(
 def _fill_note_gaps(
     note_raw: str, source_fields: dict[str, str], label: str, essay_id: str | None = None
 ) -> str:
-    """Fill a missing note detail from the stored source. A heading is not read.
-
-    A detail the source does not have yet stays a gap. It is not a conflict.
-    """
-    record_path = _note_record_path(note_raw, essay_id)
-    if record_path is None:
-        return NOTE_DETAIL_GAP.format(label=label)
-    current = read_json(record_path)
-    data = current if isinstance(current, dict) else {}
-    fields = _present_official(data)
-    changed = not record_path.is_file()
-    for key in _OFFICIAL:
-        if key in fields:
-            continue
-        if key not in source_fields:
-            continue
-        fields[key] = source_fields[key]
-        changed = True
-    if changed and fields:
-        kept = {key: fields[key] for key in _OFFICIAL if key in fields}
-        write_json(record_path, kept, mkdir=True)
-    if any(key not in fields for key in _OFFICIAL):
+    fields = _fill_note_record(note_raw, source_fields, essay_id, only_present_keys=True)
+    if fields is None or any(key not in fields for key in _OFFICIAL):
         return NOTE_DETAIL_GAP.format(label=label)
     return ""
 
@@ -632,25 +537,17 @@ def _fields_conflict(
     note_raw: str,
     essay_id: str | None = None,
 ) -> str:
-    """Name a conflict when the stored copies disagree. A missing note detail is not one."""
     record_path = _note_record_path(note_raw, essay_id)
     note = _present_official(read_json(record_path) if record_path is not None else None)
     listed = _official_from_entry(entry)
     for key in _OFFICIAL:
         if key not in note:
             continue
-        sides = [listed[key], note[key]]
-        if key in source_fields:
-            sides.append(source_fields[key])
+        sides = [listed[key], note[key], *([source_fields[key]] if key in source_fields else [])]
         norms = [_norm_official(value, key) for value in sides]
         if any(item != norms[0] for item in norms[1:]):
             return FIELD_CONFLICT.format(label=_label(entry))
     return ""
-
-
-def _part_names(source_id: str) -> dict[str, str]:
-    """The opened file, the note, and the list entry, named with the role at the back."""
-    return part_names(source_id)
 
 
 def _present_entry(
@@ -658,10 +555,9 @@ def _present_entry(
     entry: dict[str, Any],
     gathered: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    shown = {key: entry.get(key, "") for key in _FROZEN}
+    shown: dict[str, Any] = {key: entry.get(key, "") for key in _FROZEN}
     shown["note"] = _text(entry.get("note"))
-    short_id = _text(entry.get("short_id"))
-    if short_id:
+    if short_id := _text(entry.get("short_id")):
         shown["short_id"] = short_id
     raw_authors = entry.get("authors")
     shown["authors"] = (
@@ -669,12 +565,10 @@ def _present_entry(
         if isinstance(raw_authors, list)
         else []
     )
-    source_id = _text(shown.get("source_id"))
-    if source_id:
-        shown.update(_part_names(source_id))
+    if source_id := _text(shown.get("source_id")):
+        shown.update(part_names(source_id))
     path = _resolve_note(shown["note"], essay_id) if shown["note"] else None
-    conflict = ""
-    gap = ""
+    conflict = gap = ""
     if path is None or not path.is_file():
         gap = MISSING_NOTE.format(label=_label(shown))
     else:
@@ -682,20 +576,17 @@ def _present_entry(
         if listed is not None:
             for key in (*_OFFICIAL, "in_text", "reference", "locator"):
                 shown[key] = listed[key]
-            if _text(shown.get("source_id")):
-                shown.update(_part_names(_text(shown.get("source_id"))))
+            if refreshed_id := _text(shown.get("source_id")):
+                shown.update(part_names(refreshed_id))
         gap = _fill_note_gaps(shown["note"], source_fields, _label(shown), essay_id)
         conflict = _fields_conflict(shown, source_fields, shown["note"], essay_id)
     retracted = is_retracted_source(entry)
     if retracted:
         shown["retracted"] = True
-        notice = _text(entry.get("retraction_doi"))
-        if notice:
+        if notice := _text(entry.get("retraction_doi")):
             shown["retraction_doi"] = notice
         gap = f"{_label(shown)} has been retracted and cannot be used."
-    shown["gap"] = gap
-    shown["conflict"] = conflict
-    shown["usable"] = not gap and not conflict and not retracted
+    shown.update(gap=gap, conflict=conflict, usable=(not gap and not conflict and not retracted))
     return shown
 
 
@@ -712,7 +603,6 @@ def load_citation_list(essay_id: str) -> dict[str, Any]:
 
 
 def _canonical_locator(record: Mapping[str, Any]) -> str:
-    """Normalized relative locator path, including bare ``loc:`` identifiers."""
     raw = _text(record.get("locator"))
     if not raw:
         for field in ("source_id", "id"):
@@ -723,33 +613,26 @@ def _canonical_locator(record: Mapping[str, Any]) -> str:
     if not raw:
         return ""
     norm = posixpath.normpath(raw.replace("\\", "/")).lstrip("/")
-    if norm in {"", "."}:
-        return ""
-    return norm.casefold()
+    return "" if norm in {"", "."} else norm.casefold()
 
 
 def _same_entry(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
-    """True when two entries or sources name the same work by identity or canonical locator."""
     if same_source(left, right):
         return True
-    left_doi = canonical_doi(left.get("doi"))
-    right_doi = canonical_doi(right.get("doi"))
+    left_doi, right_doi = canonical_doi(left.get("doi")), canonical_doi(right.get("doi"))
     if left_doi and right_doi and left_doi != right_doi:
         return False
-    left_loc = _canonical_locator(left)
-    right_loc = _canonical_locator(right)
+    left_loc, right_loc = _canonical_locator(left), _canonical_locator(right)
     return bool(left_loc and right_loc and left_loc == right_loc)
 
 
 def _is_bare_placeholder(source: Mapping[str, Any]) -> bool:
-    """True when a row has no bibliographic metadata at all (bare locator stub)."""
     raw_authors = source.get("authors")
-    has_authors = isinstance(raw_authors, list) and any(
+    if isinstance(raw_authors, list) and any(
         (isinstance(item, str) and item.strip())
         or (isinstance(item, Mapping) and any(item.values()))
         for item in raw_authors
-    )
-    if has_authors:
+    ):
         return False
     return not any(
         _text(source.get(field)) for field in ("author", "year", "title", "doi", "url", "reference")
@@ -757,21 +640,16 @@ def _is_bare_placeholder(source: Mapping[str, Any]) -> bool:
 
 
 def _is_stale_summary_stub(source: Mapping[str, Any]) -> bool:
-    """True for a blank or bare ``loc:`` summary stub without verified metadata."""
     if _is_bare_placeholder(source):
         return True
     ident = _text(source.get("source_id") or source.get("id")).casefold()
-    if not ident.startswith("loc:"):
-        return False
-    return not any(_text(source.get(field)) for field in ("author", "year", "doi", "reference"))
+    return ident.startswith("loc:") and not any(
+        _text(source.get(field)) for field in ("author", "year", "doi", "reference")
+    )
 
 
 def _match(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, Any] | None:
-    """The entry that names this work. A shared title is not enough."""
-    for entry in entries:
-        if _same_entry(entry, source):
-            return entry
-    return None
+    return next((entry for entry in entries if _same_entry(entry, source)), None)
 
 
 def _entry_from_source(
@@ -780,8 +658,7 @@ def _entry_from_source(
     *,
     referencing_style: str | None = None,
 ) -> dict[str, Any]:
-    author = _text(source.get("author"))
-    year = _text(source.get("year"))
+    author, year = _text(source.get("author")), _text(source.get("year"))
     entry: dict[str, Any] = {
         "source_id": _text(source.get("id")),
         "locator": _text(source.get("locator")),
@@ -792,33 +669,21 @@ def _entry_from_source(
         "in_text": short_in_text(author, year, referencing_style=referencing_style, source=source),
         "reference": full_reference(source, referencing_style=referencing_style),
         "note": note,
+        **{key: _text(source.get(key)) for key in _PRINT_FIELDS},
     }
-    for key in _PRINT_FIELDS:
-        entry[key] = _text(source.get(key))
-    if is_retracted_source(source):
-        entry["retracted"] = True
-        retraction_doi = _text(source.get("retraction_doi"))
-        if retraction_doi:
-            entry["retraction_doi"] = retraction_doi
+    propagate_retraction(entry, source)
     return entry
 
 
-_CORE_ENRICH_FIELDS = ("author", "year", "title")
-_BIBLIO_ENRICH_FIELDS = ("locator", "doi", *_PRINT_FIELDS)
-_VERIFIED_MARKS = frozenset({"lookup", "file", "opened", "note"})
-_ET_AL_AUTHOR_RE = re.compile(r"(?i)\bet\s+al\.?(?:\s|$)")
-_DUP_PDF_SUFFIX_RE = re.compile(r"-\d+$")
-
-
 def _explicitly_verified(record: Mapping[str, Any], field: str) -> bool:
-    """True when ``field_sources`` records verified provenance (lookup, file, opened, note)."""
     if _text(record.get("conflict")):
         return False
     raw = record.get("field_sources")
-    if not isinstance(raw, Mapping):
-        return False
-    mark = raw.get(field)
-    return isinstance(mark, str) and mark in _VERIFIED_MARKS
+    return (
+        isinstance(raw, Mapping)
+        and isinstance((mark := raw.get(field)), str)
+        and mark in _VERIFIED_MARKS
+    )
 
 
 def _is_model_marked(record: Mapping[str, Any], field: str) -> bool:
@@ -827,7 +692,6 @@ def _is_model_marked(record: Mapping[str, Any], field: str) -> bool:
 
 
 def _is_duplicate_copy_locator(existing: str, incoming: str) -> bool:
-    """True when existing is a '-N.pdf' duplicate of incoming's canonical '.pdf' in the same dir."""
     left = posixpath.normpath(existing.replace("\\", "/")).lstrip("/")
     right = posixpath.normpath(incoming.replace("\\", "/")).lstrip("/")
     if not left or not right or left.casefold() == right.casefold():
@@ -838,17 +702,17 @@ def _is_duplicate_copy_locator(existing: str, incoming: str) -> bool:
         return False
     left_stem, left_ext = posixpath.splitext(left_name)
     right_stem, right_ext = posixpath.splitext(right_name)
-    if left_ext.casefold() != ".pdf" or right_ext.casefold() != ".pdf":
-        return False
-    if not _DUP_PDF_SUFFIX_RE.search(left_stem):
-        return False
-    return _DUP_PDF_SUFFIX_RE.sub("", left_stem).casefold() == right_stem.casefold()
+    return (
+        left_ext.casefold() == ".pdf"
+        and right_ext.casefold() == ".pdf"
+        and bool(_DUP_PDF_SUFFIX_RE.search(left_stem))
+        and _DUP_PDF_SUFFIX_RE.sub("", left_stem).casefold() == right_stem.casefold()
+    )
 
 
 def _should_repair_degraded(
     key: str, existing: str, incoming: Mapping[str, Any], candidate: str
 ) -> bool:
-    """True when a populated frozen field is structurally degraded and incoming repairs it."""
     if not existing or not candidate or _is_model_marked(incoming, key):
         return False
     if key == "author":
@@ -856,24 +720,19 @@ def _should_repair_degraded(
             _ET_AL_AUTHOR_RE.search(candidate)
         )
     if key == "title":
-        if "\n" not in existing and "\r" not in existing:
+        if (
+            ("\n" not in existing and "\r" not in existing)
+            or "\n" in candidate
+            or "\r" in candidate
+        ):
             return False
-        collapsed_existing = " ".join(existing.split()).casefold()
-        collapsed_candidate = " ".join(candidate.split()).casefold()
-        return (
-            "\n" not in candidate
-            and "\r" not in candidate
-            and (
-                collapsed_existing == collapsed_candidate or _explicitly_verified(incoming, "title")
-            )
-        )
-    if key == "locator":
-        return _is_duplicate_copy_locator(existing, candidate)
-    return False
+        return " ".join(existing.split()).casefold() == " ".join(
+            candidate.split()
+        ).casefold() or _explicitly_verified(incoming, "title")
+    return key == "locator" and _is_duplicate_copy_locator(existing, candidate)
 
 
 def _freeze(previous: dict[str, Any], note: str) -> dict[str, Any]:
-    """Keep the stored citation. A later supply does not rewrite author, year, or wording."""
     kept = dict(previous)
     for key in _FROZEN:
         kept[key] = previous.get(key, "")
@@ -895,17 +754,14 @@ def _enrich_frozen(
     propagate_retraction(kept, previous, incoming)
     if not isinstance(incoming, Mapping) or _text(incoming.get("conflict")):
         return kept, enriched_official, repaired_from
-    if not _text(kept.get("source_id")):
-        incoming_id = _text(incoming.get("id") or incoming.get("source_id"))
-        if incoming_id:
-            kept["source_id"] = incoming_id
-            enriched_official["source_id"] = incoming_id
+    if not _text(kept.get("source_id")) and (
+        incoming_id := _text(incoming.get("id") or incoming.get("source_id"))
+    ):
+        kept["source_id"] = enriched_official["source_id"] = incoming_id
     enriched_biblio = False
     for key in (*_CORE_ENRICH_FIELDS, *_BIBLIO_ENRICH_FIELDS):
         existing = _text(kept.get(key))
-        raw_value = _text(incoming.get(key))
-        if not raw_value and key == "author":
-            raw_value = author_text(incoming)
+        raw_value = _text(incoming.get(key)) or (author_text(incoming) if key == "author" else "")
         if existing:
             if not _should_repair_degraded(key, existing, incoming, raw_value):
                 if key == "title" and ("\n" in existing or "\r" in existing):
@@ -922,38 +778,32 @@ def _enrich_frozen(
                 enriched_official[key] = value
                 repaired_from[key] = existing
             continue
-        if not field_is_known(incoming, key):
+        if not raw_value or not field_is_known(incoming, key):
             continue
         if key in _CORE_ENRICH_FIELDS and not _explicitly_verified(incoming, key):
             continue
-        value = raw_value
-        if not value:
-            continue
-        kept[key] = value
+        kept[key] = raw_value
         if key != "locator":
             enriched_biblio = True
         if key in _OFFICIAL:
-            enriched_official[key] = value
+            enriched_official[key] = raw_value
     if enriched_biblio:
         if (
             not _text(kept.get("in_text"))
             or "author" in enriched_official
             or "year" in enriched_official
         ):
-            rebuilt_short = short_in_text(
+            if rebuilt_short := short_in_text(
                 kept.get("author"),
                 kept.get("year"),
                 referencing_style=referencing_style,
                 source=kept,
-            )
-            if rebuilt_short:
+            ):
                 kept["in_text"] = rebuilt_short
-        basis: dict[str, Any] = dict(kept)
-        basis["id"] = _text(kept.get("source_id"))
+        basis: dict[str, Any] = {**kept, "id": _text(kept.get("source_id"))}
         if incoming.get("organisation") and not basis.get("organisation"):
             basis["organisation"] = incoming.get("organisation")
-        rebuilt_ref = full_reference(basis, referencing_style=referencing_style)
-        if rebuilt_ref:
+        if rebuilt_ref := full_reference(basis, referencing_style=referencing_style):
             kept["reference"] = rebuilt_ref
     return kept, enriched_official, repaired_from
 
@@ -964,11 +814,6 @@ def _sync_official_records(
     enriched_official: dict[str, str],
     repaired_from: Mapping[str, str] | None = None,
 ) -> None:
-    """Sync empty or repaired degraded official slots on sibling source/note records.
-
-    Updates a sibling slot only when it is empty or matches the pre-repair degraded
-    value recorded in ``repaired_from``, preserving detection of external tampering.
-    """
     if not enriched_official:
         return
     repaired = repaired_from or {}
@@ -976,15 +821,15 @@ def _sync_official_records(
     def _should_update(current: str, key: str) -> bool:
         if not current:
             return True
-        previous_degraded = repaired.get(key)
-        if not previous_degraded:
-            return False
-        return _norm_official(current, key) == _norm_official(previous_degraded, key)
+        prev = repaired.get(key)
+        return bool(prev) and _norm_official(current, key) == _norm_official(prev or "", key)
 
     source_id = _text(entry.get("source_id"))
-    source_path = _existing_source_record_path(essay_id, source_id) if source_id else None
-    note_path = _note_record_path(_text(entry.get("note")), essay_id)
-    for record_path in (source_path, note_path):
+    paths = (
+        _existing_source_record_path(essay_id, source_id) if source_id else None,
+        _note_record_path(_text(entry.get("note")), essay_id),
+    )
+    for record_path in paths:
         if record_path is None or not record_path.is_file():
             continue
         data = read_json(record_path)
@@ -1000,60 +845,45 @@ def _sync_official_records(
 
 
 def all_gathered(essay_id: str) -> list[dict[str, Any]]:
-    """Every gathered source on the full and summary research records.
-
-    Full research takes precedence over summary when both name the same work,
-    and stale bare-locator summary stubs are omitted once full supplies sources.
-    """
-
-    state = load_state(essay_id)
-    research = state.get("research") if isinstance(state, dict) else None
+    """Every gathered source on the full and summary research records."""
+    rows = list(iter_research_sources(essay_id, depths=("full", "summary")))
+    has_full = any(depth == "full" for depth, _ in rows)
     found: list[dict[str, Any]] = []
-    if not isinstance(research, dict):
-        return found
-    full_record = research.get("full")
-    raw_full = full_record.get("sources") if isinstance(full_record, dict) else None
-    has_full = isinstance(raw_full, list) and any(isinstance(item, dict) for item in raw_full)
-    for depth in ("full", "summary"):
-        record = research.get(depth)
-        if not isinstance(record, dict):
+    for depth, item in rows:
+        if depth == "summary" and has_full and _is_stale_summary_stub(item):
             continue
-        sources = record.get("sources")
-        if not isinstance(sources, list):
-            continue
-        for item in sources:
-            if not isinstance(item, dict):
-                continue
-            if depth == "summary" and has_full and _is_stale_summary_stub(item):
-                continue
-            existing = _match(found, item)
-            if existing is None:
-                found.append(item)
-            elif is_retracted_source(item) and not is_retracted_source(existing):
-                updated = dict(existing)
-                propagate_retraction(updated, item)
-                found[found.index(existing)] = updated
+        existing = _match(found, item)
+        if existing is None:
+            found.append(item)
+        elif is_retracted_source(item) and not is_retracted_source(existing):
+            updated = dict(existing)
+            propagate_retraction(updated, item)
+            found[found.index(existing)] = updated
     return found
 
 
 def entry_among(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, Any] | None:
-    """The entry in this batch that names the same gathered source."""
     return _match(entries, source)
 
 
 def stored_entries(essay_id: str) -> list[dict[str, Any]]:
-    """Raw stored entries from sources.json in a single disk read."""
-    return list(_raw(essay_id).get("entries") or [])
+    return list(_raw(essay_id).get("entries") or ())
 
 
 def note_file(entry: dict[str, Any] | None, essay_id: str | None = None) -> Path | None:
-    """The research note a stored entry points at."""
-    if not isinstance(entry, dict):
-        return None
-    raw = _text(entry.get("note"))
-    if not raw:
+    if not isinstance(entry, dict) or not (raw := _text(entry.get("note"))):
         return None
     return _resolve_note(raw, essay_id)
+
+
+def _new_saved_entry(
+    source: dict[str, Any], notes: Mapping[str, str], referencing_style: str | None
+) -> dict[str, Any]:
+    added = _entry_from_source(
+        source, notes.get(_text(source.get("id")), ""), referencing_style=referencing_style
+    )
+    added["authors"] = stored_authors(added, _source_lookup(source))
+    return added
 
 
 def receive_sources(
@@ -1063,14 +893,10 @@ def receive_sources(
     *,
     referencing_style: str | None = None,
 ) -> dict[str, Any]:
-    """Add gathered sources to the one list. A source already listed keeps its entry and its note.
-
-    ``notes`` maps a source id to the research-note path written for this supply.
-    An empty supply still records the list, with the gap visible.
-    """
+    """Add gathered sources to the one list. A source already listed keeps its entry and its note."""
     with sources_lock(essay_id):
         record = _raw(essay_id)
-        entries: list[dict[str, Any]] = [dict(item) for item in record.get("entries") or []]
+        entries: list[dict[str, Any]] = [dict(item) for item in record.get("entries") or ()]
         already: list[str] = []
         enriched_records: list[tuple[dict[str, Any], dict[str, str], dict[str, str]]] = []
         incoming_rows = [item for item in sources if isinstance(item, dict)]
@@ -1084,49 +910,32 @@ def receive_sources(
                 )
                 author_basis = replacement if "author" in enriched_official else previous
                 replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
-                index = entries.index(previous)
-                entries[index] = replacement
+                entries[entries.index(previous)] = replacement
                 if enriched_official:
                     enriched_records.append((replacement, enriched_official, repaired_from))
                 already.append(ALREADY.format(label=_label(replacement)))
                 continue
-            ident = _text(source.get("id"))
-            added = _entry_from_source(
-                source, notes.get(ident, ""), referencing_style=referencing_style
-            )
-            added["authors"] = stored_authors(added, _source_lookup(source))
-            entries.append(added)
+            entries.append(_new_saved_entry(source, notes, referencing_style))
         gathered_rows = all_gathered(essay_id)
         for source in gathered_rows:
             if _match(entries, source) is not None:
                 continue
             if _is_bare_placeholder(source) or (incoming_rows and _is_stale_summary_stub(source)):
                 continue
-            ident = _text(source.get("id"))
-            added = _entry_from_source(
-                source, notes.get(ident, ""), referencing_style=referencing_style
-            )
-            added["authors"] = stored_authors(added, _source_lookup(source))
-            entries.append(added)
-        remembered: list[dict[str, Any]] = [*incoming_rows, *gathered_rows]
-        for source in remembered:
+            entries.append(_new_saved_entry(source, notes, referencing_style))
+        for source in (*incoming_rows, *gathered_rows):
             _ensure_source_record(essay_id, source)
         for entry in entries:
             _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry), essay_id)
         for entry, enriched_official, repaired_from in enriched_records:
             _sync_official_records(essay_id, entry, enriched_official, repaired_from)
-        gap = ""
-        if not entries:
-            gap = EMPTY_GAP
-        saved = {"written": True, "entries": entries, "gap": gap}
-        _save(essay_id, saved)
+        _save(essay_id, {"written": True, "entries": entries, "gap": "" if entries else EMPTY_GAP})
     presented = load_citation_list(essay_id)
     presented["already"] = already
     return presented
 
 
 def student_list_text(essay_id: str, *, referencing_style: str | None = None) -> str:
-    """Plain list for the research notes the student already receives."""
     return _fmt.format_student_list(
         load_citation_list(essay_id), referencing_style=referencing_style, empty_gap=EMPTY_GAP
     )
@@ -1152,7 +961,6 @@ def writer_source_line(
     gathered: Sequence[Mapping[str, Any]] | None = None,
     referencing_style: str | None = None,
 ) -> str:
-    """One saved source in the named-id form shown to the writing model."""
     return _fmt.format_writer_source_line(
         entry,
         gathered=gathered,
@@ -1164,7 +972,6 @@ def writer_source_line(
 
 
 def writer_sources_lines(essay_id: str, *, referencing_style: str | None = None) -> list[str]:
-    """Saved sources for this sequence in named-id form for the writing model."""
     if not list_written(essay_id):
         return []
     entries = _raw(essay_id).get("entries") or []
@@ -1199,11 +1006,6 @@ def saved_source_id(essay_id: str, locator: str) -> str:
 
 
 def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
-    """Bibliographic fields stored when this file was saved from a look-up.
-
-    A saved abstract and a kept PDF use the same record. Only fields the
-    look-up returned are present. Nothing is invented.
-    """
     if not isinstance(locator, str) or not locator.strip():
         return {}
     return _fmt.lookup_fields_from_card(load_search_card(essay_id), locator)

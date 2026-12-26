@@ -15,7 +15,12 @@ from mcp import types
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction as diagnostics_redaction
 from essay_writer.diagnostics.log_io import strip_ansi_escapes
-from essay_writer.domain.ir import MAX_CHARTS_PER_DOC, ManuscriptIR, RubricRow, VisualBlock
+from essay_writer.domain.ir import (
+    MAX_CHARTS_PER_DOC,
+    ManuscriptIR,
+    RubricRow,
+    VisualBlock,
+)
 from essay_writer.domain.manuscript_codec import collect_visual_anchors, extract_citation_anchors
 from essay_writer.engine import ui_access
 from essay_writer.engine.compiler import CompileError
@@ -27,7 +32,7 @@ from essay_writer.engine.roll_forward import (
     prepare_roll_forward_plan,
     resolve_roll_forward_parent,
 )
-from essay_writer.mcp.archive_guard import find_archived_version
+from essay_writer.mcp.archive_guard import find_archived_version, is_sqlite_error
 from essay_writer.mcp.confirm_mw import stage_roll_forward_action
 from essay_writer.mcp.elicitation import build_confirmation_prompt, supports_elicitation
 from essay_writer.mcp.popup_copy import (
@@ -181,22 +186,15 @@ def default_compile_error_message(code: str) -> str:
 
 def format_student_error(exc: BaseException) -> tuple[str, str, str]:
     """Map internal exceptions to calm plain-English messages, stable codes, and next steps."""
-    if isinstance(exc, RubricNumericScoreError):
-        diagnostics_incident.note(
-            "rubric-numeric-score-forbidden",
-            severity="info",
-            disposition="refuse",
-            tool="essay_review",
-            step="record-verdict",
-        )
-        msg = sanitize_student_text(exc.message, fallback=DEFAULT_ERROR_SUMMARY)
-        step = sanitize_student_text(exc.next_step, fallback=default_next_step_for_code(exc.code))
-        return exc.code, msg, step
-    if isinstance(exc, RollForwardStageError):
-        msg = sanitize_student_text(exc.message, fallback=DEFAULT_ERROR_SUMMARY)
-        step = sanitize_student_text(exc.next_step, fallback=default_next_step_for_code(exc.code))
-        return exc.code, msg, step
-    if isinstance(exc, WorkflowGateError):
+    if isinstance(exc, (RubricNumericScoreError, RollForwardStageError, WorkflowGateError)):
+        if isinstance(exc, RubricNumericScoreError):
+            diagnostics_incident.note(
+                "rubric-numeric-score-forbidden",
+                severity="info",
+                disposition="refuse",
+                tool="essay_review",
+                step="record-verdict",
+            )
         msg = sanitize_student_text(exc.message, fallback=DEFAULT_ERROR_SUMMARY)
         step = sanitize_student_text(exc.next_step, fallback=default_next_step_for_code(exc.code))
         return exc.code, msg, step
@@ -221,9 +219,7 @@ def format_student_error(exc: BaseException) -> tuple[str, str, str]:
             "That essay or file could not be found yet. Check the essay name or create it first.",
             default_next_step_for_code("not-found"),
         )
-    exc_mod = type(exc).__module__ or ""
-    exc_name = type(exc).__name__
-    if exc_mod.startswith("sqlite3") or "sqlite" in exc_name.lower():
+    if is_sqlite_error(exc):
         return (
             "storage-error",
             "Your essay record could not be updated right now. Please try again, or ask me to pack a support zip.",
@@ -352,6 +348,43 @@ def make_result(
     )
 
 
+def error_result(
+    tool: str,
+    action: str,
+    error_code: str,
+    summary: str,
+    *,
+    essay_id: str | None = None,
+    phase: str | None = None,
+    next_step: str | None = None,
+    data: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
+    """Build a standard failed ``CallToolResult`` with a stable error code."""
+    return make_result(
+        tool=tool,
+        action=action,
+        ok=False,
+        error_code=error_code,
+        summary=summary,
+        essay_id=essay_id,
+        phase=phase,
+        next_step=next_step,
+        data=data,
+    )
+
+
+def exception_result(
+    tool: str,
+    action: str,
+    exc: BaseException,
+    *,
+    essay_id: str | None = None,
+) -> types.CallToolResult:
+    """Convert an exception into a plain-English error ``CallToolResult``."""
+    code, message, next_step = format_student_error(exc)
+    return error_result(tool, action, code, message, next_step=next_step, essay_id=essay_id)
+
+
 def require_str(args: Mapping[str, Any], key: str, label: str | None = None) -> str:
     """Require a non-empty stripped string argument or raise ValueError."""
     raw = args.get(key)
@@ -448,26 +481,20 @@ def run_two_step_action(
     """Execute a wrapped 2-step preview/save helper; never auto-chain preview->save unless opted in."""
     if requested_step == "preview":
         return dict(call_fn("preview", None))
-    if requested_step == "save":
-        if preview_fingerprint or not auto_save:
-            return dict(call_fn("save", preview_fingerprint))
-        first = dict(call_fn("preview", None))
-        if first.get("ok") is not True or first.get("wrote") is True or first.get("stored") is True:
-            return first
-        if first.get("sequence_pick") or first.get("roll_forward_ask"):
-            return first
-        fp = optional_str(first, "previewFingerprint")
-        return dict(call_fn("save", fp))
+    if requested_step == "save" and (preview_fingerprint or not auto_save):
+        return dict(call_fn("save", preview_fingerprint))
 
     first = dict(call_fn("preview", None))
-    if not auto_save:
+    if (
+        not auto_save
+        or first.get("ok") is not True
+        or first.get("wrote") is True
+        or first.get("stored") is True
+        or first.get("sequence_pick")
+        or first.get("roll_forward_ask")
+    ):
         return first
-    if first.get("ok") is not True or first.get("wrote") is True or first.get("stored") is True:
-        return first
-    if first.get("sequence_pick") or first.get("roll_forward_ask"):
-        return first
-    fp = optional_str(first, "previewFingerprint")
-    return dict(call_fn("save", fp))
+    return dict(call_fn("save", optional_str(first, "previewFingerprint")))
 
 
 def version_archived_refusal(
@@ -492,17 +519,15 @@ def version_archived_refusal(
     )
     if probe_err is not None:
         err_target, exc = probe_err
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=err_target,
-        )
+        return exception_result(tool, action, exc, essay_id=err_target)
 
+    valid_module = (
+        check_module_versions.strip()
+        if isinstance(check_module_versions, str)
+        and check_module_versions.strip()
+        and essay_id_error(check_module_versions.strip()) is None
+        else None
+    )
     if matched_seq_id is None:
         candidate_modules: list[str] = []
         if check_essay_id and isinstance(essay_id, str) and essay_id.strip():
@@ -510,27 +535,20 @@ def version_archived_refusal(
                 candidate_modules.append(module_code(essay_id.strip()))
             except ValueError:
                 pass
-        if (
-            isinstance(check_module_versions, str)
-            and check_module_versions.strip()
-            and essay_id_error(check_module_versions.strip()) is None
-        ):
-            mod_cand = check_module_versions.strip()
-            if mod_cand not in candidate_modules:
-                candidate_modules.append(mod_cand)
+        if valid_module is not None and valid_module not in candidate_modules:
+            candidate_modules.append(valid_module)
         for mod_cand in candidate_modules:
             if is_archived(mod_cand):
-                return make_result(
-                    tool=tool,
-                    action=action,
-                    ok=False,
-                    error_code="module-archived",
-                    essay_id=essay_id or mod_cand,
-                    summary=(
+                return error_result(
+                    tool,
+                    action,
+                    "module-archived",
+                    (
                         f"Module {mod_cand} is archived so its essays stay protected. "
                         f"Unarchive {mod_cand} first to make changes."
                     ),
-                    next_step=(f"Unarchive {mod_cand} first, or reopen it to start a new version."),
+                    essay_id=essay_id or mod_cand,
+                    next_step=f"Unarchive {mod_cand} first, or reopen it to start a new version.",
                     data={
                         "read_only": True,
                         "module_archived": True,
@@ -562,13 +580,8 @@ def version_archived_refusal(
         try:
             if db_path is not None:
                 folder_path = db_path.parent
-            elif (
-                essay_id is None
-                and isinstance(check_module_versions, str)
-                and check_module_versions.strip()
-                and essay_id_error(check_module_versions.strip()) is None
-            ):
-                folder_path = essay_dir(check_module_versions.strip())
+            elif essay_id is None and valid_module is not None:
+                folder_path = essay_dir(valid_module)
             else:
                 folder_path = work_dir(matched_seq_id)
         except (ValueError, OSError):
@@ -579,14 +592,13 @@ def version_archived_refusal(
                 " If you genuinely want it gone, use the Move to Trash button in the "
                 "Companion UI or remove its folder manually in Finder or File Explorer."
             )
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code="version-archived-readonly",
+    return error_result(
+        tool,
+        action,
+        "version-archived-readonly",
+        summary,
         essay_id=matched_seq_id,
         phase="COMPLETE",
-        summary=summary,
         next_step="Upload your edited Word file or start a new version to make changes.",
         data=data,
     )
@@ -670,13 +682,12 @@ def roll_forward_stage_refusal(
         step=action.replace("_", "-"),
         sequence=essay_id or "",
     )
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code="invalid-roll-forward-stage",
+    return error_result(
+        tool,
+        action,
+        "invalid-roll-forward-stage",
+        exc.message,
         essay_id=essay_id,
-        summary=exc.message,
         next_step=exc.next_step,
     )
 
@@ -770,19 +781,31 @@ def handle_roll_forward_request(
     stage_preview = coerce_bool(args.get("stage_preview"), default=False) or (
         optional_str(args, "step") == "preview"
     )
-    wants_elicitation = supports_elicitation(client_capabilities)
-
-    if plan.module_archived:
-        reopen_confirmed = coerce_bool(args.get("reopen_archived_module"), default=False)
-        payload_reopen = plan.build_payload(kind="reopen_module_roll_forward")
-        if not reopen_confirmed or stage_preview:
-            lang = load_ui_language()
-            safe_name = (
-                sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
-                if plan.edited_docx_path is not None
-                else ""
-            )
-            reopen_summary, reopen_return_summary, preview_lines = reopen_module_popup_body(
+    reopened = plan.module_archived
+    kind = "reopen_module_roll_forward" if reopened else "roll_forward"
+    payload = plan.build_payload(kind=kind)
+    needs_preview = (
+        (not coerce_bool(args.get("reopen_archived_module"), default=False) or stage_preview)
+        if reopened
+        else (
+            stage_preview
+            or (not plan.has_explicit_start_stage and supports_elicitation(client_capabilities))
+        )
+    )
+    if needs_preview:
+        lang = load_ui_language()
+        safe_name = (
+            sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+            if plan.edited_docx_path is not None
+            else ""
+        )
+        staged_data: dict[str, Any] = {
+            "staged": True,
+            "parent_id": parent_id,
+            "next_essay_id": child_id,
+        }
+        if reopened:
+            popup_summary, return_summary, preview_lines = reopen_module_popup_body(
                 lang=lang,
                 module=mod,
                 parent_id=parent_id,
@@ -793,108 +816,55 @@ def handle_roll_forward_request(
                 fresh_start=plan.fresh_start,
                 edited_docx_name=safe_name,
             )
-            pending = stage_roll_forward_action(
+            staged_data["reopen_required"] = True
+        else:
+            popup_summary, preview_lines = roll_forward_popup_body(
+                lang=lang,
                 parent_id=parent_id,
-                action="reopen_module_roll_forward",
-                summary=reopen_summary,
-                diff_preview="\n".join(preview_lines),
-                base_ir_sha256=plan.parent_ir_sha256,
-                payload=payload_reopen,
+                parent_num=parent_num,
+                child_id=child_id,
+                child_num=child_num,
+                target_stage=plan.target_stage,
+                fresh_start=plan.fresh_start,
+                parent_archived=plan.parent_archived,
+                edited_docx_name=safe_name,
             )
-            prompt = build_confirmation_prompt(pending, client_capabilities, ui_language=lang)
-            return make_result(
-                tool=tool,
-                action=action,
-                ok=True,
-                summary=reopen_return_summary,
-                essay_id=parent_id,
-                phase=plan.parent_phase,
-                data={
-                    "staged": True,
-                    "reopen_required": True,
-                    "tx_id": pending.tx_id,
-                    "parent_id": parent_id,
-                    "next_essay_id": child_id,
-                    "confirmation": prompt,
-                },
-            )
-
-        executed = execute_roll_forward_payload(payload_reopen)
-        rolled = executed["roll_forward"]
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=True,
-            summary=format_roll_forward_summary(rolled, reopened_module=True),
-            essay_id=rolled["essay_id"],
-            phase=rolled["phase"],
-            data={
-                "staged": False,
-                "reopened_module": True,
-                "roll_forward": rolled,
-                "result": rolled,
-            },
-        )
-
-    wants_popup = stage_preview or (not plan.has_explicit_start_stage and wants_elicitation)
-    payload_rf = plan.build_payload(kind="roll_forward")
-    if wants_popup:
-        lang = load_ui_language()
-        safe_name = (
-            sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
-            if plan.edited_docx_path is not None
-            else ""
-        )
-        lead_summary, preview_lines = roll_forward_popup_body(
-            lang=lang,
-            parent_id=parent_id,
-            parent_num=parent_num,
-            child_id=child_id,
-            child_num=child_num,
-            target_stage=plan.target_stage,
-            fresh_start=plan.fresh_start,
-            parent_archived=plan.parent_archived,
-            edited_docx_name=safe_name,
-        )
+            return_summary = popup_summary
         pending = stage_roll_forward_action(
             parent_id=parent_id,
-            action="roll_forward",
-            summary=lead_summary,
+            action=kind,
+            summary=popup_summary,
             diff_preview="\n".join(preview_lines),
             base_ir_sha256=plan.parent_ir_sha256,
-            payload=payload_rf,
+            payload=payload,
         )
-        prompt = build_confirmation_prompt(pending, client_capabilities, ui_language=lang)
+        staged_data["tx_id"] = pending.tx_id
+        staged_data["confirmation"] = build_confirmation_prompt(
+            pending, client_capabilities, ui_language=lang
+        )
         return make_result(
             tool=tool,
             action=action,
             ok=True,
-            summary=lead_summary,
+            summary=return_summary,
             essay_id=parent_id,
             phase=plan.parent_phase,
-            data={
-                "staged": True,
-                "tx_id": pending.tx_id,
-                "parent_id": parent_id,
-                "next_essay_id": child_id,
-                "confirmation": prompt,
-            },
+            data=staged_data,
         )
 
-    executed = execute_roll_forward_payload(payload_rf)
+    executed = execute_roll_forward_payload(payload)
     rolled = executed["roll_forward"]
+    result_data: dict[str, Any] = {"staged": False, "roll_forward": rolled, "result": rolled}
+    if reopened:
+        result_data["reopened_module"] = True
     return make_result(
         tool=tool,
         action=action,
         ok=True,
-        summary=format_roll_forward_summary(rolled, reopened_module=False),
+        summary=format_roll_forward_summary(rolled, reopened_module=reopened),
         essay_id=rolled["essay_id"],
         phase=rolled["phase"],
-        data={
-            "staged": False,
-            "roll_forward": rolled,
-            "result": rolled,
-        },
+        data=result_data,
     )
 
 

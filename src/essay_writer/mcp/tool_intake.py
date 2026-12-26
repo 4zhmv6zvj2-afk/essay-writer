@@ -28,12 +28,11 @@ from essay_writer.domain.stylometry import (
 )
 from essay_writer.engine.compiler import estimate_rendered_word_count
 from essay_writer.engine.fsm import compute_phase
+from essay_writer.mcp.action_helpers import dispatch_tool_action, legacy_result
 from essay_writer.mcp.common import (
     coerce_bool,
     handle_roll_forward_request,
     has_non_docx_upload_hint,
-    legacy_next_step,
-    legacy_summary,
     make_result,
     optional_str,
     parse_rubric_row,
@@ -181,54 +180,29 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_cover_spec = args.get("cover_spec")
     if isinstance(raw_cover_spec, Mapping):
         normalized_cover = _normalize_cover_spec_dict(raw_cover_spec)
-        if "registration_required" not in normalized_cover and "registration_required" in args:
-            normalized_cover["registration_required"] = coerce_bool(
-                args.get("registration_required"), default=False
-            )
-        if "layout_justified" not in normalized_cover:
-            normalized_cover["layout_justified"] = coerce_bool(
-                args.get("layout_justified"), default=False
-            )
-        if "anonymous_marking" not in normalized_cover and "anonymous_marking" in args:
-            normalized_cover["anonymous_marking"] = coerce_bool(
-                args.get("anonymous_marking"), default=False
-            )
-        raw_top_values = args.get("cover_field_values") or args.get("field_values")
-        if raw_top_values is not None:
-            merged_fv = _extract_field_values_dict(
-                normalized_cover.get("field_values"), field_name="cover_spec.field_values"
-            )
-            merged_fv.update(
-                _extract_field_values_dict(raw_top_values, field_name="cover_field_values")
-            )
-            normalized_cover["field_values"] = merged_fv
-        cover_spec = CoverSpec.from_dict(normalized_cover)
     else:
         raw_cover = args.get("cover_fields")
-        extracted_cover_values: dict[str, str] = {}
         if isinstance(raw_cover, Mapping):
-            coerced = _normalize_cover_spec_dict({"required_fields": raw_cover})
-            cover_fields = tuple(coerced["required_fields"])
-            extracted_cover_values = dict(coerced.get("field_values") or {})
+            normalized_cover = _normalize_cover_spec_dict({"required_fields": raw_cover})
         else:
-            raw_cover_seq = raw_cover or ()
-            cover_fields = tuple(
-                str(f).strip() for f in raw_cover_seq if isinstance(f, str) and f.strip()
-            )
-
-        raw_cover_values = args.get("cover_field_values") or args.get("field_values")
-        if raw_cover_values is not None:
-            extracted_cover_values.update(
-                _extract_field_values_dict(raw_cover_values, field_name="cover_field_values")
-            )
-        cover_field_values = tuple(sorted(extracted_cover_values.items()))
-        cover_spec = CoverSpec(
-            required_fields=cover_fields,
-            registration_required=coerce_bool(args.get("registration_required"), default=False),
-            layout_justified=coerce_bool(args.get("layout_justified"), default=False),
-            anonymous_marking=coerce_bool(args.get("anonymous_marking"), default=False),
-            field_values=cover_field_values,
+            normalized_cover = {
+                "required_fields": [
+                    str(f).strip() for f in (raw_cover or ()) if isinstance(f, str) and f.strip()
+                ]
+            }
+    for flag in ("registration_required", "layout_justified", "anonymous_marking"):
+        if flag not in normalized_cover and (flag == "layout_justified" or flag in args):
+            normalized_cover[flag] = coerce_bool(args.get(flag), default=False)
+    raw_top_values = args.get("cover_field_values") or args.get("field_values")
+    if raw_top_values is not None:
+        merged_fv = _extract_field_values_dict(
+            normalized_cover.get("field_values"), field_name="cover_spec.field_values"
         )
+        merged_fv.update(
+            _extract_field_values_dict(raw_top_values, field_name="cover_field_values")
+        )
+        normalized_cover["field_values"] = merged_fv
+    cover_spec = CoverSpec.from_dict(normalized_cover)
 
     raw_rubric = args.get("rubric_criteria") or ()
     rubric_rows: list[RubricRow] = []
@@ -581,19 +555,14 @@ def _action_voice_profile_clear(ctx: _IntakeContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_intake",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(
-            res,
-            "Cleared your saved writing voice profile.",
-            "Could not clear the writing voice profile.",
-        ),
-        next_step=legacy_next_step(res, "Check your voice profile and try clearing again."),
+    return legacy_result(
+        "essay_intake",
+        ctx.action,
+        res,
+        ok_summary="Cleared your saved writing voice profile.",
+        err_summary="Could not clear the writing voice profile.",
+        err_next_step="Check your voice profile and try clearing again.",
         essay_id=ctx.essay_id,
-        data={"result": res},
     )
 
 
@@ -661,17 +630,14 @@ def _action_upload_file(ctx: _IntakeContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_intake",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(res, f"Added file {name}.", f"Could not add {name}."),
-        next_step=legacy_next_step(
-            res, f"Check that {name} is attached or in your uploads folder, then try again."
-        ),
+    return legacy_result(
+        "essay_intake",
+        ctx.action,
+        res,
+        ok_summary=f"Added file {name}.",
+        err_summary=f"Could not add {name}.",
+        err_next_step=f"Check that {name} is attached or in your uploads folder, then try again.",
         essay_id=optional_str(res, "essay_id") or ctx.essay_id,
-        data={"result": res},
     )
 
 
@@ -712,25 +678,22 @@ def handle_intake(
         if archived_refused is not None:
             return archived_refused
 
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                "Choose an intake action: read_brief, save_contract, voice_profile_read, "
-                "voice_profile_save, voice_profile_clear, or upload_file."
-            ),
-        )
-    ctx = _IntakeContext(
-        action=action,
-        args=args,
-        essay_id=essay_id,
-        is_roll_forward_upload=is_roll_forward_upload,
-        client_capabilities=client_capabilities,
-        essay_voice_profile_fn=essay_voice_profile_fn,
-        upload_unassigned_fn=upload_unassigned_fn,
+    return dispatch_tool_action(
+        "essay_intake",
+        args,
+        _ACTION_HANDLERS,
+        lambda act, eid: _IntakeContext(
+            action=act,
+            args=args,
+            essay_id=eid,
+            is_roll_forward_upload=is_roll_forward_upload,
+            client_capabilities=client_capabilities,
+            essay_voice_profile_fn=essay_voice_profile_fn,
+            upload_unassigned_fn=upload_unassigned_fn,
+        ),
+        unknown_action_summary=(
+            "Choose an intake action: read_brief, save_contract, voice_profile_read, "
+            "voice_profile_save, voice_profile_clear, or upload_file."
+        ),
+        unknown_action_essay_id=False,
     )
-    return handler(ctx)

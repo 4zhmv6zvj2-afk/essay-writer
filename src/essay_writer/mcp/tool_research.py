@@ -38,24 +38,25 @@ from essay_writer.engine.research_ops import (
     save_verified_evidence,
 )
 from essay_writer.engine.ui_sources import build_sources_entrypoint_summary
+from essay_writer.mcp.action_helpers import (
+    dispatch_tool_action,
+    legacy_result,
+    optional_int,
+    staged_preview_result,
+    wants_stage_preview,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
     default_next_step_for_code,
-    legacy_next_step,
-    legacy_summary,
+    error_result,
     make_result,
     optional_str,
     require_str,
     run_two_step_action,
     sanitize_preview_line,
     store_for,
-    version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
-from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
-    supports_elicitation,
-)
 from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import ArchivedSequenceError
@@ -159,30 +160,6 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
     return ClaimGraph(thesis_or_purpose=thesis, nodes=tuple(nodes))
 
 
-def _optional_positive_int(args: Mapping[str, Any], key: str) -> int | None:
-    if key not in args or args.get(key) is None:
-        return None
-    val = args.get(key)
-    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
-        raise ValueError(f"{key} must be a positive integer.")
-    return val
-
-
-def _optional_non_negative_int(
-    args: Mapping[str, Any],
-    key: str,
-    *,
-    default: int,
-    maximum: int,
-) -> int:
-    if key not in args or args.get(key) is None:
-        return default
-    val = args.get(key)
-    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-        raise ValueError(f"{key} must be a non-negative integer.")
-    return min(val, maximum)
-
-
 def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
     ro_store = store_for(seq_id, args, read_only=True)
     contract = ro_store.load_contract() if ro_store.exists() else None
@@ -225,8 +202,8 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
         query=query,
         question=optional_str(ctx.args, "question"),
         sub_questions=smaller_arg,
-        target_words=_optional_positive_int(ctx.args, "target_words"),
-        gather_floor=_optional_positive_int(ctx.args, "gather_floor"),
+        target_words=optional_int(ctx.args, "target_words", minimum=1),
+        gather_floor=optional_int(ctx.args, "gather_floor", minimum=1),
     )
     backfill_abstracts = coerce_bool(ctx.args.get("backfill_abstracts"), default=True)
     res = run_two_step_action(
@@ -245,28 +222,24 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    data: dict[str, Any] = {"result": res}
+    extra_data: dict[str, Any] = {}
     if "candidate_summary" in res:
-        data["candidate_summary"] = res["candidate_summary"]
-        data["untrusted"] = True
-        data["untrusted_notice"] = UNTRUSTED_FENCE
+        extra_data["candidate_summary"] = res["candidate_summary"]
+        extra_data["untrusted"] = True
+        extra_data["untrusted_notice"] = UNTRUSTED_FENCE
     if "uncovered_terms" in res:
-        data["uncovered_terms"] = res["uncovered_terms"]
+        extra_data["uncovered_terms"] = res["uncovered_terms"]
     if isinstance(res.get("decision_fallback"), Mapping):
-        data["decision_fallback"] = dict(res["decision_fallback"])
-    return make_result(
-        tool="essay_research",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(
-            res, f"Ran source search for {ctx.seq_id}.", "Could not run the source search."
-        ),
-        next_step=legacy_next_step(
-            res, "Check your search query and internet connection, then try searching again."
-        ),
+        extra_data["decision_fallback"] = dict(res["decision_fallback"])
+    return legacy_result(
+        "essay_research",
+        ctx.action,
+        res,
+        ok_summary=f"Ran source search for {ctx.seq_id}.",
+        err_summary="Could not run the source search.",
+        err_next_step="Check your search query and internet connection, then try searching again.",
         essay_id=ctx.seq_id,
-        data=data,
+        extra_data=extra_data,
     )
 
 
@@ -294,21 +267,14 @@ def _action_download_remaining(ctx: _ResearchContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_research",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(
-            res,
-            "Checked remaining papers to download.",
-            "Could not download remaining papers.",
-        ),
-        next_step=legacy_next_step(
-            res, "Run check_pdfs to see which papers still need library PDFs."
-        ),
+    return legacy_result(
+        "essay_research",
+        ctx.action,
+        res,
+        ok_summary="Checked remaining papers to download.",
+        err_summary="Could not download remaining papers.",
+        err_next_step="Run check_pdfs to see which papers still need library PDFs.",
         essay_id=ctx.seq_id,
-        data={"result": res},
     )
 
 
@@ -328,17 +294,14 @@ def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_research",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(res, "Saved your source summary.", "Could not summarise sources."),
-        next_step=legacy_next_step(
-            res, "Make sure verified sources are saved first, then try summarising again."
-        ),
+    return legacy_result(
+        "essay_research",
+        ctx.action,
+        res,
+        ok_summary="Saved your source summary.",
+        err_summary="Could not summarise sources.",
+        err_next_step="Make sure verified sources are saved first, then try summarising again.",
         essay_id=ctx.seq_id,
-        data={"result": res},
     )
 
 
@@ -360,19 +323,14 @@ def _action_critical_review(ctx: _ResearchContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
     )
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_research",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(
-            res, "Saved your critical review notes.", "Could not build critical reviews."
-        ),
-        next_step=legacy_next_step(
-            res, "Check your opened sources and try building the critical review again."
-        ),
+    return legacy_result(
+        "essay_research",
+        ctx.action,
+        res,
+        ok_summary="Saved your critical review notes.",
+        err_summary="Could not build critical reviews.",
+        err_next_step="Check your opened sources and try building the critical review again.",
         essay_id=ctx.seq_id,
-        data={"result": res},
     )
 
 
@@ -442,8 +400,10 @@ def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    max_prior = _optional_non_negative_int(ctx.args, "max_prior", default=8, maximum=20)
-    max_later = _optional_non_negative_int(ctx.args, "max_later", default=8, maximum=20)
+    max_prior_opt = optional_int(ctx.args, "max_prior", minimum=0, maximum=20)
+    max_later_opt = optional_int(ctx.args, "max_later", minimum=0, maximum=20)
+    max_prior = 8 if max_prior_opt is None else max_prior_opt
+    max_later = 8 if max_later_opt is None else max_later_opt
     raw_seed_dois = ctx.args.get("seed_dois")
     seed_dois_arg = (
         raw_seed_dois
@@ -576,12 +536,11 @@ def _action_add_pdf(ctx: _ResearchContext) -> types.CallToolResult:
                 next_step = default_next_step_for_code(code)
         else:
             next_step = default_next_step_for_code(code)
-        return make_result(
-            tool="essay_research",
-            action=ctx.action,
-            ok=False,
-            error_code=code,
-            summary=str(exc),
+        return error_result(
+            "essay_research",
+            ctx.action,
+            code,
+            str(exc),
             next_step=next_step,
             essay_id=ctx.seq_id,
         )
@@ -631,23 +590,21 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
                 tool="essay_research",
                 step="prune-evidence",
             )
-            return make_result(
-                tool="essay_research",
-                action=ctx.action,
-                ok=False,
-                error_code="evidence-source-in-use",
-                summary=pruned.summary,
+            return error_result(
+                "essay_research",
+                ctx.action,
+                "evidence-source-in-use",
+                pruned.summary,
                 next_step=default_next_step_for_code("evidence-source-in-use"),
                 essay_id=ctx.seq_id,
                 phase=pruned.phase,
                 data={"in_use_source_ids": list(pruned.in_use_source_ids)},
             )
-        return make_result(
-            tool="essay_research",
-            action=ctx.action,
-            ok=False,
-            error_code=pruned.error_code,
-            summary=pruned.summary,
+        return error_result(
+            "essay_research",
+            ctx.action,
+            pruned.error_code or "invalid-input",
+            pruned.summary,
             next_step=pruned.next_step,
             essay_id=ctx.seq_id,
             phase=pruned.phase,
@@ -671,6 +628,26 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     )
 
 
+def _claim_audit_payload(
+    audit: Any,
+    *,
+    include_lint_warnings: bool = False,
+    include_plan_evidence_warnings: bool = False,
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
+        "untrusted_source_warnings": list(audit.untrusted_source_warnings),
+        "source_disagreements": audit.source_disagreements,
+    }
+    if include_lint_warnings:
+        data["lint_warnings"] = [w.to_dict() for w in audit.all_warnings]
+    if include_plan_evidence_warnings:
+        data["plan_evidence_warnings"] = [w.to_dict() for w in audit.evidence_warnings]
+    if audit.decision_fallback is not None:
+        data["decision_fallback"] = dict(audit.decision_fallback)
+    return data
+
+
 def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     graph = _build_claim_graph_from_args(ctx.args)
     store = store_for(ctx.seq_id, ctx.args)
@@ -678,35 +655,26 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     audit = audit_claim_graph(store, graph)
     all_warnings = audit.all_warnings
     phase = compute_phase(store).value
-    if all_warnings:
-        summary = (
-            f"Saved your argument plan ({len(graph.nodes)} claims), with {len(all_warnings)} "
-            "plan tip(s) to check before drafting. "
-            "Review the brief and argument plan with the student and approve the plan before drafting."
-        )
-    else:
-        summary = (
-            f"Saved your argument plan ({len(graph.nodes)} claims) for {ctx.seq_id}. "
-            "Review the brief and argument plan with the student and approve the plan before drafting."
-        )
-    save_graph_data: dict[str, Any] = {
-        "claim_graph": graph.to_dict(),
-        "lint_warnings": [w.to_dict() for w in all_warnings],
-        "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
-        "untrusted_source_warnings": list(audit.untrusted_source_warnings),
-        "source_disagreements": audit.source_disagreements,
-        "plan_approved": False,
-    }
-    if audit.decision_fallback is not None:
-        save_graph_data["decision_fallback"] = dict(audit.decision_fallback)
+    lead = (
+        f"Saved your argument plan ({len(graph.nodes)} claims), with {len(all_warnings)} "
+        "plan tip(s) to check before drafting."
+        if all_warnings
+        else f"Saved your argument plan ({len(graph.nodes)} claims) for {ctx.seq_id}."
+    )
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
-        summary=summary,
+        summary=(
+            f"{lead} Review the brief and argument plan with the student and approve the plan before drafting."
+        ),
         essay_id=ctx.seq_id,
         phase=phase,
-        data=save_graph_data,
+        data={
+            "claim_graph": graph.to_dict(),
+            "plan_approved": False,
+            **_claim_audit_payload(audit, include_lint_warnings=True),
+        },
     )
 
 
@@ -714,59 +682,46 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
     store = store_for(ctx.seq_id, ctx.args)
     contract = store.load_contract()
     loaded_graph = store.load_claim_graph()
-    if contract is None and loaded_graph is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save both your assignment summary and section argument plan before approving the plan.",
-            next_step="Save the assignment brief summary and section argument plan first, then approve.",
-        )
-    if contract is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save your assignment summary before approving the plan.",
-            next_step="Save the assignment brief summary first, then approve.",
-        )
-    if loaded_graph is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save your section argument plan before approving the plan.",
-            next_step="Save the section argument plan first, then approve.",
-        )
+    if contract is None or loaded_graph is None:
+        if contract is None and loaded_graph is None:
+            msg = "Save both your assignment summary and section argument plan before approving the plan."
+            nxt = "Save the assignment brief summary and section argument plan first, then approve."
+        elif contract is None:
+            msg = "Save your assignment summary before approving the plan."
+            nxt = "Save the assignment brief summary first, then approve."
+        else:
+            msg = "Save your section argument plan before approving the plan."
+            nxt = "Save the section argument plan first, then approve."
+        raise WorkflowGateError("plan-approval-required", msg, next_step=nxt)
 
     audit = audit_claim_graph(store, loaded_graph, contract=contract)
-    disagreements = audit.source_disagreements
-    plan_evidence_warnings = audit.evidence_warnings
-    plan_evidence_warning_dicts = [w.to_dict() for w in plan_evidence_warnings]
-    semantic_plan_warning_dicts = [w.to_dict() for w in audit.semantic_plan_warnings]
-    untrusted_source_warning_list = list(audit.untrusted_source_warnings)
-    stage_preview = (
-        coerce_bool(ctx.args.get("stage_preview"), default=False)
-        or optional_str(ctx.args, "step") == "preview"
-        or supports_elicitation(ctx.client_capabilities)
-    )
-    if stage_preview:
+    audit_data = _claim_audit_payload(audit, include_plan_evidence_warnings=True)
+
+    if wants_stage_preview(
+        ctx.args,
+        client_capabilities=ctx.client_capabilities,
+        include_elicitation=True,
+    ):
         current_plan_sha = store.current_plan_sha256()
         lang = load_ui_language()
-        safe_question = sanitize_preview_line(contract.question, max_chars=180)
-        safe_thesis = sanitize_preview_line(loaded_graph.thesis_or_purpose, max_chars=180)
-        disagreement_lines: list[str] = []
-        for item in disagreements[:2]:
-            line = sanitize_preview_line(str(item.get("summary") or ""), max_chars=140)
-            if line:
-                disagreement_lines.append(line)
-        warning_lines: list[str] = []
-        for warning in plan_evidence_warnings[:3]:
-            line = sanitize_preview_line(warning.message, max_chars=140)
-            if line:
-                warning_lines.append(line)
+        disagreement_lines = [
+            line
+            for item in audit.source_disagreements[:2]
+            if (line := sanitize_preview_line(str(item.get("summary") or ""), max_chars=140))
+        ]
+        warning_lines = [
+            line
+            for warning in audit.evidence_warnings[:3]
+            if (line := sanitize_preview_line(warning.message, max_chars=140))
+        ]
         popup_summary, preview_lines = approve_plan_popup_body(
             lang=lang,
             essay_id=ctx.seq_id,
-            question=safe_question,
+            question=sanitize_preview_line(contract.question, max_chars=180),
             min_words=contract.word_band.min_words,
             max_words=contract.word_band.max_words,
             target_words=contract.word_band.target_words,
-            thesis_or_purpose=safe_thesis,
+            thesis_or_purpose=sanitize_preview_line(loaded_graph.thesis_or_purpose, max_chars=180),
             claim_count=len(loaded_graph.nodes),
             disagreement_lines=disagreement_lines,
             warning_lines=warning_lines,
@@ -778,46 +733,23 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             diff_preview="\n".join(preview_lines),
             payload={"kind": "approve_plan", "plan_sha256": current_plan_sha},
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
-        staged_data: dict[str, Any] = {
-            "staged": True,
-            "tx_id": pending.tx_id,
-            "confirmation": prompt,
-            "source_disagreements": disagreements,
-            "plan_evidence_warnings": plan_evidence_warning_dicts,
-            "semantic_plan_warnings": semantic_plan_warning_dicts,
-            "untrusted_source_warnings": untrusted_source_warning_list,
-        }
-        if audit.decision_fallback is not None:
-            staged_data["decision_fallback"] = dict(audit.decision_fallback)
-        return make_result(
+        return staged_preview_result(
+            pending,
             tool="essay_research",
             action=ctx.action,
-            ok=True,
             summary=(
                 f"Brief and argument plan for {ctx.seq_id} are ready for your approval. "
                 "Confirm to lock the plan and unlock drafting, or discard to revise first."
             ),
             essay_id=ctx.seq_id,
             phase=compute_phase(store).value,
-            data=staged_data,
+            client_capabilities=ctx.client_capabilities,
+            ui_language=lang,
+            extra_data=audit_data,
         )
 
     plan_sha = store.approve_plan(actor="student")
-    phase = compute_phase(store).value
     points = recommended_writing_sheet_points(contract.word_band.target_words)
-    approved_data: dict[str, Any] = {
-        "staged": False,
-        "plan_approved": True,
-        "plan_approved_sha256": plan_sha,
-        "recommended_sheet_points": points,
-        "source_disagreements": disagreements,
-        "plan_evidence_warnings": plan_evidence_warning_dicts,
-        "semantic_plan_warnings": semantic_plan_warning_dicts,
-        "untrusted_source_warnings": untrusted_source_warning_list,
-    }
-    if audit.decision_fallback is not None:
-        approved_data["decision_fallback"] = dict(audit.decision_fallback)
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -827,8 +759,14 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             f"Next, add {points} short writing notes on your Micro Writing Sheet (or explicitly skip it) before drafting."
         ),
         essay_id=ctx.seq_id,
-        phase=phase,
-        data=approved_data,
+        phase=compute_phase(store).value,
+        data={
+            "staged": False,
+            "plan_approved": True,
+            "plan_approved_sha256": plan_sha,
+            "recommended_sheet_points": points,
+            **audit_data,
+        },
     )
 
 
@@ -842,27 +780,20 @@ def _action_lint_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     audit = audit_claim_graph(ro_store, explicit_graph)
     all_warnings = audit.all_warnings
     disagreements = audit.source_disagreements
-    if all_warnings:
-        summary = f"Found {len(all_warnings)} plan suggestion(s) to review before drafting."
-    else:
-        summary = "Your argument plan looks well balanced with no repetitive templates."
+    summary = (
+        f"Found {len(all_warnings)} plan suggestion(s) to review before drafting."
+        if all_warnings
+        else "Your argument plan looks well balanced with no repetitive templates."
+    )
     if disagreements:
         summary += f" Highlighted {len(disagreements)} source disagreement point(s) to review before approving the plan."
-    lint_data: dict[str, Any] = {
-        "lint_warnings": [w.to_dict() for w in all_warnings],
-        "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
-        "untrusted_source_warnings": list(audit.untrusted_source_warnings),
-        "source_disagreements": disagreements,
-    }
-    if audit.decision_fallback is not None:
-        lint_data["decision_fallback"] = dict(audit.decision_fallback)
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        data=lint_data,
+        data=_claim_audit_payload(audit, include_lint_warnings=True),
     )
 
 
@@ -917,32 +848,22 @@ def handle_research(
                 "project_count": project_count,
             },
         )
-    action = require_str(args, "action")
-    seq_id = require_str(args, "essay_id", "an essay ID")
-    if action in _ARCHIVED_GUARDED_ACTIONS:
-        archived_refused = version_archived_refusal("essay_research", action, seq_id, args)
-        if archived_refused is not None:
-            return archived_refused
-
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_research",
+    return dispatch_tool_action(
+        "essay_research",
+        args,
+        _ACTION_HANDLERS,
+        lambda action, seq_id: _ResearchContext(
             action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                "Choose a research action: search, download_remaining, check_pdfs, open_source, "
-                "snowball, summarize, critical_review, save_evidence, add_pdf, prune_evidence, "
-                "save_claim_graph, approve_plan, or lint_claim_graph."
-            ),
-            essay_id=seq_id,
-        )
-    ctx = _ResearchContext(
-        action=action,
-        seq_id=seq_id,
-        args=args,
-        client_capabilities=client_capabilities,
-        providers=providers or default_research_providers(),
+            seq_id=seq_id or "",
+            args=args,
+            client_capabilities=client_capabilities,
+            providers=providers or default_research_providers(),
+        ),
+        unknown_action_summary=(
+            "Choose a research action: search, download_remaining, check_pdfs, open_source, "
+            "snowball, summarize, critical_review, save_evidence, add_pdf, prune_evidence, "
+            "save_claim_graph, approve_plan, or lint_claim_graph."
+        ),
+        require_essay_id=True,
+        archived_actions=_ARCHIVED_GUARDED_ACTIONS,
     )
-    return handler(ctx)

@@ -6,13 +6,36 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
-from camp_cite.coerce import (
-    normalize_handle,
-    normalize_source_type,
-    sanitize_text_field,
-)
+from camp_cite.coerce import normalize_handle, normalize_source_type
 from camp_cite.model import Contributor, SourceCard, SourceType
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._author_common import (
+    author_identity_key_common,
+    author_list_sort_key_common,
+    extract_initial_tokens,
+    format_in_text_authors_common,
+    format_natural_contributor_common,
+    format_reference_contributor_common,
+    in_text_author_name_common,
+    join_contributors,
+    lead_author_surname_and_initials_common,
+    single_author_sort_key_common,
+)
+from camp_cite.styles._author_common import (
+    group_display_name as group_display_name,
+)
+from camp_cite.styles._author_common import (
+    normalize_role as normalize_role,
+)
+from camp_cite.styles._author_common import (
+    strip_leading_article as strip_leading_article,
+)
+from camp_cite.styles._author_common import (
+    verified_group_abbreviation as verified_group_abbreviation,
+)
+from camp_cite.styles._shared_helpers import (
+    clean_str as clean_str,
+)
 from camp_cite.styles._shared_helpers import (
     group_in_text_name as group_in_text_name,
 )
@@ -20,169 +43,37 @@ from camp_cite.styles._shared_helpers import (
     surname_block as surname_block,
 )
 
-_LEADING_ARTICLE = re.compile(r"^(?:a|an|the)\s++", re.IGNORECASE)
-_HYPHEN_CHARS = re.compile(r"[-\u2010\u2011\u2012\u2013]")
-_DOT_SPACE_SPLIT = re.compile(r"[.\s]++")
-_STACKED_ALL_CAPS_INITIALS = re.compile(r"^[A-Z]{2,5}$")
-_ASCII_VOWELS: Final[frozenset[str]] = frozenset("AEIOU")
-
-
-def _is_stacked_initials_token(token: str) -> bool:
-    if _STACKED_ALL_CAPS_INITIALS.fullmatch(token) is None:
-        return False
-    if len(token) == 2:
-        return True
-    return not any(ch in _ASCII_VOWELS or ch == "Y" for ch in token)
-
-
-def clean_str(value: object) -> str:
-    """Return a trimmed, control/bidi-scrubbed string for scalar text, or empty string otherwise."""
-    if isinstance(value, str):
-        return sanitize_text_field(value, max_len=1000)
-    return ""
-
-
-def strip_leading_article(text: str) -> str:
-    """Drop a leading English article ('a', 'an', 'the') for alphabetical sorting."""
-    return _LEADING_ARTICLE.sub("", text.strip(), count=1)
-
-
-def group_display_name(contributor: Contributor) -> str:
-    """Organisation display name for the UNSW author slot."""
-    return clean_str(contributor.literal) or clean_str(contributor.family)
-
-
-def verified_group_abbreviation(contributor: Contributor) -> str:
-    """Return the verified organisation abbreviation, or empty string if absent."""
-    if not contributor.is_organisation:
-        return ""
-    return clean_str(contributor.organisation_abbreviation)
-
-
-def _extract_initial_tokens(given: str) -> list[str]:
-    """Extract undotted initial tokens from ``given`` (preserving hyphenated initials like ``J-P``).
-
-    Expands stacked all-caps initials (e.g. ``JA`` -> ``['J', 'A']``, ``SR`` -> ``['S', 'R']``)
-    so both stacked (``SR``) and spaced (``S R``) UNSW forms preserve every middle initial.
-    """
-    raw = clean_str(given)
-    if not raw:
-        return []
-    out: list[str] = []
-    for word in raw.split():
-        if _HYPHEN_CHARS.search(word):
-            sub_initials: list[str] = []
-            for part in _HYPHEN_CHARS.split(word):
-                cleaned = part.strip("., ")
-                if not cleaned:
-                    continue
-                letters = [ch for ch in cleaned if ch.isalpha()]
-                if letters:
-                    sub_initials.append(letters[0].upper())
-            if sub_initials:
-                out.append("-".join(sub_initials))
-            continue
-
-        if "." in word:
-            pieces = [p for p in _DOT_SPACE_SPLIT.split(word) if p]
-            for piece in pieces:
-                if _is_stacked_initials_token(piece):
-                    out.extend(list(piece))
-                else:
-                    letters = [ch for ch in piece if ch.isalpha()]
-                    if letters:
-                        out.append(letters[0].upper())
-            continue
-
-        if _is_stacked_initials_token(word):
-            out.extend(list(word))
-            continue
-
-        letters = [ch for ch in word if ch.isalpha()]
-        if letters:
-            out.append(letters[0].upper())
-    return out
+_FILM_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:motion\s++picture|film|movie|documentary)\b", re.IGNORECASE
+)
 
 
 def format_initials_stacked(given: str) -> str:
     """Format personal given names into UNSW undotted stacked initials (e.g. ``G``, ``SR``, ``J-P``)."""
-    tokens = _extract_initial_tokens(given)
-    return "".join(tokens)
+    return "".join(
+        extract_initial_tokens(given, dotted=False, expand_stacked=True, clean_fn=clean_str)
+    )
 
 
 def format_initials_spaced(given: str) -> str:
     """Format personal given names into UNSW spaced undotted initials (e.g. ``A K``, ``J A``)."""
-    tokens = _extract_initial_tokens(given)
-    return " ".join(tokens)
+    return " ".join(
+        extract_initial_tokens(given, dotted=False, expand_stacked=True, clean_fn=clean_str)
+    )
 
 
 def format_reference_contributor(contributor: Contributor) -> str:
-    """Format one contributor in UNSW inverted reference-list style (undotted stacked initials).
-
-    Examples:
-    - Personal: ``Karskens, G``, ``Leeder, SR``
-    - Generational suffix: ``Smith, J, Jr``
-    - Non-dropping particle: ``van der Berg, A``
-    - Dropping particle: ``Gaulle, C de``
-    - Mononym: ``Plato``
-    - Static ordering: ``Zhang Wei``
-    - Organisation: ``Australian Bureau of Statistics``
-    """
-    if contributor.is_organisation:
-        return group_display_name(contributor)
-    if contributor.is_mononym:
-        return clean_str(contributor.literal) or clean_str(contributor.family)
-    if contributor.static_ordering:
-        return (
-            clean_str(contributor.literal)
-            or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
-        )
-
-    family = surname_block(contributor)
-    initials = format_initials_stacked(contributor.given)
-    dp = clean_str(contributor.dropping_particle)
-    suffix = clean_str(contributor.suffix)
-
-    if not family:
-        return initials or clean_str(contributor.literal)
-
-    parts = family
-    if initials:
-        parts = f"{parts}, {initials}"
-    if dp:
-        parts = f"{parts} {dp}" if initials else f"{parts}, {dp}"
-    if suffix:
-        parts = f"{parts}, {suffix}"
-    return parts
+    """Format one contributor in UNSW inverted reference-list style (undotted stacked initials)."""
+    return format_reference_contributor_common(
+        contributor, initials_fn=format_initials_stacked, clean_fn=clean_str
+    )
 
 
 def format_natural_contributor(contributor: Contributor) -> str:
     """Format one contributor in natural order for ``in W Hudson & G Bolton (eds),``."""
-    if contributor.is_organisation:
-        return group_display_name(contributor)
-    if contributor.is_mononym:
-        return clean_str(contributor.literal) or clean_str(contributor.family)
-    if contributor.static_ordering:
-        return (
-            clean_str(contributor.literal)
-            or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
-        )
-    family = surname_block(contributor)
-    initials = format_initials_stacked(contributor.given)
-    dp = clean_str(contributor.dropping_particle)
-    suffix = clean_str(contributor.suffix)
-
-    chunks: list[str] = []
-    if initials:
-        chunks.append(initials)
-    if dp:
-        chunks.append(dp)
-    if family:
-        chunks.append(family)
-    rendered = " ".join(chunks) if chunks else clean_str(contributor.literal)
-    if suffix and rendered:
-        rendered = f"{rendered} {suffix}"
-    return rendered
+    return format_natural_contributor_common(
+        contributor, initials_fn=format_initials_stacked, suffix_sep=" ", clean_fn=clean_str
+    )
 
 
 def format_reference_authors(
@@ -190,47 +81,27 @@ def format_reference_authors(
     *,
     has_et_al: bool = False,
 ) -> str:
-    """Join ALL reference-list contributors per UNSW Harvard (``&`` before final author, NO Oxford comma).
-
-    UNSW reference lists ALWAYS list every supplied author in full (never truncating to ``et al.``).
-    Only appends ``et al.`` when ``has_et_al=True`` signals a pre-truncated input source.
-    """
-    formatted = [format_reference_contributor(c) for c in contributors]
-    formatted = [name for name in formatted if name]
-    if not formatted:
-        return ""
-    if len(formatted) == 1:
-        if has_et_al:
-            return f"{formatted[0]} et al."
-        return formatted[0]
-    if has_et_al:
-        return ", ".join(formatted) + " et al."
-    if len(formatted) == 2:
-        return f"{formatted[0]} & {formatted[1]}"
-    return ", ".join(formatted[:-1]) + " & " + formatted[-1]
+    """Join ALL reference-list contributors per UNSW Harvard (``&`` before final author, NO Oxford comma)."""
+    return join_contributors(
+        [format_reference_contributor(c) for c in contributors],
+        two_author_comma=False,
+        oxford_comma=False,
+        et_al_comma=False,
+        has_et_al=has_et_al,
+        max_authors=None,
+    )
 
 
 def format_natural_contributors_list(contributors: Sequence[Contributor]) -> str:
     """Join natural-order contributors (e.g. chapter/proceedings editors) with ``&`` and NO Oxford comma."""
-    formatted = [format_natural_contributor(c) for c in contributors]
-    formatted = [name for name in formatted if name]
-    if not formatted:
-        return ""
-    if len(formatted) == 1:
-        return formatted[0]
-    if len(formatted) == 2:
-        return f"{formatted[0]} & {formatted[1]}"
-    return ", ".join(formatted[:-1]) + " & " + formatted[-1]
-
-
-def normalize_role(role: str) -> str:
-    """Normalize contributor role tokens across hyphens, underscores, and spaces."""
-    return "_".join(clean_str(role).casefold().replace("-", " ").replace("_", " ").split())
-
-
-_FILM_WORD_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:motion\s++picture|film|movie|documentary)\b", re.IGNORECASE
-)
+    return join_contributors(
+        [format_natural_contributor(c) for c in contributors],
+        two_author_comma=False,
+        oxford_comma=False,
+        et_al_comma=False,
+        has_et_al=False,
+        max_authors=None,
+    )
 
 
 def is_unsw_title_led_av(card: SourceCard) -> bool:
@@ -239,7 +110,6 @@ def is_unsw_title_led_av(card: SourceCard) -> bool:
         return False
     raw_type = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
     genre_low = clean_str(card.genre).strip("[]").strip().casefold()
-    # Films, documentaries, and television programs are title-led in UNSW Harvard
     if raw_type in {
         "film",
         "movie",
@@ -266,12 +136,7 @@ def is_unsw_title_led_av(card: SourceCard) -> bool:
 
 
 def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
-    """Return ``(contributors, role_label)`` for the primary author slot of ``card``.
-
-    ``role_label`` is ``""`` for normal authors or ``"ed."`` / ``"eds"`` when
-    editors stand in for missing authors on an edited standalone work (singular
-    ``(ed.)`` with period, plural ``(eds)`` without period per UNSW guide).
-    """
+    """Return ``(contributors, role_label)`` for the primary author slot of ``card``."""
     stype = normalize_source_type(card.source_type)
     if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
         return ((), "")
@@ -291,19 +156,11 @@ def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
 
 def single_author_sort_key(contributor: Contributor) -> tuple[str, str]:
     """Sort key ``(surname_folded, initials_folded)`` for one contributor in UNSW Harvard."""
-    if contributor.is_organisation:
-        folded = strip_leading_article(fold_sort_text(group_display_name(contributor)))
-        return (folded, "")
-    if contributor.is_mononym or contributor.static_ordering:
-        folded = fold_sort_text(surname_block(contributor))
-        if folded.startswith("@"):
-            folded = folded[1:]
-        elif folded.startswith(("u/", "r/")):
-            folded = folded[2:]
-        return (folded, "")
-    return (
-        fold_sort_text(surname_block(contributor)),
-        fold_sort_text(format_initials_stacked(contributor.given)),
+    return single_author_sort_key_common(
+        contributor,
+        sort_text_fn=fold_sort_text,
+        initials_fn=format_initials_stacked,
+        clean_fn=clean_str,
     )
 
 
@@ -312,45 +169,34 @@ def author_list_sort_key(
     fallback_title_sort: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """UNSW Harvard author sort key (single-author works precede multi-author works)."""
-    creators, _role = primary_creators(card)
-    if creators:
-        return tuple(single_author_sort_key(c) for c in creators)
-    stype = normalize_source_type(card.source_type)
-    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
-        legal_lead = clean_str(card.title) or clean_str(card.legal_citation)
-        return ((strip_leading_article(fold_sort_text(legal_lead)), ""),)
-    if fallback_title_sort:
-        return ((fold_sort_text(fallback_title_sort), ""),)
-    return ((strip_leading_article(fold_sort_text(card.title)), ""),)
+    return author_list_sort_key_common(
+        card,
+        primary_creators_fn=primary_creators,
+        single_key_fn=single_author_sort_key,
+        sort_text_fn=fold_sort_text,
+        fallback_title_sort=fallback_title_sort,
+        clean_fn=clean_str,
+    )
 
 
 def author_identity_key(card: SourceCard) -> str:
     """Canonical identity key for full author list comparison (year-suffix & collapsing)."""
-    creators, _role = primary_creators(card)
-    if not creators:
-        stype = normalize_source_type(card.source_type)
-        if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
-            legal_lead = clean_str(card.title) or clean_str(card.legal_citation)
-            return f"__legal__:{strip_leading_article(fold_sort_text(legal_lead))}"
-        return f"__title__:{strip_leading_article(fold_sort_text(card.title))}"
-    parts = [f"{k[0]}|{k[1]}" for k in (single_author_sort_key(c) for c in creators)]
-    suffix = "|et_al" if card.has_et_al else ""
-    return ";".join(parts) + suffix
+    return author_identity_key_common(
+        card,
+        primary_creators_fn=primary_creators,
+        single_key_fn=single_author_sort_key,
+        sort_text_fn=fold_sort_text,
+        clean_fn=clean_str,
+    )
 
 
 def lead_author_surname_and_initials(card: SourceCard) -> tuple[str, str] | None:
     """Return ``(folded_surname, spaced_initials)`` for a personal lead author, or ``None``."""
-    creators, _role = primary_creators(card)
-    if not creators:
-        return None
-    lead = creators[0]
-    if lead.is_organisation or lead.is_mononym or lead.static_ordering:
-        return None
-    sur = fold_sort_text(surname_block(lead))
-    inits = format_initials_spaced(lead.given)
-    if not sur or not inits:
-        return None
-    return (sur, inits)
+    return lead_author_surname_and_initials_common(
+        card,
+        primary_creators_fn=primary_creators,
+        initials_fn=format_initials_spaced,
+    )
 
 
 def in_text_author_name(
@@ -359,25 +205,14 @@ def in_text_author_name(
     include_initials: bool = False,
     parenthetical: bool = True,
 ) -> str:
-    """Render one contributor's name for a UNSW Harvard in-text citation.
-
-    Official UNSW same-surname disambiguation uses inverted spaced undotted initials
-    in parentheticals: ``Smith, A K`` / ``Smith, J A`` (and natural spaced ``A K Smith``
-    in narrative prose).
-    """
-    if contributor.is_organisation:
-        return group_in_text_name(contributor)
-    if contributor.is_mononym or contributor.static_ordering:
-        return surname_block(contributor)
-    sur = surname_block(contributor)
-    if include_initials:
-        inits = format_initials_spaced(contributor.given)
-        if inits:
-            if parenthetical:
-                return f"{sur}, {inits}"
-            dp = clean_str(contributor.dropping_particle)
-            return f"{inits} {dp} {sur}" if dp else f"{inits} {sur}"
-    return sur
+    """Render one contributor's name for a UNSW Harvard in-text citation."""
+    return in_text_author_name_common(
+        contributor,
+        initials_fn=format_initials_spaced,
+        include_initials=include_initials,
+        invert_initials=parenthetical,
+        clean_fn=clean_str,
+    )
 
 
 def format_in_text_authors(
@@ -391,35 +226,21 @@ def format_in_text_authors(
     parenthetical_and: str = "&",
     narrative_and: str = "and",
 ) -> str:
-    """Format a UNSW Harvard in-text author list.
-
-    Rules (Official UNSW Sydney Guide):
-    - 1 author: ``Karskens``
-    - 2 authors: ``Gerster & Basset`` (parenthetical) / ``Gerster and Basset`` (narrative)
-    - 3 authors: ``Larsen, Green & Withers`` (parenthetical) / ``Larsen, Green and Withers`` (narrative)
-      (NO Oxford comma before ``&`` / ``and``)
-    - 4+ authors: roman ``Leeder et al.``
-    """
+    """Format a UNSW Harvard in-text author list."""
     n = len(contributors)
-    if n == 0:
-        return ""
-    conj = parenthetical_and if parenthetical else narrative_and
-
-    def _name_at(idx: int) -> str:
-        return in_text_author_name(
+    shown_count = 1 if (n >= et_al_from or has_et_al) else n
+    return format_in_text_authors_common(
+        contributors,
+        name_at_fn=lambda idx: in_text_author_name(
             contributors[idx],
             include_initials=(idx == 0 and include_lead_initials),
             parenthetical=parenthetical,
-        )
-
-    if n == 1:
-        lead = _name_at(0)
-        return f"{lead} {et_al_label}" if has_et_al else lead
-
-    if n >= et_al_from or has_et_al:
-        return f"{_name_at(0)} {et_al_label}"
-
-    names = [_name_at(i) for i in range(n)]
-    if n == 2:
-        return f"{names[0]} {conj} {names[1]}"
-    return ", ".join(names[:-1]) + f" {conj} " + names[-1]
+        ),
+        shown_count=shown_count,
+        parenthetical=parenthetical,
+        oxford_comma=False,
+        has_et_al=has_et_al,
+        et_al_label=et_al_label,
+        parenthetical_and=parenthetical_and,
+        narrative_and=narrative_and,
+    )

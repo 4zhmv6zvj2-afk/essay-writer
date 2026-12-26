@@ -23,11 +23,15 @@ from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_he
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
+from essay_writer.mcp.action_helpers import (
+    dispatch_tool_action,
+    legacy_result,
+    staged_preview_result,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
     confine_db_path_for_sequence,
-    legacy_next_step,
-    legacy_summary,
+    error_result,
     make_result,
     optional_db_path,
     optional_str,
@@ -38,7 +42,6 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
 from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
     extract_capabilities_mapping,
     supports_elicitation,
 )
@@ -106,24 +109,12 @@ def _sanitize_mcp_protocol_version(value: str | None) -> str | None:
     return cleaned
 
 
-def _is_safe_capability_subkey(key: Any) -> bool:
-    if not isinstance(key, str):
+def _is_safe_capability_key(
+    key: Any, pattern: re.Pattern[str], *, reject_paths: bool = False
+) -> bool:
+    if not isinstance(key, str) or not pattern.fullmatch(key) or ".." in key:
         return False
-    if not _CAPABILITY_SUBKEY_RE.fullmatch(key) or ".." in key:
-        return False
-    if _SECRET_LIKE_KEY_RE.search(key):
-        return False
-    if any(tok in key.casefold() for tok in _SENSITIVE_KEY_TOKENS):
-        return False
-    return redaction.scrub(key) == key
-
-
-def _is_safe_extension_key(key: Any) -> bool:
-    if not isinstance(key, str):
-        return False
-    if not _EXTENSION_KEY_RE.fullmatch(key):
-        return False
-    if key.startswith("/") or ".." in key or "://" in key or _WINDOWS_DRIVE_RE.match(key):
+    if reject_paths and (key.startswith("/") or "://" in key or _WINDOWS_DRIVE_RE.match(key)):
         return False
     if _SECRET_LIKE_KEY_RE.search(key):
         return False
@@ -146,7 +137,7 @@ def _scrub_capability_shape(
         if remaining[0] <= 0:
             break
         remaining[0] -= 1
-        if not _is_safe_capability_subkey(k):
+        if not _is_safe_capability_key(k, _CAPABILITY_SUBKEY_RE):
             continue
         if isinstance(v, Mapping):
             cleaned[k] = _scrub_capability_shape(v, depth=depth + 1, budget=remaining)
@@ -178,7 +169,7 @@ def _sanitize_mcp_client_capabilities(
             names = sorted(
                 k
                 for k in itertools.islice(val.keys(), _MAX_EXTENSION_KEYS)
-                if _is_safe_extension_key(k)
+                if _is_safe_capability_key(k, _EXTENSION_KEY_RE, reject_paths=True)
             )
             if names:
                 sanitized[key] = names
@@ -236,12 +227,11 @@ def _action_setup(ctx: _SystemContext) -> types.CallToolResult:
                     reject_backslash_root=True,
                 )
             except ValueError as exc:
-                return make_result(
-                    tool="essay_system",
-                    action=ctx.action,
-                    ok=False,
-                    error_code="invalid-input",
-                    summary=str(exc),
+                return error_result(
+                    "essay_system",
+                    ctx.action,
+                    "invalid-input",
+                    str(exc),
                     next_step="Provide a valid local folder path and try setup again.",
                 )
     consensus_api_key = optional_str(ctx.args, "consensus_api_key")
@@ -264,18 +254,14 @@ def _action_setup(ctx: _SystemContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=False,
     )
-    ok = setup_res.get("ok") is True
-    return make_result(
-        tool="essay_system",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(
-            setup_res, "Saved your Essay Writer setup.", "Could not update setup right now."
-        ),
-        next_step=legacy_next_step(
-            setup_res, "Check the workspace folder settings and try setup again."
-        ),
-        data={"setup": setup_res},
+    return legacy_result(
+        "essay_system",
+        ctx.action,
+        setup_res,
+        ok_summary="Saved your Essay Writer setup.",
+        err_summary="Could not update setup right now.",
+        err_next_step="Check the workspace folder settings and try setup again.",
+        data_key="setup",
     )
 
 
@@ -337,23 +323,31 @@ def _action_update(ctx: _SystemContext) -> types.CallToolResult:
             summary=summary,
             data={"update": apply_res},
         )
-    return make_result(
-        tool="essay_system",
-        action=ctx.action,
-        ok=False,
-        error_code="invalid-mode",
-        summary="Choose update mode 'check' or 'apply'.",
+    return error_result(
+        "essay_system",
+        ctx.action,
+        "invalid-mode",
+        "Choose update mode 'check' or 'apply'.",
     )
 
 
 def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
     seq_id = require_str(ctx.args, "essay_id", "an essay ID")
     mode = optional_str(ctx.args, "mode") or "list"
-    if mode == "create":
+    if mode not in {"create", "list", "restore"}:
+        return error_result(
+            "essay_system",
+            ctx.action,
+            "invalid-mode",
+            "Choose backups mode 'create', 'list', or 'restore'.",
+            essay_id=seq_id,
+        )
+    if mode in {"create", "restore"}:
         archived_refused = version_archived_refusal("essay_system", ctx.action, seq_id, ctx.args)
         if archived_refused is not None:
             return archived_refused
-        db_override = confine_db_path_for_sequence(seq_id, optional_db_path(ctx.args))
+    db_override = confine_db_path_for_sequence(seq_id, optional_db_path(ctx.args))
+    if mode == "create":
         reason = optional_str(ctx.args, "reason") or "manual"
         created = create_sequence_backup(seq_id, db_path=db_override, reason=reason)
         return make_result(
@@ -365,7 +359,6 @@ def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
             data=created,
         )
     if mode == "list":
-        db_override = confine_db_path_for_sequence(seq_id, optional_db_path(ctx.args))
         snaps = list_sequence_backups(seq_id, db_path=db_override)
         summary = (
             f"Found {len(snaps)} saved backup snapshot(s) for {seq_id}."
@@ -380,55 +373,52 @@ def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
             essay_id=seq_id,
             data={"snapshots": snaps},
         )
-    if mode == "restore":
-        archived_refused = version_archived_refusal("essay_system", ctx.action, seq_id, ctx.args)
-        if archived_refused is not None:
-            return archived_refused
-        db_override = confine_db_path_for_sequence(seq_id, optional_db_path(ctx.args))
-        snapshot_id = require_str(ctx.args, "snapshot", "the backup snapshot name to restore")
-        verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
-        store = store_for(seq_id, ctx.args)
-        lang = load_ui_language()
-        manifest = verified.get("manifest")
-        created_at = manifest.get("created_at") if isinstance(manifest, Mapping) else None
-        popup_summary, diff_preview = restore_backup_popup_body(
-            lang=lang,
-            essay_id=seq_id,
-            created_at=created_at,
-        )
-        pending = stage_pending_action(
-            store,
-            action="restore_backup",
-            summary=popup_summary,
-            diff_preview=diff_preview,
-            payload={
-                "kind": "restore_backup",
-                "snapshot": snapshot_id,
-                "essay_id": seq_id,
-                "created_at": str(created_at) if isinstance(created_at, str) else "",
-                "sequence_db_sha256": verified["sequence_db_sha256"],
-            },
-        )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
-        return make_result(
-            tool="essay_system",
-            action=ctx.action,
-            ok=True,
-            summary=(
-                f"Ready to restore backup for {seq_id}. "
-                "Confirm to overwrite the current draft state, or discard to keep your current draft."
-            ),
-            essay_id=seq_id,
-            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
-        )
-    return make_result(
+    snapshot_id = require_str(ctx.args, "snapshot", "the backup snapshot name to restore")
+    verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
+    store = store_for(seq_id, ctx.args)
+    lang = load_ui_language()
+    manifest = verified.get("manifest")
+    created_at = manifest.get("created_at") if isinstance(manifest, Mapping) else None
+    popup_summary, diff_preview = restore_backup_popup_body(
+        lang=lang,
+        essay_id=seq_id,
+        created_at=created_at,
+    )
+    pending = stage_pending_action(
+        store,
+        action="restore_backup",
+        summary=popup_summary,
+        diff_preview=diff_preview,
+        payload={
+            "kind": "restore_backup",
+            "snapshot": snapshot_id,
+            "essay_id": seq_id,
+            "created_at": str(created_at) if isinstance(created_at, str) else "",
+            "sequence_db_sha256": verified["sequence_db_sha256"],
+        },
+    )
+    return staged_preview_result(
+        pending,
         tool="essay_system",
         action=ctx.action,
-        ok=False,
-        error_code="invalid-mode",
-        summary="Choose backups mode 'create', 'list', or 'restore'.",
+        summary=(
+            f"Ready to restore backup for {seq_id}. "
+            "Confirm to overwrite the current draft state, or discard to keep your current draft."
+        ),
         essay_id=seq_id,
+        client_capabilities=ctx.client_capabilities,
+        ui_language=lang,
     )
+
+
+def _resolve_workspace_path(raw: str, parsed: Path, ws_root: Path) -> Path:
+    if parsed.is_absolute():
+        refuse_absolute_symlink_chain(parsed)
+        return parsed
+    if is_link(ws_root):
+        raise OSError("Workspace folder cannot be a symlink.")
+    refuse_symlink_chain(ws_root / raw, ws_root)
+    return confine(ws_root, raw)
 
 
 def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
@@ -444,14 +434,7 @@ def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
     ws_root = workspace_root()
     ws_resolved = ws_root.resolve()
     if dest_raw is not None and raw_dest is not None:
-        if raw_dest.is_absolute():
-            refuse_absolute_symlink_chain(raw_dest)
-            dest = raw_dest
-        else:
-            if is_link(ws_root):
-                raise OSError("Workspace folder cannot be a symlink.")
-            refuse_symlink_chain(ws_root / dest_raw, ws_root)
-            dest = confine(ws_root, dest_raw)
+        dest = _resolve_workspace_path(dest_raw, raw_dest, ws_root)
         refuse_repo_write(dest)
         dest_resolved = dest.resolve()
         if not dest_resolved.is_relative_to(ws_resolved):
@@ -556,13 +539,7 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
             raise ValueError("Internal or private support files cannot be copied to Documents.")
         ws_root = workspace_root()
         essays_root = (ws_root / SETUP_DIRNAME).resolve()
-        if cand.is_absolute():
-            refuse_absolute_symlink_chain(cand)
-        else:
-            if is_link(ws_root):
-                raise OSError("Workspace folder cannot be a symlink.")
-            refuse_symlink_chain(ws_root / source_raw, ws_root)
-            cand = confine(ws_root, source_raw)
+        cand = _resolve_workspace_path(source_raw, cand, ws_root)
         if refuse_internal_volume(cand):
             raise ValueError("Files on protected volumes cannot be copied.")
         if is_link(cand) or not cand.is_file():
@@ -668,29 +645,22 @@ def handle_system(
     apply_update_fn: Callable[..., Mapping[str, Any]] = apply_update,
 ) -> types.CallToolResult:
     """Handle all ``essay_system`` actions."""
-    action = require_str(args, "action")
-    essay_id = optional_str(args, "essay_id")
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_system",
+    return dispatch_tool_action(
+        "essay_system",
+        args,
+        _ACTION_HANDLERS,
+        lambda action, essay_id: _SystemContext(
             action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                "Choose a system action: health, setup, update, backups, "
-                "support_bundle, copy_to_documents, or set_language."
-            ),
+            args=args,
             essay_id=essay_id,
-        )
-    ctx = _SystemContext(
-        action=action,
-        args=args,
-        essay_id=essay_id,
-        client_capabilities=client_capabilities,
-        protocol_version=protocol_version,
-        essay_setup_fn=essay_setup_fn,
-        check_update_fn=check_update_fn,
-        apply_update_fn=apply_update_fn,
+            client_capabilities=client_capabilities,
+            protocol_version=protocol_version,
+            essay_setup_fn=essay_setup_fn,
+            check_update_fn=check_update_fn,
+            apply_update_fn=apply_update_fn,
+        ),
+        unknown_action_summary=(
+            "Choose a system action: health, setup, update, backups, "
+            "support_bundle, copy_to_documents, or set_language."
+        ),
     )
-    return handler(ctx)

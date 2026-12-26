@@ -4,21 +4,44 @@ from typing import cast
 
 import pytest
 
-from camp_cite.model import Contributor, DocumentCitationPlan, PartialDate, SourceCard, TextRun
-from camp_cite.styles import _shared_helpers, _style_common, apa7, harvard_au, harvard_ctr
+from camp_cite.model import (
+    Contributor,
+    DocumentCitationPlan,
+    Locator,
+    PartialDate,
+    SourceCard,
+    TextRun,
+)
+from camp_cite.styles import (
+    _audit_common,
+    _author_common,
+    _field_common,
+    _parse_ref_common,
+    _shared_helpers,
+    _style_common,
+    apa7,
+    harvard_au,
+    harvard_ctr,
+)
 from camp_cite.styles.apa7 import _authors as apa_authors
 from camp_cite.styles.apa7 import _common as apa_common
 from camp_cite.styles.apa7 import _extended as apa_ext
+from camp_cite.styles.apa7 import _format as apa_fmt
+from camp_cite.styles.apa7 import _parse as apa_parse
 from camp_cite.styles.apa7._common import RunBuilder as ApaRunBuilder
 from camp_cite.styles.apa7._common import attach_year_suffix as apa_attach_suffix
 from camp_cite.styles.apa7._common import base_year_label as apa_base_year
 from camp_cite.styles.harvard_au import _authors as au_authors
 from camp_cite.styles.harvard_au import _common as au_common
 from camp_cite.styles.harvard_au import _extended as au_ext
+from camp_cite.styles.harvard_au import _parse as au_parse
 from camp_cite.styles.harvard_au._common import RunBuilder as AuRunBuilder
 from camp_cite.styles.harvard_au._common import attach_year_suffix as au_attach_suffix
 from camp_cite.styles.harvard_au._common import base_year_label as au_base_year
+from camp_cite.styles.harvard_ctr import _authors as ctr_authors
 from camp_cite.styles.harvard_ctr import _common as ctr_common
+from camp_cite.styles.harvard_ctr import _extended as ctr_ext
+from camp_cite.styles.harvard_ctr import _parse as ctr_parse
 from camp_cite.styles.harvard_ctr._audit import ctr_reference_sort_author_key
 from camp_cite.styles.harvard_ctr._authors import _demote_surname_particles
 
@@ -499,3 +522,126 @@ def test_render_bibliography_entries_preserves_order_and_skips_missing() -> None
     assert entries[0].source_id == "A"
     assert entries[0].text == "Alpha (b)"
     assert entries[0].year_display == "n.d.-b"
+
+
+def test_field_common_helpers_and_reexports() -> None:
+    assert apa_common.EN_DASH == _field_common.EN_DASH
+    assert ctr_common.EN_DASH == _field_common.EN_DASH
+    assert _field_common.format_edition_value("2", suffix="ed.") == "2nd ed."
+    assert _field_common.format_edition_value("1st", suffix="edn", omit_first=True) == ""
+    assert _field_common.format_edition_value("3rd", suffix="edn") == "3rd edn"
+    assert _field_common.format_version_value("2.1", prefix_word="Version") == "Version 2.1"
+    assert _field_common.format_version_value("v3.0", prefix_word="version") == "version 3.0"
+    assert (
+        _field_common.normalize_page_ranges("12-15", dash=_field_common.EN_DASH, expand=False)
+        == "12\u201315"
+    )
+    assert _field_common.normalize_page_ranges("123-7", dash="-", expand=True) == "123-127"
+    assert _field_common.format_day_month_span(5, 12, None, None, dash="\u2013") == "12 May"
+    assert _field_common.format_day_month_span(5, 12, 5, 14, dash="\u2013") == "12\u201314 May"
+    assert _field_common.same_entity("World Bank.", "world bank")
+    assert _field_common.text_contains_year("Equality Act 2010", "2010")
+
+
+def test_author_common_helpers_and_reexports() -> None:
+    assert au_authors.strip_leading_article is _author_common.strip_leading_article
+    assert au_authors.group_display_name is _author_common.group_display_name
+    assert au_authors.normalize_role is _author_common.normalize_role
+    alice = Contributor(family="Smith", given="Alice Jane")
+    bob = Contributor(family="Jones", given="Bob")
+    assert _author_common.extract_initial_tokens(
+        "Alice Jane", dotted=False, expand_stacked=False
+    ) == ["A", "J"]
+    assert _author_common.extract_initial_tokens(
+        "Jean-Paul", dotted=True, expand_stacked=False
+    ) == ["J.-P."]
+    assert (
+        _author_common.format_reference_contributor_common(
+            alice, initials_fn=apa_authors.format_initials
+        )
+        == "Smith, A. J."
+    )
+    assert (
+        _author_common.format_reference_contributor_common(
+            alice, initials_fn=au_authors.format_initials_stacked
+        )
+        == "Smith, AJ"
+    )
+    assert _author_common.join_contributors(["Smith, AJ", "Jones, B"], conj="&") == (
+        "Smith, AJ & Jones, B"
+    )
+    assert (
+        _author_common.format_in_text_authors_common(
+            [alice, bob],
+            name_at_fn=lambda i: [alice, bob][i].family,
+            shown_count=2,
+            parenthetical=False,
+            oxford_comma=False,
+        )
+        == "Smith and Jones"
+    )
+
+
+def test_audit_and_parse_ref_common_helpers() -> None:
+    cleaned, contribs, has_et_al = _audit_common.parse_sort_author_slot("Smith, J. and Jones, B.")
+    assert cleaned == "Smith, J. and Jones, B."
+    assert len(contribs) == 2
+    assert not has_et_al
+    assert _parse_ref_common.extract_single_quoted_title("'Sample article', Journal, 1(2)") == (
+        "Sample article",
+        "Journal, 1(2)",
+    )
+    pub = PartialDate(year=2024)
+    assert _parse_ref_common.parse_uk_day_month_exact("12 May", pub) == PartialDate(
+        year=2024, month=5, day=12
+    )
+    assert _parse_ref_common.parse_uk_day_month_exact("not a date", pub) is None
+
+
+def test_parse_regex_style_specific_boundaries() -> None:
+    apa_cand = apa_parse.parse_references(
+        "Smith, J. (2020). Sample book (2nd edition.). Publisher."
+    )[0]
+    assert apa_cand.card.edition == ""
+    au_cand = au_parse.parse_references(
+        "Smith, J 2020, Sample book, 2nd edition., Publisher, Sydney."
+    )[0]
+    assert au_cand.card.edition == ""
+    ctr_cand = ctr_parse.parse_references(
+        "Smith, J. (2020) Sample book. 2nd edition. London: Publisher."
+    )[0]
+    assert ctr_cand.card.edition == "2nd"
+    assert ctr_parse._THESIS_GENRE_RE.fullmatch("Honours thesis") is None
+    assert au_parse._THESIS_UNSW_RE.fullmatch("Honours thesis") is not None
+
+
+def test_ctr_inline_given_suffix_stripped_even_with_explicit_suffix() -> None:
+    record = {"family": "Smith", "given": "John Jr", "suffix": "II"}
+    assert ctr_authors.cite_author_slots({"authors": [record]}, {}) == ((("Smith", "J."),), False)
+    assert ctr_authors.reference_sort_key({"authors": [record]})[0][2] == "j."
+    assert ctr_authors.format_natural_initials_list([record]) == ("J. Smith II", 1)
+    assert ctr_authors._record_text(record) == "Smith, J.J., II"
+
+
+def test_ctr_single_pass_sanitization_for_genre_and_brackets() -> None:
+    assert ctr_authors.clean_genre_key("&amp;#65;") == "&#65;"
+    assert (
+        ctr_ext._stacked_brackets_ctr(
+            {"descriptors": ["&amp;#65;", "[Video]"], "genre": "&amp;#66;"}
+        )
+        == "[&#65;] [Video] [&#66;]"
+    )
+
+
+def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
+    assert apa_common.format_edition_apa("12345th") == "12345th"
+    assert au_common.format_edition_unsw("12345th") == "12345th"
+    assert ctr_common.edition_label("12345th") == "12345th edn."
+    assert (
+        au_common.format_locator_unsw(Locator(kind="page_range", value="pp. 12-15"))
+        == "pp. pp. 12-15"
+    )
+    assert (
+        apa_fmt.format_locator_apa(Locator(kind="page_range", value="pp. 12-15"))
+        == "pp. 12\u201315"
+    )

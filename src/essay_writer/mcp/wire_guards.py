@@ -7,7 +7,7 @@ from typing import Any
 
 from mcp import types
 
-from essay_writer.mcp.common import make_result, optional_str
+from essay_writer.mcp.common import error_result, optional_str
 
 
 def reject_wire_db_path(
@@ -18,11 +18,10 @@ def reject_wire_db_path(
     if not isinstance(arguments, Mapping) or "db_path" not in arguments:
         return None
     action = str(arguments.get("action") or "")
-    return make_result(
-        tool=tool_name,
-        action=action or "unknown",
-        ok=False,
-        error_code="invalid-input",
-        summary="Custom database paths are not allowed.",
+    return error_result(
+        tool_name,
+        action or "unknown",
+        "invalid-input",
+        "Custom database paths are not allowed.",
         essay_id=optional_str(arguments, "essay_id"),
     )
