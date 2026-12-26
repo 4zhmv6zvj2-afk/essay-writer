@@ -16,11 +16,8 @@ from mcp import types
 
 from essay_writer.mcp.archive_guard import has_version_archive_marker
 from essay_writer.mcp.common import format_student_error, make_result, store_for
-from essay_writer.mcp.confirm_mw import (
-    is_valid_tx_id,
-    load_module_delete_action,
-    load_roll_forward_action,
-)
+from essay_writer.mcp.confirm_mw import load_module_delete_action, load_roll_forward_action
+from essay_writer.workspace.chat_fallback import clear_chat_fallback_markers, is_valid_tx_id
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
     is_archived,
@@ -101,18 +98,7 @@ def is_staged_tx_still_live(
 
 def clear_chat_fallback(tx_id: str) -> None:
     """Remove the server-owned ``chat_fallback`` marker for ``tx_id`` if present."""
-    if not is_valid_tx_id(tx_id):
-        return
-    cleaned = tx_id.strip()
-    ws_root, fallback_dir, target = _fallback_paths(cleaned)
-    if path_has_symlink_from(fallback_dir, ws_root) or path_has_symlink_from(target, ws_root):
-        return
-    try:
-        target.unlink(missing_ok=True)
-        if fallback_dir.is_dir() and not any(fallback_dir.iterdir()):
-            fallback_dir.rmdir()
-    except OSError:
-        pass
+    clear_chat_fallback_markers(workspace_root(), (tx_id,), dirname=_CHAT_FALLBACK_DIRNAME)
 
 
 def record_dispatch_chat_fallback(result: types.CallToolResult) -> None:
