@@ -1430,3 +1430,27 @@ def test_import_rejects_unicode_canonical_member_collision(
     assert res["stored"] is False
     assert "duplicate" in res["reason"].casefold()
     assert not (ws / "Essay-writer" / "MOD1004AA").exists()
+
+
+def test_import_rejects_unicode_canonical_file_folder_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    conflict_zip = _build_handoff_zip(
+        tmp_path / "unicode-file-dir-conflict.zip",
+        {
+            "sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n',
+            "sequence/caf\u00e9": b"file\n",
+            "sequence/cafe\u0301/child.json": b'{"nested": true}\n',
+        },
+    )
+    res = essay_handoff("import", step="preview", archive_path=str(conflict_zip))
+    assert res["ok"] is False
+    assert res["refused"] == "handoff"
+    assert res["wrote"] is False
+    assert res["stored"] is False
+    assert "conflicting file and folder paths" in res["reason"].casefold()
+    assert not (ws / "Essay-writer" / "MOD1004AA").exists()

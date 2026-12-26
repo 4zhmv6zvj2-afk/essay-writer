@@ -86,7 +86,7 @@ class ZipReadBudget:
     total_uncompressed: int = 0
 
 
-def _canonical_member_key(path: str) -> str:
+def canonical_member_key(path: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
 
 
@@ -315,7 +315,7 @@ def validate_member_name(
             validate_windows_safe_relative_path(trimmed)
         except ValueError as exc:
             raise ZipGuardError("unsafe-name", f"Windows-unsafe path ({exc}).") from exc
-    return _canonical_member_key("/".join(parts)), parts
+    return canonical_member_key("/".join(parts)), parts
 
 
 def safe_member_name(
@@ -340,11 +340,11 @@ def find_safe_zip_member(
 ) -> str | None:
     """Locate a unique safe non-symlink ZIP member by exact or case-insensitive match."""
     names = archive.namelist()
-    target_folded = _canonical_member_key(target_path.lstrip("/"))
+    target_folded = canonical_member_key(target_path.lstrip("/"))
     matches = [
         info
         for info in archive.infolist()
-        if _canonical_member_key(info.filename.lstrip("/")) == target_folded
+        if canonical_member_key(info.filename.lstrip("/")) == target_folded
     ]
     if len(matches) != 1 or names.count(matches[0].filename) != 1:
         return None
