@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.9 — 2026-12-27
+
+- **Core hotspot modularization** (PRs #800–#805): split the six largest high-churn modules by responsibility into focused `<= 500`-line acyclic modules with zero behavior changes and zero new compartment edges, removing all six from `LEGACY_FILE_CEILINGS` (100 → 94 legacy ceilings; `160,653 / 161,000` total `src/` Python lines):
+  - `domain/source_relevance.py` (2,363 → 227 lines) → `relevance_models.py`, `relevance_scoring.py`, `relevance_decisions.py`, `passage_extract.py`, `grounding_index.py`, and `claim_graph_audit.py`.
+  - `store/sequence_db.py` (2,338 → 495 lines, remaining sole `sqlite3` owner) → `sequence_db_artifacts.py`, `sequence_db_manuscripts.py`, `sequence_db_reviews_tx.py`, `sequence_db_approvals.py`, and `sequence_db_lifecycle.py`.
+  - `decisions/claim_audit.py` (1,989 → 353 lines) → `claim_audit_models.py`, `claim_audit_candidates.py`, `claim_audit_visual_lane.py`, and `claim_audit_text_lane.py`.
+  - `workspace/voice_profile.py` (1,587 → 471 lines) → `voice_profile_text.py`, `voice_profile_presets.py`, and `voice_profile_samples.py`.
+  - `engine/word_import.py` (1,546 → 325 lines) → `word_import_extract.py`, `word_import_relink.py`, and `word_import_narrative.py`.
+  - `domain/manuscript_codec.py` (1,820 → 453 lines) → `manuscript_quotes.py`, `manuscript_citations.py`, and `manuscript_sentences.py`.
+- **Architecture & threat-model documentation sync and OOXML import guardrail** (PR #806): synced `ARCHITECTURE.md`, `THREAT-MODEL.md`, and `docs/verification-methodology.md` with all newly split modules, and extended `tests/test_import_graph.py::test_word_import_has_no_raw_ooxml_or_docx_imports` to cover all `engine/word_import*.py` modules.
+
 ## 0.20.8 — 2026-12-27
 
 - **Live E2E drafting, grounding, PDF folio, & referencing fixes** (PR #798): kept compiled and saved sections in `contract.required_headings` order regardless of body-first drafting order (`engine/fsm_models.py`, `engine/fsm.py`); wired direct `page_maps_by_source_id` claim grounding across gates, evaluation, free-edit save, and review with a shared `domain/page_map_lookup.py` helper and guarded numeric fallback (`domain/source_relevance.py`, `domain/numeric_grounding.py`, `domain/claim_audit.py`); normalized Unicode degree lookalikes and PDF punctuation-adjacent whitespace in `save_evidence` quote checks (`domain/page_seam.py`); matched Unicode author names during PDF printed-page folio extraction (`citations/pdf_folio_extract.py`); fell back to `source_path`/`doi`/`source_id` when `open_source` omits `locator` (`mcp/tool_research.py`); preserved common geographic proper nouns in sentence-cased titles (`camp_cite/proper_nouns.py`, `camp_cite/casing.py`); tightened `study_quality` unit and `school of ...` affiliation guards (`domain/study_quality.py`); and added bounded Hypothesis Unicode/punctuation property tests (`tests/test_pdf_unicode_property_guards.py`).
