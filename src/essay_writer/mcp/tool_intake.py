@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Final
 
 from mcp import types
@@ -31,13 +30,11 @@ from essay_writer.engine.compiler import estimate_rendered_word_count
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.mcp.common import (
     coerce_bool,
-    confine_db_path_for_sequence,
     handle_roll_forward_request,
     has_non_docx_upload_hint,
     legacy_next_step,
     legacy_summary,
     make_result,
-    optional_db_path,
     optional_str,
     parse_rubric_row,
     require_str,
@@ -45,25 +42,16 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
+from essay_writer.mcp.intake_upload import (
+    list_ordinary_folder_files as _list_ordinary_folder_files,
+)
+from essay_writer.mcp.intake_upload import (
+    upload_file_to_vnext_folder as _upload_file_to_vnext_folder,
+)
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.min_sources import rate_for_words
-from essay_writer.store.sequence_db import SEQUENCE_DB_NAME
-from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
-from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import (
-    ARCHIVED_NAME,
-    STATE_FILENAME,
-    confine,
-    is_link,
-    refuse_absolute_symlink_chain,
-    refuse_symlink_chain,
-    refuse_system_source_path,
-    resolve_upload_source_path,
-    validate_windows_safe_relative_path,
-    work_dir,
-)
-from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
+from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.vnext_projects import (
     vnext_upload_unassigned as upload_unassigned_file,
 )
@@ -74,25 +62,6 @@ from essay_writer.workspace.voice_profile import (
     scrub_voice_sample,
 )
 
-_INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
-    {
-        ".sequence.db.lock",
-        "incident.jsonl",
-        STATE_FILENAME.casefold(),
-        "brief-meta.json",
-        ARCHIVED_NAME.casefold(),
-        "pdf-read-gaps.json",
-        "last-saved.json",
-        "marking-table.md",
-        *(name.casefold() for name in SETUP_SENSITIVE_FILES),
-    }
-)
-_MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
-
-
-def _refuse_system_source_path(src: Path) -> None:
-    refuse_system_source_path(src)
-
 
 def _normalize_intake_genre(raw_genre: object) -> str:
     if not isinstance(raw_genre, str) or not raw_genre.strip():
@@ -101,101 +70,6 @@ def _normalize_intake_genre(raw_genre: object) -> str:
     if folded in {"reflective diary", "diary", "reflective-diary"}:
         return "reflective_diary"
     return folded
-
-
-def _upload_file_to_vnext_folder(
-    seq_id: str,
-    args: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
-    confine_db_path_for_sequence(seq_id, optional_db_path(args))
-    dest_root = work_dir(seq_id)
-    if is_link(dest_root):
-        raise OSError("The essay folder cannot be a symlink.")
-    refuse_absolute_symlink_chain(dest_root)
-    refuse_repo_write(dest_root)
-
-    source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
-    name = optional_str(args, "name")
-    src = resolve_upload_source_path(
-        source_path=source_raw,
-        name=name,
-        active_essay_id=seq_id,
-    )
-    _refuse_system_source_path(src)
-
-    raw_target_arg = args.get("name")
-    target_rel = (
-        raw_target_arg if isinstance(raw_target_arg, str) and raw_target_arg.strip() else src.name
-    )
-    if "\x00" in target_rel or "\n" in target_rel or "\r" in target_rel:
-        raise ValueError("That target filename is not valid.")
-    target_parts = target_rel.replace("\\", "/").split("/")
-    if any(
-        part != part.strip() or not part.strip() or part.strip().startswith(".")
-        for part in target_parts
-    ):
-        raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
-    if any(part.strip().casefold() in {"output", "versions"} for part in target_parts):
-        raise ValueError("Cannot upload directly into reserved output or version archive folders.")
-    for part in target_parts:
-        if (
-            len(part) > _MAX_UPLOAD_FILENAME_CHARS
-            or len(part.encode("utf-8")) > _MAX_UPLOAD_FILENAME_CHARS
-        ):
-            raise ValueError("Target filename is too long (maximum 200 characters).")
-    validate_windows_safe_relative_path(target_rel)
-    dest_root.mkdir(parents=True, exist_ok=True)
-    target = confine(dest_root, target_rel.strip())
-    refuse_symlink_chain(target, dest_root)
-    target_folded = target.name.strip().casefold()
-    if (
-        target_folded == SEQUENCE_DB_NAME
-        or target_folded.startswith(f"{SEQUENCE_DB_NAME}-")
-        or target_folded in _INTERNAL_CONTROL_FILENAMES
-        or target.name.startswith(".")
-    ):
-        raise ValueError(
-            "Cannot overwrite internal essay database or configuration files directly."
-        )
-    refuse_repo_write(target)
-
-    raw_bytes = src.read_bytes()
-    replace_bytes(target, raw_bytes)
-
-    store = store_for(seq_id, args)
-    if store.exists():
-        store.append_provenance(
-            "file_uploaded",
-            actor="student",
-            summary=f"Added {target.name} to {seq_id}",
-            details={
-                "filename": target.name,
-                "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
-                "size_bytes": len(raw_bytes),
-            },
-        )
-    return {
-        "filename": target.name,
-        "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
-        "path": str(target),
-        "size_bytes": len(raw_bytes),
-        "sha256": file_sha256(target),
-    }
-
-
-def _list_ordinary_folder_files(folder: Path) -> list[str]:
-    """List visible student files inside a vNext essay folder (excluding sequence.db and hidden files)."""
-    if is_link(folder) or not folder.is_dir():
-        return []
-    found: list[str] = []
-    for item in sorted(folder.iterdir(), key=lambda p: p.name):
-        if is_link(item) or not item.is_file():
-            continue
-        if item.name.startswith(".") or item.name == SEQUENCE_DB_NAME:
-            continue
-        found.append(item.name)
-    return found
 
 
 def _extract_field_values_dict(

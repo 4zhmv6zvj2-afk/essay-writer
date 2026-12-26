@@ -16,6 +16,22 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import ManuscriptIR
+from essay_writer.store.sequence_db_schema import (
+    ALLOWED_INDEXES as ALLOWED_INDEXES,
+)
+from essay_writer.store.sequence_db_schema import (
+    ALLOWED_TABLES as ALLOWED_TABLES,
+)
+from essay_writer.store.sequence_db_schema import (
+    SQLITE_USER_OBJECTS_SQL as SQLITE_USER_OBJECTS_SQL,
+)
+from essay_writer.store.sequence_db_schema import (
+    is_allowed_internal_index,
+    is_valid_table_ddl,
+)
+from essay_writer.store.sequence_db_schema import (
+    validate_sqlite_schema as validate_sqlite_schema,
+)
 from essay_writer.workspace.durable import (
     is_allowed_os_link,
     is_link,
@@ -32,22 +48,6 @@ _READONLY_SIDECAR_RACE_ATTEMPTS: Final[int] = 5
 
 class _SidecarVanishedError(FileNotFoundError):
     pass
-
-
-ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
-    {
-        "meta",
-        "contracts",
-        "stylometric_profiles",
-        "evidence_catalogs",
-        "claim_graphs",
-        "manuscript_revisions",
-        "review_verdicts",
-        "pending_tx",
-        "provenance_events",
-    }
-)
-ALLOWED_INDEXES: Final[frozenset[str]] = frozenset({"idx_review_verdicts_ir_passed"})
 
 
 def is_sqlite_database_bytes(data: bytes | bytearray) -> bool:
@@ -96,33 +96,6 @@ def validate_db_path(target: Path, *, write: bool) -> None:
 
 def readonly_sqlite_uri(path: Path) -> str:
     return f"{path.resolve().as_uri()}?mode=ro"
-
-
-def validate_sqlite_schema(
-    conn: Any,
-    *,
-    db_error_cls: type[Exception],
-    allow_droppable: bool = False,
-) -> None:
-    """Refuse any SQLite database containing triggers, views, virtual tables, or foreign objects."""
-    rows = conn.execute(
-        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-    ).fetchall()
-    for obj_type, obj_name, obj_sql in rows:
-        kind = str(obj_type or "").casefold()
-        name = str(obj_name or "")
-        sql_upper = str(obj_sql or "").upper()
-        if kind in {"trigger", "view"}:
-            if not allow_droppable:
-                raise db_error_cls(f"Unexpected SQLite {kind} object detected: {name!r}")
-        elif kind == "table":
-            if name not in ALLOWED_TABLES or "VIRTUAL TABLE" in sql_upper:
-                raise db_error_cls(f"Unexpected SQLite table object detected: {name!r}")
-        elif kind == "index":
-            if name not in ALLOWED_INDEXES and not allow_droppable:
-                raise db_error_cls(f"Unexpected SQLite index object detected: {name!r}")
-        else:
-            raise db_error_cls(f"Unexpected SQLite schema object detected: {kind!r}")
 
 
 def validate_sqlite_integrity(conn: Any, *, db_error_cls: type[Exception]) -> None:
@@ -417,27 +390,29 @@ def sanitize_imported_db_conn(
         configure_write(conn)
         conn.execute("BEGIN IMMEDIATE")
         try:
-            rows = conn.execute(
-                "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-            ).fetchall()
+            rows = conn.execute(SQLITE_USER_OBJECTS_SQL).fetchall()
             existing_tables: set[str] = set()
-            for obj_type, obj_name, obj_sql in rows:
+            for obj_type, obj_name, obj_tbl, obj_sql in rows:
                 kind = str(obj_type or "").casefold()
                 name = str(obj_name or "")
-                sql_upper = str(obj_sql or "").upper()
+                tbl_name = str(obj_tbl or "")
                 escaped = name.replace('"', '""')
                 if kind == "trigger":
                     conn.execute(f'DROP TRIGGER IF EXISTS "{escaped}"')
                 elif kind == "view":
                     conn.execute(f'DROP VIEW IF EXISTS "{escaped}"')
                 elif kind == "table":
-                    if name not in ALLOWED_TABLES or "VIRTUAL TABLE" in sql_upper:
+                    allowed_name = name == "sqlite_sequence" or name in ALLOWED_TABLES
+                    if not allowed_name or not is_valid_table_ddl(obj_sql):
                         raise ValueError(
                             f"Imported sequence.db contains unexpected table {name!r}."
                         )
-                    existing_tables.add(name)
+                    if name in ALLOWED_TABLES:
+                        existing_tables.add(name)
                 elif kind == "index":
-                    if name not in ALLOWED_INDEXES:
+                    if name not in ALLOWED_INDEXES and not is_allowed_internal_index(
+                        name, tbl_name, obj_sql
+                    ):
                         conn.execute(f'DROP INDEX IF EXISTS "{escaped}"')
                 else:
                     raise ValueError(f"Imported sequence.db contains unexpected object {kind!r}.")
@@ -451,7 +426,7 @@ def sanitize_imported_db_conn(
                     "DELETE FROM meta WHERE key = ?",
                     [(k,) for k in forged_meta_keys],
                 )
-                conn.execute("DELETE FROM meta WHERE key LIKE 'plan_approved_%'")
+                conn.execute(r"DELETE FROM meta WHERE key LIKE 'plan\_approved\_%' ESCAPE '\'")
                 if remapped:
                     conn.execute(
                         "INSERT OR REPLACE INTO meta (key, value) VALUES ('sequence_id', ?)",

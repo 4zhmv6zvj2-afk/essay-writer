@@ -39,6 +39,7 @@ from essay_writer.mcp.elicitation import (
     supports_elicitation,
 )
 from essay_writer.mcp.popup_copy import approve_draft_popup_body
+from essay_writer.workspace.lexical_guards import validate_optional_lexical_dir
 from essay_writer.workspace.paths import workspace_root
 from essay_writer.workspace.ui_language import load_ui_language
 
@@ -278,9 +279,13 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
 
 
 def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
+    output_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "output_dir"), "output directory", reject_tilde=True
+    )
+    mac_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "documents_dir"), "Documents folder"
+    )
     store = store_for(ctx.seq_id, ctx.args)
-    output_dir_raw = optional_str(ctx.args, "output_dir")
-    output_dir = Path(output_dir_raw) if output_dir_raw is not None else None
     result = ctx.compile_deliverables_fn(
         ctx.seq_id,
         store=store,
@@ -293,8 +298,6 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
     evidence_map_path = getattr(result, "evidence_map_path", None)
     copied_docs: list[dict[str, Any]] = []
     if coerce_bool(ctx.args.get("copy_to_documents"), default=False):
-        mac_dir_raw = optional_str(ctx.args, "documents_dir")
-        mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
         deliverables_to_copy: list[Path] = [
             result.docx_path,
             result.findings_path,
@@ -382,11 +385,13 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
 
 
 def _action_track_changes(ctx: _CompileContext) -> types.CallToolResult:
-    output_dir_raw = optional_str(ctx.args, "output_dir")
-    output_dir = Path(output_dir_raw) if output_dir_raw is not None else None
+    output_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "output_dir"), "output directory", reject_tilde=True
+    )
     copy_to_docs = coerce_bool(ctx.args.get("copy_to_documents"), default=False)
-    mac_dir_raw = optional_str(ctx.args, "documents_dir")
-    mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
+    mac_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "documents_dir"), "Documents folder"
+    )
     try:
         comparison = generate_version_track_changes(
             workspace_root(),

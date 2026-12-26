@@ -107,6 +107,7 @@ def _snowball_fetch_json(
         UnicodeDecodeError,
         json.JSONDecodeError,
         RecursionError,
+        ValueError,
     ) as exc:
         detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
         return None, (detail[:220] or "OpenAlex lookup failed.")
@@ -223,7 +224,7 @@ def openalex_snowball(
         seed_dois, seed_titles
     )
     mode = safe_url.resolver_mode()
-    if mode in {"fixture", "off"} or (not cleaned_seeds and not cleaned_title_seeds):
+    if mode != "live" or (not cleaned_seeds and not cleaned_title_seeds):
         return {
             "mode": mode,
             "seed_dois": cleaned_seeds,

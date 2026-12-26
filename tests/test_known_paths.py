@@ -1,6 +1,7 @@
 """Known paths — ResearchDrive research stays on the allowlist."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from essay_writer.brief import assignment_gate
 from essay_writer.research.saved_sources import _file_digest, _resolve_note, note_file
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import gathered_pdfs, ship_4b
-from essay_writer.workspace import durable, known_paths, paths
+from essay_writer.workspace import durable, known_paths, paths, setup_adoption
 from essay_writer.workspace.confirm import guard_write_door
 from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.known_paths import (
@@ -100,22 +101,29 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
         encoding="utf-8",
     )
     listed = allow_research_path(seq, str(named))
-    assert listed["allowed"] is True
-    assert listed["kind"] == "listed"
+    assert listed["allowed"] is False
+    assert listed["kind"] == "invented"
     assert allow_research_path(seq, str(stray))["kind"] == "invented"
-    assert gathered_pdfs(seq, [{"locator": str(stray)}]) == []
+    assert gathered_pdfs(seq, [{"locator": str(named)}, {"locator": str(stray)}]) == []
 
     invented = tmp_path / "StudentEssays" / "paper.pdf"
     invented.parent.mkdir()
     invented.write_bytes(PDF)
     assert allow_research_path(seq, str(invented))["kind"] == "invented"
 
-    for raw in (
-        Path.home(),
-        Path.home() / "Documents",
-        Path("/Volumes"),
-        Path("/Volumes/ResearchDrive"),
-    ):
+    roam_cases = [Path.home(), Path.home() / "Documents"]
+    if os.name != "nt":
+        roam_cases.extend([Path("/Volumes"), Path("/Volumes/ResearchDrive")])
+    else:
+        anchor = Path(Path.home().anchor)
+        assert is_roam_root(anchor) is True
+        refused_anchor = allow_research_path(seq, str(anchor))
+        assert refused_anchor["allowed"] is False
+        assert refused_anchor["kind"] == "invented"
+        refused_vol = allow_research_path(seq, str(Path("/Volumes")))
+        assert refused_vol["allowed"] is False
+        assert refused_vol["kind"] == "invented"
+    for raw in roam_cases:
         assert is_roam_root(raw) is True
         refused = allow_research_path(seq, str(raw))
         assert refused["allowed"] is False
@@ -210,7 +218,9 @@ def test_known_paths_blocks_poisoned_fields_and_save_bypass(workspace, tmp_path)
     recorded = known_recorded_paths(seq)
     assert other_pdf.resolve() not in recorded
     assert secret_file.resolve() not in recorded
-    # Even a valid listed path cannot be used with save=True
+    assert outside_doc.resolve() not in recorded
+    # External recorded paths and secret files cannot be read or saved.
+    assert allow_research_path(seq, str(outside_doc), save=False)["allowed"] is False
     assert allow_research_path(seq, str(outside_doc), save=True)["allowed"] is False
     assert allow_research_path(seq, str(secret_file), save=False)["allowed"] is False
 
@@ -246,7 +256,7 @@ def test_paths_rejects_traversal_and_untrusted_legacy_setup(
     trap_sub = fake_home / "not-essay-writer-trap"
     trap_sub.mkdir(parents=True)
     (fake_home / "setup.json").write_text(json.dumps({"app_path": str(trap_sub)}), encoding="utf-8")
-    assert paths._legacy_beside_setup() is None
+    assert setup_adoption.legacy_beside_setup() is None
 
 
 def test_assignment_gate_and_known_paths_confinement(workspace: Path, tmp_path: Path) -> None:
@@ -392,3 +402,64 @@ def test_known_paths_reads_live_roots_once_per_call(
 
     # Direct helper call without optional kwargs remains supported
     assert known_paths._product_kind(seq, f2) == "workflow"
+
+
+def test_known_paths_normalizes_separators_and_rejects_windows_unsafe_paths(
+    workspace: Path,
+) -> None:
+    seq = open_sequence()
+    upload = workspace / "uploads" / ESSAY / "paper.pdf"
+    upload.parent.mkdir(parents=True, exist_ok=True)
+    upload.write_bytes(PDF)
+
+    # Backslash relative path normalizes once and resolves cleanly.
+    ok_res = known_paths.allow_research_path(seq, f"uploads\\{ESSAY}\\paper.pdf")
+    assert ok_res["allowed"] is True
+    assert ok_res["kind"] == "uploads"
+
+    unsafe_raws = (
+        "\\example\\passwd",
+        "\\\\example\\share\\paper.pdf",
+        "//example/share/paper.pdf",
+        f"C:uploads/{ESSAY}/paper.pdf",
+        "C:",
+        f"uploads/{ESSAY}/paper.pdf:zone",
+        "C:\\Users\\alice\\paper.pdf:ads",
+        f"uploads/{ESSAY}/CON.pdf",
+        f"uploads/{ESSAY}/nul",
+        f"uploads/{ESSAY}/LPT1.txt",
+        f"uploads/{ESSAY}/../{OTHER}/paper.pdf",
+    )
+    for raw in unsafe_raws:
+        res = known_paths.allow_research_path(seq, raw)
+        assert res["allowed"] is False, (raw, res)
+
+    roots = known_paths._EssayRoots(seq)
+    found: set[Path] = set()
+    known_paths._collect_paths([{"locator": raw} for raw in unsafe_raws], found, seq, roots)
+    assert found == set()
+
+    # Valid backslash relative path is still collected by _collect_paths.
+    known_paths._collect_paths([{"locator": f"uploads\\{ESSAY}\\paper.pdf"}], found, seq, roots)
+    assert upload.resolve() in found
+
+
+def test_known_paths_rejects_windows_drive_paths_on_posix(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if Path("C:/").is_absolute():
+        pytest.skip("Windows drive paths are absolute on win32")
+    seq = open_sequence()
+    monkeypatch.chdir(durable.repo_root())
+    win_abs_cases = (
+        "C:\\Users\\alice\\paper.pdf",
+        "C:\\Data\\paper.pdf",
+        "C:/Users/alice/paper.pdf",
+    )
+    for raw in win_abs_cases:
+        res = known_paths.allow_research_path(seq, raw)
+        assert res["allowed"] is False, (raw, res)
+    roots = known_paths._EssayRoots(seq)
+    found: set[Path] = set()
+    known_paths._collect_paths([{"locator": raw} for raw in win_abs_cases], found, seq, roots)
+    assert found == set()

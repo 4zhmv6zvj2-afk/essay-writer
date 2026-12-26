@@ -89,6 +89,7 @@ def test_ac3_readme_points_setup_at_first_run():
 
 
 def test_remember_mac_handoff_dir_uses_setup_secrets(tmp_path, monkeypatch):
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)

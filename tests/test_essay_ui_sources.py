@@ -1514,7 +1514,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
         "[redacted-fence]",
-        "a===173||a===1564||a>=8203&&a<=8207||a>=8234&&a<=8238||a===8288||a>=8294&&a<=8297||a===65279",
+        r"\p{Cf}",
         "hasOwnProperty",
         "Full citation",
         "select-wrap",
@@ -2982,3 +2982,284 @@ def test_compiled_sources_html_narrow_ask_and_cite_pointer_events() -> None:
         )
         is not None
     )
+
+
+def test_sources_model_strips_cf_bidi_and_plane14_tags_defense_in_depth() -> None:
+    from essay_ui import EssayProjectOption, build_sources_view
+
+    poison = "\u202e\u2061\u180e\U000e0020\x07"
+    sha = "a" * 64
+    payload = build_sources_view(
+        contract={
+            "question": f"Heat{poison} islands?",
+            "referencing_style": "harvard_ctr",
+        },
+        evidence={
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": f"Urban{poison} Cooling",
+                    "authors": [f"Alice{poison} Smith"],
+                    "year": f"2024{poison}",
+                    "doi": f"10.1000/{poison}xyz",
+                    "journal": f"City{poison} Press",
+                    "locator": f"local/{poison}s1.pdf",
+                    "key_findings": [f"Shade{poison} works"],
+                    "quotes": [f"Quote{poison} text"],
+                    "printed_pages": [f"12{poison}"],
+                }
+            ]
+        },
+        claim_graph={
+            "nodes": [
+                {
+                    "claim_id": "C1",
+                    "section_id": "sec-1",
+                    "rhetorical_move": f"claim{poison}",
+                    "claim_text": f"Trees{poison} cool",
+                    "evidence_refs": [
+                        {"source_id": "S1", "page": f"12{poison}", "quote_or_fact": f"Fact{poison}"}
+                    ],
+                }
+            ]
+        },
+        manuscript={
+            "ir_sha256": sha,
+            "title": f"Essay{poison} Title",
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": f"Intro{poison}",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": f"Trees{poison} cool [@S1, p. 12].",
+                                "locked_citations": [{"source_id": "S1", "page": f"12{poison}"}],
+                            }
+                        ]
+                    ],
+                }
+            ],
+        },
+        review_verdict={
+            "ir_sha256": sha,
+            "passed": False,
+            "claim_support_notes": [
+                {
+                    "source_id": "S1",
+                    "section_id": "sec-1",
+                    "sentence_id": "s1",
+                    "severity": "advisory",
+                    "essay_claim": f"Claim{poison}",
+                    "source_says": f"Says{poison}",
+                    "suggested_fix": f"Fix{poison}",
+                }
+            ],
+        },
+        projects=[
+            EssayProjectOption(
+                essay_id="URB7010-1",
+                module="URB7010",
+                title=f"Proj{poison} Title",
+                phase="draft",
+                version_archived=False,
+                status_label=f"Current{poison}",
+                read_only=False,
+            )
+        ],
+        formatted_references_by_id={"S1": f"Smith (2024){poison} Ref."},
+        short_citations_by_id={"S1": f"Smith{poison} (2024)"},
+        active_essay_id="URB7010-1",
+        phase=f"draft{poison}",
+        referencing_style_label=f"Harvard{poison}",
+    )
+    serialized = json.dumps(payload.to_dict(), ensure_ascii=False)
+    for bad in ("\u202e", "\u2061", "\u180e", "\U000e0020", "\x07"):
+        assert bad not in serialized
+    assert payload.essay_title == "Essay Title"
+    assert payload.essay_question == "Heat islands?"
+    assert payload.referencing_style_label == "Harvard"
+    assert payload.projects[0].title == "Proj Title"
+    assert payload.review_is_current is True
+    card = payload.sources[0]
+    assert card.title == "Urban Cooling"
+    assert card.formatted_reference == "Smith (2024) Ref."
+    assert card.short_citation == "Smith (2024)"
+    assert card.quotes == ("Quote text",)
+
+    # Stripping control/bidi chars must never turn a bogus ir_sha256 into a matching SHA.
+    bogus_verdict = build_sources_view(
+        manuscript={"ir_sha256": sha, "sections": []},
+        review_verdict={"ir_sha256": f"{sha}\u202e", "passed": True},
+    )
+    assert bogus_verdict.review_is_current is False
+
+
+def test_load_sources_view_state_scrubs_local_paths_and_cf_chars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        ClaimSupportNote,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+        ManuscriptIR,
+        ReviewVerdict,
+        RubricRow,
+        SectionIR,
+        SentenceUnit,
+        WordBand,
+    )
+    from essay_writer.engine.ui_sources import load_sources_view_state
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.setenv("ESSAY_WRITER_CONFIG_HOME", str(tmp_path / "cfg"))
+    seq_id = "URB7099-1"
+    folder = work_dir(seq_id)
+    folder.mkdir(parents=True)
+    store = SequenceStore(seq_id, db_path=folder / "sequence.db")
+    store.initialize()
+
+    leak_path = "/Users/alice/secret/notes.pdf"
+    poison_path = "/Users/\u200balice/hidden/file.pdf"
+    cf = "\u202e\u2061\u180e\U000e0020"
+    contract = AssignmentContract(
+        brief_sha256="1" * 64,
+        rubric_sha256="2" * 64,
+        genre="essay",
+        question=f"How does {leak_path} affect {cf}cities?",
+        word_band=WordBand(min_words=900, max_words=1100, target_words=1000),
+        cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=100.0,
+                top_band_description="Uses verified sources.",
+            ),
+        ),
+        gather_floor=1,
+    )
+    contract_sha = store.save_contract(contract, actor="student")
+    ev = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title=f"Report from {leak_path} {cf}",
+                authors=(f"Alice Smith {cf}",),
+                year="2024",
+                locator=leak_path,
+                quotes=(f"Quote mentions {poison_path} and {cf}end.",),
+                key_findings=(f"Finding from {leak_path} {cf}",),
+            ),
+        )
+    )
+    evidence_sha = store.save_evidence(ev, actor="assistant")
+    cg = ClaimGraph(
+        thesis_or_purpose=f"Thesis {leak_path} {cf}",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                rhetorical_move="argument",
+                claim_text=f"Claim from {leak_path} {cf}",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="2",
+                        quote_or_fact=f"Fact from {leak_path} {cf}",
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_claim_graph(cg, actor="assistant")
+    ms = ManuscriptIR(
+        sequence_id=seq_id,
+        revision=1,
+        contract_sha256=contract_sha,
+        evidence_sha256=evidence_sha,
+        title=f"Essay {leak_path} {cf}",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading=f"Intro {leak_path} {cf}",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s1",
+                            text=f"Evidence shows {leak_path} {cf} matters [@S1, p. 2].",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    ms = store.save_manuscript(ms, actor="assistant", summary="draft")
+    verdict = ReviewVerdict(
+        ir_sha256=ms.ir_sha256,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        examiner_summary=f"Checked {leak_path} {cf}",
+        claim_support_notes=(
+            ClaimSupportNote(
+                source_id="S1",
+                section_id="sec-1",
+                sentence_id="s1",
+                severity="advisory",
+                essay_claim=f"Claim {leak_path} {cf}",
+                source_says=f"Source {poison_path} {cf}",
+                suggested_fix=f"Fix {leak_path} {cf}",
+            ),
+        ),
+    )
+    store.save_review_verdict(verdict)
+
+    state = load_sources_view_state(essay_id=seq_id)
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in sources payload"
+    assert state.payload.review_is_current is True
+    assert state.payload.manuscript_sha_short == ms.ir_sha256[:8]
+
+
+def test_sources_empty_state_scrubs_project_options(tmp_path: Path) -> None:
+    from essay_ui import EssayProjectOption
+    from essay_writer.engine.ui_access import DiscoveredProject
+    from essay_writer.engine.ui_sources import _empty_state
+
+    leak_path = "/Users/alice/secret/project.pdf"
+    cf = "\u200b\u202e\u2061\u180e\U000e0020"
+    dirty_project = DiscoveredProject(
+        option=EssayProjectOption(
+            essay_id="URB7099-1",
+            module="URB7099",
+            title=f"Essay {leak_path} {cf}Title",
+            phase="INTAKE",
+            version_archived=False,
+            read_only=False,
+            status_label=f"Ready {leak_path} {cf}",
+        ),
+        is_current=True,
+        is_effectively_archived=False,
+        mtime_ns=0,
+        db_file=tmp_path / "sequence.db",
+    )
+    state = _empty_state(projects=[dirty_project], empty_reason="No readable essay.")
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in _empty_state payload"
+    assert state.payload.projects[0].title.endswith("Title")

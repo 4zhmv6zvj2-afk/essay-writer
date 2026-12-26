@@ -15,8 +15,9 @@ from typing import Any, Final, Literal
 
 from essay_writer.citations.pdf_visual import extract_pdf_page_visual_attachment
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, provenance_store
+from essay_writer.decisions import audit_cache
 from essay_writer.decisions import claim_audit_multimodal as _multimodal
+from essay_writer.decisions import claim_audit_provenance as _provenance
 from essay_writer.decisions import claim_audit_text_batch as _text_batch
 from essay_writer.decisions.audit_cache import (
     CLAIM_AUDIT_PROMPT_VERSION,
@@ -30,7 +31,6 @@ from essay_writer.decisions.plan_audit import (
     normalize_carry_forward_pages,
 )
 from essay_writer.domain.claim_audit import (
-    CLAIM_VERDICT_LABELS,
     ClaimVerdictLabel,
     SemanticAuditStatus,
     build_semantic_audit_coverage,
@@ -617,6 +617,7 @@ class _GroundingState:
     text_sentence_ids: set[str] = field(default_factory=set)
     render_failed_pages: list[str] = field(default_factory=list)
     untrusted_source_warnings: set[str] = field(default_factory=set)
+    quarantined_sentence_ids: set[str] = field(default_factory=set)
     pending_cache_writes: list[tuple[AuditKind, str, dict[str, Any]]] = field(default_factory=list)
     pending_sentinel_writes: list[
         tuple[Literal["claim", "claim_multimodal"], str, dict[str, Any]]
@@ -1230,7 +1231,7 @@ def _record_sentinel_outcome(
                 },
             )
         )
-    return sentinel_flag is True and not single_source
+    return sentinel_flag is not False
 
 
 def _record_visual_batch_verdicts(
@@ -1275,7 +1276,9 @@ def _record_visual_batch_verdicts(
         state.statuses[sent_id] = label
         if adv:
             state.advisory_flags[sent_id] = adv
-        if mm_is_full_budget and not mm_skip_claim_cache:
+        if mm_skip_claim_cache:
+            state.quarantined_sentence_ids.add(sent_id)
+        elif mm_is_full_budget:
             entry_mm: dict[str, Any] = {
                 "audit_kind": "claim_multimodal",
                 "resolved_provider": provider_name_mm,
@@ -1748,7 +1751,9 @@ def _record_text_batch_outcomes(
             state.statuses[sent_id] = label
             if adv:
                 state.advisory_flags[sent_id] = adv
-            if outcome.batch.is_full_budget and not txt_skip_claim_cache:
+            if txt_skip_claim_cache:
+                state.quarantined_sentence_ids.add(sent_id)
+            elif outcome.batch.is_full_budget:
                 entry_txt: dict[str, Any] = {
                     "audit_kind": "claim",
                     "resolved_provider": provider_name_txt,
@@ -2000,96 +2005,21 @@ def audit_draft_grounding(
             expected_multimodal_primary_provider=expected_mm_primary,
             force_memory_only=bool(is_archived),
         )
-    if (
-        cache_dir is not None
-        and not is_archived
-        and not audit_cache.is_archived_dir(resolved_dir, essay_id)
-    ):
-        visual_hops = provenance_store.fallback_hops_from_tracker(state.visual_fallback_tracker)
-        text_hops = provenance_store.fallback_hops_from_tracker(state.text_fallback_tracker)
-        has_visual = bool(state.visual_providers_used or visual_hops)
-        has_text = bool(state.text_providers_used or text_hops)
-        verdicts_by_source: dict[str, dict[str, int]] = {}
-        claim_check_items: list[dict[str, Any]] = []
-        for section in manuscript.sections:
-            for para in section.paragraphs:
-                for unit in para:
-                    label = state.statuses.get(unit.sentence_id)
-                    if label not in CLAIM_VERDICT_LABELS:
-                        continue
-                    cited_sids = {
-                        anchor.source_id
-                        for anchor in (
-                            *unit.locked_citations,
-                            *extract_citation_anchors(unit.text),
-                        )
-                        if anchor.source_id
-                    }
-                    for sid in cited_sids:
-                        bucket = verdicts_by_source.setdefault(sid, {})
-                        bucket[label] = bucket.get(label, 0) + 1
-                    if (
-                        cited_sids
-                        and len(claim_check_items) < provenance_store.MAX_DRAFT_CLAIM_CHECKS
-                    ):
-                        claim_check_items.append(
-                            {
-                                "section_id": section.section_id,
-                                "sentence_id": unit.sentence_id,
-                                "source_ids": sorted(cited_sids)[
-                                    : provenance_store.MAX_CHECK_SOURCES_PER_CLAIM
-                                ],
-                                "verdict": label,
-                                "lane": (
-                                    "visual"
-                                    if unit.sentence_id in state.visual_sentence_ids
-                                    else "text"
-                                ),
-                            }
-                        )
-        draft_verdicts_payload: dict[str, Any] | None = (
-            {"ir_sha256": manuscript.ir_sha256, "by_source": verdicts_by_source}
-            if verdicts_by_source and manuscript.ir_sha256
-            else None
-        )
-        draft_claim_checks_payload: dict[str, Any] | None = (
-            {"ir_sha256": manuscript.ir_sha256, "items": claim_check_items}
-            if claim_check_items and manuscript.ir_sha256
-            else None
-        )
-        if has_visual:
-            provenance_store.record_decision_provenance_run(
-                resolved_dir,
-                stage="claim_audit_visual",
-                providers_used=state.visual_providers_used,
-                fallback_hops=visual_hops,
-                draft_source_verdicts=(None if has_text else draft_verdicts_payload),
-                draft_claim_checks=(None if has_text else draft_claim_checks_payload),
-                is_archived=False,
-                essay_id=essay_id,
-            )
-        if has_text:
-            provenance_store.record_decision_provenance_run(
-                resolved_dir,
-                stage="claim_audit_text",
-                providers_used=state.text_providers_used,
-                fallback_hops=text_hops,
-                draft_source_verdicts=draft_verdicts_payload,
-                draft_claim_checks=draft_claim_checks_payload,
-                is_archived=False,
-                essay_id=essay_id,
-            )
-        elif not has_visual and (
-            draft_verdicts_payload is not None or draft_claim_checks_payload is not None
-        ):
-            provenance_store.record_decision_source_verdicts(
-                resolved_dir,
-                ir_sha256=manuscript.ir_sha256,
-                verdicts_by_source=verdicts_by_source,
-                draft_claim_checks=draft_claim_checks_payload,
-                is_archived=False,
-                essay_id=essay_id,
-            )
+    _provenance.record_grounding_provenance(
+        essay_id=essay_id,
+        manuscript=manuscript,
+        cache_dir=cache_dir,
+        resolved_dir=resolved_dir,
+        is_archived=is_archived,
+        statuses=state.statuses,
+        visual_sentence_ids=state.visual_sentence_ids,
+        untrusted_source_warnings=state.untrusted_source_warnings,
+        quarantined_sentence_ids=state.quarantined_sentence_ids,
+        visual_providers_used=state.visual_providers_used,
+        text_providers_used=state.text_providers_used,
+        visual_fallback_tracker=state.visual_fallback_tracker,
+        text_fallback_tracker=state.text_fallback_tracker,
+    )
     return _build_grounding_result(state, eligible_sids)
 
 

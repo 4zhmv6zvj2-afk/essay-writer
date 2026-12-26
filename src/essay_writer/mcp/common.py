@@ -25,6 +25,7 @@ from essay_writer.engine.roll_forward import (
     prepare_roll_forward_plan,
     resolve_roll_forward_parent,
 )
+from essay_writer.mcp.archive_guard import find_archived_version
 from essay_writer.mcp.confirm_mw import stage_roll_forward_action
 from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
@@ -50,7 +51,6 @@ from essay_writer.workspace.paths import (
     is_archived,
     module_code,
     refuse_absolute_symlink_chain,
-    sequence_numbers,
     work_dir,
 )
 from essay_writer.workspace.ui_language import load_ui_language, normalize_ui_language
@@ -82,7 +82,7 @@ _LEGACY_FINGERPRINT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _STUDENT_TEXT_DATA_KEYS: Final[frozenset[str]] = frozenset(
-    {"notice", "local_notice", "reason", "message", "summary", "next", "error"}
+    {"notice", "local_notice", "reason", "message", "summary", "next", "error", "warnings"}
 )
 
 
@@ -140,6 +140,10 @@ def default_next_step_for_code(error_code: str | None) -> str:
         "io-error": "Check that the file is not locked in another app and folder permissions allow saving, then try again.",
         "tx-stale": "Generate a fresh preview against the latest draft before confirming.",
         "tx-missing": "Create a new preview first, then confirm or discard it.",
+        "elicitation-required": (
+            "Confirm or cancel in the native confirmation popup. Only use chat confirmation "
+            "when the popup could not be shown and the preview entered chat fallback."
+        ),
         "version-archived-readonly": (
             "Upload your edited Word file or start a new version to make changes."
         ),
@@ -263,19 +267,18 @@ def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
     """Recursively scrub secrets from MCP data payloads and scrub paths from student text fields."""
     if isinstance(value, Mapping):
         return {
-            str(k): _scrub_mcp_data_value(v, key=str(k))
+            diagnostics_redaction.scrub_preserving_paths(raw_k): _scrub_mcp_data_value(v, key=raw_k)
             for k, v in value.items()
-            if str(k) not in {"previewFingerprint", "internal_preview_fp"}
+            if (raw_k := str(k)) not in {"previewFingerprint", "internal_preview_fp"}
         }
-    if isinstance(value, list):
+    if isinstance(value, list | tuple):
         return [_scrub_mcp_data_value(item, key=key) for item in value]
-    if isinstance(value, tuple):
-        return [_scrub_mcp_data_value(item, key=key) for item in value]
-    if isinstance(value, str):
-        if key in _STUDENT_TEXT_DATA_KEYS:
-            return diagnostics_redaction.scrub(value)
-        return diagnostics_redaction.scrub_preserving_paths(value)
-    return value
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    text = value if isinstance(value, str) else str(value)
+    if key in _STUDENT_TEXT_DATA_KEYS:
+        return diagnostics_redaction.scrub(text)
+    return diagnostics_redaction.scrub_preserving_paths(text)
 
 
 def make_result(
@@ -482,47 +485,24 @@ def version_archived_refusal(
     archived_info: dict[str, Any] = {}
 
     db_path = optional_db_path(args)
-    if db_path is not None:
-        fallback_id = (
-            essay_id.strip()
-            if isinstance(essay_id, str) and essay_id.strip()
-            else (db_path.parent.name or "archived-version")
+    matched_seq_id, archived_info, probe_err = find_archived_version(
+        essay_id,
+        db_path,
+        check_essay_id=check_essay_id,
+        check_module_versions=check_module_versions,
+    )
+    if probe_err is not None:
+        err_target, exc = probe_err
+        code, message, next_step = format_student_error(exc)
+        return make_result(
+            tool=tool,
+            action=action,
+            ok=False,
+            error_code=code,
+            summary=message,
+            next_step=next_step,
+            essay_id=err_target,
         )
-        try:
-            ro_override = SequenceStore.open_readonly(fallback_id, db_path=db_path)
-            if ro_override.exists() and ro_override.is_version_archived():
-                matched_seq_id = ro_override.get_meta("sequence_id") or fallback_id
-                archived_info = ro_override.version_archived_info()
-        except (ValueError, OSError):
-            pass
-
-    if matched_seq_id is None and check_essay_id and isinstance(essay_id, str) and essay_id.strip():
-        seq_id = essay_id.strip()
-        try:
-            ro_store = SequenceStore.open_readonly(seq_id)
-            if ro_store.exists() and ro_store.is_version_archived():
-                matched_seq_id = seq_id
-                archived_info = ro_store.version_archived_info()
-        except (ValueError, OSError):
-            pass
-
-    if (
-        matched_seq_id is None
-        and isinstance(check_module_versions, str)
-        and check_module_versions.strip()
-        and essay_id_error(check_module_versions.strip()) is None
-    ):
-        mod = check_module_versions.strip()
-        for num in sequence_numbers(mod):
-            cand_id = f"{mod}-{num}"
-            try:
-                ro_cand = SequenceStore.open_readonly(cand_id)
-                if ro_cand.exists() and ro_cand.is_version_archived():
-                    matched_seq_id = cand_id
-                    archived_info = ro_cand.version_archived_info()
-                    break
-            except (ValueError, OSError):
-                continue
 
     if matched_seq_id is None:
         candidate_modules: list[str] = []

@@ -36,15 +36,10 @@ from essay_writer.install.dsh_plugin import (
 )
 from essay_writer.install.first_run_host import (
     attach_build_mcp,
-    enable_build_mcp,
     expose_writer_on_path,
-    grok_config_home,
     mcp_launch_command,
-    render_server_table,
-    repo_bot_share,
     resolve_build_config,
     resolve_cursor_mcp_config,
-    write_bot_share,
 )
 from essay_writer.install.first_run_install import (
     GROK_INSTALL_HASH_MISMATCH,
@@ -61,16 +56,13 @@ from essay_writer.install.first_run_install import (
 )
 from essay_writer.install.host_env import (
     RESIDUALS,
-    HostEnv,
     first_run_prompt,
     mcp_template,
     package_root,
 )
 from essay_writer.install.mac_handoff import (
-    DELIVERABLE_SUFFIXES,
     MAC_DELIVERABLES_NAME,
     MAC_FOUR_WAY_CARD,
-    MAC_FOUR_WAY_FRIEND_SPEECH,
     UPGRADE_REREAD_MARKER,
     UPGRADE_REREAD_SPEECH,
     attach_friend_upgrade_fo_card,
@@ -80,22 +72,16 @@ from essay_writer.install.mac_handoff import (
     essay_id_from_deliverable_path,
     friend_mac_home,
     mac_deliverables_dir,
-    mac_deliverables_record,
     module_mac_deliverables_dir,
     module_shared_mac_deliverables_dir,
-    read_mac_handoff_dir,
     recommended_mac_handoff_dir,
     remember_mac_handoff_dir,
-    sequence_mac_candidates,
     sequence_mac_deliverables_dir,
-    sequence_mac_handoff_place,
-    upgrade_reread_tip_sha,
     visible_canonical_mac_handoff_dir,
 )
 from essay_writer.workspace.paths import work_dir
 
 __all__ = [
-    # CLI and install entry points.
     "main",
     "install_uploaded_copy",
     "install_self_check",
@@ -108,27 +94,18 @@ __all__ = [
     "GROK_INSTALL_NEEDS_HASH",
     "GROK_INSTALL_SHA256_ENV",
     "GROK_VERSION_NOT_UNIFIED",
-    # Host config and attach.
     "attach_antigravity_plugin",
     "attach_build_mcp",
     "attach_dsh_plugin",
     "default_antigravity_plugin_dir",
     "default_dsh_plugin_dir",
-    "enable_build_mcp",
     "expose_writer_on_path",
-    "grok_config_home",
     "mcp_launch_command",
     "mcp_template",
-    "render_server_table",
-    "repo_bot_share",
     "resolve_build_config",
     "resolve_cursor_mcp_config",
-    "write_bot_share",
-    # Mac handoff helpers and their stable constants.
-    "DELIVERABLE_SUFFIXES",
     "MAC_DELIVERABLES_NAME",
     "MAC_FOUR_WAY_CARD",
-    "MAC_FOUR_WAY_FRIEND_SPEECH",
     "UPGRADE_REREAD_MARKER",
     "UPGRADE_REREAD_SPEECH",
     "attach_friend_upgrade_fo_card",
@@ -137,19 +114,12 @@ __all__ = [
     "ensure_sequence_mac_folder",
     "friend_mac_home",
     "mac_deliverables_dir",
-    "mac_deliverables_record",
     "module_mac_deliverables_dir",
     "module_shared_mac_deliverables_dir",
-    "read_mac_handoff_dir",
     "recommended_mac_handoff_dir",
     "remember_mac_handoff_dir",
-    "sequence_mac_candidates",
     "sequence_mac_deliverables_dir",
-    "sequence_mac_handoff_place",
-    "upgrade_reread_tip_sha",
     "visible_canonical_mac_handoff_dir",
-    # Shared path, host environment, and prompt helpers.
-    "HostEnv",
     "first_run_prompt",
     "package_root",
 ]

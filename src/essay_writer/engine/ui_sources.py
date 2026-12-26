@@ -25,12 +25,8 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     style_display_name,
 )
-from essay_writer.decisions.provenance_summary import (
-    summarize_decision_audit_provenance,
-    summarize_decision_check_details,
-    summarize_decision_source_verdicts,
-)
-from essay_writer.diagnostics.redaction import scrub
+from essay_writer.decisions import audit_cache
+from essay_writer.decisions import provenance_summary as ps
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
@@ -59,6 +55,24 @@ from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
     compute_archived_trash_plan,
     desktop_trash_supported,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    scrub_claim_graph_dict,
+    scrub_contract_dict,
+    scrub_evidence_dict,
+    scrub_manuscript_dict,
+    scrub_project_options,
+    scrub_string_map,
+    scrub_ui_text,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    scrub_provenance_events as _scrub_provenance_events,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    scrub_revision_dicts as _scrub_revision_dicts,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    scrub_verdict_dict as _scrub_verdict_dict,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import (
@@ -168,7 +182,7 @@ def _build_compiled_ai_declaration(
     )
     decl = build_ai_use_declaration(
         essay_id=seq_id,
-        question=scrub(raw_question),
+        question=scrub_ui_text(raw_question),
         genre=contract.genre if contract is not None else "essay",
         body_words=body_words,
         verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
@@ -178,9 +192,9 @@ def _build_compiled_ai_declaration(
         review_passed=review_passed,
         student_approved=bool(snapshot.draft_approved or snapshot.is_compiled),
     )
-    decl["essay_id"] = scrub(str(decl.get("essay_id", "")))
-    decl["question"] = scrub(str(decl.get("question", "")))
-    decl["statement"] = scrub(str(decl.get("statement", "")))
+    decl["essay_id"] = scrub_ui_text(str(decl.get("essay_id", "")))
+    decl["question"] = scrub_ui_text(str(decl.get("question", "")))
+    decl["statement"] = scrub_ui_text(str(decl.get("statement", "")), allow_multiline_ws=True)
     return decl
 
 
@@ -381,101 +395,6 @@ def _resolve_verified_deliverables(
     return out
 
 
-def _scrub_text(value: Any) -> Any:
-    return scrub(value) if isinstance(value, str) else value
-
-
-def _scrub_provenance_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    cleaned: list[dict[str, Any]] = []
-    for ev in events:
-        item = dict(ev)
-        item["summary"] = _scrub_text(item.get("summary", ""))
-        if isinstance(item.get("created_at"), str):
-            item["created_at"] = scrub(item["created_at"])
-        raw_details = item.get("details")
-        if isinstance(raw_details, Mapping):
-            details = dict(raw_details)
-            if isinstance(details.get("section_id"), str):
-                details["section_id"] = scrub(details["section_id"])
-            item["details"] = details
-        cleaned.append(item)
-    return cleaned
-
-
-def _scrub_revision_dicts(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    cleaned: list[dict[str, Any]] = []
-    for rev in revisions:
-        item = dict(rev)
-        if isinstance(item.get("title"), str):
-            item["title"] = scrub(item["title"])
-        if isinstance(item.get("created_at"), str):
-            item["created_at"] = scrub(item["created_at"])
-        sections_out: list[dict[str, Any]] = []
-        for raw_sec in item.get("sections", ()):
-            if not isinstance(raw_sec, Mapping):
-                continue
-            sec = dict(raw_sec)
-            if isinstance(sec.get("section_id"), str):
-                sec["section_id"] = scrub(sec["section_id"])
-            if isinstance(sec.get("heading"), str):
-                sec["heading"] = scrub(sec["heading"])
-            sections_out.append(sec)
-        item["sections"] = sections_out
-        diffs_out: list[dict[str, Any]] = []
-        for raw_diff in item.get("student_revision_log", ()):
-            if not isinstance(raw_diff, Mapping):
-                continue
-            diff = dict(raw_diff)
-            if isinstance(diff.get("section_id"), str):
-                diff["section_id"] = scrub(diff["section_id"])
-            if isinstance(diff.get("summary"), str):
-                diff["summary"] = scrub(diff["summary"])
-            diffs_out.append(diff)
-        item["student_revision_log"] = diffs_out
-        cleaned.append(item)
-    return cleaned
-
-
-def _scrub_verdict_dict(verdict: dict[str, Any]) -> dict[str, Any]:
-    out = dict(verdict)
-    out["examiner_summary"] = _scrub_text(out.get("examiner_summary", ""))
-    if isinstance(out.get("created_at"), str):
-        out["created_at"] = scrub(out["created_at"])
-    tickets_out: list[dict[str, Any]] = []
-    for raw in out.get("revision_tickets", ()):
-        if not isinstance(raw, Mapping):
-            continue
-        t = dict(raw)
-        for field in ("section_id", "reason", "excerpt", "suggested_action", "student_response"):
-            if isinstance(t.get(field), str):
-                t[field] = scrub(t[field])
-        tickets_out.append(t)
-    out["revision_tickets"] = tickets_out
-
-    findings_out: list[dict[str, Any]] = []
-    for raw in out.get("craft_findings", ()):
-        if not isinstance(raw, Mapping):
-            continue
-        f = dict(raw)
-        for field in ("section_id", "message", "excerpt", "remediation"):
-            if isinstance(f.get(field), str):
-                f[field] = scrub(f[field])
-        findings_out.append(f)
-    out["craft_findings"] = findings_out
-
-    notes_out: list[dict[str, Any]] = []
-    for raw in out.get("claim_support_notes", ()):
-        if not isinstance(raw, Mapping):
-            continue
-        n = dict(raw)
-        for field in ("section_id", "essay_claim", "source_says", "suggested_fix"):
-            if isinstance(n.get(field), str):
-                n[field] = scrub(n[field])
-        notes_out.append(n)
-    out["claim_support_notes"] = notes_out
-    return out
-
-
 @dataclass(frozen=True)
 class _SelectedSnapshot:
     contract: AssignmentContract | None
@@ -566,10 +485,12 @@ def _build_decision_checks_dict(
             plan_items.append(
                 {
                     "label": label,
-                    "source_label": scrub(src_lbl) if src_lbl else "",
-                    "claim_text": scrub(claim_text) if claim_text else "",
-                    "source_quote": scrub(quote) if quote else "",
-                    "section_label": scrub(sec_lbl) if sec_lbl else "",
+                    "source_label": scrub_ui_text(src_lbl) if src_lbl else "",
+                    "claim_text": scrub_ui_text(claim_text, allow_multiline_ws=True)
+                    if claim_text
+                    else "",
+                    "source_quote": scrub_ui_text(quote, allow_multiline_ws=True) if quote else "",
+                    "section_label": scrub_ui_text(sec_lbl) if sec_lbl else "",
                 }
             )
     if plan_items:
@@ -599,10 +520,12 @@ def _build_decision_checks_dict(
             quote = first_quote_by_sid.get(first_sid, "") if first_sid else ""
             item_dict = {
                 "verdict": verdict,
-                "source_label": scrub(src_lbl) if src_lbl else "",
-                "claim_text": scrub(draft_text) if draft_text else "",
-                "source_quote": scrub(quote) if quote else "",
-                "section_label": scrub(sec_lbl) if sec_lbl else "",
+                "source_label": scrub_ui_text(src_lbl) if src_lbl else "",
+                "claim_text": scrub_ui_text(draft_text, allow_multiline_ws=True)
+                if draft_text
+                else "",
+                "source_quote": scrub_ui_text(quote, allow_multiline_ws=True) if quote else "",
+                "section_label": scrub_ui_text(sec_lbl) if sec_lbl else "",
             }
             if lane == "visual":
                 visual_items.append(item_dict)
@@ -632,7 +555,7 @@ def _empty_state(
     empty_reason: str | None = None,
     summary: str | None = None,
 ) -> SourcesViewState:
-    project_options = tuple(p.option for p in projects)
+    project_options = scrub_project_options(tuple(p.option for p in projects))
     ui_lang = load_ui_language()
     empty_activity = build_activity_view(ui_language=ui_lang)
     base_payload = build_sources_view(
@@ -812,13 +735,13 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         referencing_style=raw_style,
     )
     try:
-        decision_ai_audit = summarize_decision_audit_provenance(selected.db_file.parent)
+        decision_ai_audit = ps.summarize_decision_audit_provenance(selected.db_file.parent)
     except (OSError, ValueError, RecursionError):
         decision_ai_audit = None
     decision_verdicts: dict[str, dict[str, int]] | None = None
     if manuscript is not None and manuscript.ir_sha256:
         try:
-            decision_verdicts = summarize_decision_source_verdicts(
+            decision_verdicts = ps.summarize_decision_source_verdicts(
                 selected.db_file.parent,
                 ir_sha256=manuscript.ir_sha256,
             )
@@ -834,76 +757,33 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         else []
     )
     try:
-        raw_check_details = summarize_decision_check_details(
+        gsha = audit_cache.sha256_canonical(claim_graph.to_dict()) if claim_graph else ""
+        raw_check_details = ps.summarize_decision_check_details(
             selected.db_file.parent,
             ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
+            graph_sha256=gsha,
         )
     except (OSError, ValueError, RecursionError):
         raw_check_details = None
     ui_lang = load_ui_language()
-    use_localized = ui_lang.strip().lower() not in {"", "en"}
-    scrubbed_evidence = (
-        EvidenceCatalog(
-            records=tuple(
-                replace(
-                    rec,
-                    translated_title=(scrub(rec.translated_title) if rec.translated_title else ""),
-                    summary_localized=(
-                        scrub(rec.summary_localized) if rec.summary_localized else ""
-                    ),
-                )
-                for rec in capped_evidence.records
-            )
-        )
-        if capped_evidence is not None and use_localized
-        else capped_evidence
-    )
-    scrubbed_contract = (
-        replace(
-            contract,
-            title_localized=scrub(contract.title_localized) if contract.title_localized else "",
-            question_localized=(
-                scrub(contract.question_localized) if contract.question_localized else ""
-            ),
-        )
-        if contract is not None and use_localized
-        else contract
-    )
-    scrubbed_claim_graph = (
-        ClaimGraph(
-            thesis_or_purpose=claim_graph.thesis_or_purpose,
-            nodes=tuple(
-                replace(
-                    node,
-                    claim_text_localized=(
-                        scrub(node.claim_text_localized) if node.claim_text_localized else ""
-                    ),
-                    heading_localized=(
-                        scrub(node.heading_localized) if node.heading_localized else ""
-                    ),
-                )
-                for node in claim_graph.nodes
-            ),
-        )
-        if claim_graph is not None and use_localized
-        else claim_graph
-    )
     short_citations_by_id = (
-        {
-            rec.source_id: short_citation_for_record(rec, rec.source_id)
-            for rec in scrubbed_evidence.records
-        }
-        if scrubbed_evidence is not None
+        scrub_string_map(
+            {
+                rec.source_id: short_citation_for_record(rec, rec.source_id)
+                for rec in capped_evidence.records
+            }
+        )
+        if capped_evidence is not None
         else {}
     )
     base_payload = build_sources_view(
-        contract=scrubbed_contract,
-        evidence=scrubbed_evidence,
-        claim_graph=scrubbed_claim_graph,
-        manuscript=manuscript,
-        review_verdict=verdict,
-        projects=tuple(p.option for p in projects),
-        formatted_references_by_id=formatted_refs,
+        contract=scrub_contract_dict(contract),
+        evidence=scrub_evidence_dict(capped_evidence),
+        claim_graph=scrub_claim_graph_dict(claim_graph),
+        manuscript=scrub_manuscript_dict(manuscript),
+        review_verdict=_scrub_verdict_dict(verdict.to_dict()) if verdict is not None else None,
+        projects=scrub_project_options(tuple(p.option for p in projects)),
+        formatted_references_by_id=scrub_string_map(formatted_refs),
         short_citations_by_id=short_citations_by_id,
         pdf_file_uris_by_id=pdf_uris,
         missing_pdf_ids=missing_ids,
@@ -912,7 +792,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         active_essay_id=seq_id,
         phase=phase,
         referencing_style=raw_style,
-        referencing_style_label=style_label,
+        referencing_style_label=scrub_ui_text(style_label),
         read_only=bool(selected.is_effectively_archived or version_archived),
         decision_ai_audit=decision_ai_audit,
         decision_verdicts_by_id=decision_verdicts,

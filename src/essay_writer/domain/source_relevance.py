@@ -282,19 +282,6 @@ def sanitize_evidence_text(text: object, *, max_chars: int = 400) -> str:
     return _clamp_text(sanitize_remote_text(text), max_chars)
 
 
-def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
-    """Sanitize untrusted metadata for Decisions API JSON payloads (strips tags, bidi, and control chars).
-
-    Preserves legitimate bracketed academic notation such as ``[P1]``, ``[S1]``, ``[C14]``, and ``[R1]``.
-    """
-    if max_chars <= 0:
-        return ""
-    cleaned = sanitize_remote_text(text)
-    if not cleaned:
-        return ""
-    return _clamp_text(cleaned, max_chars)
-
-
 _sanitize_remote_text = sanitize_remote_text
 
 

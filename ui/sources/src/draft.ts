@@ -28,34 +28,32 @@ export const MAX_ASK_TOTAL_CHARS = 4000;
 export const MAX_ASK_INPUT_CHARS = 1000;
 export const MAX_EDIT_CHARS = 4000;
 
+const INVISIBLE_CHARS_RE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u180e\p{Cf}]/gu;
+
+export function stripInvisibleChars(text: string): string {
+  return text.replace(INVISIBLE_CHARS_RE, "");
+}
+
+export function sanitizeUiText(
+  text: string,
+  opts?: { multiline?: boolean },
+): string {
+  const cleaned = stripInvisibleChars(text);
+  return opts?.multiline
+    ? cleaned.replace(/[\u2028\u2029]+/g, " ")
+    : cleaned.replace(/[\t\n\r\u2028\u2029]+/g, " ");
+}
+
+const UNTRUSTED_FENCE_MARKER_RE = /(?:BEGIN|END)\s+UNTRUSTED\s+SOURCE\s+DATA/gi;
+
+export function neutralizeUntrustedFences(text: string): string {
+  return text.replace(UNTRUSTED_FENCE_MARKER_RE, "[redacted-fence]");
+}
+
 export function sanitizeSingleLine(text: string, maxLen: number): string {
-  let out = "";
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code === 0x0a || code === 0x0d || code === 0x09 || code === 0x2028 || code === 0x2029) {
-      out += " ";
-    } else if (
-      code <= 0x1f ||
-      code === 0x7f ||
-      (code >= 0x80 && code <= 0x9f) ||
-      code === 0x00ad ||
-      code === 0x061c ||
-      (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0x202a && code <= 0x202e) ||
-      code === 0x2060 ||
-      (code >= 0x2066 && code <= 0x2069) ||
-      code === 0xfeff
-    ) {
-      continue;
-    } else {
-      out += text[i];
-    }
-  }
-  const collapsed = out.replace(/\s+/g, " ").trim();
-  const neutralized = collapsed.replace(
-    /(?:BEGIN|END) UNTRUSTED SOURCE DATA/gi,
-    "[redacted-fence]",
-  );
+  const collapsed = sanitizeUiText(text).replace(/\s+/g, " ").trim();
+  const neutralized = neutralizeUntrustedFences(collapsed);
   return neutralized.length > maxLen
     ? `${neutralized.slice(0, Math.max(0, maxLen - 1))}…`
     : neutralized;
@@ -194,15 +192,8 @@ function summarizeCitations(citations: readonly DraftCitationRef[]): string {
   ).join("; ");
 }
 
-const INVISIBLE_CHARS_RE =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
-
-export function stripInvisibleChars(text: string): string {
-  return text.replace(INVISIBLE_CHARS_RE, "");
-}
-
 export function normalizeSingleLineEdit(text: string): string {
-  return stripInvisibleChars(text).replace(/[\r\n\t\u2028\u2029]+/g, " ");
+  return sanitizeUiText(text);
 }
 
 export function applyNormalizedInputValue(
@@ -254,8 +245,8 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
     if (!sectionId) {
       continue;
     }
-    const heading = strVal(rawSec.heading, sectionId);
-    const sub = strVal(rawSec.heading_subtitle).trim();
+    const heading = sanitizeUiText(strVal(rawSec.heading, sectionId));
+    const sub = sanitizeUiText(strVal(rawSec.heading_subtitle)).trim();
     sections.push({
       section_id: sectionId,
       index: posInt(rawSec.index),
@@ -278,7 +269,7 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
       continue;
     }
     const pSecIdx = posInt(rawPara.section_index);
-    const pSecHead = strVal(rawPara.section_heading, pSecId);
+    const pSecHead = sanitizeUiText(strVal(rawPara.section_heading, pSecId));
     const pIdx = posInt(rawPara.paragraph_index);
     const rawSents = Array.isArray(rawPara.sentences) ? rawPara.sentences : [];
     const sentences: DraftSentenceView[] = [];
@@ -302,11 +293,11 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
         }
         citations.push({
           source_id: sid,
-          formatted: strVal(rawC.formatted, sid),
-          page: optStr(rawC.page),
-          title: strVal(rawC.title),
-          summary: strVal(rawC.summary),
-          excerpt: strVal(rawC.excerpt),
+          formatted: sanitizeUiText(strVal(rawC.formatted, sid)),
+          page: optStr(sanitizeUiText(strVal(rawC.page))),
+          title: sanitizeUiText(strVal(rawC.title)),
+          summary: sanitizeUiText(strVal(rawC.summary), { multiline: true }),
+          excerpt: sanitizeUiText(strVal(rawC.excerpt), { multiline: true }),
         });
       }
       const rawNotes = Array.isArray(rawSent.notes) ? rawSent.notes : [];
@@ -322,24 +313,24 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
         notes.push({
           source_kind: kind,
           severity: sev,
-          label: strVal(rawN.label),
-          detail: strVal(rawN.detail),
-          source_says: strVal(rawN.source_says),
-          suggested_fix: strVal(rawN.suggested_fix),
+          label: sanitizeUiText(strVal(rawN.label)),
+          detail: sanitizeUiText(strVal(rawN.detail), { multiline: true }),
+          source_says: sanitizeUiText(strVal(rawN.source_says), { multiline: true }),
+          suggested_fix: sanitizeUiText(strVal(rawN.suggested_fix), { multiline: true }),
           source_id: optStr(rawN.source_id),
         });
       }
-      const proseText = strVal(rawSent.prose_text);
-      const rawCitationSummary = strVal(rawSent.citation_summary);
+      const proseText = sanitizeUiText(strVal(rawSent.prose_text));
+      const rawCitationSummary = sanitizeUiText(strVal(rawSent.citation_summary));
       sentences.push({
         section_id: strVal(rawSent.section_id, pSecId),
         section_index: posInt(rawSent.section_index ?? pSecIdx),
-        section_heading: strVal(rawSent.section_heading, pSecHead),
+        section_heading: sanitizeUiText(strVal(rawSent.section_heading, pSecHead)),
         sentence_id: sentId,
         paragraph_index: posInt(rawSent.paragraph_index ?? pIdx),
         sentence_index: posInt(rawSent.sentence_index),
         prose_text: proseText,
-        display_text: strVal(rawSent.display_text, proseText),
+        display_text: sanitizeUiText(strVal(rawSent.display_text, proseText)),
         citation_summary: rawCitationSummary.trim() ? rawCitationSummary : summarizeCitations(citations),
         citations,
         origin: strVal(rawSent.origin),
@@ -365,14 +356,14 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
     rawFilter === "flagged" || rawFilter === "search" ? rawFilter : "section";
   const rawAdvisories = Array.isArray(candidate.advisories) ? candidate.advisories : [];
   const advisories = rawAdvisories
-    .map((item) => strVal(item).trim())
+    .map((item) => sanitizeUiText(strVal(item)).trim())
     .filter((item) => item.length > 0);
 
   return {
     schema_version: posInt(candidate.schema_version),
     active_essay_id: optStr(candidate.active_essay_id),
-    essay_title: strVal(candidate.essay_title),
-    essay_title_subtitle: strVal(candidate.essay_title_subtitle),
+    essay_title: sanitizeUiText(strVal(candidate.essay_title)),
+    essay_title_subtitle: sanitizeUiText(strVal(candidate.essay_title_subtitle)),
     referencing_style: strVal(candidate.referencing_style),
     phase: strVal(candidate.phase),
     ui_language: normalizeUiLang(candidate.ui_language),
@@ -521,7 +512,7 @@ export function buildDraftModelContextText(
 
   const overhead = UNTRUSTED_FENCE_OPEN.length + UNTRUSTED_FENCE_CLOSE.length + 2;
   const maxBodyLen = Math.max(0, MAX_ASK_TOTAL_CHARS - overhead);
-  let body = lines.join("\n");
+  let body = neutralizeUntrustedFences(lines.join("\n"));
   if (body.length > maxBodyLen) {
     body = `${body.slice(0, Math.max(0, maxBodyLen - 1))}…`;
   }
@@ -532,11 +523,11 @@ export function appendSentenceTextWithCitations(
   parent: HTMLElement,
   sent: DraftSentenceView,
 ): void {
-  const text = normalizeSentenceSpacing(sent.display_text);
+  const text = sanitizeUiText(normalizeSentenceSpacing(sent.display_text));
   const targets = Array.from(
     new Set(
       sent.citations
-        .map((c) => c.formatted.trim())
+        .map((c) => sanitizeUiText(c.formatted).trim())
         .filter((f) => f.length > 0),
     ),
   ).sort((a, b) => b.length - a.length);
@@ -589,7 +580,7 @@ export function buildDraftAskMessage(
     lang,
     sanitizeSingleLine(essayId, 64),
     sent.section_index,
-    sanitizeSingleLine(sent.section_heading, 160),
+    "",
     sent.paragraph_index,
     sent.sentence_index,
     scope,
@@ -644,23 +635,31 @@ function renderNoteBox(lang: UiLang, note: DraftSentenceNote): HTMLElement {
   const head = draftEl("div", "draft-note-head");
   head.appendChild(draftEl("span", "draft-note-kind", titleText));
   if (note.label) {
-    head.appendChild(draftEl("span", "draft-note-label", localizeKnownText(lang, note.label)));
+    head.appendChild(
+      draftEl("span", "draft-note-label", localizeKnownText(lang, sanitizeUiText(note.label))),
+    );
   }
   box.appendChild(head);
 
   if (note.detail) {
-    box.appendChild(draftEl("p", "draft-note-detail", note.detail));
+    box.appendChild(
+      draftEl("p", "draft-note-detail", sanitizeUiText(note.detail, { multiline: true })),
+    );
   }
   if (note.source_says) {
     const srcRow = draftEl("p", "draft-note-meta");
     srcRow.appendChild(draftEl("strong", undefined, `${t(lang, "card.paperSays")} `));
-    srcRow.appendChild(document.createTextNode(note.source_says));
+    srcRow.appendChild(
+      document.createTextNode(sanitizeUiText(note.source_says, { multiline: true })),
+    );
     box.appendChild(srcRow);
   }
   if (note.suggested_fix) {
     const fixRow = draftEl("p", "draft-note-meta");
     fixRow.appendChild(draftEl("strong", undefined, `${t(lang, "card.suggestedEdit")} `));
-    fixRow.appendChild(document.createTextNode(note.suggested_fix));
+    fixRow.appendChild(
+      document.createTextNode(sanitizeUiText(note.suggested_fix, { multiline: true })),
+    );
     box.appendChild(fixRow);
   }
   return box;
@@ -725,7 +724,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   for (const sec of payload.sections) {
     const opt = document.createElement("option");
     opt.value = sec.section_id;
-    const base = `${sec.index}. ${sec.heading}`;
+    const base = `${sec.index}. ${sanitizeUiText(sec.heading)}`;
     opt.textContent = sec.note_count > 0 ? `${base} (${sec.note_count})` : base;
     opt.selected = sec.section_id === currentSec.section_id;
     secSelect.appendChild(opt);
@@ -773,7 +772,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   wrap.appendChild(topBar);
 
   if (!isFiltered && currentSec.heading_subtitle) {
-    wrap.appendChild(draftEl("div", "draft-sec-subtitle", currentSec.heading_subtitle));
+    wrap.appendChild(draftEl("div", "draft-sec-subtitle", sanitizeUiText(currentSec.heading_subtitle)));
   }
 
   const actionRow = draftEl("div", "draft-action-row");
@@ -878,7 +877,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     const advBox = draftEl("div", "draft-advisories");
     advBox.setAttribute("role", "status");
     for (const adv of payload.advisories) {
-      advBox.appendChild(draftEl("div", "draft-advisory-item", adv));
+      advBox.appendChild(draftEl("div", "draft-advisory-item", sanitizeUiText(adv)));
     }
     wrap.appendChild(advBox);
   }
@@ -913,7 +912,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         draftEl("span", "draft-para-label", fmtDraftParagraphLabel(lang, para.paragraph_index)),
       );
       if (para.section_id !== prevSectionId) {
-        const secTagText = `${para.section_index}. ${para.section_heading}`;
+        const secTagText = `${para.section_index}. ${sanitizeUiText(para.section_heading)}`;
         const secTag = draftEl("span", "draft-para-sec-tag", secTagText);
         secTag.title = secTagText;
         head.appendChild(secTag);
@@ -930,7 +929,11 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           item.dataset.sentenceId = sent.sentence_id;
           item.title = t(lang, "badge.readOnly");
           item.appendChild(
-            draftEl("span", "draft-sent-text", normalizeSentenceSpacing(sent.display_text)),
+            draftEl(
+              "span",
+              "draft-sent-text",
+              sanitizeUiText(normalizeSentenceSpacing(sent.display_text)),
+            ),
           );
           sentList.appendChild(item);
           continue;
@@ -956,7 +959,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         const textSpan = draftEl(
           "span",
           "draft-sent-text",
-          normalizeSentenceSpacing(sent.display_text),
+          sanitizeUiText(normalizeSentenceSpacing(sent.display_text)),
         );
         btn.appendChild(textSpan);
 
@@ -1046,7 +1049,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           );
         }
         appendSentenceTextWithCitations(span, sent);
-        const accessibleBase = normalizeSentenceSpacing(sent.display_text);
+        const accessibleBase = sanitizeUiText(normalizeSentenceSpacing(sent.display_text));
         span.setAttribute(
           "aria-label",
           isFlagged && flagLabel ? `${accessibleBase} (${flagLabel})` : accessibleBase,
@@ -1090,7 +1093,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
             selectedSentence.paragraph_index,
           )
         : effectiveScope === "section"
-          ? `${selectedSentence.section_index}. ${selectedSentence.section_heading}`
+          ? `${selectedSentence.section_index}. ${sanitizeUiText(selectedSentence.section_heading)}`
           : fmtDraftLocation(
               lang,
               selectedSentence.section_index,
@@ -1110,8 +1113,8 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     }
     locWrap.appendChild(locRow);
     const citationLabel =
-      selectedSentence.citation_summary.trim() ||
-      summarizeCitations(selectedSentence.citations);
+      sanitizeUiText(selectedSentence.citation_summary).trim() ||
+      sanitizeUiText(summarizeCitations(selectedSentence.citations));
     if (effectiveScope === "sentence" && citationLabel) {
       const citeSep = lang === "en" ? ": " : "：";
       locWrap.appendChild(

@@ -15,6 +15,10 @@ from typing import Any, Final, Literal
 from mcp import types
 
 from essay_writer.domain.ir import PendingAction
+from essay_writer.mcp.capabilities import (
+    extract_capabilities_mapping,
+    supports_elicitation,
+)
 from essay_writer.mcp.popup_copy import (
     chat_fallback_message,
     checkpoint_popup_copy,
@@ -41,38 +45,20 @@ _ANSI_RE: Final[re.Pattern[str]] = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
 )
 
-
-def extract_capabilities_mapping(
-    client_capabilities: Mapping[str, Any] | None,
-) -> Mapping[str, Any] | None:
-    """Unwrap declared MCP client capabilities across 2025-11-25 and 2026-07-28 envelopes."""
-    if not isinstance(client_capabilities, Mapping):
-        return None
-    meta = client_capabilities.get("_meta")
-    if isinstance(meta, Mapping):
-        meta_caps = meta.get(types.CLIENT_CAPABILITIES_META_KEY)
-        if isinstance(meta_caps, Mapping):
-            return meta_caps
-    nested = client_capabilities.get("capabilities")
-    if isinstance(nested, Mapping):
-        return nested
-    return client_capabilities
-
-
-def supports_elicitation(client_capabilities: Mapping[str, Any] | None) -> bool:
-    """Return True when the host declares Form-mode MCP elicitation (2025-11-25 / 2026-07-28)."""
-    caps = extract_capabilities_mapping(client_capabilities)
-    if caps is None:
-        return False
-    raw = caps.get("elicitation")
-    if not isinstance(raw, Mapping):
-        return False
-    # Empty `{}` declares default form-mode elicitation per MCP 2025-11-25 compatibility rules.
-    if len(raw) == 0:
-        return True
-    if "form" in raw:
-        return isinstance(raw["form"], Mapping)
-    return False
+__all__ = [
+    "ElicitationOutcome",
+    "MIN_PROTOCOL_VERSION",
+    "MRTR_CONFIRM_INPUT_KEY",
+    "SUPPORTED_PROTOCOL_VERSIONS",
+    "attempt_form_elicitation",
+    "build_confirmation_prompt",
+    "build_elicitation_form_params",
+    "build_elicitation_request",
+    "build_mrtr_input_required",
+    "extract_capabilities_mapping",
+    "parse_elicitation_response",
+    "supports_elicitation",
+]
 
 
 def _resolve_popup_language(ui_language: str | None) -> UiLanguage:

@@ -81,11 +81,6 @@ def plant_gathered_source(seq: str) -> None:
     save_state(seq, state)
 
 
-def picked(draft: dict) -> dict:
-    """Arguments that pick the Confirm card on this stage draft."""
-    return {"cardAction": "save", "previewFingerprint": draft.get("digest")}
-
-
 def card_digest_for(seq: str, tool: str) -> str | None:
     """The previewFingerprint the last preview for this tool returned. None when none waits."""
     import json

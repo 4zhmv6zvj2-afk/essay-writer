@@ -44,10 +44,10 @@ from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     essay_dir,
-    refuse_system_source_path,
     sequence_dir,
     uploads_dir,
 )
+from essay_writer.workspace.system_paths import refuse_system_source_path
 
 
 def _offline_registry_check(

@@ -323,6 +323,12 @@ def test_backup_restore_rejects_instant_overwrite_shortcut_and_requires_confirma
     assert restored_via_tx is not None
     assert restored_via_tx.ir_sha256 == rev1.ir_sha256
 
+    # Restore strips approvals and writing-sheet status; student must re-approve before drafting.
+    assert store.is_plan_approved() is False
+    assert store.get_writing_sheet_status() == "pending"
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
+
     # Advance again to a newer revision to test live MCP Form Elicitation decline & accept.
     rev_elicit = commit_section(
         store,

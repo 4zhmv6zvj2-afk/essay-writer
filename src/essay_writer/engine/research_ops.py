@@ -479,6 +479,7 @@ def _run_semantic_plan_audit_best_effort(
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog | None,
     existing_loaded: LoadedEvidenceTexts | None,
+    persist_provenance: bool = True,
 ) -> tuple[tuple[GateFinding, ...], tuple[str, ...], dict[str, Any] | None]:
     if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
         return (), (), None
@@ -518,11 +519,7 @@ def _run_semantic_plan_audit_best_effort(
             raw_abs = meta.get("abstract")
             if isinstance(raw_abs, str) and raw_abs.strip():
                 abstracts_by_id[rec.source_id] = raw_abs.strip()
-        files_fp = evidence_files_fingerprint(
-            store.essay_id,
-            cited_catalog,
-            base_dir=base_dir,
-        )
+        files_fp = evidence_files_fingerprint(store.essay_id, cited_catalog, base_dir=base_dir)
         verdicts = audit_plan_evidence(
             store.essay_id,
             graph,
@@ -534,6 +531,7 @@ def _run_semantic_plan_audit_best_effort(
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
             is_archived=store.is_version_archived(),
+            persist_provenance=persist_provenance,
             sentinel_out=sentinel_out,
             fallback_out=fallback_out,
         )
@@ -564,12 +562,11 @@ def audit_claim_graph(
 ) -> ClaimGraphAuditResult:
     """Run structural lint, evidence audit (with best-effort quote texts), and disagreement extraction."""
     store_exists = store.exists()
-    resolved_graph = graph
+    saved_graph = store.load_claim_graph() if store_exists else None
+    resolved_graph = graph if graph is not None else saved_graph
     if resolved_graph is None:
-        loaded = store.load_claim_graph() if store_exists else None
-        if loaded is None:
-            raise ValueError("No argument plan is saved yet. Save your section plan first.")
-        resolved_graph = loaded
+        raise ValueError("No argument plan is saved yet. Save your section plan first.")
+    persist_prov = graph is None or (saved_graph is not None and graph == saved_graph)
 
     resolved_evidence = (
         evidence if evidence is not None else (store.load_evidence() if store_exists else None)
@@ -600,6 +597,7 @@ def audit_claim_graph(
         contract=resolved_contract,
         evidence=resolved_evidence,
         existing_loaded=loaded_sources,
+        persist_provenance=persist_prov,
     )
     return ClaimGraphAuditResult(
         graph=resolved_graph,

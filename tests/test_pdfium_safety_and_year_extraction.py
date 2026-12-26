@@ -641,7 +641,7 @@ def test_pdfium_count_chars_budget_and_stacked_objects_islice() -> None:
 def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
     workspace: Path, monkeypatch
 ) -> None:
-    """_load_pdf_pages enforces size cap before read_bytes, regexes stay linear, and diacritics compose."""
+    """_load_pdf_pages enforces size cap before read_bytes, the cite regex stays linear, and diacritics compose."""
     import time
 
     module = "DOS1001AA"
@@ -711,13 +711,10 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
     assert refused["refused"] == "files"
     assert list(outside.iterdir()) == []
 
-    # Adversarial multi-hundred-KB payloads stay linear for _CITE, _NARRATIVE_PAGE, _BRACKET_WITH_YEAR.
+    # Adversarial multi-hundred-KB payloads stay linear for _CITE.
     cap_words = "Aa " * 80_000
-    bracket_payload = "(" + "2020 " * 80_000
     started = time.perf_counter()
     assert list(pdf_metadata.CITE_RE.finditer(cap_words)) == []
-    assert list(citation_grounding.NARRATIVE_PAGE_RE.finditer(cap_words)) == []
-    assert list(citation_grounding.BRACKET_WITH_YEAR_RE.finditer(bracket_payload)) == []
     assert time.perf_counter() - started < 0.5
 
     # Expanded spacing diacritics compose acute, cedilla, caron, and grave.

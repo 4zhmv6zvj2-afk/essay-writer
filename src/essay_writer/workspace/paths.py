@@ -19,9 +19,35 @@ from essay_writer.workspace.durable import (
     is_allowed_os_link,
     is_link,
     read_json,
-    refuse_repo_write,
-    replace_secret_bytes,
     replace_text,
+)
+from essay_writer.workspace.path_case import (
+    is_relative_to_folded,
+    path_parts_folded,
+    paths_equal_folded,
+    relative_parts_folded,
+)
+from essay_writer.workspace.setup_adoption import (
+    adopt_legacy_setup,
+    beside_app_setup,
+    folder_from_setup,
+    legacy_beside_setup,
+)
+from essay_writer.workspace.system_paths import (
+    SENSITIVE_DIAGNOSTIC_AND_STATE_FILES,
+    refuse_system_source_path,
+)
+from essay_writer.workspace.system_paths import (
+    check_system_or_unc_candidate as _check_system_or_unc_candidate,
+)
+from essay_writer.workspace.system_paths import (
+    is_windows_drive_prefix as _is_windows_drive_prefix,
+)
+from essay_writer.workspace.system_paths import (
+    refuse_cross_essay_upload_source as _refuse_cross_essay_upload_source,
+)
+from essay_writer.workspace.system_paths import (
+    strip_win_device_prefix as _strip_win_device_prefix,
 )
 
 __all__ = ["is_allowed_os_link", "is_link"]
@@ -104,173 +130,6 @@ def local_setup_record() -> Path:
     return Path.home() / ".essay-writer" / "setup.json"
 
 
-_LEGACY_SKIP = frozenset(
-    {
-        ".essay-writer",
-        ".git",
-        ".venv",
-        "Desktop",
-        "Downloads",
-        "Library",
-        "Movies",
-        "Music",
-        "Pictures",
-        "Public",
-        "node_modules",
-        "venv",
-    }
-)
-
-
-def _product_checkout(folder: Path) -> bool:
-    """True when folder is an essay-writer checkout: pyproject and the package."""
-    try:
-        return (folder / "pyproject.toml").is_file() and (folder / "src" / "essay_writer").is_dir()
-    except OSError:
-        return False
-
-
-def _essay_writer_named(folder: Path) -> bool:
-    """True when a path part names the product folder, such as Essay-writer."""
-    for part in folder.parts:
-        folded = part.casefold().replace("_", "-").replace(" ", "-")
-        if folded in {"essay-writer", "essaywriter"}:
-            return True
-    return False
-
-
-def _is_legacy_roaming_root(folder: Path) -> bool:
-    try:
-        home = Path.home().resolve()
-        resolved = folder.expanduser().resolve()
-    except OSError:
-        return True
-    roots = {
-        Path("/").resolve(),
-        home,
-        home / "Desktop",
-        home / "Documents",
-        home / "Downloads",
-    }
-    return resolved in roots
-
-
-def _legacy_app_is_product(app: Path) -> bool:
-    """True when the record names a real product folder, not a writer's folder.
-
-    A genuine old install names an Essay-writer app path, or sits beside a
-    product checkout (pyproject.toml and src/essay_writer in the app folder or
-    its parent). Anything else is not adopted, so a stray home record cannot
-    redirect the workspace root or copy its secrets home.
-    """
-    return _essay_writer_named(app) or _product_checkout(app) or _product_checkout(app.parent)
-
-
-def _legacy_record(path: Path) -> bool:
-    """True when setup.json is the old beside-app record for a product app folder."""
-    if path.name != "setup.json" or is_link(path) or not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    folder = _folder_from_setup(data)
-    if not folder:
-        return False
-    try:
-        record_dir = path.resolve().parent
-        app_raw = Path(folder).expanduser()
-        if is_link(app_raw):
-            return False
-        app = app_raw.resolve()
-        if not app.is_dir() or _is_legacy_roaming_root(app):
-            return False
-        if record_dir != app.parent or not _legacy_app_is_product(app):
-            return False
-        for key in ("kb1_path", "kb1"):
-            raw_kb1 = data.get(key)
-            if isinstance(raw_kb1, str) and raw_kb1.strip():
-                kb1_raw = Path(raw_kb1.strip()).expanduser()
-                if is_link(kb1_raw):
-                    return False
-                kb1 = kb1_raw.resolve()
-                if (
-                    _is_legacy_roaming_root(kb1)
-                    or _product_checkout(kb1)
-                    or _product_checkout(kb1.parent)
-                    or kb1.parent != record_dir
-                ):
-                    return False
-        return True
-    except OSError:
-        return False
-
-
-def _legacy_beside_setup() -> Path | None:
-    """A setup.json written beside a product app before the home record existed.
-
-    The search stays two folders under the home directory, and only a record
-    that names a real product folder is adopted. The newest match wins.
-    """
-    home = Path.home()
-    if not home.is_dir():
-        return None
-    found: list[Path] = []
-
-    def consider(path: Path) -> None:
-        if _legacy_record(path):
-            found.append(path)
-
-    try:
-        children = list(home.iterdir())
-    except OSError:
-        return None
-    for child in children:
-        if (
-            is_link(child)
-            or not child.is_dir()
-            or child.name.startswith(".")
-            or child.name in _LEGACY_SKIP
-        ):
-            continue
-        consider(child / "setup.json")
-        try:
-            nested = list(child.iterdir())
-        except OSError:
-            continue
-        for grand in nested:
-            if (
-                is_link(grand)
-                or not grand.is_dir()
-                or grand.name.startswith(".")
-                or grand.name in _LEGACY_SKIP
-            ):
-                continue
-            consider(grand / "setup.json")
-    if not found:
-        return None
-    found.sort(key=lambda item: item.stat().st_mtime, reverse=True)
-    return found[0]
-
-
-def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
-    """Copy a product beside-app record into the home record later tools read."""
-    if is_link(legacy) or is_link(dest):
-        raise OSError("refusing symlink setup adoption path")
-    refuse_repo_write(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(dest, legacy.read_text(encoding="utf-8"))
-    secret = legacy.parent / "setup.secrets.json"
-    if is_link(secret) or not secret.is_file():
-        return
-    dest_secret = dest.parent / "setup.secrets.json"
-    if is_link(dest_secret):
-        raise OSError("refusing symlink secret destination")
-    replace_secret_bytes(dest_secret, secret.read_bytes())
-
-
 def _host_setup_file() -> Path:
     """Host cloud setup record. A test root must not read or replace this file."""
     return Path("/workspace") / SETUP_DIRNAME / "setup.json"
@@ -285,51 +144,9 @@ def _env_root_writes_beside(cloud: Path) -> bool:
     if not os.environ.get("ESSAY_WRITER_ROOT"):
         return False
     try:
-        return cloud.resolve() == _host_setup_file().resolve()
+        return paths_equal_folded(cloud.resolve(), _host_setup_file().resolve())
     except OSError:
         return True
-
-
-def _setup_names_app(path: Path) -> Path | None:
-    """App folder named by a setup.json that sits beside that folder."""
-    if path.name != "setup.json" or not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    folder = _folder_from_setup(data)
-    if not folder:
-        return None
-    try:
-        app = Path(folder).expanduser().resolve()
-        record = path.resolve()
-    except OSError:
-        return None
-    if record.parent != app.parent:
-        return None
-    return app
-
-
-def _beside_app_setup(root: Path) -> Path | None:
-    """setup.json beside the chosen app folder for this run.
-
-    The run root is that app folder, or a sibling of it when the root is only
-    isolating this run. The host cloud record and the home record are not read.
-    """
-    try:
-        root_resolved = root.expanduser().resolve()
-    except OSError:
-        root_resolved = root.expanduser()
-    candidate = root_resolved.parent / "setup.json"
-    app = _setup_names_app(candidate)
-    if app is None:
-        return None
-    if root_resolved == app or root_resolved.parent == app.parent:
-        return candidate
-    return None
 
 
 def setup_record_for_run() -> Path | None:
@@ -347,7 +164,14 @@ def setup_record_for_run() -> Path | None:
     raw = os.environ.get("ESSAY_WRITER_ROOT")
     if not isinstance(raw, str) or not raw.strip():
         return None
-    return _beside_app_setup(Path(raw))
+    return beside_app_setup(
+        Path(raw),
+        has_symlink_ancestor_fn=has_symlink_ancestor,
+        is_roam_root_fn=is_roam_root,
+    )
+
+
+_SETUP_SECRETS_NAME: Final[str] = "setup.secrets.json"
 
 
 def resolve_setup_record() -> Path | None:
@@ -368,11 +192,11 @@ def resolve_setup_record() -> Path | None:
         return path
     if has_cloud_workspace():
         return None
-    legacy = _legacy_beside_setup()
+    legacy = legacy_beside_setup()
     if legacy is None:
         return None
     try:
-        _adopt_legacy_setup(legacy, path)
+        adopt_legacy_setup(legacy, path, secret_filename=_SETUP_SECRETS_NAME)
     except OSError:
         return legacy
     return path if path.is_file() else legacy
@@ -391,19 +215,6 @@ def saved_setup_path() -> Path | None:
     if os.environ.get("ESSAY_WRITER_ROOT"):
         return None
     return local_setup_record()
-
-
-def _folder_from_setup(saved: dict) -> str | None:
-    """app_path is the folder later tools load. The word open is not a folder."""
-    for key in ("app_path", "app"):
-        raw = saved.get(key)
-        if not isinstance(raw, str):
-            continue
-        text = raw.strip()
-        if not text or text.casefold() == "open":
-            continue
-        return text
-    return None
 
 
 def load_saved_setup() -> dict | None:
@@ -466,7 +277,7 @@ def live_workspace_root() -> Path:
     if override:
         return Path(override).resolve()
     saved = load_saved_setup()
-    app = _folder_from_setup(saved) if saved else None
+    app = folder_from_setup(saved) if saved else None
     if app:
         return Path(app).expanduser().resolve()
     here = Path(__file__).resolve()
@@ -506,6 +317,7 @@ def _validate_id_segment(value: str) -> str:
         or ":" in value
     ):
         raise ValueError(f"Invalid essay id: {value!r}")
+    validate_windows_safe_segment(value)
     return value
 
 
@@ -772,26 +584,6 @@ def documents_root(override: Path | None = None) -> Path | None:
     return None
 
 
-_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/](?P<extra>[\\/]*)")
-_WIN_DEVICE_UNC_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[\\/]{2,4}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
-)
-
-
-def _strip_win_device_prefix(raw: str) -> tuple[str, bool]:
-    """Strip Windows ``\\\\?\\`` / ``\\\\.\\`` / ``\\\\?\\UNC\\`` device prefixes for matching."""
-    unc_match = _WIN_DEVICE_UNC_PREFIX_RE.match(raw)
-    if unc_match:
-        return "//" + raw[unc_match.end() :], True
-    dev_match = _WIN_DEVICE_PREFIX_RE.match(raw)
-    if dev_match:
-        tail = raw[dev_match.end() :]
-        if dev_match.group("extra") and not _is_windows_drive_prefix(tail):
-            return "/" + tail, False
-        return tail, False
-    return raw, False
-
-
 def _win_user_documents_chat_label(stripped_text: str) -> str | None:
     """Render a drive-qualified Windows path under ``user_documents_dir()`` without leaking prefix."""
     platform_name: str = sys.platform
@@ -828,7 +620,7 @@ def _same_path_norm(first: Path, second: Path) -> bool:
         second_resolved = second_exp
     first_norm = os.path.normcase(os.path.normpath(str(first_resolved)))
     second_norm = os.path.normcase(os.path.normpath(str(second_resolved)))
-    if first_norm == second_norm:
+    if first_norm == second_norm or paths_equal_folded(first_resolved, second_resolved):
         return True
     platform_name: str = sys.platform
     if platform_name == "win32":
@@ -949,14 +741,11 @@ def student_chat_path(raw: object) -> str:
     part_candidates.append(resolved.parts)
     for parts in part_candidates:
         folded = tuple(part.casefold() for part in parts)
-        if folded[:2] == ("/", "volumes") or folded[:3] == ("/", "private", "volumes"):
+        while folded[:4] == ("/", "system", "volumes", "data") or folded[:2] == ("/", "private"):
+            drop = 4 if folded[:4] == ("/", "system", "volumes", "data") else 2
+            parts, folded = ("/",) + parts[drop:], ("/",) + folded[drop:]
+        if folded[:2] == ("/", "volumes"):
             return "a folder you named on this computer"
-        if folded[:2] == ("/", "private"):
-            parts = ("/",) + parts[2:]
-            folded = ("/",) + folded[2:]
-        elif folded[:4] == ("/", "system", "volumes", "data"):
-            parts = ("/",) + parts[4:]
-            folded = ("/",) + folded[4:]
         if folded[:2] in {("/", "users"), ("/", "home")} and len(parts) >= 3:
             if len(parts) >= 4 and folded[3] == "documents":
                 documents_tail = "/".join(parts[4:])
@@ -984,10 +773,6 @@ _ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
     "OneDriveCommercial",
     "OneDriveConsumer",
 )
-
-
-def _is_windows_drive_prefix(raw: str) -> bool:
-    return len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":"
 
 
 def validate_windows_safe_segment(segment: str, *, reject_control_chars: bool = True) -> str:
@@ -1068,88 +853,6 @@ def onedrive_roots() -> tuple[Path, ...]:
     except (OSError, RuntimeError):
         pass
     return tuple(roots)
-
-
-_BLOCKED_POSIX_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
-    tuple(part.casefold() for part in root.parts)
-    for root in (
-        PurePosixPath("/etc"),
-        PurePosixPath("/private/etc"),
-        PurePosixPath("/System"),
-        PurePosixPath("/usr"),
-        PurePosixPath("/bin"),
-        PurePosixPath("/sbin"),
-        PurePosixPath("/proc"),
-        PurePosixPath("/sys"),
-        PurePosixPath("/dev"),
-    )
-)
-_BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        "windows",
-        "program files",
-        "program files (x86)",
-        "programdata",
-        "system volume information",
-        "$recycle.bin",
-        "recovery",
-    }
-)
-
-
-def _check_system_or_unc_candidate(candidate: Path) -> None:
-    raw_text = str(candidate)
-    stripped, is_device_unc = _strip_win_device_prefix(raw_text)
-    has_device_prefix = stripped != raw_text
-    raw_norm = raw_text.replace("\\", "/")
-    stripped_norm = stripped.replace("\\", "/")
-    if is_device_unc or stripped_norm.startswith("//"):
-        raise ValueError("Cannot upload files from network UNC paths.")
-    is_drive_path = (
-        len(stripped) >= 3
-        and stripped[0].isascii()
-        and stripped[0].isalpha()
-        and stripped[1:3] in {":\\", ":/"}
-    )
-    if has_device_prefix:
-        if not is_drive_path:
-            raise ValueError("Cannot upload files from Windows device paths.")
-    elif raw_norm.startswith("//"):
-        raise ValueError("Cannot upload files from network UNC paths.")
-    if is_drive_path:
-        win_path = PureWindowsPath(stripped.replace("/", "\\"))
-        if win_path == win_path.parent:
-            raise ValueError("Cannot upload files from a drive root.")
-        if (
-            len(win_path.parts) >= 2
-            and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
-        ):
-            raise ValueError("Cannot upload files from operating-system directories.")
-    if stripped_norm.startswith("/") and not stripped_norm.startswith("//"):
-        posix_folded = tuple(part.casefold() for part in PurePosixPath(stripped_norm).parts)
-        for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
-            if posix_folded[: len(root_parts)] == root_parts:
-                raise ValueError("Cannot upload files from operating-system directories.")
-    if not candidate.is_absolute():
-        return
-    folded_parts = tuple(part.casefold() for part in PurePosixPath(candidate.as_posix()).parts)
-    for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
-        if folded_parts[: len(root_parts)] == root_parts:
-            raise ValueError("Cannot upload files from operating-system directories.")
-
-
-def refuse_system_source_path(src: Path) -> None:
-    """Reject uploads sourced from POSIX or Windows OS directories, drive roots, or UNC paths.
-
-    Checks the raw lexical path first so UNC and OS-system paths are refused before
-    any ``resolve()`` or ``lstat()`` call touches the filesystem or network.
-    """
-    _check_system_or_unc_candidate(src)
-    try:
-        resolved = src.resolve()
-    except OSError:
-        return
-    _check_system_or_unc_candidate(resolved)
 
 
 def _is_windows_roam_root(raw_text: str) -> bool:
@@ -1246,46 +949,47 @@ def is_roam_root(path: Path) -> bool:
         resolved = path.expanduser().resolve()
     except OSError:
         resolved = Path(path.expanduser())
-    if resolved == resolved.parent or _is_windows_roam_root(str(resolved)):
+    if paths_equal_folded(resolved, resolved.parent) or _is_windows_roam_root(str(resolved)):
         return True
     home = Path.home().resolve()
-    if resolved == home or resolved == (home / "Documents").resolve():
+    try:
+        home_docs = (home / "Documents").resolve()
+    except OSError:
+        home_docs = home / "Documents"
+    if paths_equal_folded(resolved, home) or paths_equal_folded(resolved, home_docs):
         return True
     user_docs = user_documents_dir()
     if _same_path_norm(path, user_docs) or _same_path_norm(resolved, user_docs):
         return True
-    if resolved.parent == home and resolved.name.casefold().startswith("onedrive"):
+    if paths_equal_folded(resolved.parent, home) and resolved.name.casefold().startswith(
+        "onedrive"
+    ):
         return True
-    resolved_norm = os.path.normcase(os.path.normpath(str(resolved)))
     for od_root in onedrive_roots():
         try:
             od_resolved = od_root.resolve()
         except OSError:
             od_resolved = od_root
-        if resolved_norm == os.path.normcase(os.path.normpath(str(od_resolved))):
+        if paths_equal_folded(resolved, od_resolved):
             return True
     posix_raw = raw_str.replace("\\", "/")
     if posix_raw.startswith("/") and not posix_raw.startswith("//"):
-        posix_parts = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+        posix_parts = path_parts_folded(PurePosixPath(posix_raw))
         if posix_parts == ("/",) or (len(posix_parts) in (2, 3) and posix_parts[1] == "volumes"):
             return True
-    if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
+    if paths_equal_folded(resolved, Path("/Volumes").resolve()) or paths_equal_folded(
+        resolved, Path("/").resolve()
+    ):
         return True
     parts = resolved.parts
-    return len(parts) == 3 and parts[1] == "Volumes"
+    return len(parts) == 3 and parts[1].casefold() == "volumes"
 
 
 OS_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 MAX_UPLOAD_FILE_BYTES: Final[int] = 50 * 1024 * 1024
 _SEQUENCE_DB_NAME: Final[str] = "sequence.db"
-_SENSITIVE_UPLOAD_SOURCE_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        "setup.json",
-        "setup.secrets.json",
-        "incident.jsonl",
-        _SEQUENCE_DB_NAME,
-        ".sequence.db.lock",
-    }
+_SENSITIVE_UPLOAD_SOURCE_NAMES: Final[frozenset[str]] = (
+    SENSITIVE_DIAGNOSTIC_AND_STATE_FILES | frozenset({".sequence.db.lock"})
 )
 
 
@@ -1354,6 +1058,7 @@ def validate_upload_source_path(
     max_bytes: int = MAX_UPLOAD_FILE_BYTES,
 ) -> Path:
     """Validate an uploaded or roll-forward source path against secrets, dotfiles, volumes, cross-essay reads, and size."""
+    refuse_system_source_path(src)
     if refuse_internal_volume(src):
         raise ValueError("Files on protected volumes cannot be read here.")
     if is_link(src):
@@ -1372,6 +1077,7 @@ def validate_upload_source_path(
         raise
     except OSError as exc:
         raise ValueError("That file path is not valid.") from exc
+    _check_system_or_unc_candidate(resolved)
 
     leaf_folded = resolved.name.strip().casefold()
     if (
@@ -1383,14 +1089,14 @@ def validate_upload_source_path(
 
     try:
         ew_home = (Path.home() / ".essay-writer").resolve()
-        if resolved == ew_home or resolved.is_relative_to(ew_home):
+        if paths_equal_folded(resolved, ew_home) or is_relative_to_folded(resolved, ew_home):
             raise ValueError("Internal Essay Writer configuration files cannot be uploaded.")
     except OSError:
         pass
 
     ws_resolved = workspace_root().resolve()
-    in_ws = resolved == ws_resolved or resolved.is_relative_to(ws_resolved)
-    parts_to_check = resolved.relative_to(ws_resolved).parts if in_ws else resolved.parts
+    ws_rel = relative_parts_folded(resolved, ws_resolved)
+    parts_to_check = ws_rel if ws_rel is not None else path_parts_folded(resolved)
     if any(part.startswith(".") for part in parts_to_check if part not in {"", "."}):
         raise ValueError("Hidden files and dot-directories cannot be uploaded.")
 
@@ -1400,25 +1106,17 @@ def validate_upload_source_path(
             effective_mod = module_code(active_essay_id)
         except ValueError:
             effective_mod = None
+    effective_mod_folded = effective_mod.casefold() if effective_mod else None
 
-    # Block cross-essay reads inside Essay-writer/ and uploads/
-    essays_root = (ws_resolved / SETUP_DIRNAME).resolve()
-    if resolved.is_relative_to(essays_root):
-        rel_parts = resolved.relative_to(essays_root).parts
-        if rel_parts:
-            target_mod = rel_parts[0]
-            if effective_mod and target_mod != effective_mod:
-                raise ValueError("Files from another essay project cannot be uploaded here.")
-            if active_essay_id and len(rel_parts) >= 3 and rel_parts[1] == "versions":
-                active_dir = work_dir(active_essay_id).resolve()
-                if not resolved.is_relative_to(active_dir):
-                    raise ValueError("Files from another essay version cannot be uploaded here.")
-
-    uploads_root_resolved = (ws_resolved / "uploads").resolve()
-    if resolved.is_relative_to(uploads_root_resolved):
-        rel_up = resolved.relative_to(uploads_root_resolved).parts
-        if rel_up and effective_mod and rel_up[0] != effective_mod:
-            raise ValueError("Files from another module's uploads folder cannot be uploaded here.")
+    # Block cross-essay and cross-version reads inside Essay-writer/, uploads/, and KB1/
+    _refuse_cross_essay_upload_source(
+        resolved,
+        ws_resolved=ws_resolved,
+        kb1_root_path=kb1_root(),
+        setup_dirname=SETUP_DIRNAME,
+        effective_mod_folded=effective_mod_folded,
+        active_seq=sequence_number(active_essay_id) if active_essay_id else None,
+    )
 
     st = src.lstat()
     if stat.S_ISLNK(st.st_mode):
@@ -1470,6 +1168,7 @@ def resolve_upload_source_path(
             raise ValueError("File paths cannot climb out of their folder.")
         raw_path = Path(norm_source).expanduser()
         if raw_path.is_absolute():
+            _check_system_or_unc_candidate(raw_path)
             refuse_absolute_symlink_chain(raw_path)
             src = raw_path
         else:

@@ -47,7 +47,6 @@ from camp_cite.styles.harvard_ctr._audit import (
     score_ctr_style_detection,
 )
 from camp_cite.styles.harvard_ctr._authors import (
-    PARTICLES,
     accepted_author_variants,
     author_identity_key,
     cite_author_slots,
@@ -56,18 +55,14 @@ from camp_cite.styles.harvard_ctr._authors import (
     clean_text,
     format_cite_slots,
     format_harvard_author,
-    format_natural_initials_list,
     given_initials,
-    is_anonymous_periodical,
     join_authors,
     lead_surname,
     line_covers_cite,
-    line_names_surname,
     normalize_author,
     parse_authors,
     reference_sort_key,
     sort_name,
-    structured_author_text,
 )
 from camp_cite.styles.harvard_ctr._common import (
     extract_embedded_year,
@@ -78,16 +73,11 @@ from camp_cite.styles.harvard_ctr._common import (
 from camp_cite.styles.harvard_ctr._extended import ctr_in_text_name_and_year
 from camp_cite.styles.harvard_ctr._format import (
     StyledLine,
-    article_label,
-    doi_label,
     edition_label,
     format_reference,
     format_reference_styled,
-    issue_label,
     italicize_et_al_runs,
-    needs_accessed_date,
     split_chapter_container,
-    volume_label,
 )
 from camp_cite.styles.harvard_ctr._parse import (
     parse_citations as _parse_harvard_citations,
@@ -107,34 +97,25 @@ from camp_cite.styles.harvard_ctr.source_adapter import (
 )
 
 __all__ = [
-    "PARTICLES",
     "HarvardCtrPlugin",
     "StyledLine",
     "accepted_author_variants",
-    "article_label",
     "author_identity_key",
     "cite_name",
     "clean_str",
     "clean_text",
-    "compute_year_letters",
-    "doi_label",
     "edition_label",
     "format_harvard_author",
-    "format_natural_initials_list",
     "format_reference",
     "format_reference_styled",
     "given_initials",
-    "is_anonymous_periodical",
-    "issue_label",
     "italicize_et_al_runs",
     "join_authors",
     "lead_surname",
     "line_covers_cite",
-    "line_names_surname",
     "load_style",
     "mapping_to_source_card",
     "mark_span",
-    "needs_accessed_date",
     "normalize_author",
     "parse_authors",
     "reference_sort_key",
@@ -142,10 +123,8 @@ __all__ = [
     "sort_name",
     "source_card_to_mapping",
     "split_chapter_container",
-    "structured_author_text",
     "style_reference_line",
     "validate_citation_form",
-    "volume_label",
     "with_year_letter",
     "year_sort_key",
 ]
@@ -203,31 +182,6 @@ def year_sort_key(year: str) -> tuple[int, str]:
     if match:
         return (int(match.group(1)), year)
     return (10**9, year.casefold())
-
-
-def compute_year_letters(
-    sources: Sequence[tuple[str, Mapping[str, Any]]],
-    style: Mapping[str, Any],
-) -> dict[str, str]:
-    """Compute ``a``/``b``/... year suffixes for sources sharing author identity and year."""
-    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for ident, source in sources:
-        if not ident:
-            continue
-        title = fold_sort_text(clean_text(source.get("title")) or "")
-        key = (author_identity_key(source), _base_year(source, style))
-        groups.setdefault(key, []).append((title, ident))
-    letters: dict[str, str] = {}
-    for rows in groups.values():
-        seen: list[str] = []
-        for _title, ident in sorted(rows):
-            if ident not in seen:
-                seen.append(ident)
-        if len(seen) < 2:
-            continue
-        for index, ident in enumerate(seen):
-            letters[ident] = year_suffix_letter(index)
-    return letters
 
 
 def _compute_harvard_disambiguation(

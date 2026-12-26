@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
 import re
 import unicodedata
 import urllib.error
@@ -14,7 +13,7 @@ from typing import Any
 
 from essay_writer.research import registry_parse, safe_url
 from essay_writer.research.oa_links import extract_unpaywall_oa_urls
-from essay_writer.research.openalex_parse import record_from_openalex_work
+from essay_writer.research.openalex_parse import record_from_openalex_work, valid_lookup_url
 from essay_writer.research.registry_check import MAX_LOOKUP_BYTES as MAX_LOOKUP_BYTES
 from essay_writer.research.registry_check import USER_AGENT as USER_AGENT
 from essay_writer.research.registry_check import (
@@ -38,7 +37,6 @@ from essay_writer.research.sources import (
 _exact_crossref_title = registry_parse.exact_crossref_title
 _normalize_registry_title = registry_parse.normalize_registry_title
 _record_from_crossref_message = registry_parse.record_from_crossref_message
-_registry_title_matches = registry_parse.registry_title_matches
 _title_matches = registry_parse.title_matches
 _year_int = registry_parse.year_int
 
@@ -92,16 +90,19 @@ OPPOSING_MARKERS = (
 )
 
 
-def resolver_mode() -> str:
-    return os.environ.get("ESSAY_WRITER_RESOLVERS", "live").strip().casefold() or "live"
+resolver_mode = safe_url.resolver_mode
 
 
 def _lookup_json(url: str) -> dict[str, Any] | None:
     """GET one look-up URL through safe_url. A refusal, an HTTP error, or a miss is None."""
+    if safe_url.resolver_mode() != "live":
+        return None
     try:
         with safe_url.open_url(
             url,
             timeout=LOOKUP_TIMEOUT,
+            deadline_seconds=LOOKUP_TIMEOUT,
+            max_attempts=1,
             max_bytes=MAX_LOOKUP_BYTES,
             headers={"User-Agent": USER_AGENT},
             allowed_hosts=pinned_hosts_for_url(url),
@@ -119,14 +120,14 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
         UnicodeDecodeError,
         json.JSONDecodeError,
         RecursionError,
+        ValueError,
     ):
         return None
     return payload if isinstance(payload, dict) else None
 
 
 def _normalize_title(title: str) -> str:
-    collapsed = re.sub(r"\s+", " ", title.strip().casefold())
-    return collapsed
+    return re.sub(r"\s+", " ", title.strip().casefold())
 
 
 def _doi_in_text(doi: str, text: str) -> bool:
@@ -224,7 +225,7 @@ def _match_crossref_items(
 
 def crossref_doi_lookup(doi: str) -> LookupRecord | None:
     """Direct Crossref /works/{doi} lookup for metadata and Retraction Watch updates."""
-    if resolver_mode() == "fixture":
+    if safe_url.resolver_mode() != "live":
         return None
     cleaned = valid_doi(doi)
     if not cleaned:
@@ -269,6 +270,8 @@ def crossref_lookup(
         raw_items = message.get("items") if isinstance(message, Mapping) else None
         items = raw_items if isinstance(raw_items, list) else []
         return _match_crossref_items(items, query, wanted_year, wanted_author)
+    if safe_url.resolver_mode() != "live":
+        return None
 
     terms = [query]
     if surname:
@@ -363,8 +366,8 @@ def openalex_lookup(
     same-title work from another year or author is not a match, including
     when it is the first row.
     """
-    # OpenAlex is optional enrichment; fixture mode returns nothing (Crossref carries tests).
-    if resolver_mode() == "fixture":
+    # OpenAlex is optional enrichment; non-live modes return nothing (Crossref carries tests).
+    if safe_url.resolver_mode() != "live":
         return None
     wanted_year = _year_int(year)
     surname = _surname(author)
@@ -391,17 +394,22 @@ def openalex_lookup(
             continue
         if wanted_author and not _openalex_has_author(work, wanted_author):
             continue
-        return record_from_openalex_work(work)
+        return record_from_openalex_work(work, extra_secrets=_lookup_url_secrets())
     return None
+
+
+def _lookup_url_secrets(email: str = "") -> tuple[str, ...]:
+    return tuple(s for s in (email.strip(), unpaywall_email() or "", openalex_api_key() or "") if s)
 
 
 def doi_org_lookup(doi: str) -> LookupRecord | None:
     cleaned = valid_doi(doi)
     if not cleaned:
         return None
-    if resolver_mode() == "fixture":
-        if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]):
-            return dict(FIXTURE_SAMPLE)
+    mode = safe_url.resolver_mode()
+    if mode == "fixture":
+        return dict(FIXTURE_SAMPLE) if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]) else None
+    if mode != "live":
         return None
     url = f"https://doi.org/api/handles/{urllib.parse.quote(cleaned)}"
     payload = _lookup_json(url)
@@ -410,13 +418,14 @@ def doi_org_lookup(doi: str) -> LookupRecord | None:
     values = payload.get("values")
     if not isinstance(values, list):
         return None
+    secrets = _lookup_url_secrets()
     for item in values:
         if isinstance(item, dict) and item.get("type") == "URL":
             data = item.get("data", {})
-            if isinstance(data, dict):
-                value = data.get("value")
-                if isinstance(value, str) and value.strip():
-                    return {"doi": cleaned, "url": value.strip()}
+            if isinstance(data, dict) and (
+                target := valid_lookup_url(data.get("value"), extra_secrets=secrets)
+            ):
+                return {"doi": cleaned, "url": target}
     return None
 
 
@@ -437,26 +446,42 @@ def unpaywall_lookup(doi: str, email: str) -> LookupRecord | None:
     cleaned = valid_doi(doi, strict_prefix=False)
     if not cleaned:
         return None
-    if resolver_mode() == "fixture":
-        if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]):
-            return {"url": "https://example.org/fixture-open-access.pdf"}
+    mode = safe_url.resolver_mode()
+    if mode == "fixture":
+        return (
+            {"url": "https://example.org/fixture-open-access.pdf"}
+            if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"])
+            else None
+        )
+    if mode != "live":
         return None
-    url = unpaywall_doi_url(cleaned, email)
-    payload = _lookup_json(url)
+    payload = _lookup_json(unpaywall_doi_url(cleaned, email))
     if payload is None:
         return None
+    secrets = _lookup_url_secrets(email)
     best = payload.get("best_oa_location") or {}
-    mirrors = extract_unpaywall_oa_urls(payload, limit=5)
+    mirrors = [
+        m
+        for raw in extract_unpaywall_oa_urls(payload, limit=5)
+        if (m := valid_lookup_url(raw, extra_secrets=secrets))
+    ]
     if isinstance(best, dict):
-        landing = best.get("url_for_landing_page") or best.get("url")
-        if isinstance(landing, str) and landing.strip():
-            clean_landing = landing.strip()
+        clean_landing = valid_lookup_url(
+            best.get("url_for_landing_page") or best.get("url"), extra_secrets=secrets
+        )
+        if clean_landing:
             record: LookupRecord = {"url": clean_landing}
             if mirrors and (len(mirrors) > 1 or mirrors[0] != clean_landing):
                 record["oa_urls"] = mirrors
             return record
-    if mirrors:
-        return {"url": mirrors[0], "oa_urls": mirrors}
+    return {"url": mirrors[0], "oa_urls": mirrors} if mirrors else None
+
+
+def _copy_lookup_value(value: object) -> str | list[str] | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, list):
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()] or None
     return None
 
 
@@ -464,14 +489,8 @@ def _merge_record(target: LookupRecord, incoming: LookupRecord) -> None:
     for key, value in incoming.items():
         if key not in RESOLVER_FILLABLE or key in target:
             continue
-        if isinstance(value, str) and value.strip():
-            target[key] = value.strip()
-        elif isinstance(value, list):
-            cleaned_list = [
-                item.strip() for item in value if isinstance(item, str) and item.strip()
-            ]
-            if cleaned_list:
-                target[key] = cleaned_list
+        if (copied := _copy_lookup_value(value)) is not None:
+            target[key] = copied
     if incoming.get("retracted") == "true":
         target["retracted"] = "true"
     notice = incoming.get("retraction_doi")
@@ -488,59 +507,43 @@ def _lookup_chain(
 ) -> tuple[LookupRecord | None, list[ResolverCall]]:
     calls: list[ResolverCall] = []
     merged: LookupRecord = {}
-    mode = resolver_mode()
-    if mode == "off":
+    mode = safe_url.resolver_mode()
+    if mode not in {"live", "fixture"}:
         return None, calls
 
     fetch = fixture_crossref_fetch if mode == "fixture" else None
 
+    def _record_step(name: str, looked_up: str, rec: LookupRecord | None) -> LookupRecord | None:
+        calls.append(
+            {"name": name, "looked_up": looked_up, "result": "matched" if rec else "missed"}
+        )
+        if rec:
+            _merge_record(merged, rec)
+        return rec
+
     crossref_matched_doi = ""
     if title:
         looked_up = title.strip()
-        if fetch:
-            # Fixture mode: the sample row is the answer, so the gathered
-            # author and year are not checked against it.
-            record = crossref_lookup(looked_up, fetch=fetch)
-        else:
-            record = crossref_lookup(looked_up, year=year, author=author)
-        if record:
-            calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})
-            _merge_record(merged, record)
-            crossref_matched_doi = canonical_doi(record.get("doi"))
-        else:
-            calls.append({"name": "crossref", "looked_up": looked_up, "result": "missed"})
-        oa = openalex_lookup(looked_up, year=year, author=author)
-        if oa:
-            calls.append({"name": "openalex", "looked_up": looked_up, "result": "matched"})
-            _merge_record(merged, oa)
-        else:
-            calls.append({"name": "openalex", "looked_up": looked_up, "result": "missed"})
+        # Fixture mode: the sample row is the answer, so author/year are not checked against it.
+        rec = (
+            crossref_lookup(looked_up, fetch=fetch)
+            if fetch
+            else crossref_lookup(looked_up, year=year, author=author)
+        )
+        if matched := _record_step("crossref", looked_up, rec):
+            crossref_matched_doi = canonical_doi(matched.get("doi"))
+        _record_step("openalex", looked_up, openalex_lookup(looked_up, year=year, author=author))
 
     doi_key = doi_in_file or merged.get("doi")
     if doi_key:
         looked_up = canonical_doi(doi_key) or doi_key.strip()
         if mode != "fixture" and canonical_doi(looked_up) != crossref_matched_doi:
-            cr_doi = crossref_doi_lookup(looked_up)
-            if cr_doi:
-                calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})
-                _merge_record(merged, cr_doi)
-            else:
-                calls.append({"name": "crossref", "looked_up": looked_up, "result": "missed"})
-        record = doi_org_lookup(looked_up)
-        if record:
-            calls.append({"name": "doi.org", "looked_up": looked_up, "result": "matched"})
-            _merge_record(merged, record)
-        else:
-            calls.append({"name": "doi.org", "looked_up": looked_up, "result": "missed"})
+            _record_step("crossref", looked_up, crossref_doi_lookup(looked_up))
+        _record_step("doi.org", looked_up, doi_org_lookup(looked_up))
         email = unpaywall_email()
         if email:
-            record = unpaywall_lookup(looked_up, email)
-            if record:
-                calls.append({"name": "unpaywall", "looked_up": looked_up, "result": "matched"})
-                _merge_record(merged, record)
-            else:
-                calls.append({"name": "unpaywall", "looked_up": looked_up, "result": "missed"})
-        elif mode != "off":
+            _record_step("unpaywall", looked_up, unpaywall_lookup(looked_up, email))
+        else:
             calls.append(
                 {
                     "name": "unpaywall",
@@ -605,17 +608,9 @@ def apply_lookup_fields(
     for field in RESOLVER_FILLABLE:
         if field in updated:
             continue
-        value = record.get(field)
-        if isinstance(value, str) and value.strip():
-            updated[field] = value.strip()
+        if (copied := _copy_lookup_value(record.get(field))) is not None:
+            updated[field] = copied
             provenance[field] = "lookup"
-        elif isinstance(value, list):
-            cleaned_list = [
-                item.strip() for item in value if isinstance(item, str) and item.strip()
-            ]
-            if cleaned_list:
-                updated[field] = cleaned_list
-                provenance[field] = "lookup"
     if record.get("retracted") == "true":
         updated["retracted"] = True
         provenance["retracted"] = "lookup"
@@ -673,8 +668,6 @@ def field_provenance(source: dict[str, Any]) -> dict[str, str]:
             continue
         if field in explicit:
             mapping[field] = explicit[field]
-        elif field in RESOLVER_FILLABLE and explicit.get(field) == "lookup":
-            mapping[field] = "lookup"
         else:
             mapping[field] = "file"
     for field, origin in explicit.items():

@@ -17,10 +17,15 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.diagnostics.redaction import record_requests_debug
+from essay_writer.install.setup_paths import (
+    check_setup_folder_path,
+)
+from essay_writer.install.setup_paths import (
+    preserved_ui_language as _preserved_ui_language,
+)
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.student_voice import speak
 from essay_writer.workspace import durable as essay_durable
-from essay_writer.workspace import known_paths as essay_known_paths
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.confirm import (
@@ -33,6 +38,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.lexical_guards import validate_lexical_path_text
 from essay_writer.workspace.paths import recommended_paths
 from essay_writer.workspace.setup_store import (
     is_valid_api_key,
@@ -41,7 +47,6 @@ from essay_writer.workspace.setup_store import (
     secrets_path,
     write_secret_text,
 )
-from essay_writer.workspace.ui_language import MAX_SETUP_JSON_BYTES, normalize_ui_language
 
 TOOL = "essay_setup"
 
@@ -180,35 +185,7 @@ def _save_where(app: Path, kb1: Path) -> str | None:
 
 
 def _check_path(path: Path) -> str | None:
-    if _internal_volume(path):
-        return (
-            "That folder is not a named save path on this computer. "
-            "Save on a folder you name on this computer, or on the cloud computer."
-        )
-    if not path.is_absolute():
-        return (
-            "That path is not absolute. Name a full path, or omit both paths on the cloud computer."
-        )
-    if essay_known_paths.is_roam_root(path):
-        return "Name a dedicated folder, not home, whole Documents, or whole Volumes."
-    try:
-        resolved = path.resolve()
-        ws = essay_paths.workspace_root().resolve()
-        uploads_tree = (ws / "uploads").resolve()
-        if resolved == uploads_tree or uploads_tree in resolved.parents:
-            return "Choose a save folder outside uploads."
-        ew_tree = (ws / essay_paths.SETUP_DIRNAME).resolve()
-        if ew_tree in resolved.parents:
-            rel = resolved.relative_to(ew_tree).parts
-            if rel and essay_paths.ESSAY_ID.fullmatch(rel[0]):
-                return "Choose a save folder outside an essay module folder."
-    except OSError:
-        pass
-    if path.exists() and not path.is_dir():
-        return "That path is a file, so the folder was not created."
-    if path.name.casefold() == "open":
-        return "Name the save folder. The word open is not a folder."
-    return None
+    return check_setup_folder_path(path, internal_volume_fn=_internal_volume)
 
 
 def _door_dirs(app: Path, kb1: Path) -> list[Path]:
@@ -283,8 +260,26 @@ def _resolve_save_folders(
         and isinstance(kb1_path, str)
         and kb1_path.strip()
     ):
-        app = Path(app_path).expanduser()
-        kb1 = Path(kb1_path).expanduser()
+        try:
+            app = validate_lexical_path_text(
+                app_path.strip(),
+                label="app_path",
+                reject_traversal=True,
+                reject_backslash_root=True,
+            )
+            kb1 = validate_lexical_path_text(
+                kb1_path.strip(),
+                label="kb1_path",
+                reject_traversal=True,
+                reject_backslash_root=True,
+            )
+        except ValueError as exc:
+            return refuse(
+                "setup",
+                str(exc),
+                next="Choose a valid local folder, then run setup again.",
+                wrote=False,
+            )
     else:
         return refuse(
             "setup",
@@ -573,21 +568,6 @@ def _preview_setup_reply(
         + extra
     )
     return speak(body)
-
-
-def _preserved_ui_language(prior_record: bytes | None) -> str | None:
-    if prior_record is None or len(prior_record) > MAX_SETUP_JSON_BYTES:
-        return None
-    try:
-        loaded = json.loads(prior_record.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None
-    if not isinstance(loaded, dict) or "ui_language" not in loaded:
-        return None
-    try:
-        return normalize_ui_language(loaded["ui_language"], strict=True)
-    except ValueError:
-        return None
 
 
 def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:

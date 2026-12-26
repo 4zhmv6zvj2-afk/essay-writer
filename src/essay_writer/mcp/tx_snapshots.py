@@ -6,7 +6,7 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -15,6 +15,7 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import is_link
 from essay_writer.workspace.paths import (
     essay_id_error,
+    has_symlink_ancestor,
     kb1_module_dir,
     kb1_root,
     path_has_symlink_from,
@@ -90,12 +91,19 @@ def _sha256_file_bytes(path: Path) -> str:
                 pass
 
 
+def _link_target(path: Path) -> str:
+    try:
+        return os.readlink(path)
+    except OSError:
+        return "link"
+
+
 def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
     """Hash relative paths, sizes, sha256 digests, and symlink markers without following symlinks."""
-    if not root.exists() and not root.is_symlink():
+    if not root.exists() and not is_link(root):
         return []
-    if path_has_symlink_from(root, base_root) or root.is_symlink():
-        target = os.readlink(root) if root.is_symlink() else "ancestor"
+    if path_has_symlink_from(root, base_root) or is_link(root):
+        target = _link_target(root) if is_link(root) else "ancestor"
         return [{"path": ".", "symlink": True, "target": target}]
 
     def _raise_walk_error(exc: OSError) -> None:
@@ -106,16 +114,20 @@ def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
         dir_p = Path(dirpath)
         dirnames.sort()
         filenames.sort()
-        for dname in list(dirnames):
+        kept_dirnames: list[str] = []
+        for dname in dirnames:
             full_d = dir_p / dname
             rel_d = full_d.relative_to(root).as_posix()
-            if full_d.is_symlink():
-                entries.append({"path": rel_d, "symlink": True, "target": os.readlink(full_d)})
+            if is_link(full_d):
+                entries.append({"path": rel_d, "symlink": True, "target": _link_target(full_d)})
+            else:
+                kept_dirnames.append(dname)
+        dirnames[:] = kept_dirnames
         for fname in filenames:
             full_f = dir_p / fname
             rel_f = full_f.relative_to(root).as_posix()
-            if full_f.is_symlink():
-                entries.append({"path": rel_f, "symlink": True, "target": os.readlink(full_f)})
+            if is_link(full_f):
+                entries.append({"path": rel_f, "symlink": True, "target": _link_target(full_f)})
             else:
                 st = full_f.stat()
                 entries.append(
@@ -136,8 +148,10 @@ def _local_files_digest_entries(local_files: Sequence[str] | None) -> list[dict[
     entries: list[dict[str, Any]] = []
     for raw in sorted(set(str(p) for p in local_files)):
         path = Path(raw)
-        if path.is_symlink():
-            entries.append({"path": raw, "symlink": True, "target": os.readlink(path)})
+        if is_link(path):
+            entries.append({"path": raw, "symlink": True, "target": _link_target(path)})
+        elif has_symlink_ancestor(path):
+            entries.append({"path": raw, "symlink": True, "target": "ancestor"})
         elif path.is_file():
             st = path.stat()
             entries.append(
@@ -171,12 +185,12 @@ def module_delete_snapshot_sha256(
         seq_folder = sequence_dir(clean_module, num)
         ro = SequenceStore.open_readonly(seq_id)
         if ro.exists():
-            if ro.db_path.is_symlink() or path_has_symlink_from(ro.db_path, ws_root):
+            if path_has_symlink_from(ro.db_path, ws_root):
                 raise OSError(f"Refusing to snapshot symlinked database for {seq_id}.")
             ms = ro.load_latest_manuscript()
             ir_sha = ms.ir_sha256 if ms is not None else ""
             wal_path = ro.db_path.with_name(f"{ro.db_path.name}-wal")
-            if wal_path.is_symlink() or path_has_symlink_from(wal_path, ws_root):
+            if path_has_symlink_from(wal_path, ws_root):
                 raise OSError(f"Refusing to snapshot symlinked WAL file for {seq_id}.")
             wal_sha = _sha256_file_bytes(wal_path) if wal_path.is_file() else ""
             seq_entries.append(
@@ -205,3 +219,18 @@ def module_delete_snapshot_sha256(
             "local_files": _local_files_digest_entries(local_files),
         }
     )
+
+
+def scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip internal preview fingerprint metadata from module-delete resolution payloads."""
+    out = dict(resolution)
+    action_data = out.get("action")
+    if isinstance(action_data, Mapping):
+        clean_action = dict(action_data)
+        payload = clean_action.get("payload")
+        if isinstance(payload, Mapping):
+            clean_action["payload"] = {
+                k: v for k, v in payload.items() if k != "internal_preview_fp"
+            }
+        out["action"] = clean_action
+    return out

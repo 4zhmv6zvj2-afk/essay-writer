@@ -33,6 +33,15 @@ from essay_writer.engine.fsm import resume_status
 from essay_writer.engine.research_ops import ResearchProviders
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
+from essay_writer.mcp.capabilities import (
+    extract_protocol_version as _extract_protocol_version,
+)
+from essay_writer.mcp.capabilities import (
+    extract_request_capabilities as _extract_request_capabilities,
+)
+from essay_writer.mcp.capabilities import (
+    supports_elicitation,
+)
 from essay_writer.mcp.common import (
     format_student_error,
     make_result,
@@ -47,7 +56,6 @@ from essay_writer.mcp.elicitation import (
     attempt_form_elicitation,
     build_mrtr_input_required,
     parse_elicitation_response,
-    supports_elicitation,
 )
 from essay_writer.mcp.progress import (
     build_request_progress_reporter,
@@ -82,6 +90,11 @@ from essay_writer.mcp.tool_ui_draft import (
 from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
 from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
+from essay_writer.mcp.tx_fallback import (
+    safe_mark_chat_fallback,
+    safe_record_dispatch_chat_fallback,
+)
+from essay_writer.mcp.wire_guards import reject_wire_db_path as _reject_wire_db_path
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import check_two_registry_existence
@@ -122,7 +135,7 @@ __all__ = [
 ]
 
 
-def dispatch_writer_tool(
+def _dispatch_writer_tool_inner(
     name: str,
     arguments: Mapping[str, Any] | None = None,
     *,
@@ -234,6 +247,7 @@ def dispatch_writer_tool(
 
 _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_draft", "commit_section"): frozenset({"commit_section"}),
+    ("essay_draft", "writing_sheet_import"): frozenset({"writing_sheet_import"}),
     ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
     ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
     ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
@@ -244,6 +258,26 @@ _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_project", "clone"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
     ("essay_intake", "upload_file"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
 }
+
+
+def dispatch_writer_tool(
+    name: str,
+    arguments: Mapping[str, Any] | None = None,
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+    protocol_version: str | None = None,
+) -> types.CallToolResult:
+    """Stateless dispatcher for the 7 writer tools (never exposes ``essay_review``)."""
+    result = _dispatch_writer_tool_inner(
+        name, arguments, client_capabilities=client_capabilities, protocol_version=protocol_version
+    )
+    args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
+    return safe_record_dispatch_chat_fallback(
+        result,
+        tool=name,
+        action=str(args.get("action") or "unknown"),
+        essay_id=optional_str(args, "essay_id"),
+    )
 
 
 def _uses_mrtr_elicitation(protocol_version: str | None) -> bool:
@@ -543,6 +577,15 @@ def _resolve_mrtr_resumption(
             }
             if outcome.fallback_reason:
                 conf["fallback_reason"] = outcome.fallback_reason
+            fb_err = safe_mark_chat_fallback(
+                cleaned_tx_id,
+                tool=tool_name,
+                action=action_name,
+                essay_id=essay_id,
+                reason=outcome.fallback_reason or "mrtr_fallback",
+            )
+            if fb_err is not None:
+                return fb_err
             return make_result(
                 tool=tool_name,
                 action=action_name,
@@ -643,6 +686,15 @@ async def _maybe_resolve_with_elicitation(
             if outcome.fallback_reason:
                 conf["fallback_reason"] = outcome.fallback_reason
             updated_data["confirmation"] = conf
+        fb_err = safe_mark_chat_fallback(
+            tx_id,
+            tool=tool_name,
+            action=action_name,
+            essay_id=essay_id,
+            reason=outcome.fallback_reason or "elicitation_fallback",
+        )
+        if fb_err is not None:
+            return fb_err
         return make_result(
             tool=tool_name,
             action=action_name,
@@ -735,71 +787,6 @@ def dispatch_reviewer_tool(
             next_step=next_step,
             essay_id=essay_id,
         )
-
-
-def _reject_wire_db_path(
-    tool_name: str,
-    arguments: Mapping[str, Any] | None,
-) -> types.CallToolResult | None:
-    """Refuse any caller-supplied ``db_path`` argument over the MCP wire boundary."""
-    if not isinstance(arguments, Mapping) or "db_path" not in arguments:
-        return None
-    action = str(arguments.get("action") or "")
-    essay_id = optional_str(arguments, "essay_id")
-    return make_result(
-        tool=tool_name,
-        action=action or "unknown",
-        ok=False,
-        error_code="invalid-input",
-        summary="Custom database paths are not allowed.",
-        essay_id=essay_id,
-    )
-
-
-def _caps_to_dict(raw: Any) -> dict[str, Any]:
-    if raw is None:
-        return {}
-    if hasattr(raw, "model_dump"):
-        dumped = raw.model_dump(by_alias=True, exclude_none=True)
-        return dict(dumped) if isinstance(dumped, Mapping) else {}
-    if isinstance(raw, Mapping):
-        return dict(raw)
-    return {}
-
-
-def _extract_protocol_version(ctx: Any) -> str | None:
-    raw = getattr(ctx, "protocol_version", None)
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    session = getattr(ctx, "session", None)
-    session_raw = getattr(session, "protocol_version", None)
-    if isinstance(session_raw, str) and session_raw.strip():
-        return session_raw.strip()
-    return None
-
-
-def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
-    session = getattr(ctx, "session", None)
-    # Prefer ServerSession.client_capabilities (2026-07-28+) over legacy client_params.capabilities.
-    caps = getattr(session, "client_capabilities", None)
-    if caps is None:
-        client_params = getattr(session, "client_params", None)
-        caps = getattr(client_params, "capabilities", None)
-    merged_caps: dict[str, Any] = {}
-    has_caps = False
-    if caps is not None and (isinstance(caps, Mapping) or hasattr(caps, "model_dump")):
-        merged_caps.update(_caps_to_dict(caps))
-        has_caps = True
-
-    meta = getattr(ctx, "meta", None)
-    if isinstance(meta, Mapping):
-        meta_caps = meta.get(types.CLIENT_CAPABILITIES_META_KEY)
-        if meta_caps is not None and (
-            isinstance(meta_caps, Mapping) or hasattr(meta_caps, "model_dump")
-        ):
-            merged_caps.update(_caps_to_dict(meta_caps))
-            has_caps = True
-    return merged_caps if has_caps else None
 
 
 async def _enforce_min_protocol_version(

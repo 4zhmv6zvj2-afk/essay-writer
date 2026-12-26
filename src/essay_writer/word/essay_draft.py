@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import base64
 import io
-import os
 import re
-import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -34,7 +32,6 @@ from essay_writer.citations.citation_grounding import (
     apply_opened_citation,
 )
 from essay_writer.citations.cite_open import read_gathered_text
-from essay_writer.citations.pdf_gaps import pdf_magic
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import saved_sources as _saved_sources
@@ -73,10 +70,10 @@ from essay_writer.word.docx_primitives import (
     style_document,
 )
 from essay_writer.word.draft_length import HOUSE_MODEL, student_review_text, trim_model_line
+from essay_writer.word.papers_zip import is_pdf_file as _is_pdf_file
+from essay_writer.word.papers_zip import write_papers_zip
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import (
-    NEW_FILE_MODE,
-    atomic_replace,
     refuse_repo_write,
     replace_bytes,
     replace_text,
@@ -226,60 +223,6 @@ def write_annotation_docx(
                 written = body.add_run(written_text)
                 font(written, 12)
     save_docx(path, document)
-
-
-def _is_pdf_file(path: Path) -> bool:
-    if path.suffix.lower() != ".pdf" or path.is_symlink() or not path.is_file():
-        return False
-    try:
-        with path.open("rb") as handle:
-            head = handle.read(16)
-    except OSError:
-        return False
-    return pdf_magic(head)
-
-
-def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
-    """Real PDFs only. Markdown and any other file stay out of the zip."""
-    members: list[tuple[str, Path]] = []
-    taken: set[str] = set()
-    for candidate in candidates:
-        if not _is_pdf_file(candidate):
-            continue
-        name = candidate.name
-        stem = candidate.stem
-        suffix = 2
-        while name in taken:
-            name = f"{stem}-{suffix}.pdf"
-            suffix += 1
-        taken.add(name)
-        members.append((name, candidate))
-    target = Path(path)
-    refuse_repo_write(target)
-    if target.is_symlink():
-        raise OSError(f"{target.name} cannot be a symlink.")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-        dir=target.parent,
-    )
-    os.close(fd)
-    temporary = Path(tmp_name)
-    replaced = False
-    try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, candidate in members:
-                archive.write(candidate, arcname=name)
-        with temporary.open("r+b") as written:
-            os.fsync(written.fileno())
-        os.chmod(temporary, NEW_FILE_MODE)
-        atomic_replace(temporary, target)
-        replaced = True
-    finally:
-        if not replaced:
-            temporary.unlink(missing_ok=True)
-    return [name for name, _candidate in members]
 
 
 def _leftover_sentence(item: Mapping[str, object]) -> str:
@@ -550,7 +493,11 @@ def gathered_pdfs(essay_id: str, sources: list[dict[str, Any]]) -> list[Path]:
             return
 
         decision = allow_research_path(essay_id, raw.strip())
-        if decision.get("allowed") is not True:
+        if decision.get("allowed") is not True or decision.get("kind") not in {
+            "uploads",
+            "workflow",
+            "kb1",
+        }:
             return
         path = Path(str(decision["path"]))
         if path in seen:

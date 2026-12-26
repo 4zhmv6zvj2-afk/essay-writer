@@ -16,7 +16,7 @@ from essay_writer.domain.source_relevance import (
     sanitize_evidence_text,
 )
 from essay_writer.research import safe_url
-from essay_writer.research.oa_links import extract_openalex_oa_urls
+from essay_writer.research.oa_links import clean_http_url, extract_openalex_oa_urls
 from essay_writer.research.registry_check import (
     OPENALEX_ALLOWED_HOSTS,
     is_pinned_registry_url,
@@ -26,9 +26,9 @@ from essay_writer.research.registry_parse import (
     MAX_REGISTRY_FIELD_CHARS,
     MAX_REGISTRY_NAME_CHARS,
     MAX_REGISTRY_TITLE_CHARS,
+    UNSAFE_REGISTRY_CHARS_RE,
     clean_registry_str,
     extract_capped_contributors,
-    first_clean_str,
     scrub_registry_text,
     year_int,
 )
@@ -95,6 +95,8 @@ def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
         return False
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
         return False
+    if UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
+        return False
     try:
         parsed = urllib.parse.urlsplit(cleaned)
         _ = parsed.port
@@ -118,6 +120,15 @@ def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
             if any(variant in cleaned or variant.casefold() in folded for variant in encoded):
                 return False
     return redaction.scrub_preserving_paths(cleaned, secrets) == cleaned
+
+
+def valid_lookup_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> str | None:
+    """Return a clean, BiDi-free, secret-free http(s) lookup URL or None."""
+    cleaned = clean_http_url(raw)
+    if not cleaned or UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
+        return None
+    secrets = tuple(s for s in extra_secrets if s)
+    return cleaned if _is_safe_oa_url(cleaned, extra_secrets=secrets) else None
 
 
 def openalex_oa_pdf_url(
@@ -226,12 +237,6 @@ def openalex_abstract_from_index(
     if not final or (drop_placeholder and is_placeholder_abstract(final)):
         return ""
     return final
-
-
-def _clean_text(
-    raw: object, max_chars: int = MAX_REGISTRY_NAME_CHARS, *, strip: bool = False
-) -> str:
-    return clean_registry_str(raw, max_chars=max_chars, strip_markup=strip)
 
 
 def _clean_and_scrub(
@@ -388,18 +393,33 @@ def record_from_openalex_work(
 ) -> dict[str, Any]:
     """Convert an OpenAlex work payload into a normalized lookup record."""
     record: dict[str, Any] = {}
-    if doi := canonical_doi(_clean_text(work.get("doi"), MAX_REGISTRY_FIELD_CHARS)):
+    if doi := canonical_doi(
+        _clean_and_scrub(work.get("doi"), MAX_REGISTRY_FIELD_CHARS, extra_secrets=extra_secrets)
+    ):
         record["doi"] = doi
     if title := (
-        _clean_text(work.get("title"), MAX_REGISTRY_TITLE_CHARS, strip=True)
-        or _clean_text(work.get("display_name"), MAX_REGISTRY_TITLE_CHARS, strip=True)
+        _clean_and_scrub(
+            work.get("title"),
+            MAX_REGISTRY_TITLE_CHARS,
+            strip=True,
+            extra_secrets=extra_secrets,
+        )
+        or _clean_and_scrub(
+            work.get("display_name"),
+            MAX_REGISTRY_TITLE_CHARS,
+            strip=True,
+            extra_secrets=extra_secrets,
+        )
     ):
         record["title"] = title
     if authors := openalex_authors(work, extra_secrets=extra_secrets):
         record["authors"] = authors
-    if raw_type := (_clean_text(work.get("type_crossref")) or _clean_text(work.get("type"))):
+    if raw_type := (
+        _clean_and_scrub(work.get("type_crossref"), extra_secrets=extra_secrets)
+        or _clean_and_scrub(work.get("type"), extra_secrets=extra_secrets)
+    ):
         record["source_type"] = raw_type
-    if pub_date := _clean_text(work.get("publication_date")):
+    if pub_date := _clean_and_scrub(work.get("publication_date"), extra_secrets=extra_secrets):
         record["published_date"] = pub_date
     pub_year = year_int(work.get("publication_year"))
     if pub_year is not None and 1000 <= pub_year <= 2100:
@@ -415,17 +435,34 @@ def record_from_openalex_work(
     primary = work.get("primary_location")
     source = primary.get("source") if isinstance(primary, Mapping) else None
     if isinstance(source, Mapping):
-        if short_name := _clean_text(source.get("abbreviated_title"), strip=True):
+        if short_name := _clean_and_scrub(
+            source.get("abbreviated_title"), strip=True, extra_secrets=extra_secrets
+        ):
             record["container_title_short"] = short_name
-        issn_val = _clean_text(source.get("issn_l")) or first_clean_str(
-            source.get("issn"), max_chars=MAX_REGISTRY_NAME_CHARS
-        )
+        raw_issn = source.get("issn")
+        issn_val = _clean_and_scrub(source.get("issn_l"), extra_secrets=extra_secrets)
+        if not issn_val:
+            if isinstance(raw_issn, list):
+                issn_val = next(
+                    (
+                        cleaned
+                        for item in raw_issn
+                        if (cleaned := _clean_and_scrub(item, extra_secrets=extra_secrets))
+                    ),
+                    "",
+                )
+            else:
+                issn_val = _clean_and_scrub(raw_issn, extra_secrets=extra_secrets)
         if issn_val:
             record["issn"] = issn_val
-        if host_org := _clean_text(source.get("host_organization_name"), strip=True):
+        if host_org := _clean_and_scrub(
+            source.get("host_organization_name"), strip=True, extra_secrets=extra_secrets
+        ):
             record["publisher"] = host_org
-    if oa_url := _clean_text(
-        openalex_oa_url(work, extra_secrets=extra_secrets), MAX_REGISTRY_TITLE_CHARS
+    if oa_url := _clean_and_scrub(
+        openalex_oa_url(work, extra_secrets=extra_secrets),
+        MAX_REGISTRY_TITLE_CHARS,
+        extra_secrets=extra_secrets,
     ):
         record["url"] = oa_url
     if is_retracted_source(work):

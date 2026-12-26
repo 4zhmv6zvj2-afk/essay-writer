@@ -256,6 +256,7 @@ def test_a_5xx_retries_then_falls_back(workspace, monkeypatch):
 
 @pytest.mark.parametrize("body", [b"{", b'{"results":'])
 def test_malformed_json_names_the_next_step_and_writes_nothing(workspace, monkeypatch, body):
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public(monkeypatch)
     seq = open_sequence()
     marker = _marker(seq)
@@ -464,3 +465,11 @@ def test_a_page_cap_stops_a_cursor_that_keeps_changing(workspace, monkeypatch):
     card = search._build_floor_card("How do ports shape coastal trade?", seq)
     assert calls["n"] == 2
     assert "page_stop" not in card["openalex"]
+
+
+def test_refusal_detail_handles_huge_json_integer() -> None:
+    huge = b'{"n": ' + (b"9" * 5000) + b"}"
+    assert search._refusal_detail(500, huge) == "HTTP 500"
+    assert search._refusal_detail(429, huge) == "HTTP 429"
+    huge_cap = b'{"error": "hard_cap_reached", "n": ' + (b"9" * 5000) + b"}"
+    assert search._refusal_detail(429, huge_cap) == search._QUOTA_CAP_DETAIL

@@ -397,7 +397,7 @@ def _body_signals_authentication_error(body: bytes | None) -> bool:
         return False
     try:
         payload = json.loads(sample)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return False
     if not isinstance(payload, dict):
         return False

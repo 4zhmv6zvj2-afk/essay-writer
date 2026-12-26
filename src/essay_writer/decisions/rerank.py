@@ -18,7 +18,6 @@ from essay_writer.domain.source_relevance import (
     RelevanceContext,
     StudyType,
     apply_decision_verdicts,
-    sanitize_decision_text,
     select_decision_batch_indices,
 )
 from essay_writer.research import safe_url
@@ -102,9 +101,9 @@ def _build_rerank_payload(
         paper_records.append(
             (
                 pid,
-                sanitize_decision_text(cand.get("title"), max_chars=300),
+                scrub_audit_text(cand.get("title"), max_chars=300),
                 year_val,
-                sanitize_decision_text(raw_topic, max_chars=120),
+                scrub_audit_text(raw_topic, max_chars=120),
                 _effective_candidate_abstract(cand),
             )
         )
@@ -172,7 +171,7 @@ def _build_rerank_payload(
                 "title": title,
                 "year": year_val,
                 "primary_topic": topic,
-                "abstract": sanitize_decision_text(raw_abs, max_chars=abs_limit),
+                "abstract": scrub_audit_text(raw_abs, max_chars=abs_limit),
             }
             for pid, title, year_val, topic, raw_abs in active_records
         ]
@@ -456,7 +455,9 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     elif sentinel_flag is False and sentinel_out is not None:
         sentinel_out.setdefault(adapter.SENTINEL_QUESTION_ID, False)
 
-    verdicts_by_index = _answers_to_verdicts(answers, active_prefix_map)
+    verdicts_by_index = (
+        _answers_to_verdicts(answers, active_prefix_map) if sentinel_flag is False else {}
+    )
     if not verdicts_by_index:
         tracker.record_local_fallback()
         adapter.emit_decision_diagnostic(

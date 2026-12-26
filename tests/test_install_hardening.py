@@ -463,32 +463,53 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
 
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
-    """The secret helper passes 0600 at creation and tightens an existing file."""
+    """The secret helper passes 0600 / private NTFS ACL at creation and tightens an existing file."""
+    from essay_writer.workspace import durable
     from essay_writer.workspace.setup_store import write_secret_text
 
     target = tmp_path / "setup.secrets.json"
-    modes: list[int] = []
-    real_open = os.open
-
-    def spy_open(path, flags, mode=0o777):
-        modes.append(mode)
-        return real_open(path, flags, mode)
-
-    monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
-
-    write_secret_text(target, '{"a": "b"}\n')
-
-    assert modes == [0o600]
     if sys.platform != "win32":
-        assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+        modes: list[int] = []
+        real_open = os.open
 
-    target.chmod(0o644)
-    write_secret_text(target, '{"c": "d"}\n')
+        def spy_open(path, flags, mode=0o777):
+            modes.append(mode)
+            return real_open(path, flags, mode)
 
-    if sys.platform != "win32":
+        monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
+
+        write_secret_text(target, '{"a": "b"}\n')
+
+        assert modes == [0o600]
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
+        assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+
+        target.chmod(0o644)
+        write_secret_text(target, '{"c": "d"}\n')
+
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
+    else:
+        win32_calls = 0
+        real_win32_create = durable.create_secret_temp_file_win32
+
+        def spy_win32_create(directory, prefix, suffix):
+            nonlocal win32_calls
+            win32_calls += 1
+            return real_win32_create(directory, prefix, suffix)
+
+        monkeypatch.setattr(durable, "create_secret_temp_file_win32", spy_win32_create)
+
+        write_secret_text(target, '{"a": "b"}\n')
+
+        assert win32_calls == 1
+        assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+
+        target.chmod(0o644)
+        write_secret_text(target, '{"c": "d"}\n')
+
+        assert win32_calls == 2
+        assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
 
 
 def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
@@ -521,6 +542,7 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
 
 def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     """The remembered Mac folder store is a secret file at 0600."""
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
@@ -1640,3 +1662,38 @@ def test_upload_zip_rejects_compression_ratio_bombs_across_all_entry_points(
         )
         assert res["ok"] is False, candidate.name
         assert not dest.exists()
+
+
+@pytest.mark.skipif(os.name == "nt" or sys.platform == "win32", reason="POSIX mode bits")
+def test_safe_beside_mirror_dir_rejects_world_writable_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import setup_store
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    candidate = tmp_path / "app-parent"
+    candidate.mkdir()
+    os.chmod(candidate, 0o777)  # noqa: S103
+    try:
+        assert setup_store.safe_beside_mirror_dir(candidate) is False
+    finally:
+        os.chmod(candidate, 0o700)
+
+
+def test_is_world_writable_dir_returns_false_on_nt_with_linux_sys_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace.system_paths import is_world_writable_dir
+
+    candidate = tmp_path / "nt-dir"
+    candidate.mkdir()
+    was_nt = os.name == "nt"
+    if not was_nt:
+        os.chmod(candidate, 0o777)  # noqa: S103
+    try:
+        monkeypatch.setattr(os, "name", "nt")
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert is_world_writable_dir(candidate) is False
+    finally:
+        if not was_nt:
+            os.chmod(candidate, 0o700)

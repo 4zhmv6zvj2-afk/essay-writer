@@ -1103,3 +1103,322 @@ def test_read_snapshot_released_before_disk_and_gates(
         )
         for s in watched_stores:
             assert s._snapshot_active is False
+
+
+def _sample_manuscript_for_store(sequence_id: str, revision: int):
+    from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit
+
+    return ManuscriptIR(
+        sequence_id=sequence_id,
+        revision=revision,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (SentenceUnit(sentence_id="s1", text=f"Text {revision}.", origin="assistant"),),
+                ),
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_write_tx_and_open_connection_refuse_symlink_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    db_path = ws / "MOD1001" / "versions" / "1" / "sequence.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1001-1", db_path=db_path)
+    store.initialize()
+
+    decoy = tmp_path / f"outside{suffix}"
+    decoy.write_bytes(b"decoy")
+    sidecar = db_path.with_name(f"{db_path.name}{suffix}")
+    sidecar.symlink_to(decoy)
+
+    with pytest.raises(OSError, match="symlink"):
+        with store._write_tx():
+            pass
+    with pytest.raises(OSError, match="symlink"):
+        with store.open_connection():
+            pass
+
+
+def test_is_recorded_compiled_deliverable_rejects_sidecar_oversized_and_stale_ir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = ws / "MOD1002" / "versions" / "1"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1002-1", db_path=seq_dir / "sequence.db")
+    ms = _sample_manuscript_for_store("MOD1002-1", 1)
+    store.save_manuscript(ms)
+
+    docx_path = seq_dir / "final.docx"
+    payload = b"PK\x03\x04valid-deliverable-bytes"
+    docx_path.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={"docx_path": docx_path.name},
+        deliverable_hashes={docx_path.name: digest},
+    )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is True
+
+    # 1. Symlinked sidecar on sequence.db fails closed
+    decoy = tmp_path / "sidecar.wal"
+    decoy.write_bytes(b"x")
+    wal = seq_dir / "sequence.db-wal"
+    wal.symlink_to(decoy)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+    wal.unlink()
+
+    # 2. Deliverable exceeding MAX_DELIVERABLE_BYTES fails closed
+    monkeypatch.setattr(seq_db_mod, "MAX_DELIVERABLE_BYTES", len(payload) - 1, raising=False)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+    monkeypatch.setattr(seq_db_mod, "MAX_DELIVERABLE_BYTES", 200 * 1024 * 1024, raising=False)
+
+    # 3. Symlinked deliverable file fails closed
+    sym_docx = seq_dir / "sym.docx"
+    sym_docx.symlink_to(docx_path)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, sym_docx) is False
+
+    # 4. Stale compiled_ir_sha256 (newer manuscript revision) fails closed
+    ms2 = _sample_manuscript_for_store("MOD1002-1", 2)
+    store.save_manuscript(ms2)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
+    # 5. Fallback provenance event with mismatched ir_sha256 fails closed
+    with store._write_tx() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            ("compiled_ir_sha256", ms2.ir_sha256),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            ("compiled_deliverables_json", json.dumps({"docx_path": docx_path.name})),
+        )
+        conn.execute(
+            "INSERT INTO provenance_events (event_type, actor, summary, details_json, created_at) "
+            "VALUES ('compiled', 'system', 'stale', ?, '2026-01-01T00:00:00+00:00')",
+            (
+                json.dumps(
+                    {
+                        "ir_sha256": ms.ir_sha256,
+                        "docx_file": docx_path.name,
+                        "docx_sha256": digest,
+                    }
+                ),
+            ),
+        )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
+    # 6. Empty ir_sha256 row in manuscript_revisions fails closed
+    with store._write_tx() as conn:
+        conn.execute(
+            "INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at) "
+            "VALUES (3, '', '{}', '2026-01-01T00:00:00+00:00')"
+        )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
+
+def test_load_compiled_deliverables_rejects_traversal_hidden_and_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = ws / "MOD1003" / "versions" / "1"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1003-1", db_path=seq_dir / "sequence.db")
+    ms = _sample_manuscript_for_store("MOD1003-1", 1)
+    store.save_manuscript(ms)
+
+    outside = tmp_path / "outside.docx"
+    outside.write_bytes(b"outside")
+    escaped_link = seq_dir / "escape.docx"
+    escaped_link.symlink_to(outside)
+
+    valid_bare = seq_dir / "ok.docx"
+    valid_bare.write_bytes(b"ok")
+    valid_rel = ws / "output" / "essay.docx"
+    valid_rel.parent.mkdir(parents=True, exist_ok=True)
+    valid_rel.write_bytes(b"rel")
+
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={
+            "docx_path": "ok.docx",
+            "findings_path": "output/essay.docx",
+            "traversal_path": "../../outside.docx",
+            "hidden_path": ".hidden/secret.docx",
+            "abs_outside_path": str(outside),
+            "symlink_escape_path": "escape.docx",
+        },
+    )
+    loaded = store.load_compiled_deliverables(ms.ir_sha256)
+    assert loaded == {
+        "docx_path": str(valid_bare),
+        "findings_path": str(valid_rel),
+    }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fd hardening check")
+def test_harden_private_dir_rejects_links_and_uses_nofollow_fchmod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import durable
+
+    real_dir = tmp_path / "real"
+    real_dir.mkdir(mode=0o755)
+    sym_dir = tmp_path / "sym"
+    sym_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(OSError):
+        durable.harden_private_dir(sym_dir, 0o700)
+    assert (real_dir.stat().st_mode & 0o777) == 0o755
+
+    junc_dir = tmp_path / "junc"
+    junc_dir.mkdir(mode=0o755)
+    real_is_junction = getattr(Path, "is_junction", None)
+    monkeypatch.setattr(
+        Path,
+        "is_junction",
+        lambda self: (
+            True
+            if self == junc_dir
+            else (bool(real_is_junction(self)) if callable(real_is_junction) else False)
+        ),
+        raising=False,
+    )
+    with pytest.raises(OSError):
+        durable.harden_private_dir(junc_dir, 0o700)
+
+    monkeypatch.setattr(durable, "_win32_locking_available", lambda: False)
+    seen_flags: list[int] = []
+    real_open = os.open
+
+    def _spy_open(path: os.PathLike[str] | str, flags: int, *args: int) -> int:
+        if Path(path) == real_dir:
+            seen_flags.append(flags)
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(os, "open", _spy_open)
+    durable.harden_private_dir(real_dir, 0o700)
+    expected_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    assert seen_flags == [expected_flags]
+    assert (real_dir.stat().st_mode & 0o777) == 0o700
+
+    # Fail closed on OSError from fchmod rather than silently swallowing it.
+    def _boom_fchmod(_fd: int, _mode: int) -> None:
+        raise OSError("fchmod failed")
+
+    monkeypatch.setattr(os, "fchmod", _boom_fchmod)
+    with pytest.raises(OSError, match="fchmod failed"):
+        durable.harden_private_dir(real_dir, 0o700)
+
+
+def test_win32_set_dir_dacl_opens_reparse_point_and_fails_closed(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from essay_writer.workspace import windows_acl
+
+    target = tmp_path / "private"
+    target.mkdir()
+    calls: dict[str, object] = {"closed": 0, "set_calls": []}
+
+    class _FakeK32:
+        def CreateFileW(self, name, access, share, sa, disp, flags, template):
+            calls["create"] = (name, access, share, disp, flags)
+            return 42
+
+        def GetFileInformationByHandle(self, handle, info_ptr):
+            calls["info_handle"] = handle
+            return 1
+
+        def CloseHandle(self, handle):
+            calls["closed"] = int(calls["closed"]) + 1  # type: ignore[arg-type]
+            return 1
+
+    class _FakeA32:
+        def SetSecurityInfo(self, handle, obj_type, sec_info, owner, group, dacl, sacl):
+            calls["set_calls"].append((handle, obj_type, sec_info, dacl))  # type: ignore[attr-defined]
+            return 0
+
+    k32 = _FakeK32()
+    a32 = _FakeA32()
+    info = SimpleNamespace(dwFileAttributes=windows_acl._FILE_ATTRIBUTE_DIRECTORY)
+    windows_acl.win32_set_dir_dacl(
+        k32,
+        a32,
+        target,
+        dacl_ptr=object(),
+        dacl_ptr_value=123,
+        invalid_handle=-1,
+        get_last_error=lambda: 0,
+        get_file_attributes=lambda _k32, _h: info.dwFileAttributes,
+    )
+    assert calls["closed"] == 1
+    assert len(calls["set_calls"]) == 1  # type: ignore[arg-type]
+    create_flags = calls["create"][4]  # type: ignore[index]
+    assert create_flags & windows_acl._FILE_FLAG_BACKUP_SEMANTICS
+    assert create_flags & windows_acl._FILE_FLAG_OPEN_REPARSE_POINT
+
+    # Reparse point fails closed without calling SetSecurityInfo.
+    calls["set_calls"] = []
+    calls["closed"] = 0
+    with pytest.raises(OSError):
+        windows_acl.win32_set_dir_dacl(
+            k32,
+            a32,
+            target,
+            dacl_ptr=object(),
+            dacl_ptr_value=123,
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+            get_file_attributes=lambda _k32, _h: (
+                windows_acl._FILE_ATTRIBUTE_DIRECTORY | windows_acl._FILE_ATTRIBUTE_REPARSE_POINT
+            ),
+        )
+    assert calls["set_calls"] == []
+    assert calls["closed"] == 1
+
+    # Non-directory fails closed without calling SetSecurityInfo.
+    calls["closed"] = 0
+    with pytest.raises(OSError):
+        windows_acl.win32_set_dir_dacl(
+            k32,
+            a32,
+            target,
+            dacl_ptr=object(),
+            dacl_ptr_value=123,
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+            get_file_attributes=lambda _k32, _h: 0,
+        )
+    assert calls["set_calls"] == []
+    assert calls["closed"] == 1
