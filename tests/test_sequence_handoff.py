@@ -1404,3 +1404,29 @@ def test_import_refuses_deep_and_oversized_int_json(
     )
     res_huge_extra = essay_handoff("import", step="preview", archive_path=str(huge_extra_zip))
     assert res_huge_extra["ok"] is False
+
+
+def test_import_rejects_unicode_canonical_member_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    nfc = "sequence/caf\u00e9.json"
+    nfd = "sequence/cafe\u0301.json"
+    collision_zip = _build_handoff_zip(
+        tmp_path / "unicode-collision.zip",
+        {
+            "sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n',
+            nfc: b'{"variant": "nfc"}\n',
+            nfd: b'{"variant": "nfd"}\n',
+        },
+    )
+    res = essay_handoff("import", step="preview", archive_path=str(collision_zip))
+    assert res["ok"] is False
+    assert res["refused"] == "handoff"
+    assert res["wrote"] is False
+    assert res["stored"] is False
+    assert "duplicate" in res["reason"].casefold()
+    assert not (ws / "Essay-writer" / "MOD1004AA").exists()
