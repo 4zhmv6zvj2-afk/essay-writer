@@ -1144,7 +1144,6 @@ def test_roll_forward_replay_after_publish_crash_never_creates_duplicate_v3(
     assert sequence_numbers("DUR101") == [1, 2]
     assert is_chat_fallback(tx_id) is False
 
-    # Even if cloud sync resurrects the ledger while V2 exists, replay fails closed without creating V3.
     ledger_file.parent.mkdir(parents=True, exist_ok=True)
     ledger_file.write_text(saved_ledger_text, encoding="utf-8")
     resurrected = dispatch_writer_tool(
@@ -1157,7 +1156,6 @@ def test_roll_forward_replay_after_publish_crash_never_creates_duplicate_v3(
     assert sequence_numbers("DUR101") == [1, 2]
     assert not ledger_file.exists()
 
-    # Direct execute_roll_forward_payload with child_num=2 also refuses duplicate creation.
     with pytest.raises(ValueError, match="DUR101-2 already exists"):
         rf_mod.execute_roll_forward_payload(
             {
@@ -1292,7 +1290,6 @@ def test_transient_confirm_error_preserves_chat_fallback_while_crash_prevents_re
     assert store.load_pending_tx(tx_id) is None
     assert is_chat_fallback(tx_id) is False
 
-    # F10a: crash or post-commit error after approve_plan commits leaves pending_tx consumed.
     seq2, store2, _ = _seed_approved_essay("DUR302", 1, approve_plan=False)
     staged2 = dispatch_writer_tool(
         "essay_research",
@@ -1316,54 +1313,16 @@ def test_transient_confirm_error_preserves_chat_fallback_while_crash_prevents_re
     assert store2.load_pending_tx(tx2) is None
 
 
-def test_corrupt_db_backup_restore_recovers_unarchived_and_refuses_archived_markers(
+def test_mcp_backup_restore_fails_closed_on_corrupt_db_and_version_archive_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.diagnostics.pack_backup import create_sequence_backup
-    from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir
+    from essay_writer.workspace.paths import ARCHIVED_NAME
 
     setup_workspace(tmp_path, monkeypatch)
     seq_id, store, seq_folder = _seed_approved_essay("DUR401", 1, approve_plan=True)
     snap = create_sequence_backup(seq_id, reason="good")
-    orig_contract = store.load_contract()
-    assert orig_contract is not None
 
-    # Corrupt live sequence.db -> MCP restore recovers cleanly.
-    store.db_path.write_bytes(b"CORRUPT-TORN-BYTES")
-    rec = dispatch_writer_tool(
-        "essay_system",
-        {
-            "action": "backups",
-            "mode": "restore",
-            "essay_id": seq_id,
-            "snapshot": snap["snapshot_id"],
-        },
-    )
-    assert rec.is_error is False, rec.structured_content
-    assert rec.structured_content is not None
-    assert rec.structured_content["data"]["recovered_corrupt_db"] is True
-    restored_contract = store.load_contract()
-    assert restored_contract is not None and restored_contract.question == orig_contract.question
-
-    # Corrupt DB + module-level archived.json MUST fail closed with version-archived-readonly.
-    store.db_path.write_bytes(b"CORRUPT-TORN-BYTES")
-    mod_marker = essay_dir("DUR401") / ARCHIVED_NAME
-    mod_marker.write_text('{"archived": true}\n', encoding="utf-8")
-    ref_mod = dispatch_writer_tool(
-        "essay_system",
-        {
-            "action": "backups",
-            "mode": "restore",
-            "essay_id": seq_id,
-            "snapshot": snap["snapshot_id"],
-        },
-    )
-    assert ref_mod.is_error is True and ref_mod.structured_content is not None
-    assert ref_mod.structured_content["error_code"] == "version-archived-readonly"
-    assert store.db_path.read_bytes() == b"CORRUPT-TORN-BYTES"
-    mod_marker.unlink()
-
-    # Corrupt DB + version-level archived.json MUST fail closed with version-archived-readonly.
     ver_marker = seq_folder / ARCHIVED_NAME
     ver_marker.write_text('{"archived": true}\n', encoding="utf-8")
     ref_ver = dispatch_writer_tool(
@@ -1377,15 +1336,10 @@ def test_corrupt_db_backup_restore_recovers_unarchived_and_refuses_archived_mark
     )
     assert ref_ver.is_error is True and ref_ver.structured_content is not None
     assert ref_ver.structured_content["error_code"] == "version-archived-readonly"
-    assert store.db_path.read_bytes() == b"CORRUPT-TORN-BYTES"
     ver_marker.unlink()
 
-    # Symlinked sequence.db MUST still refuse with symlink-refused.
-    outside_db = tmp_path / "outside.db"
-    outside_db.write_bytes(b"CORRUPT-TORN-BYTES")
-    store.db_path.unlink()
-    store.db_path.symlink_to(outside_db)
-    ref_sym = dispatch_writer_tool(
+    store.db_path.write_bytes(b"CORRUPT-TORN-BYTES")
+    ref_corrupt = dispatch_writer_tool(
         "essay_system",
         {
             "action": "backups",
@@ -1394,9 +1348,9 @@ def test_corrupt_db_backup_restore_recovers_unarchived_and_refuses_archived_mark
             "snapshot": snap["snapshot_id"],
         },
     )
-    assert ref_sym.is_error is True and ref_sym.structured_content is not None
-    assert ref_sym.structured_content["error_code"] == "symlink-refused"
-    assert outside_db.read_bytes() == b"CORRUPT-TORN-BYTES"
+    assert ref_corrupt.is_error is True and ref_corrupt.structured_content is not None
+    assert ref_corrupt.structured_content["error_code"] == "storage-error"
+    assert store.db_path.read_bytes() == b"CORRUPT-TORN-BYTES"
 
 
 def test_stale_claimed_files_are_swept_safely_without_touching_live_or_symlink_entries(

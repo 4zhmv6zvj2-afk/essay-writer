@@ -1,4 +1,4 @@
-"""Shared durability, claim-sweeping, plan-binding, and corrupt-restore helpers for MCP transactions."""
+"""Shared claim-sweeping and transient-recovery helpers for MCP staged transactions."""
 
 from __future__ import annotations
 
@@ -8,14 +8,12 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
-from essay_writer.diagnostics.pack_backup import restore_sequence_backup, verify_sequence_backup
 from essay_writer.domain.ir import PendingAction
-from essay_writer.engine.fsm import WorkflowGateError
-from essay_writer.mcp.archive_guard import check_corrupt_restore_target
+from essay_writer.mcp.archive_guard import is_sqlite_error
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import atomic_replace
 from essay_writer.workspace.paths import path_has_symlink_from, sequence_dir, workspace_root
@@ -43,7 +41,8 @@ def _is_pid_alive(pid: int) -> bool:
     return True
 
 
-def _remove_empty_dir(pending_dir: Path) -> None:
+def remove_empty_dir(pending_dir: Path) -> None:
+    """Remove ``pending_dir`` quietly when it exists and is empty."""
     try:
         if pending_dir.is_dir() and not any(pending_dir.iterdir()):
             pending_dir.rmdir()
@@ -76,7 +75,7 @@ def sweep_stale_claimed_files(pending_dir: Path, ws_root: Path) -> None:
             continue
         if not _is_pid_alive(pid) or age >= _STALE_CLAIM_TTL_SECONDS:
             entry.unlink(missing_ok=True)
-    _remove_empty_dir(pending_dir)
+    remove_empty_dir(pending_dir)
 
 
 def make_workspace_claim_hooks(
@@ -114,7 +113,6 @@ def make_workspace_claim_hooks(
         if after_cleanup is not None:
             after_cleanup(pending)
         sweep_stale_claimed_files(pending_dir, ws_root)
-        _remove_empty_dir(pending_dir)
 
     return _claim, _cleanup
 
@@ -138,7 +136,7 @@ def roll_forward_child_exists(pending: PendingAction) -> bool:
 
 
 def _is_recoverable_confirm_error(exc: Exception) -> bool:
-    if isinstance(exc, RuntimeError) or (type(exc).__module__ or "").startswith("sqlite3"):
+    if isinstance(exc, RuntimeError) or is_sqlite_error(exc):
         return True
     if isinstance(exc, OSError) and not isinstance(exc, (FileNotFoundError, PermissionError)):
         err_text = exc.strerror if isinstance(exc.strerror, str) else str(exc)
@@ -175,98 +173,3 @@ def restore_pending_tx_if_recoverable(
             store.save_pending_tx(claimed_action[0])
     except Exception:
         return
-
-
-def require_plan_approved_for_sheet(store: SequenceStore, action_verb: str) -> str:
-    """Require an approved current plan before writing-sheet import or skip and return its SHA."""
-    plan_sha = store.current_plan_sha256() if store.exists() else None
-    if not plan_sha or not store.is_plan_approved():
-        raise WorkflowGateError(
-            "plan-approval-required",
-            f"Approve your essay plan first before {action_verb}.",
-            next_step=(
-                "Review and approve your assignment summary and section argument plan, "
-                f"then try {action_verb} again."
-            ),
-        )
-    return plan_sha
-
-
-def verify_writing_sheet_skip_plan(
-    store: SequenceStore,
-    payload: Mapping[str, Any],
-    *,
-    tx_id: str | None = None,
-) -> None:
-    """Verify plan approval and ``plan_sha256`` binding before confirming ``writing_sheet_skip``."""
-    raw_plan_sha = payload.get("plan_sha256")
-    expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
-    current_plan_sha = store.current_plan_sha256() if store.exists() else None
-    if (
-        not store.exists()
-        or not store.is_plan_approved()
-        or not expected_plan_sha
-        or current_plan_sha is None
-        or current_plan_sha != expected_plan_sha
-    ):
-        if tx_id and store.exists() and not store.is_version_archived():
-            store.discard_pending_tx(tx_id)
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Your assignment summary or argument plan is unapproved or changed after this writing-sheet preview was created. Review and approve the plan, then skip the writing sheet again.",
-            next_step="Review and approve your assignment summary and section argument plan, then try skipping the writing sheet again.",
-        )
-
-
-def maybe_recover_corrupt_restore(
-    seq_id: str,
-    action: str,
-    args: Mapping[str, Any],
-    db_override: Path | None,
-    archived_refused: Any,
-    make_result_fn: Callable[..., Any],
-) -> Any:
-    """Recover a genuinely corrupt unarchived ``sequence.db`` during backup restore, else fail closed."""
-    sc = getattr(archived_refused, "structured_content", None)
-    if not (isinstance(sc, Mapping) and sc.get("error_code") == "storage-error"):
-        return archived_refused
-    corrupt_ok, archive_code = check_corrupt_restore_target(seq_id, db_override)
-    if archive_code == "version-archived-readonly":
-        return make_result_fn(
-            tool="essay_system",
-            action=action,
-            ok=False,
-            error_code="version-archived-readonly",
-            essay_id=seq_id,
-            phase="COMPLETE",
-            summary=(
-                f"Version {seq_id} is finished and archived so your approved Word file "
-                "stays protected. Start a new version to make changes."
-            ),
-            next_step="Upload your edited Word file or start a new version to make changes.",
-            data={"read_only": True, "version_archived": True},
-        )
-    if not corrupt_ok:
-        return archived_refused
-    raw_snap = args.get("snapshot")
-    if not isinstance(raw_snap, str) or not raw_snap.strip():
-        raise ValueError("Please provide the backup snapshot name to restore.")
-    snapshot_id = raw_snap.strip()
-    verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
-    restored = restore_sequence_backup(
-        seq_id,
-        snapshot_id,
-        db_path=db_override,
-        expected_sha256=verified["sequence_db_sha256"],
-    )
-    return make_result_fn(
-        tool="essay_system",
-        action=action,
-        ok=True,
-        summary=(
-            f"Restored backup {restored['snapshot_id']} to recover the damaged essay "
-            f"database for {seq_id}."
-        ),
-        essay_id=seq_id,
-        data={"staged": False, "recovered_corrupt_db": True, "result": restored},
-    )

@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.mcp.tx_durability import (
     make_workspace_claim_hooks,
+    remove_empty_dir,
     restore_pending_tx_if_recoverable,
     roll_forward_child_exists,
     sweep_stale_claimed_files,
@@ -472,14 +473,6 @@ def _load_workspace_action(
     return pending
 
 
-def _remove_empty_dir(pending_dir: Path) -> None:
-    try:
-        if pending_dir.is_dir() and not any(pending_dir.iterdir()):
-            pending_dir.rmdir()
-    except OSError:
-        pass
-
-
 def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
     raw_tx_id: object = tx_id
     if not isinstance(raw_tx_id, str):
@@ -496,7 +489,7 @@ def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
     if not target.is_file():
         return False
     target.unlink(missing_ok=True)
-    _remove_empty_dir(pending_dir)
+    remove_empty_dir(pending_dir)
     return True
 
 
@@ -510,7 +503,11 @@ def stage_roll_forward_action(
     payload: dict[str, Any],
     created_at: str | None = None,
 ) -> PendingAction:
-    """Stage a durable roll-forward or module-reopen preview without touching ``versions/N/``."""
+    """Stage a durable roll-forward or module-reopen preview without touching ``versions/N/``.
+
+    Stored outside ``Essay-writer/<module>/`` so frozen archived versions and module archive
+    markers remain byte-for-byte untouched throughout preview, cancel, and refusal flows.
+    """
     return _stage_workspace_action(
         dirname=_ROLL_FORWARD_PENDING_DIRNAME,
         allowed_actions=ROLL_FORWARD_STAGED_ACTIONS,
@@ -639,7 +636,10 @@ def resolve_roll_forward_action[T](
     on_confirm: Callable[[dict[str, Any]], T],
 ) -> ConfirmResolution[T]:
     """Resolve a non-mutating staged roll-forward/reopen preview with zero writes to ``versions/N``."""
-    claim_fn, cleanup_fn = make_workspace_claim_hooks(_ROLL_FORWARD_PENDING_DIRNAME, "Roll-forward")
+    claim_fn, cleanup_fn = make_workspace_claim_hooks(
+        _ROLL_FORWARD_PENDING_DIRNAME,
+        "Roll-forward",
+    )
     return _resolve_tx_lifecycle(
         tx_id,
         decision=decision,

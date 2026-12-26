@@ -33,6 +33,7 @@ from essay_writer.mcp.confirm_mw import stage_pending_action
 from essay_writer.mcp.draft_writing_sheet import (
     has_inline_writing_sheet_args,
     parse_seed_notes_from_args,
+    require_plan_approved_for_sheet,
     stage_writing_sheet_import,
 )
 from essay_writer.mcp.elicitation import (
@@ -40,7 +41,6 @@ from essay_writer.mcp.elicitation import (
     supports_elicitation,
 )
 from essay_writer.mcp.transactions import resolve_staged_tx
-from essay_writer.mcp.tx_durability import require_plan_approved_for_sheet
 from essay_writer.mcp.tx_fallback import is_chat_fallback
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
