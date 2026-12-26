@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 from collections.abc import Mapping
@@ -85,31 +86,35 @@ def _fallback_marker_path(tx_id: str) -> Path:
     return workspace_root() / _CHAT_FALLBACK_DIR / f"{tx_id}.json"
 
 
+@functools.lru_cache(maxsize=1)
+def _cached_pdf_blobs() -> tuple[bytes, bytes]:
+    smith = make_standard_pdf(
+        [
+            [
+                "12",
+                "Urban Congestion Pricing in Practice",
+                "Peak traffic dropped by 18 percent.",
+            ],
+            ["13", "Bus lane travel times improved across all monitored corridors."],
+            ["14", "Dedicated cordon receipts funded regional bus expansion."],
+        ]
+    )
+    jones = make_standard_pdf(
+        [
+            ["4", "Rural Commuter Equity Impacts", "Household survey across outer districts."],
+            ["5", "Rural shift workers lacked viable early-morning bus alternatives."],
+            ["6", "Targeted fare discounts reduced commuter cost burdens."],
+        ]
+    )
+    return smith, jones
+
+
 def _plant_pdfs(folder: Path) -> None:
     sources = folder / "sources"
     sources.mkdir(parents=True, exist_ok=True)
-    (sources / "smith-2023.pdf").write_bytes(
-        make_standard_pdf(
-            [
-                [
-                    "12",
-                    "Urban Congestion Pricing in Practice",
-                    "Peak traffic dropped by 18 percent.",
-                ],
-                ["13", "Bus lane travel times improved across all monitored corridors."],
-                ["14", "Dedicated cordon receipts funded regional bus expansion."],
-            ]
-        )
-    )
-    (sources / "jones-2024.pdf").write_bytes(
-        make_standard_pdf(
-            [
-                ["4", "Rural Commuter Equity Impacts", "Household survey across outer districts."],
-                ["5", "Rural shift workers lacked viable early-morning bus alternatives."],
-                ["6", "Targeted fare discounts reduced commuter cost burdens."],
-            ]
-        )
-    )
+    smith_pdf, jones_pdf = _cached_pdf_blobs()
+    (sources / "smith-2023.pdf").write_bytes(smith_pdf)
+    (sources / "jones-2024.pdf").write_bytes(jones_pdf)
 
 
 def _contract_args(seq_id: str, variant: int) -> dict[str, Any]:
@@ -948,13 +953,17 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             assert after == before, f"open_readonly altered sequence.db for {seq_id}"
 
 
-def test_mcp_stateful_chaos_invariants(tmp_path: Path) -> None:
-    _MCPChaosMachine._base_tmp = tmp_path
-    _MCPChaosMachine._run_counter = 0
+@pytest.mark.parametrize("shard", (0, 1, 2, 3))
+def test_mcp_stateful_chaos_invariants(tmp_path: Path, shard: int) -> None:
+    shard_machine = type(
+        f"_MCPChaosMachineShard{shard}",
+        (_MCPChaosMachine,),
+        {"_base_tmp": tmp_path, "_run_counter": 0},
+    )
     run_state_machine_as_test(
-        _MCPChaosMachine,
+        shard_machine,
         settings=settings(
-            max_examples=20,
+            max_examples=5,
             stateful_step_count=15,
             deadline=None,
             database=None,

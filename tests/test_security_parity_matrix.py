@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import re
+import tempfile
 import unicodedata
 import zipfile
 from collections.abc import Mapping
@@ -205,14 +207,7 @@ def _discover_tool_actions() -> set[ToolActionKey]:
     return discovered
 
 
-def _seed_archived_essay(
-    ws: Path,
-    seq_id: str = "MOD7701-1",
-) -> tuple[Path, Path, str]:
-    module, raw_num = seq_id.rsplit("-", 1)
-    mod_dir = ws / SETUP_DIRNAME / module
-    seq_dir = mod_dir / "versions" / raw_num
-    seq_dir.mkdir(parents=True, exist_ok=True)
+def _create_archived_essay_db(seq_dir: Path, seq_id: str) -> tuple[Path, str]:
     db_file = seq_dir / "sequence.db"
     store = SequenceStore(seq_id, db_path=db_file)
     store.initialize()
@@ -262,7 +257,31 @@ def _seed_archived_essay(
     )
     saved = store.save_manuscript(ms, actor="assistant", summary="Initial draft")
     store.mark_version_archived(saved.ir_sha256, actor="system")
-    return mod_dir, db_file, saved.ir_sha256
+    return db_file, saved.ir_sha256
+
+
+@functools.lru_cache(maxsize=1)
+def _archived_essay_template_db() -> tuple[bytes, str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        db_file, ir_sha256 = _create_archived_essay_db(Path(tmp), "MOD7701-1")
+        return db_file.read_bytes(), ir_sha256
+
+
+def _seed_archived_essay(
+    ws: Path,
+    seq_id: str = "MOD7701-1",
+) -> tuple[Path, Path, str]:
+    module, raw_num = seq_id.rsplit("-", 1)
+    mod_dir = ws / SETUP_DIRNAME / module
+    seq_dir = mod_dir / "versions" / raw_num
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    if seq_id == "MOD7701-1":
+        db_bytes, ir_sha256 = _archived_essay_template_db()
+        db_file = seq_dir / "sequence.db"
+        db_file.write_bytes(db_bytes)
+        return mod_dir, db_file, ir_sha256
+    db_file, ir_sha256 = _create_archived_essay_db(seq_dir, seq_id)
+    return mod_dir, db_file, ir_sha256
 
 
 def _dummy_args_for(
