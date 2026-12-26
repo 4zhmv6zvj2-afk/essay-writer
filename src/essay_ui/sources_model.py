@@ -8,6 +8,30 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
+from essay_ui._model_helpers import (
+    as_mapping as _as_mapping,
+)
+from essay_ui._model_helpers import (
+    as_seq as _as_seq,
+)
+from essay_ui._model_helpers import (
+    clean_int,
+    clean_text,
+    dataclass_to_dict,
+    normalize_ui_language,
+)
+from essay_ui._model_helpers import (
+    clean_opt_str as _opt_str,
+)
+from essay_ui._model_helpers import (
+    clean_str as _str,
+)
+from essay_ui._model_helpers import (
+    clean_str_tuple as _str_tuple,
+)
+from essay_ui._model_helpers import (
+    has_float_value as _has_any_float,
+)
 from essay_ui.activity_model import ActivityViewPayload
 from essay_ui.activity_text import (
     has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
@@ -92,19 +116,6 @@ _DECL_LOCAL_PATH_RE: Final[re.Pattern[str]] = re.compile(
 _DECL_HEX_HASH_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])"
 )
-_UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
-    "en": "en",
-    "zh-hk": "zh-HK",
-    "yue": "zh-HK",
-    "zh-cn": "zh-CN",
-}
-
-
-def _normalize_sources_ui_language(raw: object) -> str:
-    if not isinstance(raw, str) or len(raw) > 256:
-        return "en"
-    cleaned = _strip_control_and_bidi(raw).strip().lower()
-    return _UI_LANGUAGE_CANONICAL.get(cleaned, "en")
 
 
 class SupportsToDict(Protocol):
@@ -124,15 +135,7 @@ class EssayProjectOption:
     read_only: bool
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "essay_id": self.essay_id,
-            "module": self.module,
-            "title": self.title,
-            "phase": self.phase,
-            "version_archived": self.version_archived,
-            "status_label": self.status_label,
-            "read_only": self.read_only,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -146,15 +149,7 @@ class SourceUsageClaim:
     quote_or_fact: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "claim_id": self.claim_id,
-            "section_id": self.section_id,
-            "section_heading": self.section_heading,
-            "rhetorical_move": self.rhetorical_move,
-            "claim_text": self.claim_text,
-            "page": self.page,
-            "quote_or_fact": self.quote_or_fact,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -165,12 +160,7 @@ class SourceUsageSection:
     citation_count: int
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "section_id": self.section_id,
-            "heading": self.heading,
-            "pages": list(self.pages),
-            "citation_count": self.citation_count,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -185,16 +175,7 @@ class SourceDraftCitation:
     backing_page: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "section_id": self.section_id,
-            "section_heading": self.section_heading,
-            "sentence_id": self.sentence_id,
-            "text": self.text,
-            "page": self.page,
-            "kind": self.kind,
-            "backing_quote": self.backing_quote,
-            "backing_page": self.backing_page,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -207,14 +188,7 @@ class SourceReviewNote:
     suggested_fix: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "section_id": self.section_id,
-            "sentence_id": self.sentence_id,
-            "severity": self.severity,
-            "essay_claim": self.essay_claim,
-            "source_says": self.source_says,
-            "suggested_fix": self.suggested_fix,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -276,36 +250,7 @@ class SourceCardView:
     pdf_total_pages: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "source_id": self.source_id,
-            "status": self.status,
-            "retracted": self.retracted,
-            "missing_pdf": self.missing_pdf,
-            "pdf_file_uri": self.pdf_file_uri,
-            "title": self.title,
-            "authors": list(self.authors),
-            "year": self.year,
-            "short_citation": self.short_citation,
-            "doi": self.doi,
-            "journal": self.journal,
-            "locator": self.locator,
-            "formatted_reference": self.formatted_reference,
-            "key_findings": list(self.key_findings),
-            "planned_claims": [c.to_dict() for c in self.planned_claims],
-            "draft_sections": [s.to_dict() for s in self.draft_sections],
-            "review_notes": [n.to_dict() for n in self.review_notes],
-            "quotes": list(self.quotes),
-            "printed_pages": list(self.printed_pages),
-            "draft_citations": [c.to_dict() for c in self.draft_citations],
-            "verification_status": self.verification_status,
-            "decision_verdicts": (
-                self.decision_verdicts.to_dict() if self.decision_verdicts is not None else None
-            ),
-            "translated_title": self.translated_title,
-            "summary_localized": self.summary_localized,
-            "pdf_page_index_map": dict(self.pdf_page_index_map),
-            "pdf_total_pages": self.pdf_total_pages,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -318,14 +263,7 @@ class SourcesCounts:
     missing_pdf: int
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "total": self.total,
-            "cited": self.cited,
-            "planned": self.planned,
-            "unused": self.unused,
-            "retracted": self.retracted,
-            "missing_pdf": self.missing_pdf,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -336,12 +274,7 @@ class DecisionAuditLane:
     prompt_version: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "stage": self.stage,
-            "provider": self.provider,
-            "model": self.model,
-            "prompt_version": self.prompt_version,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -351,11 +284,7 @@ class DecisionAuditSummary:
     fallback_to_local_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "lanes": [lane.to_dict() for lane in self.lanes],
-            "fallback_hop_count": self.fallback_hop_count,
-            "fallback_to_local_count": self.fallback_to_local_count,
-        }
+        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -522,52 +451,12 @@ class SourcesViewPayload:
             manuscript_revision=_coerce_nonneg_int(raw.get("manuscript_revision")),
             manuscript_sha_short=_short_hex_sha(raw.get("manuscript_sha_short")),
             review_sha_short=_short_hex_sha(raw.get("review_sha_short")),
-            ui_language=_normalize_sources_ui_language(raw.get("ui_language", "en")),
+            ui_language=normalize_ui_language(raw.get("ui_language", "en")),
             can_trash_archived=can_trash,
             trash_scope=trash_scope if can_trash else "",
             trash_state_sha256=trash_sha if can_trash else "",
             ai_use_declaration=_coerce_ai_use_declaration(raw.get("ai_use_declaration")),
         )
-
-
-def _as_mapping(value: SupportsToDict | Mapping[str, Any] | None) -> Mapping[str, Any] | None:
-    if value is None:
-        return None
-    if isinstance(value, Mapping):
-        return value
-    to_dict = getattr(value, "to_dict", None)
-    if callable(to_dict):
-        mapped = to_dict()
-        if isinstance(mapped, Mapping):
-            return mapped
-    return None
-
-
-def _as_seq(value: object) -> Sequence[Any]:
-    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-        return ()
-    return value
-
-
-def _str(value: object, default: str = "") -> str:
-    return _strip_control_and_bidi(value) if isinstance(value, str) else default
-
-
-def _opt_str(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = _strip_control_and_bidi(value).strip()
-    return stripped if stripped else None
-
-
-def _str_tuple(value: object) -> tuple[str, ...]:
-    out: list[str] = []
-    for item in _as_seq(value):
-        if isinstance(item, str):
-            text = _strip_control_and_bidi(item).strip()
-            if text:
-                out.append(text)
-    return tuple(out)
 
 
 def _validate_pdf_file_uri(raw: object) -> str | None:
@@ -626,16 +515,6 @@ def _source_sort_key(source_id: str) -> tuple[int, int, str]:
 def _coerce_project(
     item: EssayProjectOption | SupportsToDict | Mapping[str, Any],
 ) -> EssayProjectOption | None:
-    if isinstance(item, EssayProjectOption):
-        return EssayProjectOption(
-            essay_id=_strip_control_and_bidi(item.essay_id).strip(),
-            module=_strip_control_and_bidi(item.module).strip(),
-            title=_strip_control_and_bidi(item.title).strip(),
-            phase=_strip_control_and_bidi(item.phase).strip(),
-            version_archived=item.version_archived,
-            status_label=_strip_control_and_bidi(item.status_label).strip(),
-            read_only=item.read_only,
-        )
     m = _as_mapping(item)
     if m is None:
         return None
@@ -938,64 +817,6 @@ def _match_planned_claim_backing(
     return "", None
 
 
-def _has_any_float(value: Any, *, max_depth: int = 32) -> bool:
-    stack: list[tuple[Any, int]] = [(value, 0)]
-    while stack:
-        cur, depth = stack.pop()
-        if isinstance(cur, float):
-            return True
-        if isinstance(cur, SourceDecisionVerdicts):
-            if depth >= max_depth:
-                return True
-            next_depth = depth + 1
-            stack.extend(
-                (
-                    (cur.supported, next_depth),
-                    (cur.overclaims, next_depth),
-                    (cur.contradicted, next_depth),
-                    (cur.not_addressed, next_depth),
-                    (cur.uncertain, next_depth),
-                )
-            )
-        elif isinstance(cur, DecisionAuditSummary):
-            if depth >= max_depth:
-                return True
-            next_depth = depth + 1
-            stack.extend(
-                (
-                    (cur.lanes, next_depth),
-                    (cur.fallback_hop_count, next_depth),
-                    (cur.fallback_to_local_count, next_depth),
-                )
-            )
-        elif isinstance(cur, DecisionAuditLane):
-            if depth >= max_depth:
-                return True
-            next_depth = depth + 1
-            stack.extend(
-                (
-                    (cur.stage, next_depth),
-                    (cur.provider, next_depth),
-                    (cur.model, next_depth),
-                    (cur.prompt_version, next_depth),
-                )
-            )
-        elif isinstance(cur, Mapping):
-            if depth >= max_depth:
-                return True
-            next_depth = depth + 1
-            for k, v in cur.items():
-                stack.append((k, next_depth))
-                stack.append((v, next_depth))
-        elif isinstance(cur, (list, tuple, set, frozenset)):
-            if depth >= max_depth:
-                return True
-            next_depth = depth + 1
-            for item in cur:
-                stack.append((item, next_depth))
-    return False
-
-
 def _clean_audit_token(raw: object) -> str:
     if not isinstance(raw, str):
         return ""
@@ -1063,19 +884,17 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
         return None
     if isinstance(raw, DecisionAuditSummary):
         lanes_from_obj: list[DecisionAuditLane] = []
-        raw_lane_seq: Any = raw.lanes
-        if not isinstance(raw_lane_seq, (str, bytes)) and isinstance(raw_lane_seq, Sequence):
-            for entry in raw_lane_seq:
-                if not isinstance(entry, DecisionAuditLane):
-                    continue
-                normalized = _normalize_audit_lane(
-                    entry.stage,
-                    entry.provider,
-                    entry.model,
-                    entry.prompt_version,
-                )
-                if normalized is not None:
-                    lanes_from_obj.append(normalized)
+        for entry in _as_seq(raw.lanes):
+            if not isinstance(entry, DecisionAuditLane):
+                continue
+            normalized = _normalize_audit_lane(
+                entry.stage,
+                entry.provider,
+                entry.model,
+                entry.prompt_version,
+            )
+            if normalized is not None:
+                lanes_from_obj.append(normalized)
         hop_int = _coerce_nonneg_int(raw.fallback_hop_count)
         local_int = _coerce_nonneg_int(raw.fallback_to_local_count)
         return _finalize_audit_summary(
@@ -1090,10 +909,7 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
     raw_lanes = raw.get("lanes")
     if isinstance(raw_lanes, Mapping):
         for stage in _AUDIT_STAGE_ORDER:
-            raw_entries = raw_lanes.get(stage)
-            if isinstance(raw_entries, (str, bytes)) or not isinstance(raw_entries, Sequence):
-                continue
-            for item in raw_entries:
+            for item in _as_seq(raw_lanes.get(stage)):
                 if not isinstance(item, Mapping):
                     continue
                 normalized = _normalize_audit_lane(
@@ -1107,14 +923,12 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
 
     hop_count = 0
     local_count = 0
-    raw_hops = raw.get("fallback_hops")
-    if not isinstance(raw_hops, (str, bytes)) and isinstance(raw_hops, Sequence):
-        for hop in raw_hops:
-            if not isinstance(hop, Mapping):
-                continue
-            hop_count += 1
-            if hop.get("fallback_to_local") is True:
-                local_count += 1
+    for hop in _as_seq(raw.get("fallback_hops")):
+        if not isinstance(hop, Mapping):
+            continue
+        hop_count += 1
+        if hop.get("fallback_to_local") is True:
+            local_count += 1
 
     return _finalize_audit_summary(lanes_out, hop_count, local_count)
 
@@ -1129,15 +943,11 @@ def _short_hex_sha(raw: object) -> str:
 
 
 def _coerce_nonneg_int(raw: object) -> int | None:
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
-        return None
-    return raw
+    return clean_int(raw)
 
 
 def _coerce_pos_int(raw: object, *, max_value: int = _MAX_PDF_PAGE_NUMBER) -> int | None:
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1 or raw > max_value:
-        return None
-    return raw
+    return clean_int(raw, min_value=1, max_value=max_value)
 
 
 def _coerce_pdf_page_index_map(
@@ -1171,10 +981,7 @@ def _clean_declaration_text(raw: object, *, max_chars: int) -> str:
     bounded = _strip_control_and_bidi(raw[: max(max_chars * 4, 2048)])
     cleaned = _DECL_LOCAL_PATH_RE.sub("", bounded)
     cleaned = _DECL_HEX_HASH_RE.sub("", cleaned)
-    collapsed = " ".join(cleaned.split()).strip()
-    if len(collapsed) > max_chars:
-        return f"{collapsed[: max_chars - 1].rstrip()}…"
-    return collapsed
+    return clean_text(cleaned, max_chars=max_chars)
 
 
 def _clean_declaration_token_list(raw: object) -> list[str]:
@@ -1225,28 +1032,17 @@ def _coerce_ai_use_declaration(raw: object) -> dict[str, Any] | None:
 
 
 def _coerce_source_decision_verdicts(raw: object) -> SourceDecisionVerdicts | None:
-    if raw is None or _has_any_float(raw):
+    if raw is None or _has_any_float(raw) or not isinstance(raw, (SourceDecisionVerdicts, Mapping)):
         return None
-    if isinstance(raw, SourceDecisionVerdicts):
-        supported = _coerce_nonneg_int(raw.supported) or 0
-        overclaims = _coerce_nonneg_int(raw.overclaims) or 0
-        contradicted = _coerce_nonneg_int(raw.contradicted) or 0
-        not_addressed = _coerce_nonneg_int(raw.not_addressed) or 0
-        uncertain = _coerce_nonneg_int(raw.uncertain) or 0
-    elif isinstance(raw, Mapping):
-        supported = _coerce_nonneg_int(raw.get("supported")) or 0
-        overclaims = _coerce_nonneg_int(raw.get("overclaims")) or 0
-        contradicted = _coerce_nonneg_int(raw.get("contradicted")) or 0
-        not_addressed = _coerce_nonneg_int(raw.get("not_addressed")) or 0
-        uncertain = _coerce_nonneg_int(raw.get("uncertain")) or 0
-    else:
+    m = _as_mapping(raw)
+    if m is None:
         return None
     result = SourceDecisionVerdicts(
-        supported=supported,
-        overclaims=overclaims,
-        contradicted=contradicted,
-        not_addressed=not_addressed,
-        uncertain=uncertain,
+        supported=_coerce_nonneg_int(m.get("supported")) or 0,
+        overclaims=_coerce_nonneg_int(m.get("overclaims")) or 0,
+        contradicted=_coerce_nonneg_int(m.get("contradicted")) or 0,
+        not_addressed=_coerce_nonneg_int(m.get("not_addressed")) or 0,
+        uncertain=_coerce_nonneg_int(m.get("uncertain")) or 0,
     )
     return result if result.total > 0 else None
 
@@ -1293,7 +1089,7 @@ def build_sources_view(
         else None
     )
 
-    norm_lang = _normalize_sources_ui_language(ui_language)
+    norm_lang = normalize_ui_language(ui_language)
     use_localized = norm_lang != "en"
     active_project = next((p for p in project_options if p.essay_id == active_id), None)
     loc_title = (
@@ -1486,7 +1282,7 @@ def build_sources_view(
         review_sha_short=review_sha_short,
         decision_ai_audit=audit_summary,
         activity=activity,
-        ui_language=_normalize_sources_ui_language(ui_language),
+        ui_language=norm_lang,
         can_trash_archived=bool(can_trash_archived),
         trash_scope=trash_scope if trash_scope in {"module", "version"} else "",
         trash_state_sha256=trash_state_sha256 if len(trash_state_sha256) == 64 else "",
