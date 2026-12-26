@@ -6,7 +6,11 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-from essay_writer.domain.quote_grounding import SPACED_PERCENT_RE, is_non_footnote_dot_word
+from essay_writer.domain.quote_grounding import (
+    SPACED_PERCENT_RE,
+    contains_negation_cue,
+    is_non_footnote_dot_word,
+)
 
 _ROMAN_PAIRS = tuple(zip((90, 50, 40, 10, 9, 5, 4, 1), "xc l xl x ix v iv i".split(), strict=True))
 
@@ -61,11 +65,6 @@ _SEAM_HEADER_META_RE = re.compile(
 _SEAM_STRUCT_SEP_RE = re.compile(r"[|\u00b7\u2022\t]|\s{2,}")
 _SEAM_BEFORE_SEP_RE = re.compile(r"(?:[|\u00b7\u2022\u2013\u2014\-/\t]|\s{2,})\Z")
 _SEAM_BIBLIO_HINT_RE = re.compile(r"(?:\((?:1[6-9]|20)\d{2}[a-z]?\)|\b\d{1,4}\s*:\s*\d{1,6}\b)")
-_SEAM_NEGATION_RE = re.compile(
-    r"\b(?:not|no|nor|never|neither|cannot|without|hardly|barely|scarcely|"
-    r"rarely|seldom|none|nothing|failed\s+to|unable\s+to|lack\s+of|[a-z]+['\u2019]?n['\u2019]t)\b",
-    re.IGNORECASE,
-)
 _SEAM_SENTENCE_END_RE = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
 _SEAM_DIGITS_RE = re.compile(r"\d+")
 _SEAM_DASH_TRANS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "------")
@@ -77,22 +76,34 @@ _FOOTNOTE_ABBREV_BEFORE_DOT = frozenset(
     "pp no nos vol vols fig figs sec ch art eq col tab ed eds ff ll pt ver rev par para app ref "
     "num vs cf al pg nr chap fn note item row ex step case line box list act label".split()
 )
+_ASCII_FN_PAT = r"[1-9]\d{0,2}(?:[,\u2013-][1-9]\d{0,2}){0,4}"
+_UNI_FN_PAT = (
+    r"[\u00b9\u00b2\u00b3\u2074-\u2079][\u00b9\u00b2\u00b3\u2070\u2074-\u2079]{0,2}"
+    r"(?:[,\u207b\u2013-][\u00b9\u00b2\u00b3\u2074-\u2079][\u00b9\u00b2\u00b3\u2070\u2074-\u2079]{0,2}){0,4}"
+)
+_FN_MARKER_PAT = rf"(?:{_ASCII_FN_PAT}|{_UNI_FN_PAT})"
 _PUNCT_FOOTNOTE_SUP_RE = re.compile(
-    r"(?:(?P<prev>[^\W\d_]|[\u201d\u2019)\]]|(?<=[^\W\d_])['\"])(?P<punct>[.,;:?!'\"\u201d\u2019])"
-    r"|(?P<qprev>(?<=\S)[.,?!])(?P<qpunct>['\"\u201d\u2019]))[1-9]\d{0,2}(?=\s|\Z|[)\]\u2014\u2013])"
+    rf"(?:(?P<prev>[^\W\d_]|[\u201d\u2019)\]]|(?<=[^\W\d_])['\"])(?P<punct>[.,;:?!'\"\u201d\u2019]){_FN_MARKER_PAT}"
+    rf"|(?P<qprev>(?<=\S)[.,?!])(?P<qpunct>['\"\u201d\u2019]){_FN_MARKER_PAT}"
+    rf"|(?P<nprev>\d)(?P<npunct>[%;?!\u201d\u2019]){_FN_MARKER_PAT}"
+    rf"|(?P<uprev>\d)(?P<upunct>[.,:]){_UNI_FN_PAT})"
+    r"(?=\s|\Z|[)\]\u2014\u2013])"
 )
 _EDITORIAL_CAP_BRACKET_RE = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE = re.compile(r"(?i)\[sic\]")
 ZERO_WIDTH_TRANS = str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")
+LIGATURE_SOFT_HYPHEN_TRANS: dict[int, str | None] = {
+    **{0xFB00 + i: lig for i, lig in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
+    0x00AD: None,
+}
 _QUOTE_NORM_TRANS: dict[int, int | str | None] = {
     **str.maketrans(
         "\u201c\u201d\u201e\u201f\u2018\u2019\u201a\u201b"
         "\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
         "\u2010\u2011\u2012\u2013\u2014\u2015\u2212",
         "\"\"\"\"''''               -------",
-        "\u00ad",
     ),
-    **{0xFB00 + i: lig for i, lig in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
+    **LIGATURE_SOFT_HYPHEN_TRANS,
 }
 
 
@@ -173,7 +184,7 @@ def _is_page_seam_boilerplate_line(line: str) -> bool:
 def _has_seam_header_structure(line: str, skeleton: str, *, strict: bool = False) -> bool:
     if _is_page_seam_boilerplate_line(line):
         return True
-    if _SEAM_NEGATION_RE.search(line) or _SEAM_SENTENCE_END_RE.search(line):
+    if contains_negation_cue(line) or _SEAM_SENTENCE_END_RE.search(line):
         return False
     if "#" in skeleton or _SEAM_STRUCT_SEP_RE.search(line):
         return True
@@ -207,7 +218,7 @@ def parse_page_of_line(line: str) -> str | None:
         if before.rsplit(None, 1)[-1].casefold().rstrip(",;:") in _PROSE_BEFORE_PAGE_WORDS:
             return None
         meta = _SEAM_HEADER_META_RE.search(before) is not None
-        if _SEAM_NEGATION_RE.search(before) and not meta:
+        if contains_negation_cue(before) and not meta:
             return None
         if not (meta or _SEAM_BEFORE_SEP_RE.search(pre) or _SEAM_BIBLIO_HINT_RE.search(before)):
             return None
@@ -276,7 +287,7 @@ def _strip_edge_lines_across_pages(
             bib = same and all(
                 _SEAM_BIBLIO_HINT_RE.search(r)
                 and not _SEAM_SENTENCE_END_RE.search(r)
-                and not _SEAM_NEGATION_RE.search(r)
+                and not contains_negation_cue(r)
                 for r in raws
             )
             if not (meta or bib or (two_dense and same and ok)):
@@ -295,8 +306,7 @@ def _strip_edge_lines_across_pages(
             if skel in repeated_skels or "#" not in skel:
                 continue
             if any(
-                _SEAM_SENTENCE_END_RE.search(r) or _SEAM_NEGATION_RE.search(r)
-                for r in skel_raws[skel]
+                _SEAM_SENTENCE_END_RE.search(r) or contains_negation_cue(r) for r in skel_raws[skel]
             ):
                 continue
             if 1 <= len(toks[skel]) <= 6 and any(
@@ -323,7 +333,7 @@ def _strip_edge_lines_across_pages(
                 and (
                     _is_page_seam_boilerplate_line(raw)
                     or (strip_folios and _is_standalone_seam_folio(raw))
-                    or (_seam_skeleton(raw) in repeated_skels and not _SEAM_NEGATION_RE.search(raw))
+                    or (_seam_skeleton(raw) in repeated_skels and not contains_negation_cue(raw))
                 )
             )
         ]
@@ -407,13 +417,18 @@ def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
 
 
 def strip_punctuation_footnote_superscripts(text: str) -> str:
-    """Strip strictly punctuation-attached 1-3 digit footnote superscripts from source text."""
+    """Strip strictly punctuation-attached footnote superscripts from source text."""
     if not text:
         return text
 
     def _replace(match: re.Match[str]) -> str:
-        if (punct := match.group("punct")) is None:
-            return match.group("qprev") + match.group("qpunct")
+        if (qprev := match.group("qprev")) is not None:
+            return qprev + match.group("qpunct")
+        if (nprev := match.group("nprev")) is not None:
+            return nprev + match.group("npunct")
+        if (uprev := match.group("uprev")) is not None:
+            return uprev + match.group("upunct")
+        punct = match.group("punct")
         prev = match.group("prev")
         if punct == ":" and prev in (")", "]"):
             return match.group(0)
@@ -434,3 +449,17 @@ def strip_punctuation_footnote_superscripts(text: str) -> str:
         return prev + punct
 
     return _PUNCT_FOOTNOTE_SUP_RE.sub(_replace, text)
+
+
+def normalized_page_quote_variants(text: str) -> list[str]:
+    """Return deduplicated normalized quote views for a single page (plain, wrapped, footnote-stripped)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    stripped_fn = strip_punctuation_footnote_superscripts(text)
+    raw_variants = (text, stripped_fn) if stripped_fn != text else (text,)
+    for raw in raw_variants:
+        for norm in (normalize_quote_text(raw), normalize_quote_text_with_hyphen_wraps(raw)):
+            if norm and norm not in seen:
+                seen.add(norm)
+                out.append(norm)
+    return out

@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Final
 
 from essay_writer.domain.manuscript_codec import parse_page_of_line, parse_roman_page
+from essay_writer.domain.quote_grounding import contains_negation_cue
 
 MAX_BARE_ROMAN_FRONT_MATTER: Final[int] = 30
 PDF_TYPOGRAPHIC_NORMALIZE_MAP: Final[dict[str, str | None]] = {
@@ -106,15 +107,27 @@ def is_bare_roman_front_matter(token: str) -> bool:
     return value is not None and 1 <= value <= MAX_BARE_ROMAN_FRONT_MATTER
 
 
+def _looks_like_sentence_case_prose(line: str) -> bool:
+    words = line.split()
+    if len(words) < 3 or not (words[0][0].isalpha() and words[0][0].isupper()):
+        return False
+    if ":" in line and not line.endswith(":"):
+        return False
+    tail_alpha = [w for w in words[1:] if w and w[0].isalpha()]
+    return len(tail_alpha) >= 2 and all(w[0].islower() for w in tail_alpha)
+
+
 def has_header_footer_structure(line: str, skeleton: str) -> bool:
     """Return True when an edge line structurally resembles a running header or footer."""
-    if HEADER_METADATA_LINE_RE.search(line) is not None:
+    if HEADER_METADATA_LINE_RE.search(line) is not None or parse_page_of_line(line) is not None:
         return True
-    if _ends_like_sentence_for_header(line):
+    if _ends_like_sentence_for_header(line) or contains_negation_cue(line):
+        return False
+    if _HEADER_STRUCTURAL_SEP_RE.search(line) is not None:
+        return True
+    if _looks_like_sentence_case_prose(line):
         return False
     if "#" in skeleton:
-        return True
-    if _HEADER_STRUCTURAL_SEP_RE.search(line) is not None:
         return True
     return len(line) <= 64
 
@@ -123,6 +136,7 @@ def select_edge_line_indices(
     lines: Sequence[str],
     *,
     min_lines_for_third: int = 5,
+    max_edge_chars: int = 200,
 ) -> set[int]:
     """Return top/bottom 2 edge indices plus 3rd edge lines carrying header/DOI/page-of metadata."""
     non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
@@ -148,6 +162,7 @@ def select_edge_line_indices(
                 or parse_page_of_line(cand) is not None
                 or (
                     outer_has_meta
+                    and len(cand) <= max_edge_chars
                     and _SENTENCE_END_RE.search(cand) is None
                     and has_header_footer_structure(cand, re.sub(r"\d+", "#", cand))
                 )
@@ -194,24 +209,30 @@ def repeated_edge_skeletons_for_pages(
             raws = skeleton_raws[skel]
             all_meta = all(HEADER_METADATA_LINE_RE.search(r) is not None for r in raws)
             exact_same = len({r.casefold() for r in raws}) == 1
-            no_sentence_dot = all(not _ends_like_sentence_for_header(r) for r in raws)
-            if all_meta or (exact_same and no_sentence_dot):
+            safe_header = all(
+                not _ends_like_sentence_for_header(r)
+                and not contains_negation_cue(r)
+                and not _looks_like_sentence_case_prose(r)
+                for r in raws
+            )
+            if all_meta or (exact_same and safe_header):
                 repeated_two.add(skel)
         return repeated_two, bool(repeated_two)
 
     repeated: set[str] = set()
     has_alternating = False
     for skel, pages in skeleton_pages.items():
+        raws = skeleton_raws[skel]
         if len(pages) >= 3:
-            repeated.add(skel)
+            if all(has_header_footer_structure(r, skel) for r in raws):
+                repeated.add(skel)
             continue
         even_hits = sum(1 for p in pages if p % 2 == 0)
         odd_hits = sum(1 for p in pages if p % 2 == 1)
         if even_hits >= 2 or odd_hits >= 2:
-            raws = skeleton_raws[skel]
             if any(has_header_footer_structure(r, skel) for r in raws) and all(
                 HEADER_METADATA_LINE_RE.search(r) is not None
-                or not _ends_like_sentence_for_header(r)
+                or (not _ends_like_sentence_for_header(r) and not contains_negation_cue(r))
                 for r in raws
             ):
                 repeated.add(skel)
@@ -224,7 +245,12 @@ def repeated_edge_skeletons_for_pages(
             if skel in repeated or "#" not in skel:
                 continue
             raws = skeleton_raws[skel]
-            if any(_ends_like_sentence_for_header(r) for r in raws):
+            if any(
+                _ends_like_sentence_for_header(r)
+                or contains_negation_cue(r)
+                or _looks_like_sentence_case_prose(r)
+                for r in raws
+            ):
                 continue
             tokens = other_token_sets[skel]
             if not (1 <= len(tokens) <= 6):
@@ -293,6 +319,38 @@ def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str
     return rendered
 
 
+def _filter_vertical_margin_watermarks(
+    items: Sequence[tuple[int, float, float, float, float, str]],
+) -> list[tuple[int, float, float, float, float, str]]:
+    horiz = [it for it in items if (it[3] - it[1]) >= (it[4] - it[2])]
+    if len(horiz) < 4:
+        return list(items)
+    median_h = statistics.median(max(1.0, it[4] - it[2]) for it in horiz)
+    body_left = min(it[1] for it in horiz)
+    body_right = max(it[3] for it in horiz)
+    min_vert_h = max(36.0, 2.5 * median_h)
+    max_vert_w = max(28.0, 2.5 * median_h)
+    kept: list[tuple[int, float, float, float, float, str]] = []
+    for it in items:
+        _, left, bottom, right, top, text = it
+        width = right - left
+        height = top - bottom
+        if (
+            len(text) >= 4
+            and width >= 0.0
+            and height >= min_vert_h
+            and height > width * 2.5
+            and width <= max_vert_w
+        ):
+            on_margin = right <= body_left + 12.0 or left >= body_right - 12.0
+            has_meta = HEADER_METADATA_LINE_RE.search(text) is not None
+            overlapped = sum(1 for h in horiz if h[2] < top and h[4] > bottom)
+            if on_margin or has_meta or overlapped >= 2:
+                continue
+        kept.append(it)
+    return kept
+
+
 def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> str | None:
     """Reorder clean interleaved two-column prose pages into left-then-right reading order.
 
@@ -327,6 +385,7 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
         if f_right < f_left or f_top < f_bottom:
             continue
         indexed_items.append((stream_idx, f_left, f_bottom, f_right, f_top, text))
+    indexed_items = _filter_vertical_margin_watermarks(indexed_items)
     if len(indexed_items) < 4:
         return None
 

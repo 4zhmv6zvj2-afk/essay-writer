@@ -995,3 +995,80 @@ def test_two_column_edge_peeling_is_conservative_and_skips_bad_bounds(tmp_path: 
         "Right column first valid line.",
         "Right column second valid line.",
     ]
+
+
+def test_two_column_extraction_excludes_rotated_vertical_margin_watermarks() -> None:
+    """Rotated 90/270-degree vertical margin watermarks never collapse two-column rows."""
+    from essay_writer.domain.manuscript_codec import quote_appears_in_text
+
+    def _build_watermarked_two_col(watermark_op: str) -> bytes:
+        ops = [
+            "BT /F1 10 Tf 50 750 Td (Journal of Urban Transport Policy  Vol 12) Tj ET",
+            watermark_op,
+            "BT /F1 9 Tf 62 700 Td (First paragraph begins with an indent in the left) Tj ET",
+            "BT /F1 9 Tf 330 700 Td (Meanwhile the right column continues the discussion) Tj ET",
+            "BT /F1 9 Tf 50 684 Td (column describing urban transit reliability across cities.) Tj ET",
+            "BT /F1 9 Tf 330 684 Td (of municipal bus corridors and peak congestion pricing.) Tj ET",
+            "BT /F1 9 Tf 50 668 Td (Second line in left column reports lower boarding delays.) Tj ET",
+            "BT /F1 9 Tf 330 668 Td (Third sentence in right column summarizes annual savings.) Tj ET",
+            "BT /F1 9 Tf 50 652 Td (Third line in left column tracks weekend ridership gains.) Tj ET",
+            "BT /F1 9 Tf 330 652 Td (Fourth sentence in right column concludes the section.) Tj ET",
+        ]
+        stream = "\n".join(ops).encode("latin-1")
+        return _assemble_pdf(
+            {
+                1: b"<< /Type /Catalog /Pages 2 0 R >>",
+                2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                3: (
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+                ),
+                4: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+                5: f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+                + stream
+                + b"\nendstream",
+            }
+        )
+
+    left_quote = (
+        "First paragraph begins with an indent in the left "
+        "column describing urban transit reliability across cities."
+    )
+    right_quote = (
+        "Meanwhile the right column continues the discussion "
+        "of municipal bus corridors and peak congestion pricing."
+    )
+    for wm_op in (
+        "BT /F1 9 Tf 0 1 -1 0 24 380 Tm (Downloaded from https://publisher.example.org/doi/10.1000/urban-2026 on 2026-01-15) Tj ET",
+        "BT /F1 9 Tf 0 -1 1 0 588 720 Tm (Downloaded from https://publisher.example.org/doi/10.1000/urban-2026 on 2026-01-15) Tj ET",
+    ):
+        pages = pdf_extract.extract_pdf_pages(_build_watermarked_two_col(wm_op))
+        assert quote_appears_in_text(left_quote, pages[0])
+        assert quote_appears_in_text(right_quote, pages[0])
+        assert "Downloaded from" not in pages[0]
+
+
+def test_normalize_page_text_preserves_tex_quotes_and_acute_apostrophes() -> None:
+    """TeX backtick quotes and acute apostrophes stay intact while real diacritics recompose."""
+    got = pdf_extract.normalize_page_text(
+        "The policy proved `effective' and ``available''. It\u00b4s Smith\u00b4s view on `a', `e.g.' and `i.e.'."
+    )
+    assert "`effective'" in got
+    assert "``available''" in got
+    assert "It\u00b4s Smith\u00b4s" in got
+    assert "`a'" in got
+    assert "`e.g.'" in got
+    assert "`i.e.'" in got
+
+    clitics = pdf_extract.normalize_page_text(
+        "c\u00b4est d\u00b4accord for y\u00b4all and D\u00b4Angelo."
+    )
+    assert clitics == "c\u00b4est d\u00b4accord for y\u00b4all and D\u00b4Angelo."
+
+    accented = pdf_extract.normalize_page_text(
+        "M\u00a8uller wrote a r\u00b4esum\u00b4e at a caf\u00b4e tr\u0060es d\u00b4ej\u0060a \u0060a la carte fran\u00b8cais."
+    )
+    assert (
+        accented
+        == "M\u00fcller wrote a r\u00e9sum\u00e9 at a caf\u00e9 tr\u00e8s d\u00e9j\u00e0 \u00e0 la carte fran\u00e7ais."
+    )

@@ -173,3 +173,24 @@ def test_pdf_quote_grounding_and_polarity_guards() -> None:
         )
         is False
     )
+    assert (
+        ends_with_question_polarity_flip(
+            "Does lease renewal cut latency in practice?", 30, "lease renewal cut latency."
+        )
+        is True
+    )
+    assert (
+        ends_with_question_polarity_flip(
+            "Does carbon pricing reduce emissions?", 36, "carbon pricing reduce emissions"
+        )
+        is True
+    )
+    assert has_preceding_negation_cue("in case no.4, latency fell.", 14, "latency fell.") is False
+    assert (
+        has_preceding_negation_cue("no savings occurred: costs rose.", 21, "costs rose.") is False
+    )
+    assert (
+        has_preceding_negation_cue("the trial rarely improved recovery.", 17, "improved recovery.")
+        is True
+    )
+    assert gap_excises_negation("fails to reliably", "protocol improves outcomes") is True
