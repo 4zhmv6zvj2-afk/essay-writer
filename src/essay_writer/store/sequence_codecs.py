@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, content_sha256
 from essay_writer.domain.text_norm import BIDI_AND_CONTROL_TRANS
@@ -23,6 +23,11 @@ WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
 VERSION_ARCHIVED_META_KEY: Final[str] = "version_archived"
 VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
 VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
+CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
+DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
+TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
+WritingSheetStatus = Literal["pending", "imported", "skipped"]
+VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
 MAX_TUTOR_COMMENTS: Final[int] = 200
 MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
 MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
