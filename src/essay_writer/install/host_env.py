@@ -5,20 +5,25 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import sysconfig
+import tomllib
 from collections.abc import Callable, Sequence
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from essay_writer._vendor import python_mcp_bootstrap as _bootstrap_core
-from essay_writer.workspace.paths import refuse_internal_volume
+from essay_writer.workspace.paths import is_link, refuse_internal_volume
 
 PipRunner = Callable[[list[str], Path], dict[str, Any]]
 Enable = Callable[[str], dict[str, Any]]
 
+BUILD_REQUIREMENTS = "requirements-build.txt"
+RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _PIP_ONLY_FLAGS = frozenset({"--disable-pip-version-check"})
 
 
@@ -235,6 +240,69 @@ def mcp_template() -> dict[str, Any]:
     if not isinstance(servers, dict) or "essay-writer" not in servers:
         raise ValueError("runtime/mcp.config.json is missing the essay-writer server")
     return servers
+
+
+def pinned_install_commands(
+    target_args: Sequence[str],
+    *,
+    python: str | Path | None = None,
+    uv: str | None = None,
+) -> list[list[str]]:
+    """Build the two-step hash-pinned install commands for an unpacked release."""
+    return [
+        pip_install_command(
+            ["--require-hashes", "-r", BUILD_REQUIREMENTS, "-r", RUNTIME_REQUIREMENTS],
+            python=python,
+            uv=uv,
+        ),
+        pip_install_command(
+            ["--no-deps", "--no-build-isolation", *target_args],
+            python=python,
+            uv=uv,
+        ),
+    ]
+
+
+def normalize_sha256(value: object) -> str | None:
+    """Return a lowercased 64-character hex SHA-256 string, or None when invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().casefold()
+    return normalized if SHA256_HEX.fullmatch(normalized) else None
+
+
+def declares_essay_writer(text: str) -> bool:
+    """True when ``pyproject.toml`` text declares ``project.name == 'essay-writer'``."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return False
+    project = data.get("project")
+    return isinstance(project, dict) and project.get("name") == "essay-writer"
+
+
+def find_project_root(dest: Path) -> Path | None:
+    """Locate ``dest`` or a direct child directory declaring the ``essay-writer`` project."""
+    try:
+        children = sorted(dest.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return None
+    for candidate in (dest, *children):
+        pyproject = candidate / "pyproject.toml"
+        if (
+            is_link(candidate)
+            or not candidate.is_dir()
+            or is_link(pyproject)
+            or not pyproject.is_file()
+        ):
+            continue
+        try:
+            text = pyproject.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if declares_essay_writer(text):
+            return candidate
+    return None
 
 
 def fail(reason: str, **extra: Any) -> dict[str, Any]:

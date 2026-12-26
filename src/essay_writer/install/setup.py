@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.diagnostics.redaction import record_requests_debug
+from essay_writer.install import host_env
 from essay_writer.install.setup_paths import (
     check_setup_folder_path,
 )
@@ -135,18 +136,6 @@ def _mkdir(path: Path) -> str | None:
     return None
 
 
-def _under(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-def _internal_volume(path: Path) -> bool:
-    return essay_paths.refuse_internal_volume(path)
-
-
 def _host_cloud_setup() -> Path:
     return Path("/workspace") / essay_paths.SETUP_DIRNAME / "setup.json"
 
@@ -175,8 +164,8 @@ def _save_where(app: Path, kb1: Path) -> str | None:
     if not essay_paths.has_cloud_workspace():
         return "user-local"
     cloud = essay_paths.CLOUD_WORKSPACE.resolve()
-    app_cloud = _under(app, cloud)
-    kb1_cloud = _under(kb1, cloud)
+    app_cloud = host_env.under(app, cloud)
+    kb1_cloud = host_env.under(kb1, cloud)
     if app_cloud and kb1_cloud:
         return "grokbot-cloud-computer"
     if app_cloud or kb1_cloud:
@@ -185,7 +174,7 @@ def _save_where(app: Path, kb1: Path) -> str | None:
 
 
 def _check_path(path: Path) -> str | None:
-    return check_setup_folder_path(path, internal_volume_fn=_internal_volume)
+    return check_setup_folder_path(path, internal_volume_fn=host_env.internal_volume)
 
 
 def _door_dirs(app: Path, kb1: Path) -> list[Path]:
