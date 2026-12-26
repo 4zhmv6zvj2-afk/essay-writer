@@ -192,11 +192,13 @@ def test_osv_scanner_splits_blocking_runtime_and_advisory_dev_ui() -> None:
     assert '"ui/sources/package-lock.json"' in pr_block
 
     runtime_job = _job(workflow, "scan-runtime")
+    assert "security-events: write" in runtime_job
     assert "--lockfile=requirements-runtime.txt" in runtime_job
     assert "fail-on-vuln: true" in runtime_job
     assert "upload-sarif: false" in runtime_job
 
     advisory_job = _job(workflow, "scan-dev-and-ui")
+    assert "security-events: write" in advisory_job
     for lockfile in (
         "--lockfile=uv.lock",
         "--lockfile=requirements-ci.txt",
