@@ -14,12 +14,9 @@ from essay_writer.engine.ui_writing_sheet import (
     skip_writing_sheet,
     validate_skip_writing_sheet,
 )
-from essay_writer.mcp.common import make_result
-from essay_writer.mcp.confirm_mw import stage_pending_action
-from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
-    supports_elicitation,
-)
+from essay_writer.mcp.common import error_result, make_result
+from essay_writer.mcp.draft_writing_sheet import stage_writing_sheet_skip
+from essay_writer.mcp.elicitation import supports_elicitation
 from essay_writer.mcp.tool_ui_common import (
     invalid_essay_id_result,
     parse_optional_essay_id_arg,
@@ -37,14 +34,12 @@ def handle_ui_writing_sheet(
     """Handle ``essay_ui_writing_sheet`` load, save, autosave, and skip actions."""
     raw_action = args.get("action")
     if not isinstance(raw_action, str) or raw_action not in _VALID_ACTIONS:
-        return make_result(
-            tool="essay_ui_writing_sheet",
-            action=str(raw_action or "unknown"),
-            ok=False,
-            error_code="invalid-input",
-            summary="Choose a valid Writing Sheet action: load, save, autosave, or skip.",
+        return error_result(
+            "essay_ui_writing_sheet",
+            str(raw_action or "unknown"),
+            "invalid-input",
+            "Choose a valid Writing Sheet action: load, save, autosave, or skip.",
             next_step="Refresh the Writing Sheet tab and try again.",
-            essay_id=None,
         )
     action = raw_action
 
@@ -62,12 +57,11 @@ def handle_ui_writing_sheet(
                 return invalid_essay_id_result("essay_ui_writing_sheet", action)
             raw_notes = args.get("notes")
             if isinstance(raw_notes, (str, bytes)) or not isinstance(raw_notes, Sequence):
-                return make_result(
-                    tool="essay_ui_writing_sheet",
-                    action=action,
-                    ok=False,
-                    error_code="invalid-input",
-                    summary="Writing sheet notes must be a list of section notes.",
+                return error_result(
+                    "essay_ui_writing_sheet",
+                    action,
+                    "invalid-input",
+                    "Writing sheet notes must be a list of section notes.",
                     next_step="Try saving your notes again.",
                     essay_id=raw_essay_id,
                 )
@@ -83,12 +77,11 @@ def handle_ui_writing_sheet(
             if raw_reason is None:
                 raw_reason = ""
             if not isinstance(raw_reason, str):
-                return make_result(
-                    tool="essay_ui_writing_sheet",
-                    action=action,
-                    ok=False,
-                    error_code="invalid-input",
-                    summary="Skip reason must be plain text.",
+                return error_result(
+                    "essay_ui_writing_sheet",
+                    action,
+                    "invalid-input",
+                    "Skip reason must be plain text.",
                     next_step="Try skipping again.",
                     essay_id=raw_essay_id,
                 )
@@ -97,35 +90,15 @@ def handle_ui_writing_sheet(
                     essay_id=raw_essay_id,
                     reason=raw_reason,
                 )
-                preview_lines = [
-                    "You can skip the short Micro Writing Sheet and start drafting right away.",
-                    "Plain academic style checks stay active automatically even when you skip.",
-                ]
-                if clean_reason:
-                    preview_lines.append(f"Reason: {clean_reason}")
-                pending = stage_pending_action(
+                return stage_writing_sheet_skip(
                     store,
-                    action="writing_sheet_skip",
-                    summary=f"Skip the Micro Writing Sheet for {cleaned_id} and start drafting",
-                    diff_preview="\n".join(preview_lines),
-                    payload={
-                        "kind": "writing_sheet_skip",
-                        "plan_sha256": store.current_plan_sha256(),
-                        "reason": clean_reason,
-                    },
-                )
-                prompt = build_confirmation_prompt(pending, client_capabilities)
-                return make_result(
                     tool="essay_ui_writing_sheet",
                     action=action,
-                    ok=True,
-                    summary=(
-                        f"Ready to skip the Micro Writing Sheet for {cleaned_id} and unlock drafting. "
-                        "Confirm to start drafting now, or cancel to fill out the writing sheet first."
-                    ),
-                    essay_id=cleaned_id,
+                    seq_id=cleaned_id,
+                    plan_sha256=store.current_plan_sha256(),
+                    reason=clean_reason,
                     phase=phase or None,
-                    data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+                    client_capabilities=client_capabilities,
                 )
             state = skip_writing_sheet(essay_id=raw_essay_id, reason=raw_reason)
     except UiActionError as exc:

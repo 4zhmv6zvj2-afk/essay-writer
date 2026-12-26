@@ -10,7 +10,7 @@ from mcp import types
 
 from essay_writer.engine.ui_access import UiActionError
 from essay_writer.engine.ui_delete_archived import trash_archived_essay
-from essay_writer.mcp.common import make_result
+from essay_writer.mcp.common import error_result, make_result
 from essay_writer.mcp.tool_ui_common import (
     invalid_essay_id_result,
     ui_action_error_result,
@@ -32,12 +32,11 @@ def handle_ui_delete_archived(args: Mapping[str, Any]) -> types.CallToolResult:
 
     raw_sha = args.get("expected_state_sha256")
     if not isinstance(raw_sha, str) or _HEX64_RE.fullmatch(raw_sha.strip()) is None:
-        return make_result(
-            tool="essay_ui_delete_archived",
-            action="trash",
-            ok=False,
-            error_code="invalid-input",
-            summary="The confirmation fingerprint was missing or invalid.",
+        return error_result(
+            "essay_ui_delete_archived",
+            "trash",
+            "invalid-input",
+            "The confirmation fingerprint was missing or invalid.",
             next_step="Refresh the Companion UI and try again.",
             essay_id=raw_essay_id.strip(),
         )

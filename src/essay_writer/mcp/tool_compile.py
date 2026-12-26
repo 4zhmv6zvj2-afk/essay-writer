@@ -23,21 +23,21 @@ from essay_writer.engine.compiler import (
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.engine.sequence_eval import derive_draft_status, evaluate_sequence
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
+from essay_writer.mcp.action_helpers import (
+    dispatch_tool_action,
+    staged_preview_result,
+    wants_stage_preview,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
+    error_result,
     make_result,
     optional_str,
-    require_str,
     sanitize_preview_line,
     store_for,
     summarize_manuscript_visuals,
-    version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
-from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
-    supports_elicitation,
-)
 from essay_writer.mcp.popup_copy import approve_draft_popup_body
 from essay_writer.workspace.lexical_guards import validate_optional_lexical_dir
 from essay_writer.workspace.paths import workspace_root
@@ -59,12 +59,11 @@ _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset({"approve_draft", "
 def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
     if not ro_store.exists():
-        return make_result(
-            tool="essay_compile",
-            action=ctx.action,
-            ok=False,
-            error_code="missing-sequence",
-            summary=f"No saved essay record exists yet for {ctx.seq_id}. Start drafting first.",
+        return error_result(
+            "essay_compile",
+            ctx.action,
+            "missing-sequence",
+            f"No saved essay record exists yet for {ctx.seq_id}. Start drafting first.",
             essay_id=ctx.seq_id,
             phase="INGEST_CONTRACT",
         )
@@ -197,13 +196,18 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     examiner_briefing = build_examiner_briefing(contract, verdict)
     lang = load_ui_language()
     visual_summary, visual_lines = summarize_manuscript_visuals(manuscript, ui_language=lang)
+    review_data: dict[str, Any] = {
+        "two_line_check": two_line_check,
+        "claim_support_notes": formatted_claim_notes,
+        "examiner_briefing": examiner_briefing,
+        "visual_summary": visual_summary,
+    }
 
-    stage_preview = (
-        coerce_bool(ctx.args.get("stage_preview"), default=False)
-        or optional_str(ctx.args, "step") == "preview"
-        or supports_elicitation(ctx.client_capabilities)
-    )
-    if stage_preview:
+    if wants_stage_preview(
+        ctx.args,
+        client_capabilities=ctx.client_capabilities,
+        include_elicitation=True,
+    ):
         safe_title = sanitize_preview_line(manuscript.title, max_chars=80) or ctx.seq_id
         clipped = (
             sanitize_preview_line(examiner_briefing, max_chars=360) if examiner_briefing else ""
@@ -230,30 +234,22 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "evidence_sha256": evidence.catalog_sha256 if evidence is not None else "",
             },
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
-        return make_result(
+        return staged_preview_result(
+            pending,
             tool="essay_compile",
             action=ctx.action,
-            ok=True,
             summary=(
                 f"Your reviewed draft for {ctx.seq_id} ({gate_report.word_count} words) is ready for final approval. "
                 "Confirm to unlock final Word compilation, or discard to make edits first."
             ),
             essay_id=ctx.seq_id,
             phase=readiness.evaluation.phase.value,
-            data={
-                "staged": True,
-                "tx_id": pending.tx_id,
-                "confirmation": prompt,
-                "two_line_check": two_line_check,
-                "claim_support_notes": formatted_claim_notes,
-                "examiner_briefing": examiner_briefing,
-                "visual_summary": visual_summary,
-            },
+            client_capabilities=ctx.client_capabilities,
+            ui_language=lang,
+            extra_data=review_data,
         )
 
     approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
-    phase = readiness.evaluation.phase_after_draft_approval().value
     return make_result(
         tool="essay_compile",
         action=ctx.action,
@@ -263,17 +259,14 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
             "Ready to compile your final Word files."
         ),
         essay_id=ctx.seq_id,
-        phase=phase,
+        phase=readiness.evaluation.phase_after_draft_approval().value,
         data={
             "staged": False,
             "ready": True,
             "student_approved": True,
             "draft_approved_for_compile": True,
             "ir_sha256": approved_sha,
-            "two_line_check": two_line_check,
-            "claim_support_notes": formatted_claim_notes,
-            "examiner_briefing": examiner_briefing,
-            "visual_summary": visual_summary,
+            **review_data,
         },
     )
 
@@ -313,29 +306,25 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
                     confine_to_handoff_root=True,
                 )
             )
-        if any(item.get("ok") is not True for item in copied_docs):
-            return make_result(
-                tool="essay_compile",
-                action=ctx.action,
-                ok=False,
-                error_code="invalid-input",
-                summary="Could not copy compiled deliverables to that Documents folder.",
-                essay_id=ctx.seq_id,
-                phase=compute_phase(store).value,
-                data={
-                    "deliverables": result.to_dict(),
-                    "evidence_map_path": (
-                        str(evidence_map_path) if evidence_map_path is not None else None
-                    ),
-                    "track_changes_path": (
-                        str(track_changes_path) if track_changes_path is not None else None
-                    ),
-                    "track_changes_sha256": track_changes_sha256,
-                    "ai_use_declaration": declaration,
-                    "copied_to_documents": copied_docs,
-                    "version_archived": store.is_version_archived(),
-                },
-            )
+    deliverable_data: dict[str, Any] = {
+        "deliverables": result.to_dict(),
+        "evidence_map_path": str(evidence_map_path) if evidence_map_path is not None else None,
+        "track_changes_path": str(track_changes_path) if track_changes_path is not None else None,
+        "track_changes_sha256": track_changes_sha256,
+        "ai_use_declaration": declaration,
+        "copied_to_documents": copied_docs,
+        "version_archived": store.is_version_archived(),
+    }
+    if copied_docs and any(item.get("ok") is not True for item in copied_docs):
+        return error_result(
+            "essay_compile",
+            ctx.action,
+            "invalid-input",
+            "Could not copy compiled deliverables to that Documents folder.",
+            essay_id=ctx.seq_id,
+            phase=compute_phase(store).value,
+            data=deliverable_data,
+        )
 
     summary = (
         f"Compiled your final Word files for {ctx.seq_id}: "
@@ -368,19 +357,7 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
         summary=summary,
         essay_id=ctx.seq_id,
         phase=compute_phase(store).value,
-        data={
-            "deliverables": result.to_dict(),
-            "evidence_map_path": (
-                str(evidence_map_path) if evidence_map_path is not None else None
-            ),
-            "track_changes_path": (
-                str(track_changes_path) if track_changes_path is not None else None
-            ),
-            "track_changes_sha256": track_changes_sha256,
-            "ai_use_declaration": declaration,
-            "copied_to_documents": copied_docs,
-            "version_archived": store.is_version_archived(),
-        },
+        data=deliverable_data,
     )
 
 
@@ -403,12 +380,11 @@ def _action_track_changes(ctx: _CompileContext) -> types.CallToolResult:
             documents_dir=mac_dir,
         )
     except CompileError as exc:
-        return make_result(
-            tool="essay_compile",
-            action=ctx.action,
-            ok=False,
-            error_code=exc.code,
-            summary=exc.message,
+        return error_result(
+            "essay_compile",
+            ctx.action,
+            exc.code,
+            exc.message,
             next_step="Choose two different saved versions from the available list and try again.",
             essay_id=ctx.seq_id,
             data=exc.details,
@@ -416,12 +392,11 @@ def _action_track_changes(ctx: _CompileContext) -> types.CallToolResult:
 
     copied_docs = list(comparison.get("copied_to_documents") or [])
     if copied_docs and any(item.get("ok") is not True for item in copied_docs):
-        return make_result(
-            tool="essay_compile",
-            action=ctx.action,
-            ok=False,
-            error_code="invalid-input",
-            summary="Could not copy the Track Changes comparison file to that Documents folder.",
+        return error_result(
+            "essay_compile",
+            ctx.action,
+            "invalid-input",
+            "Could not copy the Track Changes comparison file to that Documents folder.",
             essay_id=ctx.seq_id,
             data=comparison,
         )
@@ -465,28 +440,20 @@ def handle_compile(
     compile_deliverables_fn: Callable[..., Any] = compile_deliverables,
 ) -> types.CallToolResult:
     """Handle all ``essay_compile`` actions."""
-    action = require_str(args, "action")
-    seq_id = require_str(args, "essay_id", "an essay ID")
-    if action in _ARCHIVED_GUARDED_ACTIONS:
-        archived_refused = version_archived_refusal("essay_compile", action, seq_id, args)
-        if archived_refused is not None:
-            return archived_refused
-
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_compile",
+    return dispatch_tool_action(
+        "essay_compile",
+        args,
+        _ACTION_HANDLERS,
+        lambda action, seq_id: _CompileContext(
             action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary="Choose a compile action: preview, approve_draft, compile, or track_changes.",
-            essay_id=seq_id,
-        )
-    ctx = _CompileContext(
-        action=action,
-        seq_id=seq_id,
-        args=args,
-        client_capabilities=client_capabilities,
-        compile_deliverables_fn=compile_deliverables_fn,
+            seq_id=seq_id or "",
+            args=args,
+            client_capabilities=client_capabilities,
+            compile_deliverables_fn=compile_deliverables_fn,
+        ),
+        unknown_action_summary=(
+            "Choose a compile action: preview, approve_draft, compile, or track_changes."
+        ),
+        require_essay_id=True,
+        archived_actions=_ARCHIVED_GUARDED_ACTIONS,
     )
-    return handler(ctx)

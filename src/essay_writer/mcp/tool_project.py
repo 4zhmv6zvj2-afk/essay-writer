@@ -9,9 +9,14 @@ from typing import Any, Final
 from mcp import types
 
 from essay_writer.engine.fsm import compute_phase, resume_status
+from essay_writer.mcp.action_helpers import (
+    dispatch_tool_action,
+    legacy_result,
+    staged_preview_result,
+)
 from essay_writer.mcp.common import (
+    error_result,
     handle_roll_forward_request,
-    legacy_next_step,
     legacy_summary,
     make_result,
     optional_str,
@@ -24,7 +29,6 @@ from essay_writer.mcp.confirm_mw import (
     stage_module_delete_action,
     stage_pending_action,
 )
-from essay_writer.mcp.elicitation import build_confirmation_prompt
 from essay_writer.mcp.project_discovery import discover_projects as _discover_projects
 from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
 from essay_writer.workspace.durable import is_link, refuse_repo_write
@@ -64,12 +68,11 @@ class _ProjectContext:
 def _action_list(ctx: _ProjectContext) -> types.CallToolResult:
     view = optional_str(ctx.args, "view") or "continue"
     if view not in {"continue", "archive", "delete", "unarchive", "all"}:
-        return make_result(
-            tool="essay_project",
-            action=ctx.action,
-            ok=False,
-            error_code="invalid-mode",
-            summary="Choose list view 'continue', 'archive', 'delete', 'unarchive', or 'all'.",
+        return error_result(
+            "essay_project",
+            ctx.action,
+            "invalid-mode",
+            "Choose list view 'continue', 'archive', 'delete', 'unarchive', or 'all'.",
             essay_id=ctx.essay_id,
         )
     module = optional_str(ctx.args, "module")
@@ -190,37 +193,27 @@ def _action_clone(ctx: _ProjectContext) -> types.CallToolResult:
 
 def _action_archive(ctx: _ProjectContext) -> types.CallToolResult:
     archive_module = require_str(ctx.args, "module", "a module code")
-    res = archive_module_direct(archive_module)
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_project",
-        action=ctx.action,
-        ok=ok,
-        error_code=None if ok else str(res.get("refused") or "archive-failed"),
-        summary=legacy_summary(
-            res, f"Archived {archive_module}.", f"Could not archive {archive_module}."
-        ),
-        next_step=legacy_next_step(res, "Check the module code and try archiving again."),
-        data={"result": res},
+    return legacy_result(
+        "essay_project",
+        ctx.action,
+        archive_module_direct(archive_module),
+        ok_summary=f"Archived {archive_module}.",
+        err_summary=f"Could not archive {archive_module}.",
+        err_next_step="Check the module code and try archiving again.",
+        error_code_fallback="archive-failed",
     )
 
 
 def _action_unarchive(ctx: _ProjectContext) -> types.CallToolResult:
     unarchive_module = require_str(ctx.args, "module", "a module code")
-    res = unarchive_module_direct(unarchive_module)
-    ok = res.get("ok") is True
-    return make_result(
-        tool="essay_project",
-        action=ctx.action,
-        ok=ok,
-        error_code=None if ok else str(res.get("refused") or "unarchive-failed"),
-        summary=legacy_summary(
-            res,
-            f"Restored {unarchive_module} from archive.",
-            f"Could not restore {unarchive_module}.",
-        ),
-        next_step=legacy_next_step(res, "Check the archived module code and try restoring again."),
-        data={"result": res},
+    return legacy_result(
+        "essay_project",
+        ctx.action,
+        unarchive_module_direct(unarchive_module),
+        ok_summary=f"Restored {unarchive_module} from archive.",
+        err_summary=f"Could not restore {unarchive_module}.",
+        err_next_step="Check the archived module code and try restoring again.",
+        error_code_fallback="unarchive-failed",
     )
 
 
@@ -270,12 +263,11 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
                 suffixes=LOCAL_SUFFIXES,
             )
             if lp_err is not None:
-                return make_result(
-                    tool="essay_project",
-                    action=ctx.action,
-                    ok=False,
-                    error_code="delete-preview-failed",
-                    summary=lp_err,
+                return error_result(
+                    "essay_project",
+                    ctx.action,
+                    "delete-preview-failed",
+                    lp_err,
                     next_step="Check the path and try again.",
                     essay_id=target_seq_id,
                     data={"result": {"ok": False, "refused": "local-paths", "reason": lp_err}},
@@ -298,17 +290,16 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
         version=effective_version,
     )
     if preview.get("ok") is not True:
-        return make_result(
-            tool="essay_project",
-            action=ctx.action,
-            ok=False,
-            error_code="delete-preview-failed",
-            summary=legacy_summary(preview, "", "Could not prepare that delete request."),
-            next_step=legacy_next_step(
-                preview, "Check the module name and what you want removed, then try again."
-            ),
+        return legacy_result(
+            "essay_project",
+            ctx.action,
+            {**preview, "refused": "delete-preview-failed"},
+            ok_summary="",
+            err_summary="Could not prepare that delete request.",
+            err_next_step="Check the module name and what you want removed, then try again.",
             essay_id=target_seq_id,
-            data={"result": preview},
+            error_code_fallback="delete-preview-failed",
+            extra_data={"result": preview},
         )
 
     diff_summary = legacy_summary(
@@ -329,16 +320,15 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
                 "version": effective_version,
             },
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
-        return make_result(
+        return staged_preview_result(
+            pending,
             tool="essay_project",
             action=ctx.action,
-            ok=True,
             summary=(
                 f"Ready to delete {target_seq_id}. Confirm to permanently remove it, or discard to keep it."
             ),
             essay_id=target_seq_id,
-            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            client_capabilities=ctx.client_capabilities,
         )
 
     raw_local_files = preview.get("local_files")
@@ -369,16 +359,15 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
         ),
         payload=mod_payload,
     )
-    prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
-    return make_result(
+    return staged_preview_result(
+        pending,
         tool="essay_project",
         action=ctx.action,
-        ok=True,
         summary=(
             f"Ready to delete {delete_module}. Confirm to permanently remove it, or discard to keep it."
         ),
         essay_id=delete_module,
-        data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+        client_capabilities=ctx.client_capabilities,
     )
 
 
@@ -400,22 +389,19 @@ def _action_handoff(ctx: _ProjectContext) -> types.CallToolResult:
         requested_step=optional_str(ctx.args, "step"),
         auto_save=False,
     )
-    ok = res.get("ok") is True
     fallback = (
         "Exported your essay handoff bundle."
         if ctx.action == "export"
         else "Imported your essay handoff bundle."
     )
-    return make_result(
-        tool="essay_project",
-        action=ctx.action,
-        ok=ok,
-        summary=legacy_summary(res, fallback, f"Could not {ctx.action} that essay."),
-        next_step=legacy_next_step(
-            res, f"Check the essay ID or archive path and try {ctx.action} again."
-        ),
+    return legacy_result(
+        "essay_project",
+        ctx.action,
+        res,
+        ok_summary=fallback,
+        err_summary=f"Could not {ctx.action} that essay.",
+        err_next_step=f"Check the essay ID or archive path and try {ctx.action} again.",
         essay_id=ctx.essay_id,
-        data={"result": res},
     )
 
 
@@ -441,27 +427,22 @@ def handle_project(
     essay_handoff_fn: Callable[..., Mapping[str, Any]] = essay_handoff,
 ) -> types.CallToolResult:
     """Handle all ``essay_project`` actions."""
-    action = require_str(args, "action")
-    essay_id = optional_str(args, "essay_id")
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="essay_project",
+    return dispatch_tool_action(
+        "essay_project",
+        args,
+        _ACTION_HANDLERS,
+        lambda action, essay_id: _ProjectContext(
             action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                "Choose a project action: list, create, resume, clone, archive, unarchive, "
-                "delete, export, or import."
-            ),
-        )
-    ctx = _ProjectContext(
-        action=action,
-        args=args,
-        essay_id=essay_id,
-        client_capabilities=client_capabilities,
-        resume_status_fn=resume_status_fn,
-        essay_project_delete_fn=essay_project_delete_fn,
-        essay_handoff_fn=essay_handoff_fn,
+            args=args,
+            essay_id=essay_id,
+            client_capabilities=client_capabilities,
+            resume_status_fn=resume_status_fn,
+            essay_project_delete_fn=essay_project_delete_fn,
+            essay_handoff_fn=essay_handoff_fn,
+        ),
+        unknown_action_summary=(
+            "Choose a project action: list, create, resume, clone, archive, unarchive, "
+            "delete, export, or import."
+        ),
+        unknown_action_essay_id=False,
     )
-    return handler(ctx)

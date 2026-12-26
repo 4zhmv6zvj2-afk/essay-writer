@@ -43,7 +43,8 @@ from essay_writer.mcp.capabilities import (
     supports_elicitation,
 )
 from essay_writer.mcp.common import (
-    format_student_error,
+    error_result,
+    exception_result,
     make_result,
     optional_str,
     sanitize_student_text,
@@ -148,12 +149,11 @@ def _dispatch_writer_tool_inner(
     essay_id = optional_str(args, "essay_id")
 
     if name == "essay_review":
-        return make_result(
-            tool=name,
-            action=action or "unknown",
-            ok=False,
-            error_code="reviewer-seat-required",
-            summary=(
+        return error_result(
+            name,
+            action or "unknown",
+            "reviewer-seat-required",
+            (
                 "Independent review runs only on the separate reviewer connection so the draft "
                 "cannot be changed during review."
             ),
@@ -224,25 +224,15 @@ def _dispatch_writer_tool_inner(
             return handle_ui_draft_save_section(args)
         if name == "essay_ui_delete_archived":
             return handle_ui_delete_archived(args)
-        return make_result(
-            tool=name,
-            action=action or "unknown",
-            ok=False,
-            error_code="unknown-tool",
-            summary="That tool is not available on the writer connection.",
+        return error_result(
+            name,
+            action or "unknown",
+            "unknown-tool",
+            "That tool is not available on the writer connection.",
             essay_id=essay_id,
         )
     except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=name,
-            action=action or "unknown",
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
+        return exception_result(name, action or "unknown", exc, essay_id=essay_id)
 
 
 _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
@@ -319,20 +309,7 @@ def _load_staged_pending(
         try:
             md_pending = confirm_mw.load_module_delete_action(tx_id)
         except Exception as exc:
-            code, message, next_step = format_student_error(exc)
-            return (
-                None,
-                None,
-                make_result(
-                    tool=tool_name,
-                    action=action_name,
-                    ok=False,
-                    error_code=code,
-                    summary=message,
-                    next_step=next_step,
-                    essay_id=essay_id,
-                ),
-            )
+            return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
         if md_pending is not None and str(md_pending.payload.get("module") or "") == essay_id:
             return md_pending, "module_delete", None
         return None, None, None
@@ -341,20 +318,7 @@ def _load_staged_pending(
         try:
             rf_pending = confirm_mw.load_roll_forward_action(tx_id)
         except Exception as exc:
-            code, message, next_step = format_student_error(exc)
-            return (
-                None,
-                None,
-                make_result(
-                    tool=tool_name,
-                    action=action_name,
-                    ok=False,
-                    error_code=code,
-                    summary=message,
-                    next_step=next_step,
-                    essay_id=essay_id,
-                ),
-            )
+            return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
         if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
             return rf_pending, "roll_forward", None
 
@@ -362,20 +326,7 @@ def _load_staged_pending(
         store = store_for(essay_id, args)
         pending = store.load_pending_tx(tx_id)
     except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return (
-            None,
-            None,
-            make_result(
-                tool=tool_name,
-                action=action_name,
-                ok=False,
-                error_code=code,
-                summary=message,
-                next_step=next_step,
-                essay_id=essay_id,
-            ),
-        )
+        return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
     return pending, "pending_tx", None
 
 
@@ -391,26 +342,27 @@ def _resolve_mrtr_resumption(
     action_name = str(args.get("action") or "")
     essay_id = optional_str(args, "essay_id")
 
+    def _tx_missing(summary: str, target_id: str | None = None) -> types.CallToolResult:
+        return error_result(
+            tool_name,
+            action_name or "unknown",
+            "tx-missing",
+            summary,
+            essay_id=target_id,
+        )
+
     allowed_actions = _MRTR_ALLOWED_STAGED_ACTIONS.get((tool_name, action_name))
     if allowed_actions is None:
-        return make_result(
-            tool=tool_name,
-            action=action_name or "unknown",
-            ok=False,
-            error_code="tx-missing",
-            summary="That confirmation cannot be resumed for this action. Start a fresh preview to continue.",
-            essay_id=essay_id,
+        return _tx_missing(
+            "That confirmation cannot be resumed for this action. Start a fresh preview to continue.",
+            essay_id,
         )
 
     cleaned_tx_id = request_state.strip() if isinstance(request_state, str) else ""
     if not cleaned_tx_id or not confirm_mw.is_valid_tx_id(cleaned_tx_id):
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=False,
-            error_code="tx-missing",
-            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
-            essay_id=essay_id,
+        return _tx_missing(
+            "That preview is no longer waiting. Generate a fresh preview to continue.",
+            essay_id,
         )
 
     tx_kind: Literal["pending_tx", "roll_forward", "module_delete"]
@@ -440,32 +392,20 @@ def _resolve_mrtr_resumption(
             md_pending = confirm_mw.load_module_delete_action(cleaned_tx_id)
             if md_pending is not None:
                 if md_pending.action not in allowed_actions:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview does not match this action. Preview the delete request again to continue.",
-                        essay_id=essay_id or delete_module,
+                    return _tx_missing(
+                        "That preview does not match this action. Preview the delete request again to continue.",
+                        essay_id or delete_module,
                     )
                 md_module = str(md_pending.payload.get("module") or "")
                 if essay_id is not None and essay_id != md_module:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview belongs to a different module. Preview the delete request again to continue.",
-                        essay_id=essay_id,
+                    return _tx_missing(
+                        "That preview belongs to a different module. Preview the delete request again to continue.",
+                        essay_id,
                     )
                 if delete_module is not None and delete_module != md_module:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview belongs to a different module. Preview the delete request again to continue.",
-                        essay_id=delete_module,
+                    return _tx_missing(
+                        "That preview belongs to a different module. Preview the delete request again to continue.",
+                        delete_module,
                     )
                 pending = md_pending
                 essay_id = md_module
@@ -476,37 +416,25 @@ def _resolve_mrtr_resumption(
             rf_pending = confirm_mw.load_roll_forward_action(cleaned_tx_id)
             if rf_pending is not None:
                 if rf_pending.action not in allowed_actions:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview does not match this action. Start a fresh preview to continue.",
-                        essay_id=essay_id,
+                    return _tx_missing(
+                        "That preview does not match this action. Start a fresh preview to continue.",
+                        essay_id,
                     )
                 rf_parent_id = str(rf_pending.payload.get("parent_id") or "")
                 rf_module = str(rf_pending.payload.get("module") or "")
                 caller_module = optional_str(args, "module")
                 caller_parent = optional_str(args, "parent")
                 if essay_id is not None and essay_id != rf_parent_id:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview belongs to a different essay. Start a fresh preview to continue.",
-                        essay_id=essay_id,
+                    return _tx_missing(
+                        "That preview belongs to a different essay. Start a fresh preview to continue.",
+                        essay_id,
                     )
                 if caller_module is not None and (
                     not rf_module or caller_module.casefold() != rf_module.casefold()
                 ):
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview belongs to a different module. Start a fresh preview to continue.",
-                        essay_id=essay_id,
+                    return _tx_missing(
+                        "That preview belongs to a different module. Start a fresh preview to continue.",
+                        essay_id,
                     )
                 if caller_parent is not None:
                     norm_parent = (
@@ -515,13 +443,9 @@ def _resolve_mrtr_resumption(
                         else caller_parent
                     )
                     if norm_parent != rf_parent_id and caller_parent != rf_parent_id:
-                        return make_result(
-                            tool=tool_name,
-                            action=action_name,
-                            ok=False,
-                            error_code="tx-missing",
-                            summary="That preview belongs to a different version. Start a fresh preview to continue.",
-                            essay_id=essay_id,
+                        return _tx_missing(
+                            "That preview belongs to a different version. Start a fresh preview to continue.",
+                            essay_id,
                         )
                 pending = rf_pending
                 if essay_id is None and rf_parent_id:
@@ -529,37 +453,20 @@ def _resolve_mrtr_resumption(
         else:
             tx_kind = "pending_tx"
             if not essay_id:
-                return make_result(
-                    tool=tool_name,
-                    action=action_name,
-                    ok=False,
-                    error_code="tx-missing",
-                    summary="No essay ID was supplied for this confirmation. Start a fresh preview to continue.",
+                return _tx_missing(
+                    "No essay ID was supplied for this confirmation. Start a fresh preview to continue."
                 )
             ro = store_for(essay_id, args, read_only=True)
             db_exists = ro.exists()
             if db_exists:
                 pending = ro.load_pending_tx(cleaned_tx_id)
                 if pending is not None and pending.action not in allowed_actions:
-                    return make_result(
-                        tool=tool_name,
-                        action=action_name,
-                        ok=False,
-                        error_code="tx-missing",
-                        summary="That preview does not match this action. Generate a fresh preview to continue.",
-                        essay_id=essay_id,
+                    return _tx_missing(
+                        "That preview does not match this action. Generate a fresh preview to continue.",
+                        essay_id,
                     )
     except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
+        return exception_result(tool_name, action_name, exc, essay_id=essay_id)
 
     outcome = parse_elicitation_response(input_responses.get(MRTR_CONFIRM_INPUT_KEY))
     if outcome.decision is None:
@@ -606,22 +513,14 @@ def _resolve_mrtr_resumption(
                 elicitation_resolved=True,
                 essay_project_delete_fn=essay_project_delete,
             )
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=False,
-            error_code="tx-missing",
-            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
-            essay_id=essay_id,
+        return _tx_missing(
+            "That preview is no longer waiting. Generate a fresh preview to continue.",
+            essay_id,
         )
 
     if not essay_id:
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=False,
-            error_code="tx-missing",
-            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+        return _tx_missing(
+            "That preview is no longer waiting. Generate a fresh preview to continue."
         )
 
     return resolve_staged_tx(
@@ -762,12 +661,11 @@ def dispatch_reviewer_tool(
     essay_id = optional_str(args, "essay_id")
 
     if name != "essay_review":
-        return make_result(
-            tool=name,
-            action=action or "unknown",
-            ok=False,
-            error_code="writer-seat-only",
-            summary=(
+        return error_result(
+            name,
+            action or "unknown",
+            "writer-seat-only",
+            (
                 "The independent reviewer seat only inspects drafts and records review verdicts. "
                 "Switch back to the writer seat for editing or compiling."
             ),
@@ -777,16 +675,7 @@ def dispatch_reviewer_tool(
     try:
         return handle_review(args)
     except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=name,
-            action=action or "unknown",
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
+        return exception_result(name, action or "unknown", exc, essay_id=essay_id)
 
 
 async def _enforce_min_protocol_version(

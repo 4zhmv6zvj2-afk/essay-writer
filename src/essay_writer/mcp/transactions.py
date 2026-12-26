@@ -34,6 +34,8 @@ from essay_writer.engine.roll_forward import (
 )
 from essay_writer.mcp.archive_guard import find_archived_delete_target, is_archive_probe_error
 from essay_writer.mcp.common import (
+    error_result,
+    exception_result,
     format_roll_forward_summary,
     format_student_error,
     legacy_summary,
@@ -92,6 +94,17 @@ _PROMOTED_RESULT_KEYS: tuple[str, ...] = (
     "draft_approved_for_compile",
     "ir_sha256",
 )
+
+
+def _archived_readonly_error(target_id: str) -> WorkflowGateError:
+    return WorkflowGateError(
+        "version-archived-readonly",
+        (
+            f"Version {target_id} is finished and archived so your approved Word "
+            "file stays protected. Start a new version to make changes."
+        ),
+        next_step="Upload your edited Word file or start a new version to make changes.",
+    )
 
 
 def execute_confirmed_payload(
@@ -229,14 +242,7 @@ def execute_confirmed_payload(
         if archived_target is not None:
             if tx_id and not store.is_version_archived():
                 store.discard_pending_tx(tx_id)
-            raise WorkflowGateError(
-                "version-archived-readonly",
-                (
-                    f"Version {archived_target} is finished and archived so your approved Word "
-                    "file stays protected. Start a new version to make changes."
-                ),
-                next_step="Upload your edited Word file or start a new version to make changes.",
-            )
+            raise _archived_readonly_error(archived_target)
         del_res = run_two_step_action(
             lambda step, fp: delete_fn(
                 module=module,
@@ -254,14 +260,7 @@ def execute_confirmed_payload(
         return {"result": del_res}
     if kind == "restore_backup":
         if store.is_version_archived():
-            raise WorkflowGateError(
-                "version-archived-readonly",
-                (
-                    f"Version {store.essay_id} is finished and archived so your approved Word "
-                    "file stays protected. Start a new version to make changes."
-                ),
-                next_step="Upload your edited Word file or start a new version to make changes.",
-            )
+            raise _archived_readonly_error(store.essay_id)
         snapshot_id = str(payload["snapshot"])
         raw_sha = payload.get("sequence_db_sha256")
         expected_sha = raw_sha if isinstance(raw_sha, str) and raw_sha.strip() else None
@@ -296,19 +295,6 @@ class _TxContext:
     delete_fn: Callable[..., Mapping[str, Any]]
 
 
-def _error_result(ctx: _TxContext, exc: Exception) -> types.CallToolResult:
-    code, message, next_step = format_student_error(exc)
-    return make_result(
-        tool=ctx.tool,
-        action=ctx.action,
-        ok=False,
-        error_code=code,
-        summary=message,
-        next_step=next_step,
-        essay_id=ctx.essay_id,
-    )
-
-
 def _execute_tx_resolution(
     ctx: _TxContext,
     *,
@@ -324,7 +310,7 @@ def _execute_tx_resolution(
     except Exception as exc:
         if on_error is not None:
             return on_error(exc)
-        return _error_result(ctx, exc)
+        return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
 
     ok = resolution.status in {"confirmed", "discarded"}
     raw_resolution = resolution.to_dict()
@@ -344,15 +330,14 @@ def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
     try:
         pending = load_module_delete_action(cleaned_tx) if cleaned_tx else None
     except Exception as exc:
-        return _error_result(ctx, exc)
+        return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
 
     if pending is None or str(pending.payload.get("module") or "") != ctx.essay_id:
-        return make_result(
-            tool=ctx.tool,
-            action=ctx.action,
-            ok=False,
-            error_code="tx-missing",
-            summary="That preview is no longer waiting. Preview the delete request again to continue.",
+        return error_result(
+            ctx.tool,
+            ctx.action,
+            "tx-missing",
+            "That preview is no longer waiting. Preview the delete request again to continue.",
             essay_id=ctx.essay_id,
         )
 
@@ -498,7 +483,7 @@ def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
         delete_roll_forward_action(ctx.tx_id)
         if isinstance(exc, RollForwardStageError):
             return roll_forward_stage_refusal(ctx.tool, ctx.action, ctx.essay_id, exc)
-        return _error_result(ctx, exc)
+        return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
 
     def _build_result(
         rf_resolution: ConfirmResolution[Any],
@@ -669,13 +654,13 @@ def _detect_auto_tx_kind(ctx: _TxContext) -> _ResolvedTxKind | types.CallToolRes
             ):
                 is_db_pending = True
         except ValueError as exc:
-            return _error_result(ctx, exc)
+            return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
 
     if cleaned_tx and not is_db_pending:
         try:
             rf_pending = load_roll_forward_action(cleaned_tx)
         except Exception as exc:
-            return _error_result(ctx, exc)
+            return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
         if (
             rf_pending is not None
             and str(rf_pending.payload.get("parent_id") or "") == ctx.essay_id
@@ -685,17 +670,16 @@ def _detect_auto_tx_kind(ctx: _TxContext) -> _ResolvedTxKind | types.CallToolRes
         try:
             md_pending = load_module_delete_action(cleaned_tx)
         except Exception as exc:
-            return _error_result(ctx, exc)
+            return exception_result(ctx.tool, ctx.action, exc, essay_id=ctx.essay_id)
         if md_pending is not None:
             return "module_delete"
 
     if not is_db_pending and sequence_number(ctx.essay_id) is None:
-        return make_result(
-            tool=ctx.tool,
-            action=ctx.action,
-            ok=False,
-            error_code="tx-missing",
-            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+        return error_result(
+            ctx.tool,
+            ctx.action,
+            "tx-missing",
+            "That preview is no longer waiting. Generate a fresh preview to continue.",
             essay_id=ctx.essay_id,
         )
     return "pending_tx"
