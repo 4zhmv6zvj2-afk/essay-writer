@@ -12,6 +12,7 @@ from essay_writer.word.draft_length import (
     trim_model_line,
 )
 from essay_writer.workspace import roll_forward
+from essay_writer.workspace.durable import write_json
 from essay_writer.workspace.paths import work_dir
 
 
@@ -47,7 +48,11 @@ def test_roll_forward_persistence_and_keeper_filtering(workspace: Path) -> None:
         "title": "Dropped study",
         "choice": "drop",
     }
-    roll_forward.write_roll_record(work_dir(seq), {"papers": [kept_paper, dropped_paper]})
+    write_json(
+        roll_forward.roll_record_path(work_dir(seq)),
+        {"papers": [kept_paper, dropped_paper]},
+        mkdir=True,
+    )
     loaded = roll_forward.load_roll_record(seq)
     assert loaded is not None and len(loaded["papers"]) == 2
     assert len(roll_forward.keepers(seq)) == 1

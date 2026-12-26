@@ -11,9 +11,6 @@ from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.domain import source_relevance as source_relevance_mod
 from essay_writer.domain.claim_audit import (
-    _content_tokens,
-    _extract_keyword_block,
-    _extract_page_block,
     extract_claim_audit_items,
     priority_audit_sentence_ids,
 )
@@ -29,12 +26,14 @@ from essay_writer.domain.ir import (
     RubricRow,
     WordBand,
 )
-from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.domain.manuscript_codec import parse_section_markdown, strip_citation_markers
 from essay_writer.domain.source_relevance import (
     ClaimGroundingResult,
     assess_claim_grounding,
+    extract_best_passage,
     extract_full_page_text,
     extract_key_numeric_facts,
+    tokenize_academic_terms,
 )
 from essay_writer.engine import fsm as fsm_mod
 from essay_writer.engine.compiler import compile_deliverables, verify_ready_for_compile
@@ -230,18 +229,22 @@ def test_assess_claim_grounding_full_page_bottom_numeric_rounding_and_multi_cita
 
 
 def test_claim_audit_delegation_reading_order_and_priority_sentence_ids() -> None:
-    # _content_tokens no longer truncates to 6 chars ("policy" != "police") and normalizes UK/US.
-    assert _content_tokens("Urban policy [@S1]") != _content_tokens("Urban police [@S1]")
-    assert _content_tokens("Organisation behaviour") == _content_tokens("Organization behavior")
+    assert set(tokenize_academic_terms(strip_citation_markers("Urban policy [@S1]"))) != set(
+        tokenize_academic_terms(strip_citation_markers("Urban police [@S1]"))
+    )
+    assert set(tokenize_academic_terms("Organisation behaviour")) == set(
+        tokenize_academic_terms("Organization behavior")
+    )
 
-    # _extract_page_block now extracts full page beyond 1,200 chars.
     long_page = "12\n" + ("Filler governance sentence for length. " * 50) + "\nBottom target 18%."
-    extracted_page = _extract_page_block(long_page, "12")
+    extracted_page = extract_full_page_text(long_page, "12", max_page_chars=12_000)
     assert extracted_page is not None
     assert "Bottom target 18%." in extracted_page
 
-    # _extract_keyword_block returns None when zero overlap.
-    assert _extract_keyword_block("Urban bus speeds improved.", "Quantum photonics lasers.") is None
+    no_overlap = extract_best_passage(
+        "Urban bus speeds improved.", "Quantum photonics lasers.", page=None, max_chars=600
+    )
+    assert not no_overlap.matched_terms
 
     sec = parse_section_markdown(
         "sec-1",

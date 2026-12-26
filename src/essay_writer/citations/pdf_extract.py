@@ -18,6 +18,7 @@ from essay_writer.citations.pdf_grounding_helpers import (
     has_pdf_encrypt_name,
 )
 from essay_writer.domain.manuscript_codec import join_soft_hyphen_wraps
+from essay_writer.domain.text_norm import LIGATURE_SOFT_HYPHEN_TRANS
 
 MAX_STREAM_BYTES = 4 * 1024 * 1024
 MAX_DOC_STREAM_BYTES = 16 * 1024 * 1024
@@ -140,23 +141,18 @@ def paren_text(blob: bytes) -> str:
     return "\n".join(pieces)
 
 
-_LIGATURE_AND_CONTROL_TABLE = str.maketrans(
-    {
-        "\ufb00": "ff",
-        "\ufb01": "fi",
-        "\ufb02": "fl",
-        "\ufb03": "ffi",
-        "\ufb04": "ffl",
-        "\ufb05": "st",
-        "\ufb06": "st",
-        "\u00a0": " ",
-        **PDF_TYPOGRAPHIC_NORMALIZE_MAP,
-        "\x02": None,
-        "\u00ad": None,
-        "\ufeff": None,
-        "\ufffe": None,
-    }
-)
+_LIGATURE_AND_CONTROL_TABLE: dict[int, str | None] = {
+    **LIGATURE_SOFT_HYPHEN_TRANS,
+    **str.maketrans(
+        {
+            "\u00a0": " ",
+            **PDF_TYPOGRAPHIC_NORMALIZE_MAP,
+            "\x02": None,
+            "\ufeff": None,
+            "\ufffe": None,
+        }
+    ),
+}
 _SPACING_DIACRITIC = re.compile(
     r"(?P<mark>[\u0060\u00a8\u00b4\u00b8\u02c6\u02c7\u02da\u02dc])(?P<base>[A-Za-z])"
 )

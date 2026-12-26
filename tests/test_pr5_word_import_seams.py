@@ -1114,6 +1114,22 @@ def test_word_import_lookup_subsystem_identity_variants_and_ambiguity() -> None:
     ]
 
 
+def test_text_norm_uppercase_thorn_and_turkish_maltese_folding() -> None:
+    from essay_writer.domain.text_norm import transliterate_unicode
+    from essay_writer.engine.word_import_lookup import fold_diacritics, given_initial_forms
+
+    assert fold_diacritics("ÞÓR") == "THOR"
+    assert transliterate_unicode("ÞÓR") == "thor"
+    dotted, bare = given_initial_forms("ÞÓR")
+    assert "T. H. O. R." in dotted
+    assert "THOR" in bare
+
+    assert fold_diacritics("Karcıoğlu").casefold() == "karcioglu"
+    assert transliterate_unicode("Karcıoğlu") == "karcioglu"
+    assert fold_diacritics("Ħasan").casefold() == "hasan"
+    assert transliterate_unicode("Ħasan") == "hasan"
+
+
 def _make_simple_contract(
     *, required_headings: tuple[str, ...] = ("Introduction",)
 ) -> AssignmentContract:

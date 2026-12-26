@@ -35,7 +35,6 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.manuscript_codec import (
     LINEBREAK_HYPHEN_RE,
     MARGIN_LINE_NUM_RE,
-    ZERO_WIDTH_TRANS,
     collect_visual_anchors,
     extract_citation_anchors,
     find_quote_spans,
@@ -55,6 +54,7 @@ from essay_writer.domain.stylometry import (
     top_polish_highlights,
 )
 from essay_writer.domain.stylometry_cleaning import contains_folded_email
+from essay_writer.domain.text_norm import ZERO_WIDTH_TRANS, transliterate_unicode
 from essay_writer.engine.gate_render_bridge import (
     EMAIL_RE as _EMAIL_RE,
 )
@@ -119,7 +119,6 @@ _SURNAME_PUNCT_TRANS: Final[dict[int, int | None]] = str.maketrans(
     "''''-------  ",
     "\u00ad",
 )
-_LATIN_SINGLE_FOLD_TRANS: Final[dict[int, int]] = str.maketrans("øłđðı", "olddi")
 
 
 @dataclass(frozen=True)
@@ -453,24 +452,12 @@ def _check_writer_marker_text(
     return findings
 
 
-def _strip_combining_marks(text: str) -> str:
-    if text.isascii():
-        return text
-    decomposed = "".join(
-        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
-    )
-    folded = decomposed.translate(_LATIN_SINGLE_FOLD_TRANS)
-    if "æ" in folded or "œ" in folded or "þ" in folded:
-        folded = folded.replace("æ", "ae").replace("œ", "oe").replace("þ", "th")
-    return folded
-
-
 def _normalize_surname_haystack(text: str) -> tuple[str, str, str, str]:
     demargined = MARGIN_LINE_NUM_RE.sub("", text).translate(ZERO_WIDTH_TRANS)
     base = unicodedata.normalize("NFC", demargined).translate(_SURNAME_PUNCT_TRANS)
     joined = " ".join(LINEBREAK_HYPHEN_RE.sub("", base).split()).casefold()
     kept = " ".join(LINEBREAK_HYPHEN_RE.sub("-", base).split()).casefold()
-    return joined, kept, _strip_combining_marks(joined), _strip_combining_marks(kept)
+    return joined, kept, transliterate_unicode(joined), transliterate_unicode(kept)
 
 
 def _extract_primary_author_candidates(primary_author: str) -> list[str]:
@@ -518,7 +505,7 @@ def _primary_author_in_source_text(
             if pat.search(joined) is not None or pat.search(kept) is not None:
                 matched = True
                 break
-            ascii_norm = _strip_combining_marks(norm)
+            ascii_norm = transliterate_unicode(norm)
             if ascii_norm:
                 ascii_pat = re.compile(rf"(?<!\w){re.escape(ascii_norm)}(?!\w)")
                 if (

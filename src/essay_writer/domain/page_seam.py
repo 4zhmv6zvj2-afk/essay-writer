@@ -11,6 +11,10 @@ from essay_writer.domain.quote_grounding import (
     contains_negation_cue,
     is_non_footnote_dot_word,
 )
+from essay_writer.domain.text_norm import (
+    LIGATURE_SOFT_HYPHEN_TRANS as LIGATURE_SOFT_HYPHEN_TRANS,
+)
+from essay_writer.domain.text_norm import ZERO_WIDTH_TRANS as ZERO_WIDTH_TRANS
 
 _ROMAN_PAIRS = tuple(zip((90, 50, 40, 10, 9, 5, 4, 1), "xc l xl x ix v iv i".split(), strict=True))
 
@@ -91,11 +95,6 @@ _PUNCT_FOOTNOTE_SUP_RE = re.compile(
 )
 _EDITORIAL_CAP_BRACKET_RE = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE = re.compile(r"(?i)\[sic\]")
-ZERO_WIDTH_TRANS = str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")
-LIGATURE_SOFT_HYPHEN_TRANS: dict[int, str | None] = {
-    **{0xFB00 + i: lig for i, lig in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
-    0x00AD: None,
-}
 _QUOTE_NORM_TRANS: dict[int, int | str | None] = {
     **str.maketrans(
         "\u201c\u201d\u201e\u201f\u2018\u2019\u201a\u201b"

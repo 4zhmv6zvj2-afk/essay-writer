@@ -26,28 +26,32 @@ from essay_writer.citations.textutil import is_reference_heading
 from essay_writer.diagnostics.incident import note
 from essay_writer.model_contract import ContractRefusal, parse_word_title
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
+from essay_writer.word.docx_ooxml import MAX_DOCX_FILE_BYTES as MAX_DOCX_FILE_BYTES
+from essay_writer.word.docx_ooxml import MAX_DOCX_MEMBER_BYTES as MAX_DOCX_MEMBER_BYTES
+from essay_writer.word.docx_ooxml import MAX_DOCX_RELS_ENTRIES as MAX_DOCX_RELS_ENTRIES
+from essay_writer.word.docx_ooxml import MAX_DOCX_TABLE_CELLS as MAX_DOCX_TABLE_CELLS
 from essay_writer.word.docx_ooxml import (
-    MAX_DOCX_FILE_BYTES,
-    MAX_DOCX_MEMBER_BYTES,
-    MAX_DOCX_RELS_ENTRIES,
-    MAX_DOCX_TABLE_CELLS,
     SKIP_REVISION_TAGS,
-    extract_docx_note_paragraphs_from_bytes,
+    W_NS,
+    W_P,
+    W_T,
+    W_TC,
     find_zip_member,
-    iter_body_blocks,
     iter_note_part_roots,
-    iter_table_row_paragraphs,
-    paragraph_page_break_flags,
     parse_xml_safe,
     read_zip_member_bounded,
-    strip_control_and_bidi,
+    xml_leaf_text,
 )
 from essay_writer.word.docx_ooxml import (
-    read_docx_bytes_bounded as _read_docx_bytes_bounded,
+    extract_docx_note_paragraphs_from_bytes as extract_docx_note_paragraphs_from_bytes,
 )
-from essay_writer.word.docx_ooxml import (
-    validate_docx_archive as _validate_docx_archive,
-)
+from essay_writer.word.docx_ooxml import iter_body_blocks as iter_body_blocks
+from essay_writer.word.docx_ooxml import iter_body_paragraphs as iter_body_paragraphs
+from essay_writer.word.docx_ooxml import iter_table_row_paragraphs as iter_table_row_paragraphs
+from essay_writer.word.docx_ooxml import paragraph_page_break_flags as paragraph_page_break_flags
+from essay_writer.word.docx_ooxml import read_docx_bytes_bounded as _read_docx_bytes_bounded
+from essay_writer.word.docx_ooxml import strip_control_and_bidi as strip_control_and_bidi
+from essay_writer.word.docx_ooxml import validate_docx_archive as _validate_docx_archive
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 
 if TYPE_CHECKING:
@@ -77,18 +81,6 @@ _LEADING_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
 _REF_HEADING_EXTRA: Final[frozenset[str]] = frozenset(
     {"references", "reference list", "list of references", "bibliography", "works cited"}
 )
-
-_REEXPORTED_OOXML = (
-    MAX_DOCX_FILE_BYTES,
-    MAX_DOCX_MEMBER_BYTES,
-    MAX_DOCX_RELS_ENTRIES,
-    MAX_DOCX_TABLE_CELLS,
-    extract_docx_note_paragraphs_from_bytes,
-    iter_body_blocks,
-    iter_table_row_paragraphs,
-    paragraph_page_break_flags,
-)
-_find_zip_member = find_zip_member
 
 
 def read_docx_bytes_bounded(path: Path) -> bytes:
@@ -177,17 +169,21 @@ def docx_style_names(document: Any) -> dict[str, str]:
     return _style_names_from_element(element)
 
 
+def _unwrap_p_el(paragraph: Any) -> Any | None:
+    p_el = getattr(paragraph, "_p", None)
+    if p_el is not None:
+        return p_el
+    return paragraph if getattr(paragraph, "tag", None) == W_P else None
+
+
 def paragraph_style_name(
     paragraph: Any,
     style_names: Mapping[str, str] | None = None,
 ) -> str:
     """Resolve one paragraph's style name without python-docx CT_Styles XPath lookups."""
-    p_el = getattr(paragraph, "_p", None)
+    p_el = _unwrap_p_el(paragraph)
     if p_el is None:
-        if getattr(paragraph, "tag", None) == _W_P:
-            p_el = paragraph
-        else:
-            return ""
+        return ""
     p_pr = p_el.find(qn("w:pPr"))
     p_style = p_pr.find(qn("w:pStyle")) if p_pr is not None else None
     sid = p_style.get(qn("w:val")) if p_style is not None else None
@@ -459,12 +455,6 @@ def document_title(
     return spare[:WORD_TITLE_LIMIT]
 
 
-_W_P = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
-_W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
-_W_TAB = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tab"
-_W_BR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}br"
-_W_CR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}cr"
-_W_NO_BREAK_HYPHEN = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}noBreakHyphen"
 _W_FLD_CHAR = qn("w:fldChar")
 _W_FLD_CHAR_TYPE = qn("w:fldCharType")
 _W_FLD_SIMPLE = qn("w:fldSimple")
@@ -478,29 +468,26 @@ _SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT, _W_DEL, _W
 COVER_WORD_COUNT_RE = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 
 
-def _collect_revision_text(node: Any, out: list[str], *, root: Any, depth: int = 0) -> None:
+def _collect_revision_text(
+    node: Any,
+    out: list[str],
+    *,
+    root: Any,
+    depth: int = 0,
+    skip_nested_p: bool = True,
+) -> None:
     if depth > _MAX_XML_WALK_DEPTH:
         return
     for child in node:
         tag = child.tag
-        if tag in SKIP_REVISION_TAGS:
+        if tag in SKIP_REVISION_TAGS or (skip_nested_p and tag == W_P and child is not root):
             continue
-        if tag == _W_P and child is not root:
+        leaf = xml_leaf_text(child)
+        if leaf is not None:
+            if leaf:
+                out.append(leaf)
             continue
-        if tag == _W_T:
-            if child.text:
-                out.append(child.text)
-            continue
-        if tag == _W_NO_BREAK_HYPHEN:
-            out.append("-")
-            continue
-        if tag == _W_TAB:
-            out.append("\t")
-            continue
-        if tag in (_W_BR, _W_CR):
-            out.append("\n")
-            continue
-        _collect_revision_text(child, out, root=root, depth=depth + 1)
+        _collect_revision_text(child, out, root=root, depth=depth + 1, skip_nested_p=skip_nested_p)
 
 
 def _collect_revision_text_without_citations(p_el: Any) -> str:
@@ -515,7 +502,7 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
         if xml_depth > _MAX_XML_WALK_DEPTH:
             return
         tag = getattr(node, "tag", None)
-        if tag in _SKIP_REVISION_TAGS_KEEP_INSTR or (tag == _W_P and node is not p_el):
+        if tag in _SKIP_REVISION_TAGS_KEEP_INSTR or (tag == W_P and node is not p_el):
             return
         if tag in _DELETED_CONTAINER_TAGS:
             for child in node:
@@ -556,14 +543,9 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
             if depth == 1 and not in_result and node.text:
                 instr_parts.append(node.text)
             return
-        elif tag == _W_T or tag in (_W_TAB, _W_BR, _W_CR, _W_NO_BREAK_HYPHEN):
-            piece = (
-                node.text
-                if tag == _W_T
-                else ("-" if tag == _W_NO_BREAK_HYPHEN else ("\t" if tag == _W_TAB else "\n"))
-            )
-            if piece and (depth == 0 or in_result):
-                (chunks if depth == 0 else result_parts).append(piece)
+        elif (leaf := xml_leaf_text(node)) is not None:
+            if leaf and (depth == 0 or in_result):
+                (chunks if depth == 0 else result_parts).append(leaf)
             return
         for child in node:
             _walk(child, xml_depth + 1)
@@ -576,13 +558,10 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
 
 def paragraph_text(paragraph: Any, *, exclude_citation_fields: bool = False) -> str:
     """Extract revision-aware paragraph text (includes w:ins/w:moveTo, excludes w:del/w:moveFrom)."""
-    p_el = getattr(paragraph, "_p", None)
+    p_el = _unwrap_p_el(paragraph)
     if p_el is None:
-        if getattr(paragraph, "tag", None) == _W_P:
-            p_el = paragraph
-        else:
-            raw = getattr(paragraph, "text", "") or ""
-            return strip_control_and_bidi(raw) if isinstance(raw, str) else ""
+        raw = getattr(paragraph, "text", "") or ""
+        return strip_control_and_bidi(raw) if isinstance(raw, str) else ""
     if exclude_citation_fields:
         return strip_control_and_bidi(_collect_revision_text_without_citations(p_el))
     parts: list[str] = []
@@ -611,7 +590,7 @@ def extract_docx_body(
 ) -> DocxBodyExtract:
     """Extract body prose and sections omitting cover, headings, deletions, and References."""
     style_names = docx_style_names(document)
-    p_els = [node for kind, node in iter_body_blocks(document) if kind == "p"]
+    p_els = list(iter_body_paragraphs(document))
 
     def _norm_key(value: str) -> str:
         return " ".join(value.split()).casefold()
@@ -729,11 +708,11 @@ def _set_xml_text(node: Any, text: str) -> None:
 def _paragraph_text_nodes(paragraph: Any) -> list[Any]:
     """Text nodes of this paragraph, not text inside a nested paragraph (a text box)."""
     nodes: list[Any] = []
-    for node in paragraph.iter(_W_T):
+    for node in paragraph.iter(W_T):
         ancestor = node.getparent()
         nested = False
         while ancestor is not None and ancestor is not paragraph:
-            if ancestor.tag == _W_P:
+            if ancestor.tag == W_P:
                 nested = True
                 break
             ancestor = ancestor.getparent()
@@ -767,7 +746,7 @@ def _rewrite_paragraph(paragraph: Any, old: str, new: str) -> bool:
 
 def _rewrite_story(element: Any, old: str, new: str) -> bool:
     changed = False
-    for paragraph in element.iter(_W_P):
+    for paragraph in element.iter(W_P):
         if _rewrite_paragraph(paragraph, old, new):
             changed = True
     return changed
@@ -819,18 +798,16 @@ def rewrite_docx_token(path: Path, old: str, new: str) -> None:
         return
 
 
-_W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W14_NS: Final[str] = "http://schemas.microsoft.com/office/word/2010/wordml"
 _W15_NS: Final[str] = "http://schemas.microsoft.com/office/word/2012/wordml"
-_W_BODY: Final[str] = f"{{{_W_NS}}}body"
-_W_TC: Final[str] = f"{{{_W_NS}}}tc"
-_W_COMMENT: Final[str] = f"{{{_W_NS}}}comment"
-_W_COMMENT_RANGE_START: Final[str] = f"{{{_W_NS}}}commentRangeStart"
-_W_COMMENT_RANGE_END: Final[str] = f"{{{_W_NS}}}commentRangeEnd"
-_W_COMMENT_REFERENCE: Final[str] = f"{{{_W_NS}}}commentReference"
-_W_ID: Final[str] = f"{{{_W_NS}}}id"
-_W_AUTHOR: Final[str] = f"{{{_W_NS}}}author"
-_W_DATE: Final[str] = f"{{{_W_NS}}}date"
+_W_BODY: Final[str] = f"{{{W_NS}}}body"
+_W_COMMENT: Final[str] = f"{{{W_NS}}}comment"
+_W_COMMENT_RANGE_START: Final[str] = f"{{{W_NS}}}commentRangeStart"
+_W_COMMENT_RANGE_END: Final[str] = f"{{{W_NS}}}commentRangeEnd"
+_W_COMMENT_REFERENCE: Final[str] = f"{{{W_NS}}}commentReference"
+_W_ID: Final[str] = f"{{{W_NS}}}id"
+_W_AUTHOR: Final[str] = f"{{{W_NS}}}author"
+_W_DATE: Final[str] = f"{{{W_NS}}}date"
 _W14_PARA_ID: Final[str] = f"{{{_W14_NS}}}paraId"
 _W15_COMMENT_EX: Final[str] = f"{{{_W15_NS}}}commentEx"
 _W15_PARA_ID: Final[str] = f"{{{_W15_NS}}}paraId"
@@ -906,36 +883,12 @@ def _sanitize_comment_date(raw: str | None) -> str | None:
 
 def _collect_comment_node_text(comment_el: Any) -> str:
     """Extract revision-aware text from one ``<w:comment>`` element."""
-    p_nodes = comment_el.findall(_W_P)
+    p_nodes = comment_el.findall(W_P)
     if p_nodes:
         parts = [paragraph_text(p_el).strip() for p_el in p_nodes]
         return _sanitize_comment_body("\n".join(part for part in parts if part))
-
     chunks: list[str] = []
-
-    def _walk(node: Any, depth: int = 0) -> None:
-        if depth > _MAX_XML_WALK_DEPTH:
-            return
-        tag = getattr(node, "tag", None)
-        if tag in SKIP_REVISION_TAGS:
-            return
-        if tag == _W_T:
-            if node.text:
-                chunks.append(node.text)
-            return
-        if tag == _W_NO_BREAK_HYPHEN:
-            chunks.append("-")
-            return
-        if tag == _W_TAB:
-            chunks.append(" ")
-            return
-        if tag in (_W_BR, _W_CR):
-            chunks.append("\n")
-            return
-        for child in node:
-            _walk(child, depth + 1)
-
-    _walk(comment_el)
+    _collect_revision_text(comment_el, chunks, root=comment_el, skip_nested_p=False)
     return _sanitize_comment_body("".join(chunks))
 
 
@@ -943,7 +896,7 @@ def _comment_para_ids(comment_el: Any) -> tuple[str, ...]:
     """Return all normalized ``w14:paraId`` values inside a ``<w:comment>`` element."""
     ids: list[str] = []
     seen: set[str] = set()
-    for p_el in comment_el.findall(_W_P):
+    for p_el in comment_el.findall(W_P):
         para_id = str(p_el.get(_W14_PARA_ID) or "").strip().lower()
         if para_id and para_id not in seen:
             seen.add(para_id)
@@ -955,7 +908,7 @@ def _parse_comments_extended(
     archive: zipfile.ZipFile,
 ) -> tuple[dict[str, str], dict[str, bool]]:
     """Read optional ``word/commentsExtended.xml`` for reply parent IDs and resolved state."""
-    member = _find_zip_member(archive, "word/commentsExtended.xml")
+    member = find_zip_member(archive, "word/commentsExtended.xml")
     if member is None:
         return {}, {}
     try:
@@ -1069,14 +1022,14 @@ def _collect_document_comment_anchors(
                     fallback_para.setdefault(cid, _current_para_visible())
             return
 
-        if tag == _W_TC:
+        if tag == W_TC:
             saved_heading = current_heading
             for child in node:
                 _walk(child, in_para=in_para, depth=depth + 1)
             current_heading = saved_heading
             return
 
-        if tag == _W_P and not in_para:
+        if tag == W_P and not in_para:
             if active_ids:
                 for cid in active_ids:
                     if excerpt_chunks.get(cid) and excerpt_lens.get(cid, 0) < excerpt_cap:
@@ -1107,17 +1060,9 @@ def _collect_document_comment_anchors(
             current_para_text_cache = prev_cache
             return
 
-        if tag == _W_T:
-            if node.text:
-                _append_active(node.text)
-            return
-
-        if tag == _W_NO_BREAK_HYPHEN:
-            _append_active("-")
-            return
-
-        if tag in (_W_TAB, _W_BR, _W_CR):
-            _append_active(" ")
+        if (leaf := xml_leaf_text(node, tab=" ", line_break=" ")) is not None:
+            if leaf:
+                _append_active(leaf)
             return
 
         for child in node:

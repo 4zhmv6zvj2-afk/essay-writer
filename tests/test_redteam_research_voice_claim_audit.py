@@ -10,11 +10,7 @@ from pathlib import Path
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.domain.claim_audit import (
-    _extract_keyword_block,
-    _extract_page_block,
-    contains_numeric_grade_prediction,
-)
+from essay_writer.domain.claim_audit import contains_numeric_grade_prediction
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -26,6 +22,7 @@ from essay_writer.domain.ir import (
     StudentSeedNote,
     WordBand,
 )
+from essay_writer.domain.source_relevance import extract_best_passage, extract_full_page_text
 from essay_writer.domain.stylometry import (
     blend_profiles,
     compute_stylometric_profile,
@@ -248,7 +245,7 @@ def test_claim_audit_footer_pages_table_cells_hyphenation_and_anti_score_precisi
         "Bus lane speeds improved by 14 percent across central corridors.\n"
         "13\n"
     )
-    block_12 = _extract_page_block(footer_pdf, "12")
+    block_12 = extract_full_page_text(footer_pdf, "12", max_page_chars=12_000)
     assert block_12 is not None
     assert "inner charging zone" in block_12
     assert "Bus lane speeds" not in block_12
@@ -262,7 +259,7 @@ def test_claim_audit_footer_pages_table_cells_hyphenation_and_anti_score_precisi
         "13\n"
         "Next page text.\n"
     )
-    table_block = _extract_page_block(table_pdf, "12")
+    table_block = extract_full_page_text(table_pdf, "12", max_page_chars=12_000)
     assert table_block is not None
     assert "Peak private car traffic fell 18 percent" in table_block
 
@@ -272,7 +269,7 @@ def test_claim_audit_footer_pages_table_cells_hyphenation_and_anti_score_precisi
         "12\n"
         "Actual page twelve empirical evidence on cordon tolling.\n"
     )
-    page12 = _extract_page_block(cited_early_pdf, "12")
+    page12 = extract_full_page_text(cited_early_pdf, "12", max_page_chars=12_000)
     assert page12 is not None
     assert "Actual page twelve empirical evidence" in page12
 
@@ -284,9 +281,12 @@ def test_claim_audit_footer_pages_table_cells_hyphenation_and_anti_score_precisi
         "costs after cor-\n"
         "don charges.\n"
     )
-    kw = _extract_keyword_block(
-        hyphen_pdf, "Outer commuters paid higher costs after cordon charges."
-    )
+    kw = extract_best_passage(
+        hyphen_pdf,
+        "Outer commuters paid higher costs after cordon charges.",
+        page=None,
+        max_chars=600,
+    ).text
     assert kw is not None
     assert "commuters" in kw and "cordon" in kw
 

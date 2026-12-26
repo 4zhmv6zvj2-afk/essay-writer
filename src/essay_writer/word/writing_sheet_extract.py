@@ -14,6 +14,7 @@ from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed
 from essay_writer.domain.stylometry_cleaning import BULLET_PREFIX_RE
+from essay_writer.domain.text_norm import strip_control_and_bidi, strip_zero_width
 from essay_writer.word import writing_sheet_sanitize as _ws_san
 from essay_writer.word.docx_ooxml import iter_body_blocks, iter_table_row_paragraphs
 from essay_writer.word.docx_primitives import (
@@ -24,7 +25,6 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     paragraph_style_name,
     paragraph_text,
-    strip_control_and_bidi,
 )
 
 INSTRUCTIONS_START_MARKER: Final[str] = "[Instructions]"
@@ -72,7 +72,6 @@ LEADING_HASHES_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 _ESCAPED_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^\\(#{1,6}\s+)")
 _RAW_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^(#{1,6})(\s+)")
 
-_ZERO_WIDTH_RE = _ws_san.ZERO_WIDTH_RE
 _INSTRUCTIONS_START_RE = re.compile(rf"^{_ws_san.INSTRUCTIONS_START_PATTERN}$", re.IGNORECASE)
 _INSTRUCTIONS_END_RE = re.compile(rf"^{_ws_san.INSTRUCTIONS_END_PATTERN}\s*(.*)$", re.IGNORECASE)
 _GUIDE_START_RE = re.compile(rf"^{_ws_san.GUIDE_START_PATTERN}$", re.IGNORECASE)
@@ -247,28 +246,26 @@ def _outline_level(p_el: Any) -> int | None:
         return None
 
 
-def _is_heading_one(style_name: str, p_el: Any = None) -> bool:
+def _is_heading_level(style_name: str, p_el: Any, level: int) -> bool:
     compact = style_name.casefold().replace(" ", "")
-    if compact == "heading1":
+    if compact == f"heading{level}":
         return True
     if p_el is not None and compact not in {"title", "subtitle"}:
-        return _outline_level(p_el) == 0
+        return _outline_level(p_el) == level - 1
     return False
+
+
+def _is_heading_one(style_name: str, p_el: Any = None) -> bool:
+    return _is_heading_level(style_name, p_el, 1)
 
 
 def _is_heading_two(style_name: str, p_el: Any = None) -> bool:
-    compact = style_name.casefold().replace(" ", "")
-    if compact == "heading2":
-        return True
-    if p_el is not None and compact not in {"title", "subtitle"}:
-        return _outline_level(p_el) == 1
-    return False
+    return _is_heading_level(style_name, p_el, 2)
 
 
 def _collapse_soft_breaks(text: str) -> str:
     """Strip zero-width/control/BiDi characters and collapse soft breaks and NBSP spacing."""
-    cleaned = _ZERO_WIDTH_RE.sub("", strip_control_and_bidi(text))
-    return " ".join(cleaned.split())
+    return " ".join(strip_zero_width(strip_control_and_bidi(text)).split())
 
 
 def _is_sheet_marker(text: str) -> bool:

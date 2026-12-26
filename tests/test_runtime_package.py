@@ -77,3 +77,26 @@ def test_handbook_states_alphabetical_order_and_year_letters() -> None:
         "Several sources in one pair of brackets, oldest first. Works from the same year go "
         "in alphabetical order: `(Midgley, 1994; Smith, 1994; UNCHS, 1996; Gandelsonas, 2002)`."
     ) in text
+
+
+def test_packaged_popup_copy_json_loads_and_matches_all_locales() -> None:
+    import json
+    from importlib.resources import files
+
+    raw = files("essay_writer.runtime").joinpath("popup_copy.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
+    locales = data["locales"]
+    assert set(locales) == {"en", "zh-HK", "yue", "zh-CN"}
+    en_keys = set(locales["en"])
+    for lang in ("zh-HK", "yue", "zh-CN"):
+        assert set(locales[lang]) == en_keys
+        assert set(locales[lang]["checkpoints"]) == set(locales["en"]["checkpoints"])
+        assert set(locales[lang]["stage_labels"]) == {"1", "2", "3", "4"}
+    assert set(data["relocalize"]) == {
+        "plan_summary_pattern",
+        "draft_summary_pattern",
+        "visuals_header_pattern",
+        "visuals_more_pattern",
+        "plan_label_pairs",
+        "draft_label_pairs",
+    }
