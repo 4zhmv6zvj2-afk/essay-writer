@@ -1,0 +1,1469 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SOURCES_HTML_PATH = path.resolve(__dirname, "../../src/essay_ui/assets/sources.html");
+const HARD_TIMEOUT_MS = 60_000;
+const REQUIRE_BROWSER =
+  process.argv.includes("--require-browser") ||
+  process.env.ESSAY_WRITER_REQUIRE_UI_BROWSER === "1";
+
+const VIEWPORTS = [
+  { name: "desktop", width: 1040, height: 900 },
+  { name: "narrow", width: 420, height: 800 },
+];
+const THEMES = ["light", "dark"];
+
+const IFRAME_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data:",
+  "connect-src 'none'",
+  "frame-ancestors 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
+const HOST_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "frame-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
+function isExecutableFile(candidate) {
+  if (!candidate) {
+    return false;
+  }
+  try {
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile()) {
+      return false;
+    }
+    if (process.platform !== "win32") {
+      fs.accessSync(candidate, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findBrowserBinary() {
+  if (Object.hasOwn(process.env, "UI_BROWSER_BIN") && process.env.UI_BROWSER_BIN !== "") {
+    return isExecutableFile(process.env.UI_BROWSER_BIN) ? process.env.UI_BROWSER_BIN : null;
+  }
+
+  const names =
+    process.platform === "win32"
+      ? ["google-chrome.exe", "chrome.exe", "chromium.exe", "chromium-browser.exe"]
+      : ["google-chrome", "chromium", "chromium-browser"];
+
+  const pathEnv = process.env.PATH ?? "";
+  if (pathEnv) {
+    for (const dir of pathEnv.split(path.delimiter)) {
+      if (!dir) {
+        continue;
+      }
+      for (const name of names) {
+        const candidate = path.join(dir, name);
+        if (isExecutableFile(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  const fallbackCandidates = [];
+  if (process.platform === "darwin") {
+    fallbackCandidates.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+    );
+  } else if (process.platform === "win32") {
+    for (const envKey of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]) {
+      const base = process.env[envKey];
+      if (!base) {
+        continue;
+      }
+      fallbackCandidates.push(
+        path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(base, "Chromium", "Application", "chrome.exe"),
+      );
+    }
+  } else {
+    fallbackCandidates.push(
+      "/usr/bin/google-chrome",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/snap/bin/chromium",
+    );
+  }
+
+  for (const candidate of fallbackCandidates) {
+    if (isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function makeFixtures() {
+  const sourcesState = {
+    schema_version: 1,
+    ui_language: "en",
+    active_essay_id: "URB7010-1",
+    essay_title: "Urban Climate Interventions",
+    essay_question: "How can cities reduce urban heat and transport emissions?",
+    phase: "VERIFY_AND_REVISE",
+    referencing_style: "harvard_ctr",
+    referencing_style_label: "Harvard (Cite Them Right)",
+    read_only: false,
+    can_trash_archived: false,
+    trash_scope: "",
+    trash_state_sha256: "",
+    review_passed: false,
+    review_is_current: true,
+    manuscript_revision: 2,
+    manuscript_sha_short: "aaaaaaaa",
+    review_sha_short: "aaaaaaaa",
+    empty_reason: null,
+    decision_ai_audit: null,
+    projects: [
+      {
+        essay_id: "URB7010-1",
+        module: "URB7010",
+        title: "Urban Climate Interventions",
+        phase: "VERIFY_AND_REVISE",
+        version_archived: false,
+        status_label: "In progress",
+        read_only: false,
+      },
+    ],
+    counts: {
+      total: 2,
+      cited: 1,
+      planned: 1,
+      unused: 0,
+      retracted: 0,
+      missing_pdf: 0,
+    },
+    sources: [
+      {
+        source_id: "S1",
+        status: "cited",
+        retracted: false,
+        missing_pdf: false,
+        pdf_file_uri: null,
+        title: "Urban Heat Mitigation",
+        authors: ["Smith, Alice", "Jones, Bob"],
+        year: "2024",
+        short_citation: "Smith & Jones (2024)",
+        doi: "10.1000/heat.2024",
+        journal: "Urban Studies",
+        locator: "10.1000/heat.2024",
+        formatted_reference:
+          "Smith, A. and Jones, B. (2024) 'Urban Heat Mitigation', Urban Studies.",
+        key_findings: ["Tree canopy lowers peak surface temperatures by 2-4 C."],
+        planned_claims: [
+          {
+            claim_id: "C1",
+            section_id: "sec-1",
+            section_heading: "Cooling Measures",
+            rhetorical_move: "argument",
+            claim_text: "Canopy cools dense districts.",
+            page: "12",
+            quote_or_fact: "Tree canopy lowers peak temperatures by 2-4 C.",
+          },
+        ],
+        draft_sections: [
+          {
+            section_id: "sec-1",
+            heading: "Cooling Measures",
+            pages: ["12"],
+            citation_count: 1,
+          },
+        ],
+        draft_citations: [
+          {
+            section_id: "sec-1",
+            section_heading: "Cooling Measures",
+            sentence_id: "s1",
+            text: "Canopies cool dense streets.",
+            page: "12",
+            kind: "sentence",
+            backing_quote: "Tree canopy lowers peak temperatures by 2-4 C.",
+            backing_page: "12",
+          },
+        ],
+        review_notes: [
+          {
+            section_id: "sec-1",
+            sentence_id: "s1",
+            severity: "advisory",
+            essay_claim: "Canopies cool all streets equally.",
+            source_says: "Peak surface temperatures dropped on shaded blocks.",
+            suggested_fix: "Qualify the claim to shaded blocks.",
+          },
+        ],
+        verification_status: "review_flagged",
+        decision_verdicts: {
+          supported: 1,
+          overclaims: 1,
+          contradicted: 0,
+          not_addressed: 0,
+          uncertain: 0,
+          total: 2,
+        },
+        translated_title: "",
+        summary_localized: "",
+        quotes: ["Green canopies lower peak surface temperatures."],
+        printed_pages: ["12"],
+      },
+      {
+        source_id: "S2",
+        status: "planned",
+        retracted: false,
+        missing_pdf: false,
+        pdf_file_uri: null,
+        title: "Transit Density and Emissions",
+        authors: ["Patel, Priya"],
+        year: "2023",
+        short_citation: "Patel (2023)",
+        doi: "10.1000/transit.2023",
+        journal: "Transport Policy",
+        locator: "10.1000/transit.2023",
+        formatted_reference:
+          "Patel, P. (2023) 'Transit Density and Emissions', Transport Policy.",
+        key_findings: ["Rail corridors reduce household car use."],
+        planned_claims: [
+          {
+            claim_id: "C2",
+            section_id: "sec-2",
+            section_heading: "Transit Policy",
+            rhetorical_move: "synthesis",
+            claim_text: "Rail corridors curb transport emissions.",
+            page: "45",
+            quote_or_fact: "Higher rail access correlates with lower car trips.",
+          },
+        ],
+        draft_sections: [],
+        draft_citations: [],
+        review_notes: [],
+        verification_status: "reviewed_supported",
+        decision_verdicts: null,
+        translated_title: "",
+        summary_localized: "",
+        quotes: ["Higher rail access correlates with lower car trips."],
+        printed_pages: ["45"],
+      },
+    ],
+    activity: {
+      schema_version: 1,
+      ui_language: "en",
+      roles: [
+        {
+          role_id: "you",
+          label: "You",
+          description: "Brief and feedback.",
+          badge: "Student",
+          status_label: "Active",
+          tone: "info",
+          step_count: 1,
+        },
+        {
+          role_id: "writer",
+          label: "Writer",
+          description: "Drafting and revision.",
+          badge: "Draft 2",
+          status_label: "Revising",
+          tone: "info",
+          step_count: 2,
+        },
+        {
+          role_id: "fact_check",
+          label: "Fact Check",
+          description: "Claim support checks.",
+          badge: "1 issue",
+          status_label: "Flagged",
+          tone: "warn",
+          step_count: 1,
+        },
+        {
+          role_id: "reviewer",
+          label: "Reviewer",
+          description: "Independent review.",
+          badge: "Round 1",
+          status_label: "Needs revision",
+          tone: "warn",
+          step_count: 1,
+        },
+      ],
+      flow_edges: [
+        {
+          edge_id: "you-writer",
+          from_node: "you",
+          to_node: "writer",
+          label: "Brief",
+          tone: "info",
+          active: true,
+          event_ids: ["ev-1"],
+        },
+        {
+          edge_id: "writer-fact",
+          from_node: "writer",
+          to_node: "fact_check",
+          label: "Check",
+          tone: "warn",
+          active: true,
+          event_ids: ["ev-1"],
+        },
+        {
+          edge_id: "fact-reviewer",
+          from_node: "fact_check",
+          to_node: "reviewer",
+          label: "Review",
+          tone: "warn",
+          active: true,
+          event_ids: ["ev-1"],
+        },
+        {
+          edge_id: "reviewer-final",
+          from_node: "reviewer",
+          to_node: "final",
+          label: "Approve",
+          tone: "neutral",
+          active: false,
+          event_ids: [],
+        },
+      ],
+      events: [
+        {
+          event_id: "ev-1",
+          kind: "review_round",
+          sender_role: "reviewer",
+          recipient_role: "writer",
+          sender_label: "Reviewer",
+          recipient_label: "Writer",
+          title: "Review round 1",
+          summary: "Qualify the canopy cooling claim to shaded blocks.",
+          timestamp: "2026-01-15T10:00:00Z",
+          round_label: "Round 1",
+          review_round: 1,
+          status_label: "Needs revision",
+          tone: "warn",
+          draft_match_label: "Current draft",
+          draft_is_current: true,
+          updated_sections: ["Cooling Measures"],
+          examiner_summary: "One citation needs tighter wording.",
+          requested_changes: [],
+          claim_checks: [],
+          fact_check_items: [],
+          deliverables: [],
+        },
+      ],
+      readiness: {
+        is_ready: false,
+        headline: "Revision in progress",
+        detail: "Resolve the flagged claim before compiling the final Word file.",
+        status_label: "Needs revision",
+        tone: "warn",
+        deliverables: [],
+      },
+      latest_draft_number: 2,
+      review_round_count: 1,
+      empty_reason: null,
+      decision_checks: {
+        papers_ranked: 2,
+        plan_check: null,
+        claim_check: {
+          stage_id: "claim_check",
+          title: "Claim check",
+          checked_count: 2,
+          issue_count: 1,
+          pills: [
+            { label: "Goes further than paper", count: 1, tone: "warn" },
+            { label: "Supported", count: 1, tone: "ok" },
+          ],
+          items: [
+            {
+              status_label: "Goes further than paper",
+              tone: "warn",
+              source_label: "Smith & Jones (2024)",
+              claim_text: "Canopies cool all streets equally.",
+              source_quote: "Peak surface temperatures dropped on shaded blocks.",
+              section_label: "Cooling Measures",
+            },
+          ],
+        },
+        pdf_page_check: null,
+        used_local_backup: false,
+        verified_pdf_count: 2,
+        cited_count: 1,
+        quote_count: 2,
+        missing_pdf_count: 0,
+        retracted_count: 0,
+      },
+    },
+  };
+
+  const writingSheetState = {
+    schema_version: 1,
+    ui_language: "en",
+    active_essay_id: "URB7010-1",
+    essay_title: "Urban Climate Interventions",
+    phase: "MICRO_SHEET_AND_DRAFTING",
+    read_only: false,
+    plan_approved: true,
+    can_edit: true,
+    writing_sheet_status: "pending",
+    recommended_points: 2,
+    target_words: 1200,
+    has_draft: false,
+    saved_note_count: 0,
+    total_note_words: 0,
+    empty_reason: null,
+    points: [
+      {
+        section_id: "sec-1",
+        heading: "Cooling Measures",
+        heading_subtitle: "",
+        target_words: 600,
+        goal: "Explain urban canopy cooling evidence for shaded streets.",
+        sources: [
+          {
+            source_id: "S1",
+            short_citation: "Smith & Jones (2024)",
+            title: "Urban Heat Mitigation",
+            page: "12",
+            excerpt: "Tree canopy lowers peak temperatures by 2-4 C.",
+            summary: "Shaded blocks record lower afternoon heat.",
+          },
+        ],
+        note_text: "",
+        word_count: 0,
+      },
+      {
+        section_id: "sec-2",
+        heading: "Transit Policy",
+        heading_subtitle: "",
+        target_words: 600,
+        goal: "Synthesise evidence on rail corridors and private car use.",
+        sources: [],
+        note_text: "",
+        word_count: 0,
+      },
+    ],
+  };
+
+  const draftState = {
+    schema_version: 1,
+    active_essay_id: "URB7010-1",
+    essay_title: "Urban Climate Interventions",
+    essay_title_subtitle: "",
+    referencing_style: "harvard_ctr",
+    phase: "VERIFY_AND_REVISE",
+    ui_language: "en",
+    read_only: false,
+    draft_version: "2",
+    total_word_count: 420,
+    selected_section_id: "sec-1",
+    selected_section_word_count: 210,
+    review_state: "flagged",
+    draft_approved_for_compile: false,
+    total_note_count: 1,
+    reviewer_note_count: 1,
+    decision_note_count: 0,
+    filter_mode: "section",
+    query: "",
+    truncated: false,
+    advisories: [],
+    sections: [
+      {
+        section_id: "sec-1",
+        index: 1,
+        heading: "Cooling Measures",
+        heading_subtitle: "",
+        word_count: 210,
+        note_count: 1,
+        drafted: true,
+      },
+      {
+        section_id: "sec-2",
+        index: 2,
+        heading: "Transit Policy",
+        heading_subtitle: "",
+        word_count: 210,
+        note_count: 0,
+        drafted: true,
+      },
+    ],
+    paragraphs: [
+      {
+        section_id: "sec-1",
+        section_index: 1,
+        section_heading: "Cooling Measures",
+        paragraph_index: 1,
+        sentences: [
+          {
+            section_id: "sec-1",
+            section_index: 1,
+            section_heading: "Cooling Measures",
+            sentence_id: "s1",
+            paragraph_index: 1,
+            sentence_index: 1,
+            prose_text:
+              "Urban tree canopies significantly lower afternoon surface temperatures in shaded blocks.",
+            display_text:
+              "Urban tree canopies significantly lower afternoon surface temperatures in shaded blocks (Smith & Jones, 2024, p. 12).",
+            citation_summary: "(Smith & Jones, 2024, p. 12)",
+            citations: [
+              {
+                source_id: "S1",
+                formatted: "(Smith & Jones, 2024, p. 12)",
+                page: "12",
+                title: "Urban Heat Mitigation",
+                summary: "Shaded blocks cool by 2-4 C.",
+                excerpt: "Tree canopy lowers peak temperatures by 2-4 C.",
+              },
+            ],
+            origin: "assistant",
+            notes: [
+              {
+                source_kind: "reviewer",
+                severity: "advisory",
+                label: "Qualify scope",
+                detail: "Specify shaded streets rather than all urban blocks.",
+                source_says: "Peak surface temperatures dropped on shaded blocks.",
+                suggested_fix: "Qualify to shaded streets.",
+                source_id: "S1",
+              },
+            ],
+          },
+          {
+            section_id: "sec-1",
+            section_index: 1,
+            section_heading: "Cooling Measures",
+            sentence_id: "s2",
+            paragraph_index: 1,
+            sentence_index: 2,
+            prose_text:
+              "Rail corridors also correlate with fewer private car trips in dense districts.",
+            display_text:
+              "Rail corridors also correlate with fewer private car trips in dense districts (Patel, 2023, p. 45).",
+            citation_summary: "(Patel, 2023, p. 45)",
+            citations: [
+              {
+                source_id: "S2",
+                formatted: "(Patel, 2023, p. 45)",
+                page: "45",
+                title: "Transit Density and Emissions",
+                summary: "Rail corridors reduce car trips.",
+                excerpt: "Higher rail access correlates with lower car trips.",
+              },
+            ],
+            origin: "assistant",
+            notes: [],
+          },
+        ],
+      },
+    ],
+  };
+
+  return { sourcesState, writingSheetState, draftState };
+}
+
+function escapeJsonForScript(data) {
+  return JSON.stringify(data)
+    .replaceAll("<", "\\u003c")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+function buildHostHtml(fixtures) {
+  const safeFixtures = escapeJsonForScript(fixtures);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion UI Browser Host</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      #app-frame {
+        display: block;
+        width: 100%;
+        height: 100vh;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe
+      id="app-frame"
+      title="Essay Writer Companion"
+      src="/app/sources.html"
+      sandbox="allow-scripts allow-same-origin"
+    ></iframe>
+    <script type="application/json" id="host-fixtures">${safeFixtures}</script>
+    <script>
+      (() => {
+        const frame = document.getElementById("app-frame");
+        const fixtures = JSON.parse(document.getElementById("host-fixtures").textContent);
+        let initialized = false;
+        let currentTheme = "light";
+        const cspViolations = [];
+
+        frame.addEventListener("load", () => {
+          const doc = frame.contentDocument;
+          if (doc) {
+            doc.addEventListener("securitypolicyviolation", (event) => {
+              cspViolations.push(event.violatedDirective + ": " + event.blockedURI);
+            });
+          }
+        });
+
+        function postToFrame(payload) {
+          if (frame.contentWindow) {
+            frame.contentWindow.postMessage(payload, "*");
+          }
+        }
+
+        function handleToolCall(name, args) {
+          if (name === "essay_ui_sources_state") {
+            return { isError: false, structuredContent: fixtures.sourcesState };
+          }
+          if (name === "essay_ui_writing_sheet") {
+            if (args && args.action === "skip") {
+              return {
+                isError: false,
+                structuredContent: Object.assign({}, fixtures.writingSheetState, {
+                  writing_sheet_status: "skipped",
+                }),
+              };
+            }
+            return { isError: false, structuredContent: fixtures.writingSheetState };
+          }
+          if (name === "essay_ui_draft_state") {
+            return { isError: false, structuredContent: fixtures.draftState };
+          }
+          return { isError: false, structuredContent: {} };
+        }
+
+        window.addEventListener("message", (event) => {
+          if (event.source !== frame.contentWindow) {
+            return;
+          }
+          const msg = event.data;
+          if (!msg || typeof msg !== "object") {
+            return;
+          }
+          if (msg.method === "ui/initialize") {
+            postToFrame({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                protocolVersion: msg.params && msg.params.protocolVersion ? msg.params.protocolVersion : "2026-01-26",
+                hostInfo: { name: "ui-browser-test-host", version: "1.0.0" },
+                hostCapabilities: {
+                  serverTools: {},
+                  message: {},
+                  updateModelContext: {},
+                },
+                hostContext: {
+                  theme: currentTheme,
+                  locale: "en",
+                  displayMode: "inline",
+                },
+              },
+            });
+          } else if (msg.method === "ui/notifications/initialized") {
+            initialized = true;
+          } else if (msg.method === "tools/call") {
+            const params = msg.params || {};
+            const resp = handleToolCall(params.name, params.arguments);
+            postToFrame({ jsonrpc: "2.0", id: msg.id, result: resp });
+          } else if (msg.method === "ui/message" || msg.method === "ui/update-model-context") {
+            if (msg.id !== undefined) {
+              postToFrame({ jsonrpc: "2.0", id: msg.id, result: {} });
+            }
+          }
+        });
+
+        window.__uiHost = {
+          isInitialized: () => initialized,
+          getTheme: () => currentTheme,
+          getCspViolations: () => cspViolations.slice(),
+          setTheme: (theme) => {
+            currentTheme = theme;
+            postToFrame({
+              jsonrpc: "2.0",
+              method: "ui/notifications/host-context-changed",
+              params: { theme },
+            });
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>`;
+}
+
+async function startServer(sourcesHtml, hostHtml) {
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (reqUrl.pathname === "/") {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": HOST_CSP,
+        "Cache-Control": "no-store",
+      });
+      res.end(hostHtml);
+      return;
+    }
+    if (reqUrl.pathname === "/app/sources.html") {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": IFRAME_CSP,
+        "Cache-Control": "no-store",
+      });
+      res.end(sourcesHtml);
+      return;
+    }
+    if (reqUrl.pathname === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const addr = server.address();
+  assert(addr && typeof addr === "object", "HTTP server failed to bind");
+  return { server, url: `http://127.0.0.1:${addr.port}/` };
+}
+
+function isLoopbackHost(hostname) {
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+}
+
+async function waitForDevToolsPort(userDataDir, proc, exitState, timeoutMs = 15_000) {
+  const activePortPath = path.join(userDataDir, "DevToolsActivePort");
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (exitState.exited) {
+      throw new Error(
+        `Browser exited prematurely (code=${exitState.code}, signal=${exitState.signal}): ${exitState.stderr}`,
+      );
+    }
+    if (exitState.wsPort !== null) {
+      return exitState.wsPort;
+    }
+    try {
+      const content = fs.readFileSync(activePortPath, "utf8");
+      const firstLine = content.split(/\r?\n/, 1)[0]?.trim();
+      if (firstLine && /^\d+$/.test(firstLine)) {
+        const port = Number(firstLine);
+        if (port > 0 && port <= 65535) {
+          return port;
+        }
+      }
+    } catch {
+      // DevToolsActivePort is written once Chrome finishes binding the socket.
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`Timed out waiting for Chrome DevTools port (pid=${proc.pid}): ${exitState.stderr}`);
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    const parsed = new URL(wsUrl);
+    if (!isLoopbackHost(parsed.hostname)) {
+      throw new Error(`Refusing non-loopback CDP endpoint: ${parsed.hostname}`);
+    }
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.eventHandlers = new Map();
+    this.closedError = null;
+  }
+
+  async open(timeoutMs = 10_000) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out connecting to CDP WebSocket")), timeoutMs);
+      this.ws.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      this.ws.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("CDP WebSocket connection error"));
+      });
+    });
+
+    this.ws.addEventListener("message", (event) => {
+      const payload = JSON.parse(String(event.data));
+      if (payload.id !== undefined) {
+        const entry = this.pending.get(payload.id);
+        if (!entry) {
+          return;
+        }
+        this.pending.delete(payload.id);
+        if (payload.error) {
+          entry.reject(new Error(`CDP ${entry.method} failed: ${payload.error.message}`));
+        } else {
+          entry.resolve(payload.result ?? {});
+        }
+      } else if (payload.method) {
+        const handlers = this.eventHandlers.get(payload.method);
+        if (handlers) {
+          for (const handler of handlers) {
+            handler(payload.params ?? {});
+          }
+        }
+      }
+    });
+
+    this.ws.addEventListener("close", () => {
+      this.closedError = new Error("CDP WebSocket closed unexpectedly");
+      for (const entry of this.pending.values()) {
+        entry.reject(this.closedError);
+      }
+      this.pending.clear();
+    });
+  }
+
+  on(method, handler) {
+    let list = this.eventHandlers.get(method);
+    if (!list) {
+      list = [];
+      this.eventHandlers.set(method, list);
+    }
+    list.push(handler);
+  }
+
+  send(method, params = {}) {
+    if (this.closedError) {
+      return Promise.reject(this.closedError);
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // Ignore close errors during teardown.
+    }
+  }
+}
+
+async function evalValue(cdp, expression) {
+  const result = await cdp.send("Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (result.exceptionDetails) {
+    const desc =
+      result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "exception";
+    throw new Error(`CDP evaluation failed: ${desc}`);
+  }
+  return result.result?.value;
+}
+
+async function waitFor(cdp, label, expression, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = await evalValue(cdp, expression);
+    if (val) {
+      return val;
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error(`Timed out waiting for: ${label}`);
+}
+
+async function clickPoint(cdp, x, y) {
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x,
+    y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x,
+    y,
+    button: "left",
+    clickCount: 1,
+  });
+}
+
+async function pressEscape(cdp) {
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  });
+}
+
+async function clickInFrame(cdp, selector) {
+  const encodedSelector = JSON.stringify(selector);
+  const point = await evalValue(
+    cdp,
+    `(() => {
+      const frame = document.getElementById("app-frame");
+      const doc = frame.contentDocument;
+      const el = doc.querySelector(${encodedSelector});
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "nearest" });
+      const fr = frame.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      if (er.width <= 0 || er.height <= 0) return null;
+      return { x: fr.left + er.left + er.width / 2, y: fr.top + er.top + er.height / 2 };
+    })()`,
+  );
+  assert(point, `Element not clickable or missing: ${selector}`);
+  await evalValue(cdp, "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  const refreshed = await evalValue(
+    cdp,
+    `(() => {
+      const frame = document.getElementById("app-frame");
+      const el = frame.contentDocument.querySelector(${encodedSelector});
+      if (!el) return null;
+      const fr = frame.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      if (er.width <= 0 || er.height <= 0) return null;
+      return { x: fr.left + er.left + er.width / 2, y: fr.top + er.top + er.height / 2 };
+    })()`,
+  );
+  assert(refreshed, `Element disappeared before click: ${selector}`);
+  await clickPoint(cdp, refreshed.x, refreshed.y);
+}
+
+async function assertNoHorizontalOverflow(cdp, label) {
+  const metrics = await evalValue(
+    cdp,
+    `(() => {
+      const frame = document.getElementById("app-frame");
+      const doc = frame.contentDocument;
+      const win = frame.contentWindow;
+      return {
+        scrollWidth: doc.documentElement.scrollWidth,
+        innerWidth: win.innerWidth,
+        bodyWidth: doc.body.getBoundingClientRect().width,
+      };
+    })()`,
+  );
+  assert(
+    metrics.scrollWidth <= metrics.innerWidth + 2,
+    `${label}: horizontal overflow (scrollWidth=${metrics.scrollWidth}, innerWidth=${metrics.innerWidth})`,
+  );
+}
+
+async function assertTabRendered(cdp, tabId, contentSelector, label) {
+  await clickInFrame(cdp, `#${tabId}`);
+  await waitFor(
+    cdp,
+    `${label} tab selected`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const tab = doc.getElementById(${JSON.stringify(tabId)});
+      const content = doc.getElementById("content");
+      return Boolean(tab && tab.getAttribute("aria-selected") === "true" && content && content.querySelector(${JSON.stringify(contentSelector)}));
+    })()`,
+  );
+  const box = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const el = doc.querySelector(${JSON.stringify(contentSelector)});
+      const rect = el.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    })()`,
+  );
+  assert(box.width > 0 && box.height > 0, `${label}: content bounding box is empty`);
+  await assertNoHorizontalOverflow(cdp, label);
+}
+
+async function checkSourcesPopover(cdp, label) {
+  await clickInFrame(cdp, ".verify-pill-btn");
+  await waitFor(
+    cdp,
+    `${label}: Check claim popover opens`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector(".verify-pill-btn");
+      const panel = doc.querySelector(".proof-panel");
+      if (!btn || !panel) return false;
+      const rect = panel.getBoundingClientRect();
+      return btn.getAttribute("aria-expanded") === "true" && rect.width > 0 && rect.height > 0;
+    })()`,
+  );
+  await pressEscape(cdp);
+  await waitFor(
+    cdp,
+    `${label}: Escape dismisses Check claim popover`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector(".verify-pill-btn");
+      const panel = doc.querySelector(".proof-panel");
+      if (!btn || !panel) return false;
+      const style = doc.defaultView.getComputedStyle(panel);
+      return btn.getAttribute("aria-expanded") === "false" && style.display === "none";
+    })()`,
+  );
+}
+
+async function checkWritingSheetSkipFlow(cdp, label) {
+  await clickInFrame(cdp, '[data-focus-key="ws-skip-btn"]');
+  await waitFor(
+    cdp,
+    `${label}: #ws-skip-confirm opens`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector('[data-focus-key="ws-skip-btn"]');
+      const strip = doc.getElementById("ws-skip-confirm");
+      if (!btn || !strip) return false;
+      const rect = strip.getBoundingClientRect();
+      return btn.getAttribute("aria-expanded") === "true" && rect.width > 0 && rect.height > 0;
+    })()`,
+  );
+
+  await pressEscape(cdp);
+  await waitFor(
+    cdp,
+    `${label}: Escape closes #ws-skip-confirm`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector('[data-focus-key="ws-skip-btn"]');
+      return Boolean(btn && btn.getAttribute("aria-expanded") === "false" && !doc.getElementById("ws-skip-confirm"));
+    })()`,
+  );
+
+  await clickInFrame(cdp, '[data-focus-key="ws-skip-btn"]');
+  await waitFor(
+    cdp,
+    `${label}: #ws-skip-confirm reopens`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      return Boolean(doc.getElementById("ws-skip-confirm"));
+    })()`,
+  );
+
+  await clickInFrame(cdp, ".ws-action-bar .btn-primary");
+  await waitFor(
+    cdp,
+    `${label}: empty-notes Save closes #ws-skip-confirm`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector('[data-focus-key="ws-skip-btn"]');
+      const notice = doc.getElementById("notice-bar");
+      return Boolean(
+        btn &&
+        btn.getAttribute("aria-expanded") === "false" &&
+        !doc.getElementById("ws-skip-confirm") &&
+        notice &&
+        !notice.hidden
+      );
+    })()`,
+  );
+}
+
+async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const cite = doc.querySelector(".draft-sent-inline .draft-cite-inline");
+      if (cite) cite.scrollIntoView({ block: "center", inline: "nearest" });
+    })()`,
+  );
+  await evalValue(cdp, "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+
+  const hitInfo = await evalValue(
+    cdp,
+    `(() => {
+      const frame = document.getElementById("app-frame");
+      const doc = frame.contentDocument;
+      const win = frame.contentWindow;
+      const sent = doc.querySelector(".draft-sent-inline");
+      const cite = doc.querySelector(".draft-sent-inline .draft-cite-inline");
+      if (!sent || !cite) return null;
+      const fr = frame.getBoundingClientRect();
+      const clientRects = Array.from(cite.getClientRects()).filter(
+        (r) => r.width > 0 && r.height > 0,
+      );
+      const cr = clientRects[0] ?? cite.getBoundingClientRect();
+      const cx = cr.left + cr.width / 2;
+      const cy = cr.top + cr.height / 2;
+      const hit = doc.elementFromPoint(cx, cy);
+      return {
+        pointerEvents: win.getComputedStyle(cite).pointerEvents,
+        hitIsEnclosingSentence: Boolean(hit && sent.contains(hit) && !cite.contains(hit)),
+        clickX: fr.left + cx,
+        clickY: fr.top + cy,
+        width: cr.width,
+        height: cr.height,
+      };
+    })()`,
+  );
+  assert(hitInfo && hitInfo.width > 0 && hitInfo.height > 0, `${label}: inline citation missing`);
+  assert.equal(
+    hitInfo.pointerEvents,
+    "none",
+    `${label}: inline citation span must have pointer-events: none`,
+  );
+  assert.equal(
+    hitInfo.hitIsEnclosingSentence,
+    true,
+    `${label}: elementFromPoint on inline citation must hit enclosing sentence span`,
+  );
+
+  await clickPoint(cdp, hitInfo.clickX, hitInfo.clickY);
+  await waitFor(
+    cdp,
+    `${label}: Draft drawer opens on inline citation click`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const drawer = doc.querySelector(".draft-drawer");
+      if (!drawer) return false;
+      const rect = drawer.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    })()`,
+  );
+
+  if (viewport.width <= 420) {
+    const layout = await evalValue(
+      cdp,
+      `(() => {
+        const doc = document.getElementById("app-frame").contentDocument;
+        const win = document.getElementById("app-frame").contentWindow;
+        const drawer = doc.querySelector(".draft-drawer");
+        const dr = drawer.getBoundingClientRect();
+        const selectors = [".draft-scope-select", ".draft-ask-input", ".draft-ask-body .btn"];
+        const controls = selectors.map((sel) => {
+          const el = drawer.querySelector(sel);
+          if (!el) return { sel, missing: true };
+          const r = el.getBoundingClientRect();
+          return {
+            sel,
+            missing: false,
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+          };
+        });
+        return {
+          innerWidth: win.innerWidth,
+          drawerLeft: dr.left,
+          drawerRight: dr.right,
+          drawerScrollWidth: drawer.scrollWidth,
+          drawerClientWidth: drawer.clientWidth,
+          controls,
+        };
+      })()`,
+    );
+
+    assert(
+      layout.drawerLeft >= -2 && layout.drawerRight <= layout.innerWidth + 2,
+      `${label}: .draft-drawer clipped horizontally (${layout.drawerLeft}..${layout.drawerRight} vs ${layout.innerWidth})`,
+    );
+    assert(
+      layout.drawerScrollWidth <= layout.drawerClientWidth + 2,
+      `${label}: .draft-drawer overflows horizontally (${layout.drawerScrollWidth} > ${layout.drawerClientWidth})`,
+    );
+    for (const ctrl of layout.controls) {
+      assert(!ctrl.missing, `${label}: missing Ask AI control ${ctrl.sel}`);
+      assert(ctrl.width > 0 && ctrl.height > 0, `${label}: empty Ask AI control ${ctrl.sel}`);
+      assert(
+        ctrl.left >= -2 && ctrl.right <= layout.innerWidth + 2,
+        `${label}: Ask AI control ${ctrl.sel} clipped horizontally (${ctrl.left}..${ctrl.right} vs ${layout.innerWidth})`,
+      );
+    }
+    for (let i = 0; i < layout.controls.length; i += 1) {
+      for (let j = i + 1; j < layout.controls.length; j += 1) {
+        const a = layout.controls[i];
+        const b = layout.controls[j];
+        const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        assert(
+          !(overlapX > 1 && overlapY > 1),
+          `${label}: Ask AI controls overlap (${a.sel} and ${b.sel})`,
+        );
+      }
+    }
+  }
+
+  await assertNoHorizontalOverflow(cdp, `${label} (drawer open)`);
+  await pressEscape(cdp);
+  await waitFor(
+    cdp,
+    `${label}: Escape closes Draft drawer`,
+    `(() => !document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer"))()`,
+  );
+}
+
+async function runMatrix(cdp, url) {
+  const errors = [];
+  cdp.on("Runtime.exceptionThrown", (params) => {
+    const details = params.exceptionDetails ?? {};
+    const msg = details.exception?.description ?? details.text ?? "uncaught exception";
+    errors.push(`Runtime.exceptionThrown: ${msg}`);
+  });
+  cdp.on("Runtime.consoleAPICalled", (params) => {
+    if (params.type === "error") {
+      const text = (params.args ?? []).map((a) => a.value ?? a.description ?? "").join(" ");
+      errors.push(`console.error: ${text}`);
+    }
+  });
+  cdp.on("Log.entryAdded", (params) => {
+    if (params.entry?.level === "error") {
+      errors.push(`Log.error: ${params.entry.text ?? "unknown"}`);
+    }
+  });
+
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Log.enable");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: VIEWPORTS[0].width,
+    height: VIEWPORTS[0].height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await cdp.send("Page.navigate", { url });
+
+  await waitFor(
+    cdp,
+    "host handshake initialized and sources rendered",
+    `(() => {
+      if (!window.__uiHost || !window.__uiHost.isInitialized()) return false;
+      const frame = document.getElementById("app-frame");
+      const doc = frame && frame.contentDocument;
+      return Boolean(doc && doc.querySelector(".flow-frame"));
+    })()`,
+  );
+
+  let checksPassed = 0;
+  for (const viewport of VIEWPORTS) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    for (const theme of THEMES) {
+      const label = `${viewport.name}(${viewport.width}x${viewport.height})/${theme}`;
+      await evalValue(cdp, `window.__uiHost.setTheme(${JSON.stringify(theme)})`);
+      await waitFor(
+        cdp,
+        `${label}: data-theme applied`,
+        `document.getElementById("app-frame").contentDocument.documentElement.getAttribute("data-theme") === ${JSON.stringify(theme)}`,
+      );
+
+      await assertTabRendered(cdp, "tab-progress", ".flow-frame", `${label} [Progress & Review]`);
+
+      await assertTabRendered(cdp, "tab-sources", ".verify-pill-btn", `${label} [Citations & Sources]`);
+      await checkSourcesPopover(cdp, `${label} [Citations & Sources]`);
+
+      await assertTabRendered(cdp, "tab-writing-sheet", ".ws-card", `${label} [Writing Sheet]`);
+      await checkWritingSheetSkipFlow(cdp, `${label} [Writing Sheet]`);
+
+      await assertTabRendered(cdp, "tab-draft", ".draft-para-card", `${label} [Draft]`);
+      await checkDraftInlineCitationAndDrawer(cdp, viewport, `${label} [Draft]`);
+
+      const cspViolations = await evalValue(cdp, "window.__uiHost.getCspViolations()");
+      assert.deepEqual(cspViolations, [], `${label}: CSP violations detected`);
+      checksPassed += 1;
+    }
+  }
+
+  assert.deepEqual(errors, [], `Browser runtime/console errors detected: ${errors.join(" | ")}`);
+  return checksPassed;
+}
+
+async function terminateProcess(proc) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    return;
+  }
+  const exited = new Promise((resolve) => proc.once("exit", resolve));
+  proc.kill("SIGTERM");
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(true), 3000)),
+  ]);
+  if (timedOut && proc.exitCode === null && proc.signalCode === null) {
+    proc.kill("SIGKILL");
+    await exited;
+  }
+}
+
+async function removeTempDir(dir) {
+  const retryable = new Set(["ENOTEMPTY", "EBUSY", "EPERM"]);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      return;
+    } catch (err) {
+      const code = err && typeof err === "object" ? err.code : undefined;
+      if (!retryable.has(code)) {
+        throw err;
+      }
+      if (attempt === 4) {
+        console.warn(`WARN: Could not fully remove temp browser profile ${dir}: ${err.message}`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
+async function main() {
+  const browserBin = findBrowserBinary();
+  if (!browserBin) {
+    const message = "No Chrome/Chromium binary found (set UI_BROWSER_BIN or install Chrome/Chromium).";
+    if (REQUIRE_BROWSER) {
+      console.error(`FAIL: ${message}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`SKIP: ${message}`);
+    }
+    return;
+  }
+
+  const sourcesHtml = fs.readFileSync(SOURCES_HTML_PATH, "utf8");
+  const hostHtml = buildHostHtml(makeFixtures());
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ew-ui-browser-"));
+
+  let server = null;
+  let proc = null;
+  let cdp = null;
+  let hardTimer = null;
+
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      hardTimer = setTimeout(() => {
+        reject(new Error(`Hard timeout exceeded (${HARD_TIMEOUT_MS}ms)`));
+      }, HARD_TIMEOUT_MS);
+      hardTimer.unref?.();
+    });
+
+    const runPromise = (async () => {
+      const started = await startServer(sourcesHtml, hostHtml);
+      server = started.server;
+
+      const args = [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${userDataDir}`,
+        "--disable-background-networking",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "about:blank",
+      ];
+
+      proc = spawn(browserBin, args, { stdio: ["ignore", "ignore", "pipe"] });
+      const exitState = { exited: false, code: null, signal: null, stderr: "", wsPort: null };
+      proc.stderr.setEncoding("utf8");
+      proc.stderr.on("data", (chunk) => {
+        if (exitState.stderr.length < 4096) {
+          exitState.stderr += chunk;
+        }
+        const match = chunk.match(/DevTools listening on ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\//);
+        if (match) {
+          exitState.wsPort = Number(match[1]);
+        }
+      });
+      proc.once("exit", (code, signal) => {
+        exitState.exited = true;
+        exitState.code = code;
+        exitState.signal = signal;
+      });
+
+      const port = await waitForDevToolsPort(userDataDir, proc, exitState);
+      const targetsResp = await fetch(`http://127.0.0.1:${port}/json/list`);
+      assert(targetsResp.ok, `CDP /json/list failed with status ${targetsResp.status}`);
+      const targets = await targetsResp.json();
+      const pageTarget = targets.find((t) => t.type === "page" && typeof t.webSocketDebuggerUrl === "string");
+      assert(pageTarget, "No page target exposed by CDP /json/list");
+
+      cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+      await cdp.open();
+
+      const matrixCount = await runMatrix(cdp, started.url);
+      if (exitState.exited) {
+        throw new Error(`Browser exited during checks (code=${exitState.code}, signal=${exitState.signal})`);
+      }
+      console.log(`PASS: Companion UI real-browser checks passed (${matrixCount} viewport/theme combinations).`);
+    })();
+
+    await Promise.race([runPromise, timeoutPromise]);
+  } finally {
+    if (hardTimer) {
+      clearTimeout(hardTimer);
+    }
+    if (cdp) {
+      await Promise.race([
+        cdp.send("Browser.close").catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+      cdp.close();
+    }
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await terminateProcess(proc);
+    await removeTempDir(userDataDir);
+  }
+}
+
+main().catch((err) => {
+  console.error(`FAIL: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});
