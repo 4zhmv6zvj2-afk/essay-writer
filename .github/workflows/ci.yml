@@ -19,6 +19,107 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Read-only job: no step pushes, and the token stays out of .git config.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          check-latest: true
+          cache: pip
+          cache-dependency-path: |
+            requirements-build.txt
+            requirements-ci.txt
+            requirements-runtime.txt
+      - name: Repository checks
+        run: |
+          set -euo pipefail
+          local_notes=$(git ls-files '*.local.md' 'NOTES.local' 'LOCAL-NOTES.md' || true)
+          if [ -n "$local_notes" ]; then
+            echo "local notes must stay untracked"
+            exit 1
+          fi
+          # Only documented placeholder home/volume paths are allowed. Any other
+          # real path is machine-specific and must not be published. The allowed
+          # owners are the canonical doc/test placeholders: student, example,
+          # alice, bob, user, you; the allowed volumes: ResearchDrive,
+          # ArchiveDrive, workspace, Data.
+          path_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -noE -- '/(Users|Volumes|home)/[A-Za-z0-9][A-Za-z0-9._-]*' \
+            | grep -vE '/(Users|Volumes|home)/(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
+          if [ -n "$path_hits" ]; then
+            echo "$path_hits"
+            echo "real home or volume path in a tracked file — run: python tools/check_repo_hygiene.py"
+            exit 1
+          fi
+          win_path_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -nioE -- '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)[A-Za-z0-9][A-Za-z0-9._-]*' \
+            | grep -viE '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
+          if [ -n "$win_path_hits" ]; then
+            echo "$win_path_hits"
+            echo "real Windows home path in a tracked file — run: python tools/check_repo_hygiene.py"
+            exit 1
+          fi
+          python tools/check_repo_hygiene.py
+          # Generic credential material only: private key blocks and well-known
+          # token prefixes. This repository is a source-available distribution,
+          # so the check polices secrets, not anyone's domain vocabulary.
+          secret_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -nE -- 'BEGIN ([A-Z]+ )?PRIVATE KEY|(^|[^A-Za-z0-9])(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})' || true)
+          if [ -n "$secret_hits" ]; then
+            echo "$secret_hits"
+            echo "secret material in a tracked file"
+            exit 1
+          fi
+      - name: Install package and dev tools
+        run: |
+          # requirements-build.txt carries the hash-pinned setuptools/wheel the
+          # editable install below needs with --no-build-isolation.
+          python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
+          python -m pip install --no-build-isolation --no-deps -e .
+      - name: Prompt docs and snapshot
+        run: |
+          python tools/generate_docs.py --check
+          python tools/update_prompt_snapshot.py --check
+          python tools/update_schema_snapshot.py --check
+      - name: Ruff
+        run: |
+          python -m ruff check src tests tools
+          python -m ruff format --check --force-exclude src tests tools
+      - name: Mypy
+        run: python -m mypy src
+      - name: Compartment boundary linter
+        run: python tools/check_compartments.py
+      - name: File size ratchet
+        run: python tools/check_file_sizes.py
+      - name: Duplicate code ratchet
+        run: python tools/check_duplicates.py
+      - name: Dead code ratchet
+        run: python tools/check_dead_code.py
+      - name: DSH Node bridge and launcher tests
+        run: |
+          node --version
+          node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
+      - name: JS/TS strict type-check
+        run: |
+          npm --prefix ui/sources ci --ignore-scripts
+          npm --prefix ui/sources run typecheck
+          ./ui/sources/node_modules/.bin/tsc --strict --noEmit --allowJs --checkJs --module nodenext --moduleResolution nodenext --target es2022 tools/dsh-types/dsh-bridge.d.ts src/essay_writer/install/dsh_plugin/assets/host.mjs src/essay_writer/install/dsh_plugin/assets/client.cjs src/essay_writer/install/dsh_plugin/assets/launcher.mjs
+      - name: Pin audit
+        run: |
+          set -o pipefail
+          python tools/pin_audit.py --max-pins 18 | tee "$RUNNER_TEMP/pin-audit.txt"
+          {
+            echo "### Pin audit"
+            tail -n 1 "$RUNNER_TEMP/pin-audit.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Test (Python ${{ matrix.python-version }})
     # A failed path decision still runs this job. The step conditions then
@@ -71,116 +172,30 @@ jobs:
           else:
               print("PQ groups: unavailable (no SSLContext.get_groups)")
           PY
-      - name: Repository checks
-        if: matrix.python-version == '3.12'
-        run: |
-          set -euo pipefail
-          local_notes=$(git ls-files '*.local.md' 'NOTES.local' 'LOCAL-NOTES.md' || true)
-          if [ -n "$local_notes" ]; then
-            echo "local notes must stay untracked"
-            exit 1
-          fi
-          # Only documented placeholder home/volume paths are allowed. Any other
-          # real path is machine-specific and must not be published. The allowed
-          # owners are the canonical doc/test placeholders: student, example,
-          # alice, bob, user, you; the allowed volumes: ResearchDrive,
-          # ArchiveDrive, workspace, Data.
-          path_hits=$(git ls-files -z | grep -zv '^\.github/' \
-            | xargs -0 -r grep -noE -- '/(Users|Volumes|home)/[A-Za-z0-9][A-Za-z0-9._-]*' \
-            | grep -vE '/(Users|Volumes|home)/(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
-          if [ -n "$path_hits" ]; then
-            echo "$path_hits"
-            echo "real home or volume path in a tracked file — run: python tools/check_repo_hygiene.py"
-            exit 1
-          fi
-          win_path_hits=$(git ls-files -z | grep -zv '^\.github/' \
-            | xargs -0 -r grep -nioE -- '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)[A-Za-z0-9][A-Za-z0-9._-]*' \
-            | grep -viE '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
-          if [ -n "$win_path_hits" ]; then
-            echo "$win_path_hits"
-            echo "real Windows home path in a tracked file — run: python tools/check_repo_hygiene.py"
-            exit 1
-          fi
-          python tools/check_repo_hygiene.py
-          # Generic credential material only: private key blocks and well-known
-          # token prefixes. This repository is a source-available distribution,
-          # so the check polices secrets, not anyone's domain vocabulary.
-          secret_hits=$(git ls-files -z | grep -zv '^\.github/' \
-            | xargs -0 -r grep -nE -- 'BEGIN ([A-Z]+ )?PRIVATE KEY|(^|[^A-Za-z0-9])(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})' || true)
-          if [ -n "$secret_hits" ]; then
-            echo "$secret_hits"
-            echo "secret material in a tracked file"
-            exit 1
-          fi
       - name: Install package and dev tools
         run: |
           # requirements-build.txt carries the hash-pinned setuptools/wheel the
           # editable install below needs with --no-build-isolation.
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
-      - name: Prompt docs and snapshot
-        if: matrix.python-version == '3.12'
-        run: |
-          python tools/generate_docs.py --check
-          python tools/update_prompt_snapshot.py --check
-          python tools/update_schema_snapshot.py --check
-      - name: Ruff
-        if: matrix.python-version == '3.12'
-        run: |
-          python -m ruff check src tests tools
-          python -m ruff format --check --force-exclude src tests tools
-      - name: Mypy
-        if: matrix.python-version == '3.12'
-        run: python -m mypy src
-      - name: Compartment boundary linter
-        if: matrix.python-version == '3.12'
-        run: python tools/check_compartments.py
-      - name: File size ratchet
-        if: matrix.python-version == '3.12'
-        run: python tools/check_file_sizes.py
-      - name: Duplicate code ratchet
-        if: matrix.python-version == '3.12'
-        run: python tools/check_duplicates.py
-      - name: Dead code ratchet
-        if: matrix.python-version == '3.12'
-        run: python tools/check_dead_code.py
-      - name: DSH Node bridge and launcher tests
-        if: matrix.python-version == '3.12'
-        run: |
-          node --version
-          node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
-      - name: JS/TS strict type-check
-        if: matrix.python-version == '3.12'
-        run: |
-          npm --prefix ui/sources ci --ignore-scripts
-          npm --prefix ui/sources run typecheck
-          ./ui/sources/node_modules/.bin/tsc --strict --noEmit --allowJs --checkJs --module nodenext --moduleResolution nodenext --target es2022 tools/dsh-types/dsh-bridge.d.ts src/essay_writer/install/dsh_plugin/assets/host.mjs src/essay_writer/install/dsh_plugin/assets/client.cjs src/essay_writer/install/dsh_plugin/assets/launcher.mjs
-      # Coverage (branch = true) is measured once, on the lowest supported
-      # interpreter and one platform, so the number is comparable between runs.
-      # The floor is 83 (see [tool.coverage.report] in pyproject.toml); the
-      # current branch-coverage baseline is ~85%.
+      # Coverage (branch = true) is measured once, on Python 3.15 using native
+      # PEP 669 sys.monitoring branch coverage so the number is comparable
+      # between runs without 3.12's ctrace fallback overhead. The floor is 83
+      # (see [tool.coverage.report] in pyproject.toml); the current
+      # branch-coverage baseline is ~85%.
       - name: Pytest
-        if: matrix.python-version != '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
+        if: matrix.python-version != '3.15' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25
       - name: Pytest with coverage
-        if: matrix.python-version == '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
+        if: matrix.python-version == '3.15' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term --cov-fail-under=83
       - name: Docs-truth tests
         if: matrix.python-version == '3.12' && github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
         run: python -m pytest -q tests/test_docs_truth.py
-      - name: Pin audit
-        if: matrix.python-version == '3.12'
-        run: |
-          set -o pipefail
-          python tools/pin_audit.py --max-pins 18 | tee "$RUNNER_TEMP/pin-audit.txt"
-          {
-            echo "### Pin audit"
-            tail -n 1 "$RUNNER_TEMP/pin-audit.txt"
-          } >> "$GITHUB_STEP_SUMMARY"
 
   changes:
     name: Changed paths
@@ -367,7 +382,7 @@ jobs:
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25
 
   test-windows:
-    name: Test (Windows, Python 3.15, shard ${{ matrix.shard }}/2)
+    name: Test (Windows, Python 3.15, shard ${{ matrix.shard }}/4)
     needs: changes
     if: >-
       github.event_name != 'pull_request' ||
@@ -378,7 +393,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -418,13 +433,13 @@ jobs:
           tests/test_ui_writing_sheet.py
           tests/test_ui_draft.py
           tests/test_decision_model.py
-      - name: Pytest (full suite, shard ${{ matrix.shard }}/2)
+      - name: Pytest (full suite, shard ${{ matrix.shard }}/4)
         shell: bash
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
           PYTHONUTF8: "1"
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: "2"
+          SHARD_TOTAL: "4"
         run: |
           python - <<'PY'
           import os
@@ -439,8 +454,12 @@ jobs:
               key=lambda p: (-p.stat().st_size, p.as_posix()),
           )
           total_bytes = sum(p.stat().st_size for p in files)
-          # Offset shard 1's standalone-package step (~41s) minus shard 2's wheel smoke (~17s).
-          loads = [int(total_bytes * 0.10)] + [0] * (total - 1)
+          # Offset shard 1's standalone-package step (~41s) and shard 4's wheel smoke (~17s).
+          loads = [0] * total
+          if total >= 1:
+              loads[0] = int(total_bytes * 0.14)
+          if total >= 4:
+              loads[3] = int(total_bytes * 0.06)
           buckets: list[list[str]] = [[] for _ in range(total)]
           bucket_bytes = [0] * total
           for p in files:
@@ -482,7 +501,7 @@ jobs:
           )
           PY
       - name: Build and smoke-test Windows wheel (live stdio MCP)
-        if: matrix.shard == 2
+        if: matrix.shard == 4
         shell: pwsh
         env:
           PYTHONUTF8: "1"

@@ -48,11 +48,31 @@ def test_ci_matrix_uses_version_lines() -> None:
     assert "3.12.13" not in workflow
 
 
-def test_coverage_is_measured_on_the_3_12_line() -> None:
+def test_coverage_is_measured_on_the_3_15_line() -> None:
     job = _job(CI.read_text(encoding="utf-8"), "test")
-    assert "if: matrix.python-version == '3.12'" in job
-    assert "if: matrix.python-version != '3.12'" in job
+    assert "if: matrix.python-version == '3.15'" in job
+    assert "if: matrix.python-version != '3.15'" in job
     assert "--cov-fail-under=83" in job
+
+
+def test_lint_job_runs_static_checks_in_parallel_on_3_12() -> None:
+    lint = _job(CI.read_text(encoding="utf-8"), "lint")
+    assert "name: Static checks" in lint
+    assert "runs-on: ubuntu-24.04" in lint
+    assert "needs:" not in lint
+    assert 'python-version: "3.12"' in lint
+    assert "check-latest: true" in lint
+    for expected in (
+        "python -m ruff check src tests tools",
+        "python -m ruff format --check --force-exclude src tests tools",
+        "python -m mypy src",
+        "python tools/check_compartments.py",
+        "python tools/check_file_sizes.py",
+        "python tools/check_duplicates.py",
+        "python tools/check_dead_code.py",
+        "python tools/pin_audit.py --max-pins 18",
+    ):
+        assert expected in lint, expected
 
 
 def test_macos_job_runs_the_3_15_line() -> None:
@@ -76,6 +96,10 @@ def test_windows_job_runs_the_3_15_line_on_non_docs_prs() -> None:
     assert "windows=false" in changes
     assert "python -m pytest" in windows
     assert "PYTHONUTF8" in windows
+    assert "shard: [1, 2, 3, 4]" in windows
+    assert 'SHARD_TOTAL: "4"' in windows
+    assert "if: matrix.shard == 1" in windows
+    assert "if: matrix.shard == 4" in windows
 
 
 def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
