@@ -218,7 +218,18 @@ def _action_unarchive(ctx: _ProjectContext) -> types.CallToolResult:
 
 
 def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
-    delete_module = require_str(ctx.args, "module", "a module code")
+    raw_module = ctx.args.get("module")
+    delete_module = optional_str(ctx.args, "module")
+    if (
+        delete_module is None
+        and (raw_module is None or isinstance(raw_module, str))
+        and ctx.essay_id is not None
+    ):
+        parsed_id = parse_sequence_id(ctx.essay_id)
+        if parsed_id is not None:
+            delete_module = parsed_id[0]
+    if delete_module is None:
+        delete_module = require_str(ctx.args, "module", "a module code")
     where = optional_str(ctx.args, "where")
     local_paths = ctx.args.get("localPaths")
     local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None

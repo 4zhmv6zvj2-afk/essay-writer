@@ -1679,3 +1679,155 @@ def test_whole_module_delete_rematch1_binding_legacy_and_atomic_claim(
     assert not deliv_1.exists()
     assert deliv_2.is_file()
     assert _ledger_files() == []
+
+
+def test_delete_infers_module_from_canonical_essay_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """essay_project(action='delete', essay_id='MOD-1') works without repeating module while keeping all guards."""
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCRequest, JSONRPCResponse
+
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.server_vnext import build_vnext_writer_server
+    from essay_writer.workspace.vnext_projects import archive_module_direct
+
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+    meta_elicit = {
+        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+        types.CLIENT_CAPABILITIES_META_KEY: caps,
+    }
+
+    _id_chat, folder_chat, _st_chat, _ = _seed_sequence("PR6301", 1)
+    _id_el, folder_el, _st_el, _ = _seed_sequence("PR6302", 1)
+    _id_mrtr, folder_mrtr, _st_mrtr, _ = _seed_sequence("PR6303", 1)
+    _id_arch_v, folder_arch_v, _st_av, _ = _seed_sequence("PR6304", 1, compile_and_archive=True)
+    _id_arch_m, folder_arch_m, _st_am, _ = _seed_sequence("PR6305", 1)
+    assert archive_module_direct("PR6305")["ok"] is True
+    _id_bare, folder_bare, _st_bare, _ = _seed_sequence("PR6306", 1)
+    _id_bad, folder_bad, _st_bad, _ = _seed_sequence("PR6307", 1)
+
+    st_chat = dispatch_writer_tool("essay_project", {"action": "delete", "essay_id": "PR6301-1"})
+    assert st_chat.is_error is False
+    assert st_chat.structured_content is not None
+    assert st_chat.structured_content["essay_id"] == "PR6301-1"
+    assert st_chat.structured_content["data"]["staged"] is True
+    tx_chat = st_chat.structured_content["data"]["tx_id"]
+    assert folder_chat.is_dir()
+    cf_chat = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6301-1", "tx_id": tx_chat},
+    )
+    assert cf_chat.is_error is False
+    assert not folder_chat.exists()
+
+    async def _rpc_mrtr(req_params: dict[str, Any]) -> dict[str, Any]:
+        srv = build_vnext_writer_server()
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            c_read, c_write = client_streams
+            s_read, s_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    srv.run,
+                    s_read,
+                    s_write,
+                    srv.create_initialization_options(),
+                )
+                await c_write.send(
+                    SessionMessage(
+                        message=JSONRPCRequest(
+                            jsonrpc="2.0",
+                            id=1,
+                            method="tools/call",
+                            params=req_params,
+                        )
+                    )
+                )
+                reply = await c_read.receive()
+                assert isinstance(reply, SessionMessage)
+                root_msg = reply.message
+                assert isinstance(root_msg, JSONRPCResponse), f"Unexpected: {root_msg}"
+                tg.cancel_scope.cancel()
+                return dict(root_msg.result)
+
+    async def _run_async() -> None:
+        res_el = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "delete", "essay_id": "PR6302-1"},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"}),
+            ),
+        )
+        assert res_el.is_error is False
+        assert res_el.structured_content is not None
+        assert res_el.structured_content["data"]["elicitation_resolved"] is True
+        assert not folder_el.exists()
+
+        rt1 = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "essay_id": "PR6303-1"},
+            }
+        )
+        assert rt1["resultType"] == "input_required"
+        tx_mrtr = rt1["requestState"]
+        rt2 = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "essay_id": "PR6303-1"},
+                "requestState": tx_mrtr,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert rt2["isError"] is False
+        assert not folder_mrtr.exists()
+
+    anyio.run(_run_async)
+
+    res_arch_v = dispatch_writer_tool("essay_project", {"action": "delete", "essay_id": "PR6304-1"})
+    assert res_arch_v.is_error is True
+    assert res_arch_v.structured_content is not None
+    assert res_arch_v.structured_content["error_code"] == "version-archived-readonly"
+    assert folder_arch_v.is_dir()
+
+    res_arch_m = dispatch_writer_tool("essay_project", {"action": "delete", "essay_id": "PR6305-1"})
+    assert res_arch_m.is_error is True
+    assert res_arch_m.structured_content is not None
+    assert res_arch_m.structured_content["error_code"] == "module-archived"
+    assert folder_arch_m.is_dir()
+
+    res_bare = dispatch_writer_tool("essay_project", {"action": "delete", "essay_id": "PR6306"})
+    assert res_bare.is_error is True
+    assert res_bare.structured_content is not None
+    assert res_bare.structured_content["error_code"] == "invalid-input"
+    assert folder_bare.is_dir()
+
+    for bad_id in ("PR6307-01", "PR6307-\uff10\uff11"):
+        res_bad = dispatch_writer_tool("essay_project", {"action": "delete", "essay_id": bad_id})
+        assert res_bad.is_error is True
+        assert res_bad.structured_content is not None
+        assert res_bad.structured_content["error_code"] == "invalid-input"
+        assert folder_bad.is_dir()
+
+    res_conflict = dispatch_writer_tool(
+        "essay_project", {"action": "delete", "essay_id": "PR6307-1", "version": "2"}
+    )
+    assert res_conflict.is_error is True
+    assert res_conflict.structured_content is not None
+    assert res_conflict.structured_content["error_code"] == "invalid-input"
+    assert folder_bad.is_dir()
+
+    res_nonstr = dispatch_writer_tool(
+        "essay_project", {"action": "delete", "essay_id": "PR6307-1", "module": 123}
+    )
+    assert res_nonstr.is_error is True
+    assert res_nonstr.structured_content is not None
+    assert res_nonstr.structured_content["error_code"] == "invalid-input"
+    assert folder_bad.is_dir()

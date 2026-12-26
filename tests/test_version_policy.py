@@ -189,7 +189,7 @@ def test_osv_scanner_splits_blocking_runtime_and_advisory_dev_ui() -> None:
     push_block = workflow.split("  pull_request:", maxsplit=1)[0]
     pr_block = workflow.split("  pull_request:", maxsplit=1)[1].split("  schedule:", maxsplit=1)[0]
     assert '"ui/sources/package-lock.json"' in push_block
-    assert '"ui/sources/package-lock.json"' in pr_block
+    assert "paths:" not in pr_block
 
     runtime_job = _job(workflow, "scan-runtime")
     assert "security-events: write" in runtime_job
