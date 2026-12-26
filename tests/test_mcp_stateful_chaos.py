@@ -572,6 +572,11 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             {"action": "approve_draft", "essay_id": seq_id, "stage_preview": True},
             client_capabilities=self._caps(elicit),
         )
+        ro_after = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
+        if not ro_after.is_plan_approved():
+            assert ap_res.is_error is True, ap_res
+            assert _error_code(ap_res) == "plan-approval-required", ap_res
+            return
         assert ap_res.is_error is False, ap_res
         self._record_staged(ap_res, seq_id=seq_id, kind="approve_draft", elicit=elicit)
 
@@ -618,14 +623,22 @@ class _MCPChaosMachine(RuleBasedStateMachine):
         if info["elicit"] and info["mode"] != "chat_fallback":
             return
         if info["kind"] == "approve_plan":
-            next_var = 1 - self.plan_variants.get(seq_id, 0)
-            self.plan_variants[seq_id] = next_var
-            dispatch_writer_tool("essay_research", _claim_graph_args(seq_id, next_var))
+            ro_before = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
+            before_plan_sha = ro_before.current_plan_sha256()
+            chosen_var = 1 - self.plan_variants.get(seq_id, 0)
+            dispatch_writer_tool("essay_research", _claim_graph_args(seq_id, chosen_var))
+            if (
+                SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id)).current_plan_sha256()
+                == before_plan_sha
+            ):
+                chosen_var = 1 - chosen_var
+                dispatch_writer_tool("essay_research", _claim_graph_args(seq_id, chosen_var))
+            self.plan_variants[seq_id] = chosen_var
         else:
             ro = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
-            if ro.load_latest_manuscript() is not None and ro.is_plan_approved():
-                next_var = 1 - self.draft_variants.get(seq_id, 0)
-                self.draft_variants[seq_id] = next_var
+            before_ms = ro.load_latest_manuscript()
+            if before_ms is not None and ro.is_plan_approved():
+                chosen_var = 1 - self.draft_variants.get(seq_id, 0)
                 dispatch_writer_tool(
                     "essay_draft",
                     {
@@ -633,9 +646,25 @@ class _MCPChaosMachine(RuleBasedStateMachine):
                         "essay_id": seq_id,
                         "section_id": "sec-intro",
                         "heading": "Introduction",
-                        "body_markdown": _BODIES["sec-intro"][next_var],
+                        "body_markdown": _BODIES["sec-intro"][chosen_var],
                     },
                 )
+                after_ms = SequenceStore.open_readonly(
+                    seq_id, db_path=_db_path(seq_id)
+                ).load_latest_manuscript()
+                if after_ms is not None and after_ms.ir_sha256 == before_ms.ir_sha256:
+                    chosen_var = 1 - chosen_var
+                    dispatch_writer_tool(
+                        "essay_draft",
+                        {
+                            "action": "commit_section",
+                            "essay_id": seq_id,
+                            "section_id": "sec-intro",
+                            "heading": "Introduction",
+                            "body_markdown": _BODIES["sec-intro"][chosen_var],
+                        },
+                    )
+                self.draft_variants[seq_id] = chosen_var
         res = dispatch_writer_tool(
             "essay_draft",
             {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
