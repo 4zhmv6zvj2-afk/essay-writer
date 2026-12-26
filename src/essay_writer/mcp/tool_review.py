@@ -26,6 +26,7 @@ from essay_writer.engine.reviewer import (
 )
 from essay_writer.mcp.common import (
     confine_db_path_for_sequence,
+    error_result,
     make_result,
     optional_db_path,
     parse_rubric_row,
@@ -278,34 +279,25 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
 
         raw_ir = args.get("ir_sha256")
         provided_ir = raw_ir.strip() if isinstance(raw_ir, str) else ""
-        if not provided_ir:
+        if not provided_ir or provided_ir != ctx.manuscript.ir_sha256:
             stale_refused = refuse(
                 "review-stale-draft",
-                "This review outcome could not be matched to the inspected draft, so nothing was recorded.",
-                next="Inspect the latest saved draft first, then record the review outcome.",
+                (
+                    "This review outcome could not be matched to the inspected draft, so nothing was recorded."
+                    if not provided_ir
+                    else "The saved draft changed after it was inspected, so this review outcome was not recorded."
+                ),
+                next=(
+                    "Inspect the latest saved draft first, then record the review outcome."
+                    if not provided_ir
+                    else "Inspect the latest saved draft again, then record the review outcome."
+                ),
             )
-            return make_result(
-                tool="essay_review",
-                action=action,
-                ok=False,
-                error_code="review-stale-draft",
-                summary=str(stale_refused["reason"]),
-                next_step=str(stale_refused["next"]),
-                essay_id=seq_id,
-                data={"stale_draft": True},
-            )
-        if provided_ir != ctx.manuscript.ir_sha256:
-            stale_refused = refuse(
+            return error_result(
+                "essay_review",
+                action,
                 "review-stale-draft",
-                "The saved draft changed after it was inspected, so this review outcome was not recorded.",
-                next="Inspect the latest saved draft again, then record the review outcome.",
-            )
-            return make_result(
-                tool="essay_review",
-                action=action,
-                ok=False,
-                error_code="review-stale-draft",
-                summary=str(stale_refused["reason"]),
+                str(stale_refused["reason"]),
                 next_step=str(stale_refused["next"]),
                 essay_id=seq_id,
                 data={"stale_draft": True},
@@ -379,11 +371,10 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             },
         )
 
-    return make_result(
-        tool="essay_review",
-        action=action,
-        ok=False,
-        error_code="unknown-action",
-        summary="Choose a review action: inspect or record_verdict.",
+    return error_result(
+        "essay_review",
+        action,
+        "unknown-action",
+        "Choose a review action: inspect or record_verdict.",
         essay_id=seq_id,
     )

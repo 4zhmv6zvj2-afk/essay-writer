@@ -20,11 +20,12 @@ from camp_cite import (
     TextDraftInput,
 )
 from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
+from essay_writer.mcp.action_helpers import dispatch_tool_action
 from essay_writer.mcp.common import (
     coerce_bool,
+    error_result,
     make_result,
     optional_str,
-    require_str,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers, safe_url
@@ -319,32 +320,40 @@ def _serialize_generate_result(res: camp_cite.GenerateResult) -> dict[str, Any]:
     }
 
 
+def _serialize_issues(issues: tuple[camp_cite.CheckIssue, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "code": issue.code,
+            "severity": issue.severity,
+            "message": issue.message,
+            "location": issue.location,
+            "source_id": issue.source_id,
+            "suggestion": issue.suggestion,
+        }
+        for issue in issues
+    ]
+
+
+def _serialize_coverage(coverage: camp_cite.CheckCoverage) -> dict[str, Any]:
+    return {
+        "body_paragraphs_scanned": coverage.body_paragraphs_scanned,
+        "tables_scanned": coverage.tables_scanned,
+        "references_scanned": coverage.references_scanned,
+        "footnotes_scanned": coverage.footnotes_scanned,
+        "text_boxes_skipped": coverage.text_boxes_skipped,
+        "citation_manager_fields_detected": coverage.citation_manager_fields_detected,
+        "pdf_page_checks_run": coverage.pdf_page_checks_run,
+        "notes": list(coverage.notes),
+    }
+
+
 def _serialize_check_report(report: camp_cite.CheckReport) -> dict[str, Any]:
     return {
         "style_id": report.style_id,
         "verdict": report.verdict,
         "summary": report.summary,
-        "issues": [
-            {
-                "code": issue.code,
-                "severity": issue.severity,
-                "message": issue.message,
-                "location": issue.location,
-                "source_id": issue.source_id,
-                "suggestion": issue.suggestion,
-            }
-            for issue in report.issues
-        ],
-        "coverage": {
-            "body_paragraphs_scanned": report.coverage.body_paragraphs_scanned,
-            "tables_scanned": report.coverage.tables_scanned,
-            "references_scanned": report.coverage.references_scanned,
-            "footnotes_scanned": report.coverage.footnotes_scanned,
-            "text_boxes_skipped": report.coverage.text_boxes_skipped,
-            "citation_manager_fields_detected": report.coverage.citation_manager_fields_detected,
-            "pdf_page_checks_run": report.coverage.pdf_page_checks_run,
-            "notes": list(report.coverage.notes),
-        },
+        "issues": _serialize_issues(report.issues),
+        "coverage": _serialize_coverage(report.coverage),
     }
 
 
@@ -369,28 +378,43 @@ def _serialize_convert_report(report: camp_cite.ConvertReport) -> dict[str, Any]
         "converted_text": report.converted_text,
         "output_docx": report.output_docx,
         "used_online_lookup": report.used_online_lookup,
-        "issues": [
-            {
-                "code": issue.code,
-                "severity": issue.severity,
-                "message": issue.message,
-                "location": issue.location,
-                "source_id": issue.source_id,
-                "suggestion": issue.suggestion,
-            }
-            for issue in report.issues
-        ],
-        "coverage": {
-            "body_paragraphs_scanned": report.coverage.body_paragraphs_scanned,
-            "tables_scanned": report.coverage.tables_scanned,
-            "references_scanned": report.coverage.references_scanned,
-            "footnotes_scanned": report.coverage.footnotes_scanned,
-            "text_boxes_skipped": report.coverage.text_boxes_skipped,
-            "citation_manager_fields_detected": report.coverage.citation_manager_fields_detected,
-            "pdf_page_checks_run": report.coverage.pdf_page_checks_run,
-            "notes": list(report.coverage.notes),
-        },
+        "issues": _serialize_issues(report.issues),
+        "coverage": _serialize_coverage(report.coverage),
     }
+
+
+def _parse_camp_cite_target(args: Mapping[str, Any], *, verb: str) -> Path | TextDraftInput:
+    raw_file = optional_str(args, "file_path")
+    raw_text = optional_str(args, "text")
+    raw_body = optional_str(args, "body")
+    raw_refs = optional_str(args, "references")
+    if raw_file:
+        return _validate_camp_cite_input_path(raw_file)
+    if raw_body is not None or raw_refs is not None:
+        return TextDraftInput(body=raw_body or "", references=raw_refs or "")
+    if raw_text:
+        return TextDraftInput(body=raw_text)
+    raise ValueError(
+        f"Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to {verb}."
+    )
+
+
+def _refused_report_result(
+    action: str,
+    report: camp_cite.CheckReport | camp_cite.ConvertReport,
+    data: Mapping[str, Any],
+    *,
+    default_code: str,
+) -> types.CallToolResult:
+    first_issue = report.issues[0] if report.issues else None
+    return error_result(
+        "camp_cite",
+        action,
+        first_issue.code if first_issue else default_code,
+        first_issue.message if first_issue else report.summary,
+        next_step=first_issue.suggestion if first_issue else None,
+        data=data,
+    )
 
 
 def _safe_output_stem(raw_stem: str) -> str:
@@ -453,13 +477,7 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
     style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
     raw_sources, sources_err = _validate_sources_arg(args.get("sources"), required=True)
     if sources_err is not None:
-        return make_result(
-            tool="camp_cite",
-            action="generate",
-            ok=False,
-            error_code="invalid-input",
-            summary=sources_err,
-        )
+        return error_result("camp_cite", "generate", "invalid-input", sources_err)
     allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
     overwrite = coerce_bool(args.get("overwrite"), default=False)
     raw_output_docx = optional_str(args, "output_docx")
@@ -476,22 +494,9 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
             overwrite=overwrite,
         )
     except DocxRefusalError as exc:
-        return make_result(
-            tool="camp_cite",
-            action="generate",
-            ok=False,
-            error_code=exc.code,
-            summary=exc.reason,
-            next_step=exc.next_step,
-        )
+        return error_result("camp_cite", "generate", exc.code, exc.reason, next_step=exc.next_step)
     except (ValueError, KeyError) as exc:
-        return make_result(
-            tool="camp_cite",
-            action="generate",
-            ok=False,
-            error_code="invalid-input",
-            summary=str(exc),
-        )
+        return error_result("camp_cite", "generate", "invalid-input", str(exc))
 
     payload = _serialize_generate_result(gen_result)
     if resolver is not None and resolver.budget_exhausted:
@@ -517,70 +522,25 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
 
 def _action_check(args: Mapping[str, Any]) -> types.CallToolResult:
     style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
-    raw_file = optional_str(args, "file_path")
-    raw_text = optional_str(args, "text")
-    raw_body = optional_str(args, "body")
-    raw_refs = optional_str(args, "references")
-
-    target: Path | TextDraftInput
-    if raw_file:
-        target = _validate_camp_cite_input_path(raw_file)
-    elif raw_body is not None or raw_refs is not None:
-        target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
-    elif raw_text:
-        # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
-        target = TextDraftInput(body=raw_text)
-    else:
-        raise ValueError(
-            "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to check."
-        )
+    target = _parse_camp_cite_target(args, verb="check")
 
     sources_seq, sources_err = _validate_sources_arg(args.get("sources"), required=False)
     if sources_err is not None:
-        return make_result(
-            tool="camp_cite",
-            action="check",
-            ok=False,
-            error_code="invalid-input",
-            summary=sources_err,
-        )
+        return error_result("camp_cite", "check", "invalid-input", sources_err)
     try:
         report = camp_cite.check(
             target,
             style_id=style_id,
             sources=sources_seq,
         )
-    except ValueError as exc:
-        return make_result(
-            tool="camp_cite",
-            action="check",
-            ok=False,
-            error_code="invalid-input",
-            summary=str(exc),
-        )
-    except KeyError as exc:
-        return make_result(
-            tool="camp_cite",
-            action="check",
-            ok=False,
-            error_code="invalid-input",
-            summary=str(exc),
-        )
+    except (ValueError, KeyError) as exc:
+        return error_result("camp_cite", "check", "invalid-input", str(exc))
 
     serialized = _serialize_check_report(report)
     serialized["untrusted"] = True
     serialized["untrusted_notice"] = UNTRUSTED_FENCE
     if report.verdict == "refused":
-        first_issue = report.issues[0] if report.issues else None
-        return make_result(
-            tool="camp_cite",
-            action="check",
-            ok=False,
-            error_code=first_issue.code if first_issue else "check-refused",
-            summary=first_issue.message if first_issue else report.summary,
-            next_step=first_issue.suggestion if first_issue else None,
-            data=serialized,
-        )
+        return _refused_report_result("check", report, serialized, default_code="check-refused")
 
     return make_result(
         tool="camp_cite",
@@ -605,24 +565,7 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
     allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
     allow_flatten = coerce_bool(args.get("allow_flatten_fields"), default=False)
     overwrite = coerce_bool(args.get("overwrite"), default=False)
-
-    raw_file = optional_str(args, "file_path")
-    raw_text = optional_str(args, "text")
-    raw_body = optional_str(args, "body")
-    raw_refs = optional_str(args, "references")
-
-    conv_target: Path | TextDraftInput
-    if raw_file:
-        conv_target = _validate_camp_cite_input_path(raw_file)
-    elif raw_body is not None or raw_refs is not None:
-        conv_target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
-    elif raw_text:
-        # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
-        conv_target = TextDraftInput(body=raw_text)
-    else:
-        raise ValueError(
-            "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to convert."
-        )
+    conv_target = _parse_camp_cite_target(args, verb="convert")
 
     raw_output_docx = optional_str(args, "output_docx")
     explicit_out: Path | None = (
@@ -682,15 +625,8 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
     conv_payload["untrusted_notice"] = UNTRUSTED_FENCE
 
     if conv_report.verdict == "refused":
-        first_issue = conv_report.issues[0] if conv_report.issues else None
-        return make_result(
-            tool="camp_cite",
-            action="convert",
-            ok=False,
-            error_code=first_issue.code if first_issue else "convert-refused",
-            summary=first_issue.message if first_issue else conv_report.summary,
-            next_step=first_issue.suggestion if first_issue else None,
-            data=conv_payload,
+        return _refused_report_result(
+            "convert", conv_report, conv_payload, default_code="convert-refused"
         )
 
     return make_result(
@@ -712,17 +648,14 @@ _ACTION_HANDLERS: Final[dict[str, Callable[[Mapping[str, Any]], types.CallToolRe
 
 def handle_camp_cite(args: Mapping[str, Any]) -> types.CallToolResult:
     """Handle standalone ``camp_cite`` MCP calls (``styles``, ``generate``, ``check``, ``convert``)."""
-    action = require_str(args, "action", "an action")
-    handler = _ACTION_HANDLERS.get(action)
-    if handler is None:
-        return make_result(
-            tool="camp_cite",
-            action=action,
-            ok=False,
-            error_code="unknown-action",
-            summary=(
-                f"Unknown camp_cite action '{action}'. "
-                "Use 'styles', 'generate', 'check', or 'convert'."
-            ),
-        )
-    return handler(args)
+    return dispatch_tool_action(
+        "camp_cite",
+        args,
+        _ACTION_HANDLERS,
+        lambda _action, _essay_id: args,
+        action_label="an action",
+        unknown_action_summary=lambda act: (
+            f"Unknown camp_cite action '{act}'. Use 'styles', 'generate', 'check', or 'convert'."
+        ),
+        unknown_action_essay_id=False,
+    )

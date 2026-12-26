@@ -13,12 +13,34 @@ from essay_writer.engine.ui_draft import (
     load_draft_state,
 )
 from essay_writer.engine.ui_draft_free_edit import save_draft_section_free_edit
-from essay_writer.mcp.common import make_result
+from essay_writer.mcp.common import error_result, make_result
 from essay_writer.mcp.tool_ui_common import (
     invalid_essay_id_result,
     parse_optional_essay_id_arg,
     ui_action_error_result,
 )
+
+
+def _draft_state_result(
+    tool: str,
+    action: str,
+    state: Any,
+    *,
+    extra_data: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
+    data = dict(state.payload_dict)
+    data["draft_version"] = state.payload.ir_sha256
+    if extra_data:
+        data.update(extra_data)
+    return make_result(
+        tool=tool,
+        action=action,
+        ok=True,
+        summary=state.summary,
+        essay_id=state.active_essay_id,
+        phase=state.phase or None,
+        data=data,
+    )
 
 
 def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
@@ -33,41 +55,35 @@ def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
     if "section_id" in args and args["section_id"] is not None:
         val = args["section_id"]
         if not isinstance(val, str):
-            return make_result(
-                tool="essay_ui_draft_state",
-                action="load",
-                ok=False,
-                error_code="invalid-input",
-                summary="Section ID must be plain text.",
+            return error_result(
+                "essay_ui_draft_state",
+                "load",
+                "invalid-input",
+                "Section ID must be plain text.",
                 next_step="Refresh the Draft tab and try again.",
-                essay_id=None,
             )
         raw_section_id = val
 
     raw_flagged = args.get("flagged_only", False)
     if not isinstance(raw_flagged, bool):
-        return make_result(
-            tool="essay_ui_draft_state",
-            action="load",
-            ok=False,
-            error_code="invalid-input",
-            summary="The flagged filter must be true or false.",
+        return error_result(
+            "essay_ui_draft_state",
+            "load",
+            "invalid-input",
+            "The flagged filter must be true or false.",
             next_step="Refresh the Draft tab and try again.",
-            essay_id=None,
         )
 
     raw_query = args.get("query", "")
     if raw_query is None:
         raw_query = ""
     if not isinstance(raw_query, str):
-        return make_result(
-            tool="essay_ui_draft_state",
-            action="load",
-            ok=False,
-            error_code="invalid-input",
-            summary="Search text must be plain text.",
+        return error_result(
+            "essay_ui_draft_state",
+            "load",
+            "invalid-input",
+            "Search text must be plain text.",
             next_step="Clear the search box and try again.",
-            essay_id=None,
         )
 
     try:
@@ -82,17 +98,7 @@ def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
     except ValueError:
         return invalid_essay_id_result("essay_ui_draft_state", "load")
 
-    data = dict(state.payload_dict)
-    data["draft_version"] = state.payload.ir_sha256
-    return make_result(
-        tool="essay_ui_draft_state",
-        action="load",
-        ok=True,
-        summary=state.summary,
-        essay_id=state.active_essay_id,
-        phase=state.phase or None,
-        data=data,
-    )
+    return _draft_state_result("essay_ui_draft_state", "load", state)
 
 
 def _resolve_expected_sha(args: Mapping[str, Any]) -> tuple[str | None, str | None]:
@@ -100,27 +106,19 @@ def _resolve_expected_sha(args: Mapping[str, Any]) -> tuple[str | None, str | No
 
     Returns ``(expected_sha, error_message)``.
     """
-    has_canonical = "expected_ir_sha256" in args
-    has_alias = "expected_version" in args
-    if not has_canonical and not has_alias:
+    present: list[str] = []
+    for key in ("expected_ir_sha256", "expected_version"):
+        if key not in args:
+            continue
+        raw = args[key]
+        if not isinstance(raw, str) or not raw.strip():
+            return None, "The draft version token was missing or invalid."
+        present.append(raw.strip().lower())
+    if not present:
         return None, "The draft version token is required."
-
-    canonical_val: str | None = None
-    alias_val: str | None = None
-    if has_canonical:
-        raw = args["expected_ir_sha256"]
-        if not isinstance(raw, str) or not raw.strip():
-            return None, "The draft version token was missing or invalid."
-        canonical_val = raw.strip().lower()
-    if has_alias:
-        raw = args["expected_version"]
-        if not isinstance(raw, str) or not raw.strip():
-            return None, "The draft version token was missing or invalid."
-        alias_val = raw.strip().lower()
-
-    if canonical_val is not None and alias_val is not None and canonical_val != alias_val:
+    if len(present) == 2 and present[0] != present[1]:
         return None, "Conflicting draft version tokens were provided."
-    return canonical_val if canonical_val is not None else alias_val, None
+    return present[0], None
 
 
 def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResult:
@@ -133,35 +131,29 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
     if not isinstance(essay_id, str) or not essay_id.strip():
         return invalid_essay_id_result("essay_ui_draft_edit_sentence", "edit_sentence")
     if not isinstance(section_id, str) or not isinstance(sentence_id, str):
-        return make_result(
-            tool="essay_ui_draft_edit_sentence",
-            action="edit_sentence",
-            ok=False,
-            error_code="invalid-input",
-            summary="Choose a valid section and sentence to edit.",
+        return error_result(
+            "essay_ui_draft_edit_sentence",
+            "edit_sentence",
+            "invalid-input",
+            "Choose a valid section and sentence to edit.",
             next_step="Refresh the Draft tab and select a sentence again.",
-            essay_id=None,
         )
     expected_sha, sha_error = _resolve_expected_sha(args)
     if sha_error is not None or expected_sha is None:
-        return make_result(
-            tool="essay_ui_draft_edit_sentence",
-            action="edit_sentence",
-            ok=False,
-            error_code="invalid-input",
-            summary=sha_error or "The draft version token is required.",
+        return error_result(
+            "essay_ui_draft_edit_sentence",
+            "edit_sentence",
+            "invalid-input",
+            sha_error or "The draft version token is required.",
             next_step="Refresh the Draft tab and try saving again.",
-            essay_id=None,
         )
     if not isinstance(text, str):
-        return make_result(
-            tool="essay_ui_draft_edit_sentence",
-            action="edit_sentence",
-            ok=False,
-            error_code="invalid-input",
-            summary="Sentence text must be plain text.",
+        return error_result(
+            "essay_ui_draft_edit_sentence",
+            "edit_sentence",
+            "invalid-input",
+            "Sentence text must be plain text.",
             next_step="Refresh the Draft tab and try saving again.",
-            essay_id=None,
         )
 
     try:
@@ -175,17 +167,7 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
     except UiActionError as exc:
         return ui_action_error_result("essay_ui_draft_edit_sentence", "edit_sentence", exc)
 
-    data = dict(state.payload_dict)
-    data["draft_version"] = state.payload.ir_sha256
-    return make_result(
-        tool="essay_ui_draft_edit_sentence",
-        action="edit_sentence",
-        ok=True,
-        summary=state.summary,
-        essay_id=state.active_essay_id,
-        phase=state.phase or None,
-        data=data,
-    )
+    return _draft_state_result("essay_ui_draft_edit_sentence", "edit_sentence", state)
 
 
 def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResult:
@@ -198,34 +180,28 @@ def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResul
     if not isinstance(essay_id, str) or not essay_id.strip():
         return invalid_essay_id_result("essay_ui_draft_save_section", "save_section")
     if not isinstance(section_id, str) or not section_id.strip():
-        return make_result(
-            tool="essay_ui_draft_save_section",
-            action="save_section",
-            ok=False,
-            error_code="invalid-input",
-            summary="Choose a valid section to edit.",
+        return error_result(
+            "essay_ui_draft_save_section",
+            "save_section",
+            "invalid-input",
+            "Choose a valid section to edit.",
             next_step="Refresh the Draft tab and select a section again.",
-            essay_id=None,
         )
     if not isinstance(expected_ir_sha256, str) or not expected_ir_sha256.strip():
-        return make_result(
-            tool="essay_ui_draft_save_section",
-            action="save_section",
-            ok=False,
-            error_code="invalid-input",
-            summary="The draft version token was missing or invalid.",
+        return error_result(
+            "essay_ui_draft_save_section",
+            "save_section",
+            "invalid-input",
+            "The draft version token was missing or invalid.",
             next_step="Refresh the Draft tab and try saving again.",
-            essay_id=None,
         )
     if not isinstance(markdown, str):
-        return make_result(
-            tool="essay_ui_draft_save_section",
-            action="save_section",
-            ok=False,
-            error_code="invalid-input",
-            summary="Section prose must be plain text.",
+        return error_result(
+            "essay_ui_draft_save_section",
+            "save_section",
+            "invalid-input",
+            "Section prose must be plain text.",
             next_step="Enter the updated section prose and try saving again.",
-            essay_id=None,
         )
 
     try:
@@ -238,15 +214,9 @@ def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResul
     except UiActionError as exc:
         return ui_action_error_result("essay_ui_draft_save_section", "save_section", exc)
 
-    data = dict(state.payload_dict)
-    data["draft_version"] = state.payload.ir_sha256
-    data["gate_warnings"] = list(state.gate_warnings)
-    return make_result(
-        tool="essay_ui_draft_save_section",
-        action="save_section",
-        ok=True,
-        summary=state.summary,
-        essay_id=state.active_essay_id,
-        phase=state.phase or None,
-        data=data,
+    return _draft_state_result(
+        "essay_ui_draft_save_section",
+        "save_section",
+        state,
+        extra_data={"gate_warnings": list(state.gate_warnings)},
     )
