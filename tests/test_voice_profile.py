@@ -794,3 +794,23 @@ def test_voice_profile_extracts_sdt_paragraphs_and_keeps_narrative_citations(
     assert all(
         "Example Press" not in item and "Journal of Mobility" not in item for item in narr_excerpts
     )
+
+    from essay_writer.workspace.voice_profile import _is_reference_entry
+
+    initials_narrative = (
+        "Smith, J. (2020, p. 12) argues that buses reduce congestion across cities."
+    )
+    assert _is_reference_entry(initials_narrative) is False
+    assert (
+        _is_reference_entry(
+            "Smith, A. (2020) Urban Transit Governance. London: Example Press, pp. 12-40."
+        )
+        is True
+    )
+    assert (
+        _is_reference_entry(
+            "[1] Jones, B. (2021) Transit Pricing, Journal of Mobility, vol. 8, pp. 4-19."
+        )
+        is True
+    )
+    assert extract_sample_excerpts(initials_narrative, allow_file=False) == [initials_narrative]

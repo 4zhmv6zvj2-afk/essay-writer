@@ -92,25 +92,24 @@ from essay_writer.engine.word_import_lookup import (
     normalize_author_key as _normalize_author_key,
 )
 from essay_writer.engine.word_import_ooxml import (
-    SECONDARY_PHRASE_RE as _SECONDARY_PHRASE_RE,
-)
-from essay_writer.engine.word_import_ooxml import (
     author_candidate_starts,
+    citation_field_visible_edited,
     cover_table_row_is_explicit,
-    expected_field_years,
     extract_body_and_table_entries,
     extract_note_entries,
     has_author_letter,
     is_author_lead_char,
     looks_like_cover_block_texts,
-    narrative_citation_field_edited,
-    normalize_secondary_clause,
-    parenthetical_citation_field_edited,
     preserve_narrative_field_author,
-    secondary_citation_field_edited,
     strip_zero_width,
 )
 from essay_writer.research.sources import is_surname_particle
+from essay_writer.word.citation_fields import (
+    SECONDARY_PHRASE_RE as _SECONDARY_PHRASE_RE,
+)
+from essay_writer.word.citation_fields import (
+    normalize_secondary_clause,
+)
 from essay_writer.word.docx_primitives import (
     COVER_WORD_COUNT_RE,
     MAX_COMMENTS_XML_BYTES,
@@ -369,62 +368,14 @@ def _citation_field_visible_edited(
     lookup: _CitationLookup,
 ) -> bool:
     """Return True when a student visibly edited a Word CITATION field away from its hidden instrText."""
-    expected_ids = {sid for sid, _ in items}
-    expected_years = expected_field_years(lookup, expected_ids)
-    expected_pages = sorted(
-        _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
-    )
-    clean_visible = strip_zero_width(vis_clean).strip()
-
-    def _scan_pages(surface: str) -> list[str]:
-        return sorted(
-            _norm_field_page_key(p)
-            for g_non_page, g_page, g_colon_page in _VIS_PAGE_RE.findall(surface)
-            if (p := sanitize_citation_page(g_page or g_colon_page or g_non_page))
-        )
-
-    def _match_author_year(author_raw: str, year_raw: str) -> frozenset[str]:
-        cleaned = _CITE_PREFIX_RE.sub("", author_raw.strip()).strip()
-        cleaned, _ = strip_possessive_suffix(cleaned)
-        if not cleaned:
-            return frozenset()
-        hits = set(lookup.matching_ids(cleaned, year_raw, expected_ids))
-        if cleaned.casefold().startswith("the "):
-            hits.update(lookup.matching_ids(cleaned[4:].strip(), year_raw, expected_ids))
-        return frozenset(hits)
-
-    if _SECONDARY_PHRASE_RE.search(clean_visible) is not None:
-        return secondary_citation_field_edited(
-            clean_visible,
-            len(items),
-            expected_pages,
-            expected_years,
-            scan_pages=_scan_pages,
-            match_author_year=_match_author_year,
-            parse_author_years=_parse_author_years_part,
-        )
-
-    if _scan_pages(clean_visible) != expected_pages:
-        return True
-
-    if clean_visible.startswith("(") and clean_visible.endswith(")"):
-        return parenthetical_citation_field_edited(
-            clean_visible,
-            lookup,
-            expected_ids,
-            expected_years,
-            len(items),
-            bare_year_re=_BARE_YEAR_PAGE_RE,
-            match_author_year=_match_author_year,
-            parse_author_years=_parse_author_years_part,
-        )
-
-    return narrative_citation_field_edited(
-        clean_visible,
-        expected_ids,
-        expected_years,
-        len(items),
-        match_author_year=_match_author_year,
+    return citation_field_visible_edited(
+        items,
+        vis_clean,
+        lookup,
+        vis_page_re=_VIS_PAGE_RE,
+        norm_page_key=_norm_field_page_key,
+        cite_prefix_re=_CITE_PREFIX_RE,
+        bare_year_re=_BARE_YEAR_PAGE_RE,
         parse_author_years=_parse_author_years_part,
         parse_narrative_years=_parse_narrative_year_body,
     )
@@ -1082,12 +1033,7 @@ def _relink_parenthetical_citations(
             pref_match = _CITE_PREFIX_RE.match(part)
             prefix_text = pref_match.group("prefix") if pref_match is not None else ""
             candidate = part[len(prefix_text) :].strip() if prefix_text else part
-            sec_candidate = re.sub(
-                r",\s*(?:as\s+cited|as\s+quoted|quoted)\s+in\s+",
-                ", cited in ",
-                candidate,
-                flags=re.IGNORECASE,
-            )
+            sec_candidate = normalize_secondary_clause(candidate)
             secondary = parse_secondary_citation_clause(sec_candidate, include_locator=True)
             if secondary is not None:
                 primary_author, primary_year, primary_locator, sec_tail = secondary

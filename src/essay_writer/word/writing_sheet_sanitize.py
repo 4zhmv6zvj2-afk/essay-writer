@@ -28,16 +28,7 @@ WRITING_SHEET_MARKER_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(DRAFT_PLACEHOLDER_PATTERN, re.IGNORECASE),
 )
 _COMBINED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
-    "|".join(
-        (
-            INSTRUCTIONS_START_PATTERN,
-            INSTRUCTIONS_END_PATTERN,
-            GUIDE_START_PATTERN,
-            GUIDE_END_PATTERN,
-            DRAFT_LABEL_PATTERN,
-            DRAFT_PLACEHOLDER_PATTERN,
-        )
-    ),
+    "|".join(p.pattern for p in WRITING_SHEET_MARKER_PATTERNS),
     re.IGNORECASE,
 )
 _DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(DRAFT_LABEL_PATTERN, re.IGNORECASE)
@@ -63,7 +54,7 @@ def _strip_invisible_format_chars(text: str) -> str:
 
 def strip_writing_sheet_markers(text: str) -> str:
     """Strip invisible format chars and writing-sheet delimiter markers in linear time."""
-    cleaned = _strip_invisible_format_chars(ZERO_WIDTH_RE.sub("", text))
+    cleaned = _strip_invisible_format_chars(text)
     for _ in range(_MAX_SANITIZE_PASSES):
         updated = " ".join(_COMBINED_MARKER_RE.sub(" ", cleaned).split())
         if updated == cleaned:
@@ -94,6 +85,8 @@ def clean_writing_sheet_text(value: object) -> str:
             break
         cleaned = updated
     else:
+        cleaned = strip_writing_sheet_markers(cleaned)
+        cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
         if _DETECTOR_PERCENT_RE.search(cleaned) is not None:
             cleaned = _DETECTOR_WORD_RE.sub(" ", cleaned)
         if _ORIGINALITY_AI_RE.search(cleaned) is not None:
@@ -101,7 +94,15 @@ def clean_writing_sheet_text(value: object) -> str:
         cleaned = _BANNED_TERMS.sub(" ", cleaned)
         cleaned = strip_writing_sheet_markers(cleaned)
         cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
+        if _DETECTOR_PERCENT_RE.search(cleaned) is not None:
+            cleaned = _DETECTOR_WORD_RE.sub(" ", cleaned)
+        if _ORIGINALITY_AI_RE.search(cleaned) is not None:
+            cleaned = _ORIGINALITY_WORD_RE.sub(" ", cleaned)
+        cleaned = _BANNED_TERMS.sub(" ", cleaned)
+        cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
         cleaned = " ".join(cleaned.split()).strip()
     if any(pattern.search(cleaned) for pattern in WRITING_SHEET_MARKER_PATTERNS):
         raise ValueError("Writing sheet text contains disallowed control markers.")
+    if _BANNED_TERMS.search(cleaned) is not None:
+        raise ValueError("Writing sheet text contains disallowed detector terminology.")
     return cleaned

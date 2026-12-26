@@ -242,14 +242,14 @@ _REF_SECTION_RE = re.compile(
 _MARKDOWN_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _NUMBERED_HEADING_RE = re.compile(r"^(?:section\s+\d+|\d+(?:\.\d+){0,3}\.?)\s+\S", re.IGNORECASE)
 _REF_ENTRY_START_RE = re.compile(
-    r"^(?:\[\d{1,3}\]\s+\S|\d{1,3}\.\s+[^\W\d_][^\W\d_'\-]+,\s+[^\W\d_]|"
-    r"[^\W\d_][^\W\d_'\-]+(?:\s+[^\W\d_'\-]+){0,2},\s+(?:[A-Z]\.(?:\s*[A-Z]\.?)*))",
-    re.UNICODE,
+    r"^(?:\[\d{1,3}\]\s+\S|\d{1,3}\.\s+[^\W\d_][^\W\d_'\-]+,\s+[^\W\d_]|[^\W\d_][^\W\d_'\-]+(?:\s+[^\W\d_'\-]+){0,2},\s+[A-Z]\.(?:\s*[A-Z]\.?)*)"
+)
+_NARRATIVE_CITE_OPEN_RE = re.compile(
+    r"^[^(\n]{1,80}\(\s*(?:1[6-9]|20)\d{2}[a-z]?(?:\s*[,:]\s*(?:pp?\.|\d)|\s*\)\s+[a-z])"
 )
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}[a-z]?\b")
 _REF_MARKERS_RE = re.compile(
-    r"(?:\bpp?\.\s*\d+|\bvol\.\s*\d+|\bavailable\s+at\s*:|\baccessed\s*:|\bretrieved\s+from\b|"
-    r"\bhttps?://|\bdoi\s*:|10\.\d{4,9}/)",
+    r"(?:\bpp\.\s*\d+|\bvol\.\s*\d+|\bavailable\s+at\s*:|\baccessed\s*:|\bretrieved\s+from\b|\bhttps?://|\bdoi\s*:|10\.\d{4,9}/)",
     re.IGNORECASE,
 )
 _FENCE_MARKER_RE = re.compile(r"(?:={3,}|-{3,})")
@@ -520,12 +520,12 @@ def _is_short_heading(text: str) -> bool:
 
 
 def _is_reference_entry(text: str) -> bool:
-    """True for compiled reference-list entries, never analytical paragraphs with narrative citations."""
     stripped = text.strip()
     if not stripped:
         return False
     return is_reference_line(stripped) or bool(
         _REF_ENTRY_START_RE.match(stripped)
+        and not _NARRATIVE_CITE_OPEN_RE.match(stripped)
         and _YEAR_RE.search(stripped)
         and _REF_MARKERS_RE.search(stripped)
     )

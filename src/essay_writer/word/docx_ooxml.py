@@ -55,13 +55,16 @@ _W_VAL: Final[str] = f"{{{_W_NS}}}val"
 _W_BR: Final[str] = f"{{{_W_NS}}}br"
 _W_T: Final[str] = f"{{{_W_NS}}}t"
 _W_NBH: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
-_PB_SKIP: Final[frozenset[str]] = frozenset(
+SKIP_REVISION_TAGS: Final[frozenset[str]] = frozenset(
     {
-        *(
-            f"{{{_W_NS}}}{n}"
-            for n in ("del", "moveFrom", "rPr", "delText", "instrText", "fldData", "rt")
-        ),
+        f"{{{_W_NS}}}del",
+        f"{{{_W_NS}}}moveFrom",
         _W_PPR,
+        f"{{{_W_NS}}}rPr",
+        f"{{{_W_NS}}}delText",
+        f"{{{_W_NS}}}instrText",
+        f"{{{_W_NS}}}fldData",
+        f"{{{_W_NS}}}rt",
         "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
     }
 )
@@ -348,13 +351,10 @@ def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str,
             yield ("p", child)
         elif tag == _W_TBL:
             yield ("tbl", child)
-        elif tag == _W_SDT and (sc := child.find(_W_SDT_CONTENT)) is not None:
-            yield from _walk_block_container(sc, depth + 1)
-
-
-def iter_container_blocks(container: Any) -> Iterator[tuple[str, Any]]:
-    """Yield ``("p", <w:p>)`` and ``("tbl", <w:tbl>)`` inside a body, cell, or sdt container."""
-    yield from _walk_block_container(container, 0)
+        elif tag == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                yield from _walk_block_container(sdt_content, depth + 1)
 
 
 def _iter_sdt_children(container: Any, target_tag: str, depth: int = 0) -> Iterator[Any]:
@@ -364,16 +364,24 @@ def _iter_sdt_children(container: Any, target_tag: str, depth: int = 0) -> Itera
         tag = getattr(child, "tag", None)
         if tag == target_tag:
             yield child
-        elif tag == _W_SDT and (sc := child.find(_W_SDT_CONTENT)) is not None:
-            yield from _iter_sdt_children(sc, target_tag, depth + 1)
+        elif tag == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                yield from _iter_sdt_children(sdt_content, target_tag, depth + 1)
 
 
 def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
     """Return ``(break_before, break_after)`` for inline ``w:br w:type='page'`` or ``pageBreakBefore``."""
+    break_before = False
+    break_after = False
+    seen_text = False
     p_pr = p_el.find(_W_PPR)
-    pb_el = p_pr.find(_W_PB_BEFORE) if p_pr is not None else None
-    pb_val = str(pb_el.get(_W_VAL) or "").strip().casefold() if pb_el is not None else "0"
-    break_before, break_after, seen_text = pb_val not in {"0", "false", "off"}, False, False
+    if p_pr is not None:
+        pb_el = p_pr.find(_W_PB_BEFORE)
+        if pb_el is not None:
+            pb_val = str(pb_el.get(_W_VAL) or "").strip().casefold()
+            if pb_val not in {"0", "false", "off"}:
+                break_before = True
 
     def _walk(node: Any, depth: int = 0) -> None:
         nonlocal break_before, break_after, seen_text
@@ -381,14 +389,16 @@ def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
             return
         for child in node:
             tag = getattr(child, "tag", None)
-            if tag in _PB_SKIP or (tag == _W_P and child is not p_el):
+            if tag in SKIP_REVISION_TAGS or (tag == _W_P and child is not p_el):
                 continue
             if tag == _W_BR and child.get(_W_TYPE) == "page":
-                break_before, break_after = (
-                    (True, break_after) if not seen_text else (break_before, True)
-                )
+                if not seen_text:
+                    break_before = True
+                else:
+                    break_after = True
             elif (tag == _W_T and child.text and child.text.strip()) or tag == _W_NBH:
-                seen_text, break_after = True, False
+                seen_text = True
+                break_after = False
             else:
                 _walk(child, depth + 1)
 
@@ -396,39 +406,23 @@ def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
     return break_before, break_after
 
 
-def iter_table_rows_cells(
-    tbl_el: Any, *, max_cells: int = MAX_DOCX_TABLE_CELLS
-) -> Iterator[tuple[Any, ...]]:
-    """Yield unique ``<w:tc>`` tuples per row, recursing through ``<w:sdt>`` wrappers."""
-    seen: set[Any] = set()
-    for tr in _iter_sdt_children(tbl_el, _W_TR):
-        row: list[Any] = []
-        for tc in _iter_sdt_children(tr, _W_TC):
-            if tc in seen:
-                continue
-            seen.add(tc)
-            if len(seen) > max_cells:
-                if row:
-                    yield tuple(row)
-                return
-            row.append(tc)
-        if row:
-            yield tuple(row)
-
-
 def iter_body_blocks(document: Any) -> Iterator[tuple[str, Any]]:
     """Yield ``("p", <w:p>)`` and ``("tbl", <w:tbl>)`` children of a document body in order."""
     doc_el = getattr(document, "element", None)
     body_el = getattr(doc_el, "body", None) if doc_el is not None else None
-    if body_el is not None:
-        yield from _walk_block_container(body_el, 0)
+    if body_el is None:
+        return
+    yield from _walk_block_container(body_el, 0)
 
 
 def _collect_tc_blocks(tc: Any) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
     direct_ps: list[Any] = []
     nested_tbls: list[Any] = []
     for kind, node in _walk_block_container(tc, 0):
-        (direct_ps if kind == "p" else nested_tbls).append(node)
+        if kind == "p":
+            direct_ps.append(node)
+        elif kind == "tbl":
+            nested_tbls.append(node)
     return tuple(direct_ps), tuple(nested_tbls)
 
 
@@ -493,8 +487,10 @@ def extract_docx_note_paragraphs_from_bytes(raw_bytes: bytes) -> tuple[Any, ...]
         with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
             for note_tag, root in iter_note_part_roots(archive):
                 for note_el in root.findall(note_tag):
-                    if str(note_el.get(_W_TYPE) or "").strip() not in _NOTE_SEPARATOR_TYPES:
-                        paragraphs.extend(note_el.findall(_W_P))
+                    note_type = str(note_el.get(_W_TYPE) or "").strip()
+                    if note_type in _NOTE_SEPARATOR_TYPES:
+                        continue
+                    paragraphs.extend(note_el.findall(_W_P))
     except (zipfile.BadZipFile, KeyError, OSError):
         return ()
     return tuple(paragraphs)

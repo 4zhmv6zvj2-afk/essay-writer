@@ -599,6 +599,29 @@ def test_writing_sheet_sanitize_strips_cf_bypasses_and_runs_linear_time() -> Non
     assert clean_writing_sheet_text(out_orig) == out_orig
     assert "originality.ai" not in out_orig.casefold()
 
+    # Five-deep nested placeholder markers around banned terms cannot bypass _BANNED_TERMS.
+    deep_placeholder = (
+        "detector "
+        + ("[instructions]" * 0)
+        + ("[end" * 6)
+        + "[instructions]"
+        + ("instructions]" * 6)
+        + " %"
+    )
+    nested_placeholder_pair = (
+        "originality " + ("[type or click dictate here to write this section.]" * 6) + " .ai"
+    )
+    interleaved_deep = "originality " + ("detector " * 6) + ("%" * 6) + " .ai"
+    for payload in (deep_placeholder, nested_placeholder_pair, interleaved_deep):
+        try:
+            res = clean_writing_sheet_text(payload)
+        except ValueError:
+            continue
+        assert clean_writing_sheet_text(res) == res
+        assert "detector%" not in res.casefold().replace(" ", "")
+        assert "originality.ai" not in res.casefold()
+        assert not any(p.search(res) for p in WRITING_SHEET_MARKER_PATTERNS)
+
 
 _REDACT_STRATEGY = st.lists(
     st.one_of(

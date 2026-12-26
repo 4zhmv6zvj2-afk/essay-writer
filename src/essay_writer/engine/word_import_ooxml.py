@@ -14,11 +14,17 @@ from typing import Any, Final
 
 from essay_writer.citations.camp_cite_adapter import (
     normalize_year_key,
+    strip_possessive_suffix,
 )
 from essay_writer.citations.writer_markers import parse_secondary_citation_clause
 from essay_writer.engine.word_import_lookup import (
     PAGE_TAIL_PAT,
     CitationLookup,
+)
+from essay_writer.word.citation_fields import (
+    SECONDARY_PHRASE_RE,
+    normalize_secondary_clause,
+    sanitize_citation_page,
 )
 from essay_writer.word.docx_primitives import (
     extract_docx_note_paragraphs_from_bytes,
@@ -30,12 +36,6 @@ from essay_writer.word.docx_primitives import (
 ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _AUTHOR_DELIM_RE: Final[re.Pattern[str]] = re.compile(
     r"[\u2013\u2014\u2015(\[{\u201c\"/，。、؛،]|(?<!\w)['\u2018]"
-)
-SECONDARY_PHRASE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:as\s+)?(?:cited|quoted)\s+in\b", re.IGNORECASE
-)
-_SECONDARY_CLAUSE_NORM_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:[,;]\s*+|\s++)(?:as\s++cited|as\s++quoted|quoted)\s++in\s++", re.IGNORECASE
 )
 _TRAILING_LOC_ONLY_RE: Final[re.Pattern[str]] = re.compile(rf"{PAGE_TAIL_PAT}\s*+$", re.IGNORECASE)
 _INLINE_COVER_CITE_RE: Final[re.Pattern[str]] = re.compile(
@@ -63,11 +63,6 @@ def is_author_lead_char(ch: str) -> bool:
 def has_author_letter(text: str) -> bool:
     """True when ``text`` contains at least one cased uppercase or caseless-script letter."""
     return any(is_author_lead_char(ch) for ch in text)
-
-
-def normalize_secondary_clause(text: str) -> str:
-    """Normalize secondary citation connectors (quoted in, as cited in, etc.) to ``, cited in ``."""
-    return _SECONDARY_CLAUSE_NORM_RE.sub(", cited in ", text)
 
 
 def author_candidate_starts(stripped_right: str) -> list[int]:
@@ -146,17 +141,126 @@ def looks_like_cover_block_texts(
     return True
 
 
-def narrative_citation_field_edited(
-    clean_visible: str,
-    expected_ids: set[str],
-    expected_years: set[str],
-    expected_count: int,
+def citation_field_visible_edited(
+    items: Sequence[tuple[str, str]],
+    vis_clean: str,
+    lookup: CitationLookup,
     *,
-    match_author_year: Callable[[str, str], frozenset[str]],
+    vis_page_re: re.Pattern[str],
+    norm_page_key: Callable[[str], str],
+    cite_prefix_re: re.Pattern[str],
+    bare_year_re: re.Pattern[str],
     parse_author_years: Callable[[str], tuple[str, list[tuple[str, str]]] | None],
     parse_narrative_years: Callable[[str], list[tuple[str, str]] | None],
 ) -> bool:
-    """Return True when a narrative Word CITATION field's visible author/year disagrees with instrText."""
+    """Return True when visible Word CITATION field text was edited away from its hidden instrText."""
+    expected_ids = {sid for sid, _ in items}
+    expected_years: set[str] = set()
+    for sid in expected_ids:
+        expected_years.update(lookup.years_by_id.get(sid, ()))
+    for row in lookup.marker_sources:
+        if str(row.get("id") or "") in expected_ids:
+            if yr_raw := str(row.get("year") or "").strip():
+                expected_years.add(normalize_year_key(yr_raw))
+    expected_pages = sorted(
+        norm_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
+    )
+    clean_visible = strip_zero_width(vis_clean).strip()
+
+    def _scan_pages(surface: str) -> list[str]:
+        return sorted(
+            norm_page_key(p)
+            for g_non_page, g_page, g_colon_page in vis_page_re.findall(surface)
+            if (p := sanitize_citation_page(g_page or g_colon_page or g_non_page))
+        )
+
+    def _match_author_year(author_raw: str, year_raw: str) -> frozenset[str]:
+        cleaned = cite_prefix_re.sub("", author_raw.strip()).strip()
+        cleaned, _ = strip_possessive_suffix(cleaned)
+        if not cleaned:
+            return frozenset()
+        hits = set(lookup.matching_ids(cleaned, year_raw, expected_ids))
+        if cleaned.casefold().startswith("the "):
+            hits.update(lookup.matching_ids(cleaned[4:].strip(), year_raw, expected_ids))
+        return frozenset(hits)
+
+    def _verify_author_year_pairs(
+        authors: tuple[str, ...],
+        year_pages: Sequence[tuple[str, str]],
+        matched_ids: set[str],
+    ) -> bool:
+        for year_part, _pg in year_pages:
+            if expected_years and normalize_year_key(year_part) not in expected_years:
+                return False
+            hits = _match_author_year(authors[0], year_part)
+            for extra_author in authors[1:]:
+                hits = hits & _match_author_year(extra_author, year_part)
+            if not hits:
+                return False
+            matched_ids.update(hits)
+        return True
+
+    if SECONDARY_PHRASE_RE.search(clean_visible) is not None:
+        if not (clean_visible.startswith("(") and clean_visible.endswith(")")) or len(items) != 1:
+            return True
+        sec_chk = parse_secondary_citation_clause(
+            normalize_secondary_clause(clean_visible[1:-1]), include_locator=True
+        )
+        if sec_chk is None:
+            return True
+        sec_tail = sec_chk[3].strip()
+        if _scan_pages(sec_tail) != expected_pages:
+            return True
+        parsed_sec = parse_author_years(sec_tail)
+        if parsed_sec is None or len(parsed_sec[1]) != 1:
+            return True
+        return not _verify_author_year_pairs((parsed_sec[0],), parsed_sec[1], set())
+
+    if _scan_pages(clean_visible) != expected_pages:
+        return True
+
+    if clean_visible.startswith("(") and clean_visible.endswith(")"):
+        parts = [p.strip() for p in clean_visible[1:-1].split(";") if p.strip()]
+        if not parts:
+            return True
+        visible_item_count = 0
+        matched_ids: set[str] = set()
+        last_author: str | None = None
+        has_unauthored_bare = False
+        for part in parts:
+            parsed = parse_author_years(part)
+            if parsed is not None:
+                author_part, year_pages = parsed
+                last_author = author_part
+                visible_item_count += len(year_pages)
+                if not _verify_author_year_pairs((author_part,), year_pages, matched_ids):
+                    return True
+                continue
+            bare = bare_year_re.fullmatch(part)
+            if bare is not None:
+                yr = bare.group("year")
+                visible_item_count += 1
+                if last_author is not None:
+                    if not _verify_author_year_pairs((last_author,), [(yr, "")], matched_ids):
+                        return True
+                elif expected_years and normalize_year_key(yr) not in expected_years:
+                    return True
+                else:
+                    has_unauthored_bare = True
+                continue
+            loc_m = _TRAILING_LOC_ONLY_RE.search(part)
+            cand_title = part[: loc_m.start()].strip() if loc_m is not None else part
+            title_hits = lookup.matching_title_only_ids(cand_title, expected_ids)
+            if title_hits:
+                visible_item_count += 1
+                matched_ids.update(title_hits)
+                last_author = None
+                continue
+            return True
+        if visible_item_count != len(items):
+            return True
+        return not has_unauthored_bare and bool(expected_ids - matched_ids)
+
     if "(" not in clean_visible or not clean_visible.endswith(")"):
         return True
     open_idx = clean_visible.rfind("(")
@@ -166,137 +270,22 @@ def narrative_citation_field_edited(
         return True
     narr_years = parse_narrative_years(inner)
     if narr_years is not None:
-        if len(narr_years) != expected_count:
+        if len(narr_years) != len(items):
             return True
-        matched_ids: set[str] = set()
-        for year_part, _pg in narr_years:
-            if expected_years and normalize_year_key(year_part) not in expected_years:
-                return True
-            hits = match_author_year(author_head, year_part)
-            if not hits:
-                return True
-            matched_ids.update(hits)
+        matched_ids = set()
+        if not _verify_author_year_pairs((author_head,), narr_years, matched_ids):
+            return True
         return bool(expected_ids - matched_ids)
     parsed_inner = parse_author_years(inner)
     if parsed_inner is not None:
         inner_author, year_pages = parsed_inner
-        if len(year_pages) != expected_count:
+        if len(year_pages) != len(items):
             return True
         matched_ids = set()
-        for year_part, _pg in year_pages:
-            if expected_years and normalize_year_key(year_part) not in expected_years:
-                return True
-            both = match_author_year(author_head, year_part) & match_author_year(
-                inner_author, year_part
-            )
-            if not both:
-                return True
-            matched_ids.update(both)
+        if not _verify_author_year_pairs((author_head, inner_author), year_pages, matched_ids):
+            return True
         return bool(expected_ids - matched_ids)
     return True
-
-
-def secondary_citation_field_edited(
-    clean_visible: str,
-    expected_count: int,
-    expected_pages: list[str],
-    expected_years: set[str],
-    *,
-    scan_pages: Callable[[str], list[str]],
-    match_author_year: Callable[[str, str], frozenset[str]],
-    parse_author_years: Callable[[str], tuple[str, list[tuple[str, str]]] | None],
-) -> bool:
-    """Return True when a secondary Word CITATION field was visibly edited away from instrText."""
-    if not (clean_visible.startswith("(") and clean_visible.endswith(")")) or expected_count != 1:
-        return True
-    sec_chk = parse_secondary_citation_clause(
-        normalize_secondary_clause(clean_visible[1:-1]), include_locator=True
-    )
-    if sec_chk is None:
-        return True
-    sec_tail = sec_chk[3].strip()
-    if scan_pages(sec_tail) != expected_pages:
-        return True
-    parsed_sec = parse_author_years(sec_tail)
-    if parsed_sec is None or len(parsed_sec[1]) != 1:
-        return True
-    sec_author, [(sec_year, _)] = parsed_sec
-    if expected_years and normalize_year_key(sec_year) not in expected_years:
-        return True
-    return not match_author_year(sec_author, sec_year)
-
-
-def expected_field_years(lookup: CitationLookup, expected_ids: set[str]) -> set[str]:
-    """Collect normalized publication year keys for the expected CITATION source IDs."""
-    years: set[str] = set()
-    for sid in expected_ids:
-        years.update(lookup.years_by_id.get(sid, ()))
-    for row in lookup.marker_sources:
-        if str(row.get("id") or "") in expected_ids:
-            if yr_raw := str(row.get("year") or "").strip():
-                years.add(normalize_year_key(yr_raw))
-    return years
-
-
-def parenthetical_citation_field_edited(
-    clean_visible: str,
-    lookup: CitationLookup,
-    expected_ids: set[str],
-    expected_years: set[str],
-    expected_count: int,
-    *,
-    bare_year_re: re.Pattern[str],
-    match_author_year: Callable[[str, str], frozenset[str]],
-    parse_author_years: Callable[[str], tuple[str, list[tuple[str, str]]] | None],
-) -> bool:
-    """Return True when a parenthetical Word CITATION field's visible parts disagree with instrText."""
-    parts = [p.strip() for p in clean_visible[1:-1].split(";") if p.strip()]
-    if not parts:
-        return True
-    visible_item_count = 0
-    matched_ids: set[str] = set()
-    last_author: str | None = None
-    has_unauthored_bare = False
-    for part in parts:
-        parsed = parse_author_years(part)
-        if parsed is not None:
-            author_part, year_pages = parsed
-            last_author = author_part
-            visible_item_count += len(year_pages)
-            for year_part, _pg in year_pages:
-                if expected_years and normalize_year_key(year_part) not in expected_years:
-                    return True
-                hits = match_author_year(author_part, year_part)
-                if not hits:
-                    return True
-                matched_ids.update(hits)
-            continue
-        bare = bare_year_re.fullmatch(part)
-        if bare is not None:
-            yr = bare.group("year")
-            visible_item_count += 1
-            if expected_years and normalize_year_key(yr) not in expected_years:
-                return True
-            if last_author is not None:
-                hits = match_author_year(last_author, yr)
-                if not hits:
-                    return True
-                matched_ids.update(hits)
-            else:
-                has_unauthored_bare = True
-            continue
-        loc_m = _TRAILING_LOC_ONLY_RE.search(part)
-        cand_title = part[: loc_m.start()].strip() if loc_m is not None else part
-        title_hits = lookup.matching_title_only_ids(cand_title, expected_ids)
-        if title_hits:
-            visible_item_count += 1
-            matched_ids.update(title_hits)
-            last_author = None
-            continue
-        return True
-    if visible_item_count != expected_count:
-        return True
-    return not has_unauthored_bare and bool(expected_ids - matched_ids)
 
 
 def extract_body_and_table_entries[T](
