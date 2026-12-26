@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import pytest
 from helpers import make_standard_pdf
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -960,3 +961,39 @@ def test_mcp_stateful_chaos_invariants(tmp_path: Path) -> None:
             derandomize=True,
         ),
     )
+
+
+def test_chaos_invariant_compiled_deliverables_require_gates(tmp_path: Path) -> None:
+    _MCPChaosMachine._base_tmp = tmp_path
+    _MCPChaosMachine._run_counter = 0
+    machine = _MCPChaosMachine()
+    try:
+        seq_id = machine._create_project()
+        mod = machine.sequences[seq_id]
+
+        def _draw_value(val: str) -> Any:
+            return type("_Draw", (), {"draw": lambda self, _s: val})()
+
+        machine.draft_sections_or_mutate(data=_draw_value(seq_id))
+        machine.review_and_stage_stop4(data=_draw_value(seq_id), elicit=False)
+        tx_id = next(iter(machine.staged_txs))
+        machine.resolve_staged(data=_draw_value(tx_id), decision="confirm_action")
+        machine.compile_if_ready(data=_draw_value(seq_id))
+
+        docx_path = _seq_folder(seq_id) / f"{mod}-final.docx"
+        assert seq_id in machine.compiled_versions
+        assert docx_path.is_file()
+        machine.inv_compiled_deliverables_require_gates()
+        machine.inv_archived_db_digests_immutable()
+        machine.inv_no_sqlite_sidecars()
+        machine.inv_no_lingering_resolved_chat_fallback_markers()
+        machine.inv_open_readonly_does_not_alter_db()
+
+        unapproved_id = machine._create_project()
+        unapproved_mod = machine.sequences[unapproved_id]
+        fake_docx = _seq_folder(unapproved_id) / f"{unapproved_mod}-final.docx"
+        fake_docx.write_bytes(b"fake")
+        with pytest.raises(AssertionError):
+            machine.inv_compiled_deliverables_require_gates()
+    finally:
+        machine.teardown()
