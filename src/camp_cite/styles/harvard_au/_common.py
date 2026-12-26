@@ -182,6 +182,7 @@ def format_locator_unsw(locator: Locator | None) -> str:
         expand_pages=False,
         default_statute_labels=("s.", "ss."),
         kind_labels=_UNSW_LOCATOR_LABELS,
+        strip_page_prefix=False,
         clean_fn=clean_str,
     )
 

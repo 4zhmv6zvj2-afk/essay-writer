@@ -101,7 +101,10 @@ def edition_label(value: object) -> str | None:
     text = clean_text(value)
     if text is None:
         return None
-    return format_edition_value(text, suffix="edn.", clean_fn=clean_str) or text
+    return (
+        format_edition_value(text, suffix="edn.", allow_long_ordinal=True, clean_fn=clean_str)
+        or text
+    )
 
 
 def volume_label(value: object) -> str | None:

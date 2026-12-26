@@ -56,7 +56,7 @@ from camp_cite.styles._parse_ref_common import (
     RETRIEVED_FROM_RE as _UNSW_AI_RETRIEVED_RE,
 )
 from camp_cite.styles._parse_ref_common import (
-    THESIS_GENRE_RE as _THESIS_UNSW_RE,
+    THESIS_GENRE_UNSW_RE as _THESIS_UNSW_RE,
 )
 from camp_cite.styles._shared_helpers import EMBEDDED_YEAR_RE as _EMBEDDED_YEAR_SIMPLE_RE
 

@@ -35,11 +35,19 @@ RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 EDITION_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:edn\.?|ed\.?|edition)$",
+    re.IGNORECASE,
+)
+EDITION_TOKEN_CTR_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:edn\.?|ed\.?|edition)\.?$",
     re.IGNORECASE,
 )
-THESIS_GENRE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:unpublished\s++)?(?:phd|dphil|doctoral|master'?s|masters|honours|ma|msc|mphil|undergraduate)\s++(?:thesis|dissertation)\.?$",
+THESIS_GENRE_UNSW_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:unpublished\s++)?(?:phd|dphil|doctoral|master'?s|masters|honours|ma|msc|mphil|undergraduate)\s++(?:thesis|dissertation)$",
+    re.IGNORECASE,
+)
+THESIS_GENRE_CTR_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:Unpublished\s++)?(?:PhD|DPhil|Doctoral|Master'?s|MA|MSc|MPhil|Undergraduate)\s++(?:thesis|dissertation)\.?$",
     re.IGNORECASE,
 )
 PAGES_TOKEN_RE: Final[re.Pattern[str]] = re.compile(

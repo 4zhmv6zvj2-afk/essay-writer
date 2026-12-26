@@ -33,7 +33,6 @@ from camp_cite.names import (
     title_caps_surname_word,
 )
 from camp_cite.styles._author_common import normalize_role as _normalize_role
-from camp_cite.styles._shared_helpers import clean_genre_key as _clean_genre_key
 
 __all__ = [
     "PARTICLES",
@@ -505,7 +504,9 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     return join_authors(rendered) + tail_suffix
 
 
-def _parse_record_mapping(record: Mapping[str, Any]) -> tuple[bool, str, str, str, bool]:
+def _parse_record_mapping(
+    record: Mapping[str, Any], *, strip_suffix: bool = False
+) -> tuple[bool, str, str, str, bool]:
     """Parse a structured author mapping into ``(is_org, family_or_org, given, suffix, has_et_al)``."""
     has_et_al = record.get("et_al") is True
     org = record.get("organisation")
@@ -516,9 +517,9 @@ def _parse_record_mapping(record: Mapping[str, Any]) -> tuple[bool, str, str, st
     suffix = clean_text(record.get("suffix")) or ""
     if given and family:
         given_core, inline_suffix = split_given_suffix(given)
-        if not suffix and inline_suffix:
+        if strip_suffix or (not suffix and inline_suffix):
             given = given_core
-            suffix = inline_suffix
+            suffix = suffix or inline_suffix
     return (False, family, given, suffix, has_et_al)
 
 
@@ -914,7 +915,7 @@ _TV_GENRE_HINTS = ("tv", "television", "broadcast")
 
 def clean_genre_key(value: object) -> str:
     """Sanitize a genre/descriptor string before branch comparisons."""
-    return _clean_genre_key(clean_str(value))
+    return sanitize_text_field(clean_str(value), max_len=120).strip("[]").strip().casefold()
 
 
 def normalize_role_ctr(value: object) -> str:
@@ -1017,7 +1018,7 @@ def cite_author_slots(
                 if fam:
                     slots.append((fam, inits))
             elif isinstance(item, Mapping):
-                is_org, family, given, _suf, _et = _parse_record_mapping(item)
+                is_org, family, given, _suf, _et = _parse_record_mapping(item, strip_suffix=True)
                 if is_org:
                     slots.append((family, ""))
                 elif family:
@@ -1199,7 +1200,7 @@ def reference_sort_key(
             if is_str and isinstance(item, str):
                 tuples.append(_person_sort_tuple(normalize_author(item)))
             elif isinstance(item, Mapping):
-                is_org, family, given, _suf, _et = _parse_record_mapping(item)
+                is_org, family, given, _suf, _et = _parse_record_mapping(item, strip_suffix=True)
                 if is_org:
                     tuples.append((fold_sort_text(family), "", ""))
                 elif family:
@@ -1256,7 +1257,7 @@ def format_natural_initials_list(
             if isinstance(item, str) and item.strip():
                 parts.append(_format_natural_initial_person(normalize_author(item.strip())))
             elif isinstance(item, Mapping):
-                is_org, family, given, suffix, _et = _parse_record_mapping(item)
+                is_org, family, given, suffix, _et = _parse_record_mapping(item, strip_suffix=True)
                 if is_org:
                     parts.append(family)
                 elif family and given:

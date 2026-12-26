@@ -98,6 +98,7 @@ def _stacked_brackets_ctr(
         default_label=default_label,
         normalize_map=normalize_map,
         clean_fn=clean_str,
+        descriptors_cleaned=True,
     )
     return " ".join(f"[{lbl}]" for lbl in labels)
 

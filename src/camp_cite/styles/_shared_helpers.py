@@ -238,12 +238,17 @@ def collect_bracket_labels(
     default_label: str = "",
     normalize_map: Mapping[str, str] | None = None,
     clean_fn: Callable[[object], str] = clean_str,
+    descriptors_cleaned: bool = False,
 ) -> list[str]:
     """Return deduplicated, capitalized bracket labels from ``descriptors`` and ``genre``."""
     labels: list[str] = []
     seen: set[str] = set()
     for desc in descriptors:
-        cleaned = sanitize_text_field(clean_fn(desc), max_len=120).strip("[]").strip()
+        cleaned = (
+            desc
+            if descriptors_cleaned
+            else sanitize_text_field(clean_fn(desc), max_len=120).strip("[]").strip()
+        )
         if normalize_map and cleaned:
             cleaned = normalize_map.get(cleaned.casefold(), cleaned)
         if cleaned and cleaned.casefold() not in seen:

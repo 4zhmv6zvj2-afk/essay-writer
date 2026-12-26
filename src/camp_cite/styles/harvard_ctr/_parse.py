@@ -36,10 +36,10 @@ from camp_cite.styles._parse_ref_common import (
     CORE_NEWS_CUES as _NEWS_CUES,
 )
 from camp_cite.styles._parse_ref_common import (
-    EDITION_TOKEN_RE as _EDITION_RE,
+    EDITION_TOKEN_CTR_RE as _EDITION_RE,
 )
 from camp_cite.styles._parse_ref_common import (
-    THESIS_GENRE_RE as _THESIS_GENRE_RE,
+    THESIS_GENRE_CTR_RE as _THESIS_GENRE_RE,
 )
 from camp_cite.styles._parse_ref_common import (
     ParsedRefBody,

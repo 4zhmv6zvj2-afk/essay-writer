@@ -71,8 +71,12 @@ US_CODE_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 _ORDINAL_EDITION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,6})(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
+    r"^(\d{1,4})(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
     re.IGNORECASE | re.ASCII,
+)
+_ORDINAL_EDITION_LONG_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d+)(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
+    re.IGNORECASE,
 )
 _NUMERIC_EDITION_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
@@ -113,13 +117,15 @@ def format_edition_value(
     suffix: str,
     omit_first: bool = False,
     strip_trailing_dot: bool = False,
+    allow_long_ordinal: bool = False,
     clean_fn: Callable[[object], str] = _clean_str,
 ) -> str:
     """Format an ordinal/numeric edition string with style-specific suffix and 1st-edition policy."""
     text = clean_fn(value)
     if not text:
         return ""
-    ordinal = _ORDINAL_EDITION_RE.fullmatch(text)
+    ord_re = _ORDINAL_EDITION_LONG_RE if allow_long_ordinal else _ORDINAL_EDITION_RE
+    ordinal = ord_re.fullmatch(text)
     if ordinal is not None:
         num = int(ordinal.group(1))
         if omit_first and num == 1:
@@ -181,6 +187,7 @@ def format_locator_common(
     expand_pages: bool,
     default_statute_labels: tuple[str, str],
     kind_labels: Mapping[str, tuple[str, str]],
+    strip_page_prefix: bool = True,
     clean_fn: Callable[[object], str] = _clean_str,
 ) -> str:
     """Format an in-text locator with style-specific dash, page expansion, and label conventions."""
@@ -211,12 +218,19 @@ def format_locator_common(
 
     if locator.kind == "page_range":
         if end:
-            end_out = expand_numeric_page_range(val, end) if expand_pages else end
-            return f"pp. {val}{dash}{end_out}" if val else ""
+            return (
+                f"pp. {val}{dash}{expand_numeric_page_range(val, end) if expand_pages else end}"
+                if val
+                else ""
+            )
         if raw:
             body = _fmt_pages(raw)
             return f"pp. {body}" if body else ""
-        body = _fmt_pages(val)
+        body = (
+            _fmt_pages(val)
+            if strip_page_prefix
+            else normalize_page_ranges(val, dash=dash, expand=expand_pages)
+        )
         return f"pp. {body}" if body else ""
 
     if locator.kind == "timestamp":
