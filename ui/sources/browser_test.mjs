@@ -1340,6 +1340,26 @@ async function terminateProcess(proc) {
   }
 }
 
+async function removeTempDir(dir) {
+  const retryable = new Set(["ENOTEMPTY", "EBUSY", "EPERM"]);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      return;
+    } catch (err) {
+      const code = err && typeof err === "object" ? err.code : undefined;
+      if (!retryable.has(code)) {
+        throw err;
+      }
+      if (attempt === 4) {
+        console.warn(`WARN: Could not fully remove temp browser profile ${dir}: ${err.message}`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
 async function main() {
   const browserBin = findBrowserBinary();
   if (!browserBin) {
@@ -1428,6 +1448,10 @@ async function main() {
       clearTimeout(hardTimer);
     }
     if (cdp) {
+      await Promise.race([
+        cdp.send("Browser.close").catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
       cdp.close();
     }
     if (server) {
@@ -1435,7 +1459,7 @@ async function main() {
       await new Promise((resolve) => server.close(resolve));
     }
     await terminateProcess(proc);
-    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
+    await removeTempDir(userDataDir);
   }
 }
 

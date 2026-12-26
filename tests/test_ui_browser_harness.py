@@ -36,10 +36,15 @@ def test_browser_harness_syntax_check() -> None:
 def test_browser_harness_require_browser_fails_closed(tmp_path: Path) -> None:
     node = _require_node()
     missing_browser = tmp_path / "missing-browser"
+    env: dict[str, str] = {"PATH": "", "UI_BROWSER_BIN": str(missing_browser)}
+    for key in ("SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP"):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
     proc = subprocess.run(
         [node, str(HARNESS), "--require-browser"],
         cwd=REPO,
-        env={"PATH": "", "UI_BROWSER_BIN": str(missing_browser)},
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
