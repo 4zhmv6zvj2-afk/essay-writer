@@ -121,7 +121,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/workspace/paths.py": 1225,
     "src/essay_writer/workspace/sequence_handoff.py": 1301,
     "src/essay_writer/workspace/vnext_projects.py": 834,
-    "src/essay_writer/workspace/voice_profile.py": 1587,
 }
 
 
