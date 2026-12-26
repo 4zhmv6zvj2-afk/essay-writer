@@ -25,6 +25,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace as _replace_dc
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -117,6 +118,91 @@ _summarize_gate_blocker_rows = _codecs.summarize_gate_blocker_rows
 _normalize_tutor_comments = _codecs.normalize_tutor_comments
 _compute_plan_sha256 = _codecs.compute_plan_sha256
 
+_SingletonTable = Literal["contracts", "stylometric_profiles", "evidence_catalogs", "claim_graphs"]
+_SINGLETON_PAYLOAD_SQL: Final[dict[_SingletonTable, str]] = {
+    "contracts": "SELECT payload_json FROM contracts WHERE id = 1",
+    "stylometric_profiles": "SELECT payload_json FROM stylometric_profiles WHERE id = 1",
+    "evidence_catalogs": "SELECT payload_json FROM evidence_catalogs WHERE id = 1",
+    "claim_graphs": "SELECT payload_json FROM claim_graphs WHERE id = 1",
+}
+_SINGLETON_SNAPSHOT_SQL: Final[dict[_SingletonTable, tuple[str, str | None]]] = {
+    "contracts": (
+        "SELECT contract_sha256, payload_json, updated_at FROM contracts WHERE id = 1",
+        "contract_sha256",
+    ),
+    "stylometric_profiles": (
+        "SELECT payload_json, updated_at FROM stylometric_profiles WHERE id = 1",
+        None,
+    ),
+    "evidence_catalogs": (
+        "SELECT catalog_sha256, payload_json, updated_at FROM evidence_catalogs WHERE id = 1",
+        "catalog_sha256",
+    ),
+    "claim_graphs": (
+        "SELECT payload_json, updated_at FROM claim_graphs WHERE id = 1",
+        None,
+    ),
+}
+_DELIVERABLE_PATH_SHA_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("docx_path", "docx_sha256"),
+    ("findings_path", "findings_sha256"),
+    ("comments_path", "comments_sha256"),
+    ("track_changes_path", "track_changes_sha256"),
+    ("provenance_path", "provenance_sha256"),
+)
+_DELIVERABLE_FILE_SHA_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("docx_file", "docx_sha256"),
+    ("findings_file", "findings_sha256"),
+    ("comments_file", "comments_sha256"),
+    ("track_changes_file", "track_changes_sha256"),
+    ("provenance_file", "provenance_sha256"),
+)
+
+
+def _require_instance[T](value: Any, expected: type[T], name: str) -> T:
+    if not isinstance(value, expected):
+        raise TypeError(f"{name} must be {expected.__name__}, got {type(value).__name__}")
+    return value
+
+
+def _require_non_negative_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    return value
+
+
+def _next_manuscript_revision(max_rev: int | None, requested_rev: int) -> int:
+    if max_rev is None:
+        return requested_rev if requested_rev >= 1 else 1
+    return max_rev + 1 if requested_rev <= max_rev else requested_rev
+
+
+def _snapshot_singleton(conn: sqlite3.Connection, table: _SingletonTable) -> dict[str, Any] | None:
+    sql, sha_key = _SINGLETON_SNAPSHOT_SQL[table]
+    row = conn.execute(sql).fetchone()
+    if row is None:
+        return None
+    if sha_key is None:
+        return {"payload": json.loads(row[0]), "updated_at": str(row[1])}
+    return {sha_key: str(row[0]), "payload": json.loads(row[1]), "updated_at": str(row[2])}
+
+
+def _record_paired_hashes(
+    target: dict[str, str],
+    source: Mapping[str, Any],
+    pairs: Sequence[tuple[str, str]],
+) -> None:
+    for path_key, sha_key in pairs:
+        raw_path = source.get(path_key)
+        raw_sha = source.get(sha_key)
+        if (
+            isinstance(raw_path, str)
+            and raw_path.strip()
+            and isinstance(raw_sha, str)
+            and raw_sha.strip()
+        ):
+            target.setdefault(Path(raw_path.strip()).name, raw_sha.strip().lower())
+
 
 def _clear_pruned_fallbacks(tx_ids: Sequence[str]) -> None:
     if tx_ids:
@@ -198,27 +284,17 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
             configure_readonly=_configure_readonly_pragmas,
             configure_write=_configure_write_pragmas,
         ) as conn:
-            compiled_row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?", (_COMPILED_IR_META_KEY,)
-            ).fetchone()
-            ms_row = conn.execute(
-                "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
-            ).fetchone()
-            compiled_ir = (
-                compiled_row[0].strip() if compiled_row and isinstance(compiled_row[0], str) else ""
-            )
+            compiled_raw = _ops.get_meta_tx(conn, _COMPILED_IR_META_KEY)
+            latest_ms_sha = _ops.latest_manuscript_sha_tx(conn)
+            compiled_ir = compiled_raw.strip() if compiled_raw is not None else ""
             if not compiled_ir or (
-                ms_row is not None
-                and compiled_ir != (ms_row[0].strip() if isinstance(ms_row[0], str) else "")
+                latest_ms_sha is not None and compiled_ir != latest_ms_sha.strip()
             ):
                 return False
-            row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_COMPILED_DELIVERABLES_META_KEY,),
-            ).fetchone()
-            if row is None or not isinstance(row[0], str):
+            deliverables_raw = _ops.get_meta_tx(conn, _COMPILED_DELIVERABLES_META_KEY)
+            if deliverables_raw is None:
                 return False
-            parsed = json.loads(row[0])
+            parsed = json.loads(deliverables_raw)
             if not isinstance(parsed, dict):
                 return False
             ev_row = conn.execute(
@@ -317,22 +393,10 @@ class SequenceStore:
         for ddl in _SCHEMA_SQL:
             conn.execute(ddl)
         now = _utc_now_iso()
-        conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
-            ("schema_version", str(SCHEMA_VERSION)),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
-            ("sequence_id", self._essay_id),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
-            ("created_at", now),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-            ("updated_at", now),
-        )
+        _ops.set_meta_if_missing_tx(conn, "schema_version", str(SCHEMA_VERSION))
+        _ops.set_meta_if_missing_tx(conn, "sequence_id", self._essay_id)
+        _ops.set_meta_if_missing_tx(conn, "created_at", now)
+        _ops.set_meta_tx(conn, "updated_at", now)
 
     def _insert_provenance(
         self,
@@ -386,12 +450,8 @@ class SequenceStore:
         has_meta = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
         ).fetchone()
-        if has_meta is not None:
-            row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?", (_VERSION_ARCHIVED_META_KEY,)
-            ).fetchone()
-            if row is not None and str(row[0]) == "1":
-                raise PermissionError("This completed essay version is archived and read-only.")
+        if has_meta is not None and _ops.get_meta_tx(conn, _VERSION_ARCHIVED_META_KEY) == "1":
+            raise PermissionError("This completed essay version is archived and read-only.")
 
     @contextmanager
     def _write_tx(self, *, _allow_archived_reset: bool = False) -> Iterator[sqlite3.Connection]:
@@ -579,6 +639,78 @@ class SequenceStore:
             )
         _clear_pruned_fallbacks(existing_tx_ids)
 
+    def _load_singleton[T](
+        self,
+        table: _SingletonTable,
+        from_dict: Callable[[dict[str, Any]], T],
+    ) -> T | None:
+        sql = _SINGLETON_PAYLOAD_SQL[table]
+        with self._read_conn() as conn:
+            if conn is None:
+                return None
+            row = conn.execute(sql).fetchone()
+            return from_dict(json.loads(row[0])) if row is not None else None
+
+    @staticmethod
+    def _latest_manuscript_tx(conn: sqlite3.Connection) -> ManuscriptIR | None:
+        row = conn.execute(
+            "SELECT payload_json FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+        ).fetchone()
+        return ManuscriptIR.from_dict(json.loads(row[0])) if row is not None else None
+
+    @staticmethod
+    def _write_manuscript_row_tx(
+        conn: sqlite3.Connection,
+        manuscript: ManuscriptIR,
+        now: str,
+        *,
+        in_place: bool = False,
+    ) -> None:
+        if in_place:
+            conn.execute(
+                "UPDATE manuscript_revisions "
+                "SET ir_sha256 = ?, payload_json = ?, created_at = ? WHERE revision = ?",
+                (manuscript.ir_sha256, manuscript.canonical_json(), now, manuscript.revision),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (manuscript.revision, manuscript.ir_sha256, manuscript.canonical_json(), now),
+            )
+
+    def _commit_manuscript_revision_tx(
+        self,
+        conn: sqlite3.Connection,
+        manuscript: ManuscriptIR,
+        *,
+        target_rev: int,
+        actor: str,
+        summary: str,
+        now: str,
+    ) -> tuple[ManuscriptIR, list[str]]:
+        saved = (
+            _replace_dc(manuscript, ir_sha256="", revision=target_rev)
+            if target_rev != manuscript.revision
+            else manuscript
+        )
+        self._write_manuscript_row_tx(conn, saved, now)
+        pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
+        _ops.delete_meta_tx(conn, _DRAFTING_REOPEN_REQUIRED_META_KEY)
+        self._insert_provenance(
+            conn,
+            event_type="manuscript_saved",
+            actor=actor,
+            summary=summary or f"Saved manuscript revision {saved.revision}",
+            details={
+                "revision": saved.revision,
+                "ir_sha256": saved.ir_sha256,
+                "section_count": len(saved.sections),
+            },
+            created_at=now,
+        )
+        return saved, pruned_tx_ids
+
     def _sync_latest_manuscript_binding(
         self,
         conn: sqlite3.Connection,
@@ -589,16 +721,9 @@ class SequenceStore:
         pruned_tx_ids: list[str] | None = None,
     ) -> ManuscriptIR | None:
         """Persist a new manuscript revision when contract or evidence digest changes after drafting."""
-        row = conn.execute(
-            """
-            SELECT payload_json FROM manuscript_revisions
-            ORDER BY revision DESC
-            LIMIT 1
-            """
-        ).fetchone()
-        if row is None:
+        latest = self._latest_manuscript_tx(conn)
+        if latest is None:
             return None
-        latest = ManuscriptIR.from_dict(json.loads(row[0]))
         new_contract_sha = (
             contract_sha256 if contract_sha256 is not None else latest.contract_sha256
         )
@@ -610,30 +735,18 @@ class SequenceStore:
             and new_evidence_sha == latest.evidence_sha256
         ):
             return None
-        updated = ManuscriptIR(
-            sequence_id=latest.sequence_id,
+        updated = _replace_dc(
+            latest,
+            ir_sha256="",
             revision=latest.revision + 1,
             contract_sha256=new_contract_sha,
             evidence_sha256=new_evidence_sha,
-            title=latest.title,
-            sections=latest.sections,
-            rejected_source_ids=latest.rejected_source_ids,
-            seed_notes=latest.seed_notes,
-            student_revision_log=latest.student_revision_log,
         )
-        conn.execute(
-            """
-            INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (updated.revision, updated.ir_sha256, updated.canonical_json(), now),
-        )
+        self._write_manuscript_row_tx(conn, updated, now)
         pruned = _ops.prune_stale_ir_state(conn, updated.ir_sha256)
         if pruned_tx_ids is not None:
             pruned_tx_ids.extend(pruned)
         return updated
-
-    # --- AssignmentContract ---
 
     def save_contract(
         self,
@@ -642,32 +755,27 @@ class SequenceStore:
         actor: str = "system",
         summary: str = "",
     ) -> str:
-        if not isinstance(contract, AssignmentContract):
-            raise TypeError(f"contract must be AssignmentContract, got {type(contract).__name__}")
+        _require_instance(contract, AssignmentContract, "contract")
         digest = contract.content_sha256()
         payload = contract.canonical_json()
         now = _utc_now_iso()
         pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO contracts (id, contract_sha256, payload_json, updated_at)
-                VALUES (1, ?, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO contracts (id, contract_sha256, payload_json, updated_at) "
+                "VALUES (1, ?, ?, ?)",
                 (digest, payload, now),
             )
-            conn.execute(
-                "DELETE FROM meta WHERE key IN (?, ?, ?, ?, ?, ?)",
-                (
-                    _PLAN_APPROVED_META_KEY,
-                    _CONTRACT_REOPEN_REQUIRED_META_KEY,
-                    _DRAFT_APPROVED_META_KEY,
-                    _WORD_COUNT_ACK_META_KEY,
-                    _COMPILED_IR_META_KEY,
-                    _COMPILED_DELIVERABLES_META_KEY,
-                ),
+            pruned_tx_ids.extend(
+                _ops.invalidate_review_compile_tx(
+                    conn,
+                    extra_keys=(
+                        _PLAN_APPROVED_META_KEY,
+                        _CONTRACT_REOPEN_REQUIRED_META_KEY,
+                        _WORD_COUNT_ACK_META_KEY,
+                    ),
+                )
             )
-            pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
             self._sync_latest_manuscript_binding(
                 conn, contract_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids
             )
@@ -683,15 +791,7 @@ class SequenceStore:
         return digest
 
     def load_contract(self) -> AssignmentContract | None:
-        with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute("SELECT payload_json FROM contracts WHERE id = 1").fetchone()
-            if row is None:
-                return None
-            return AssignmentContract.from_dict(json.loads(row[0]))
-
-    # --- StylometricProfile ---
+        return self._load_singleton("contracts", AssignmentContract.from_dict)
 
     def save_profile(
         self,
@@ -700,16 +800,13 @@ class SequenceStore:
         actor: str = "system",
         summary: str = "",
     ) -> None:
-        if not isinstance(profile, StylometricProfile):
-            raise TypeError(f"profile must be StylometricProfile, got {type(profile).__name__}")
+        _require_instance(profile, StylometricProfile, "profile")
         payload = profile.canonical_json()
         now = _utc_now_iso()
         with self._write_tx() as conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at)
-                VALUES (1, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at) "
+                "VALUES (1, ?, ?)",
                 (payload, now),
             )
             self._insert_provenance(
@@ -722,17 +819,7 @@ class SequenceStore:
             )
 
     def load_profile(self) -> StylometricProfile | None:
-        with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute(
-                "SELECT payload_json FROM stylometric_profiles WHERE id = 1"
-            ).fetchone()
-            if row is None:
-                return None
-            return StylometricProfile.from_dict(json.loads(row[0]))
-
-    # --- EvidenceCatalog ---
+        return self._load_singleton("stylometric_profiles", StylometricProfile.from_dict)
 
     def save_evidence(
         self,
@@ -741,29 +828,18 @@ class SequenceStore:
         actor: str = "system",
         summary: str = "",
     ) -> str:
-        if not isinstance(catalog, EvidenceCatalog):
-            raise TypeError(f"catalog must be EvidenceCatalog, got {type(catalog).__name__}")
+        _require_instance(catalog, EvidenceCatalog, "catalog")
         digest = catalog.catalog_sha256
         payload = catalog.canonical_json()
         now = _utc_now_iso()
         pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO evidence_catalogs (id, catalog_sha256, payload_json, updated_at)
-                VALUES (1, ?, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO evidence_catalogs "
+                "(id, catalog_sha256, payload_json, updated_at) VALUES (1, ?, ?, ?)",
                 (digest, payload, now),
             )
-            conn.execute(
-                "DELETE FROM meta WHERE key IN (?, ?, ?)",
-                (
-                    _DRAFT_APPROVED_META_KEY,
-                    _COMPILED_IR_META_KEY,
-                    _COMPILED_DELIVERABLES_META_KEY,
-                ),
-            )
-            pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
+            pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
             self._sync_latest_manuscript_binding(
                 conn, evidence_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids
             )
@@ -779,20 +855,10 @@ class SequenceStore:
         return digest
 
     def load_evidence(self) -> EvidenceCatalog | None:
-        with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute("SELECT payload_json FROM evidence_catalogs WHERE id = 1").fetchone()
-            if row is None:
-                return None
-            return EvidenceCatalog.from_dict(json.loads(row[0]))
+        return self._load_singleton("evidence_catalogs", EvidenceCatalog.from_dict)
 
     def _refuse_archived_in_tx(self, conn: sqlite3.Connection) -> None:
-        archived_row = conn.execute(
-            "SELECT value FROM meta WHERE key = ?",
-            (_VERSION_ARCHIVED_META_KEY,),
-        ).fetchone()
-        if archived_row is not None and str(archived_row[0]) == "1":
+        if _ops.get_meta_tx(conn, _VERSION_ARCHIVED_META_KEY) == "1":
             raise ArchivedSequenceError(
                 "This completed essay version is archived and read-only.",
                 code="version-archived-readonly",
@@ -846,25 +912,19 @@ class SequenceStore:
         summary: str = "",
     ) -> AppendEvidenceResult:
         """Atomically append or deduplicate one ``EvidenceRecord`` without touching ``ClaimGraph`` or Stop 1 approval."""
-        if not isinstance(record, EvidenceRecord):
-            raise TypeError(f"record must be EvidenceRecord, got {type(record).__name__}")
+        _require_instance(record, EvidenceRecord, "record")
         now = _utc_now_iso()
         pruned_tx_ids: list[str] = []
         try:
             with self._write_tx() as conn:
                 self._refuse_archived_in_tx(conn)
-                ev_row = conn.execute(
-                    "SELECT payload_json FROM evidence_catalogs WHERE id = 1"
-                ).fetchone()
+                ev_row = conn.execute(_SINGLETON_PAYLOAD_SQL["evidence_catalogs"]).fetchone()
                 existing_catalog = (
                     EvidenceCatalog.from_dict(json.loads(ev_row[0]))
                     if ev_row is not None
                     else EvidenceCatalog(records=())
                 )
-                ms_row = conn.execute(
-                    "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
-                ).fetchone()
-                prev_ir_sha256: str | None = str(ms_row[0]) if ms_row is not None else None
+                prev_ir_sha256 = _ops.latest_manuscript_sha_tx(conn)
 
                 plan = merge_evidence_record(
                     existing_catalog,
@@ -888,21 +948,11 @@ class SequenceStore:
                 )
                 digest = plan.catalog.catalog_sha256
                 conn.execute(
-                    """
-                    INSERT OR REPLACE INTO evidence_catalogs (id, catalog_sha256, payload_json, updated_at)
-                    VALUES (1, ?, ?, ?)
-                    """,
+                    "INSERT OR REPLACE INTO evidence_catalogs "
+                    "(id, catalog_sha256, payload_json, updated_at) VALUES (1, ?, ?, ?)",
                     (digest, plan.catalog.canonical_json(), now),
                 )
-                conn.execute(
-                    "DELETE FROM meta WHERE key IN (?, ?, ?)",
-                    (
-                        _DRAFT_APPROVED_META_KEY,
-                        _COMPILED_IR_META_KEY,
-                        _COMPILED_DELIVERABLES_META_KEY,
-                    ),
-                )
-                pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
+                pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
                 updated_ms = self._sync_latest_manuscript_binding(
                     conn,
                     evidence_sha256=digest,
@@ -942,8 +992,6 @@ class SequenceStore:
             ir_sha256=result_ir_sha256,
         )
 
-    # --- ClaimGraph ---
-
     def save_claim_graph(
         self,
         graph: ClaimGraph,
@@ -951,30 +999,20 @@ class SequenceStore:
         actor: str = "system",
         summary: str = "",
     ) -> None:
-        if not isinstance(graph, ClaimGraph):
-            raise TypeError(f"graph must be ClaimGraph, got {type(graph).__name__}")
+        _require_instance(graph, ClaimGraph, "graph")
         payload = graph.canonical_json()
         now = _utc_now_iso()
         pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO claim_graphs (id, payload_json, updated_at)
-                VALUES (1, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO claim_graphs (id, payload_json, updated_at) "
+                "VALUES (1, ?, ?)",
                 (payload, now),
             )
-            conn.execute(
-                "DELETE FROM meta WHERE key IN (?, ?, ?, ?, ?)",
-                (
-                    _PLAN_APPROVED_META_KEY,
-                    _CONTRACT_REOPEN_REQUIRED_META_KEY,
-                    _DRAFT_APPROVED_META_KEY,
-                    _COMPILED_IR_META_KEY,
-                    _COMPILED_DELIVERABLES_META_KEY,
-                ),
+            pruned_tx_ids = _ops.invalidate_review_compile_tx(
+                conn,
+                extra_keys=(_PLAN_APPROVED_META_KEY, _CONTRACT_REOPEN_REQUIRED_META_KEY),
             )
-            pruned_tx_ids = _ops.prune_pending_tx(conn, action="approve_draft")
             self._insert_provenance(
                 conn,
                 event_type="claim_graph_saved",
@@ -986,15 +1024,7 @@ class SequenceStore:
         _clear_pruned_fallbacks(pruned_tx_ids)
 
     def load_claim_graph(self) -> ClaimGraph | None:
-        with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute("SELECT payload_json FROM claim_graphs WHERE id = 1").fetchone()
-            if row is None:
-                return None
-            return ClaimGraph.from_dict(json.loads(row[0]))
-
-    # --- ManuscriptIR revisions ---
+        return self._load_singleton("claim_graphs", ClaimGraph.from_dict)
 
     def save_manuscript(
         self,
@@ -1004,55 +1034,14 @@ class SequenceStore:
         summary: str = "",
     ) -> ManuscriptIR:
         """Atomically persist a manuscript revision, prune stale pending_tx, and log provenance."""
-        if not isinstance(manuscript, ManuscriptIR):
-            raise TypeError(f"manuscript must be ManuscriptIR, got {type(manuscript).__name__}")
+        _require_instance(manuscript, ManuscriptIR, "manuscript")
         now = _utc_now_iso()
-        pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
             row = conn.execute("SELECT MAX(revision) FROM manuscript_revisions").fetchone()
             max_rev = int(row[0]) if row is not None and row[0] is not None else None
-            if max_rev is None:
-                target_rev = manuscript.revision if manuscript.revision >= 1 else 1
-            elif manuscript.revision <= max_rev:
-                target_rev = max_rev + 1
-            else:
-                target_rev = manuscript.revision
-
-            if target_rev != manuscript.revision:
-                saved = ManuscriptIR(
-                    sequence_id=manuscript.sequence_id,
-                    revision=target_rev,
-                    contract_sha256=manuscript.contract_sha256,
-                    evidence_sha256=manuscript.evidence_sha256,
-                    title=manuscript.title,
-                    sections=manuscript.sections,
-                    rejected_source_ids=manuscript.rejected_source_ids,
-                    seed_notes=manuscript.seed_notes,
-                    student_revision_log=manuscript.student_revision_log,
-                )
-            else:
-                saved = manuscript
-
-            conn.execute(
-                """
-                INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
-            )
-            pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
-            conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
-            self._insert_provenance(
-                conn,
-                event_type="manuscript_saved",
-                actor=actor,
-                summary=summary or f"Saved manuscript revision {saved.revision}",
-                details={
-                    "revision": saved.revision,
-                    "ir_sha256": saved.ir_sha256,
-                    "section_count": len(saved.sections),
-                },
-                created_at=now,
+            target_rev = _next_manuscript_revision(max_rev, manuscript.revision)
+            saved, pruned_tx_ids = self._commit_manuscript_revision_tx(
+                conn, manuscript, target_rev=target_rev, actor=actor, summary=summary, now=now
             )
         _clear_pruned_fallbacks(pruned_tx_ids)
         return saved
@@ -1072,63 +1061,30 @@ class SequenceStore:
         ``max_rev + 1``, clears stale approval/compile/reopen metadata tied to old
         hashes, and records a ``manuscript_saved`` provenance event.
         """
-        if not isinstance(manuscript, ManuscriptIR):
-            raise TypeError(f"manuscript must be ManuscriptIR, got {type(manuscript).__name__}")
+        _require_instance(manuscript, ManuscriptIR, "manuscript")
         expected = expected_ir_sha256.strip().lower() if isinstance(expected_ir_sha256, str) else ""
         if not expected:
             raise ManuscriptHashMismatchError("Expected draft version hash is required.")
         now = _utc_now_iso()
-        pruned_tx_ids: list[str] = []
         try:
             with self._write_tx() as conn:
                 self._refuse_archived_in_tx(conn)
-
                 latest_row = conn.execute(
                     "SELECT revision, ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
                 ).fetchone()
                 if latest_row is None:
                     raise ManuscriptHashMismatchError("No saved draft exists yet.")
-                max_rev = int(latest_row[0])
-                latest_sha = str(latest_row[1]).strip().lower()
-                if latest_sha != expected:
+                if str(latest_row[1]).strip().lower() != expected:
                     raise ManuscriptHashMismatchError(
                         "The draft was updated since you opened it. Refresh and try again."
                     )
-
-                target_rev = max_rev + 1
-                saved = ManuscriptIR(
-                    sequence_id=manuscript.sequence_id,
-                    revision=target_rev,
-                    contract_sha256=manuscript.contract_sha256,
-                    evidence_sha256=manuscript.evidence_sha256,
-                    title=manuscript.title,
-                    sections=manuscript.sections,
-                    rejected_source_ids=manuscript.rejected_source_ids,
-                    seed_notes=manuscript.seed_notes,
-                    student_revision_log=manuscript.student_revision_log,
-                )
-                conn.execute(
-                    """
-                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
-                )
-                pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
-                conn.execute(
-                    "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
-                )
-                self._insert_provenance(
+                saved, pruned_tx_ids = self._commit_manuscript_revision_tx(
                     conn,
-                    event_type="manuscript_saved",
+                    manuscript,
+                    target_rev=int(latest_row[0]) + 1,
                     actor=actor,
-                    summary=summary or f"Saved manuscript revision {saved.revision}",
-                    details={
-                        "revision": saved.revision,
-                        "ir_sha256": saved.ir_sha256,
-                        "section_count": len(saved.sections),
-                    },
-                    created_at=now,
+                    summary=summary,
+                    now=now,
                 )
         except PermissionError as exc:
             if "archived" in str(exc).lower():
@@ -1152,6 +1108,51 @@ class SequenceStore:
             return int(prov_row[0])
         return None
 
+    def _record_pre_draft_provenance_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        in_place: bool,
+        event_type: str,
+        actor: str,
+        summary: str,
+        details: Mapping[str, Any],
+        now: str,
+        update_identity: bool,
+    ) -> None:
+        if in_place:
+            autosave_prov_id = self._trailing_autosave_provenance_id(conn)
+            if autosave_prov_id is not None:
+                if update_identity:
+                    conn.execute(
+                        "UPDATE provenance_events "
+                        "SET event_type = ?, actor = ?, summary = ?, details_json = ?, created_at = ? "
+                        "WHERE id = ?",
+                        (
+                            event_type,
+                            actor,
+                            summary,
+                            canonical_json(dict(details)),
+                            now,
+                            autosave_prov_id,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE provenance_events "
+                        "SET summary = ?, details_json = ?, created_at = ? WHERE id = ?",
+                        (summary, canonical_json(dict(details)), now, autosave_prov_id),
+                    )
+                return
+        self._insert_provenance(
+            conn,
+            event_type=event_type,
+            actor=actor,
+            summary=summary,
+            details=details,
+            created_at=now,
+        )
+
     def save_writing_sheet_import(
         self,
         profile: StylometricProfile,
@@ -1162,42 +1163,20 @@ class SequenceStore:
         coalesce_pre_draft: bool = False,
     ) -> ManuscriptIR:
         """Atomically persist calibrated voice profile, Writing Sheet seed notes, and provenance."""
-        if not isinstance(profile, StylometricProfile):
-            raise TypeError(f"profile must be StylometricProfile, got {type(profile).__name__}")
-        if not isinstance(manuscript, ManuscriptIR):
-            raise TypeError(f"manuscript must be ManuscriptIR, got {type(manuscript).__name__}")
+        _require_instance(profile, StylometricProfile, "profile")
+        _require_instance(manuscript, ManuscriptIR, "manuscript")
         now = _utc_now_iso()
         profile_json = profile.canonical_json()
-        pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
-            latest_row = conn.execute(
-                """
-                SELECT revision, payload_json FROM manuscript_revisions
-                ORDER BY revision DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            latest_ms = (
-                ManuscriptIR.from_dict(json.loads(latest_row[1]))
-                if latest_row is not None
-                else None
-            )
-            autosave_sha_row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_PRE_DRAFT_AUTOSAVE_SHA_KEY,),
-            ).fetchone()
-            autosave_sha = str(autosave_sha_row[0]) if autosave_sha_row is not None else ""
+            latest_ms = self._latest_manuscript_tx(conn)
+            autosave_sha = _ops.get_meta_tx(conn, _PRE_DRAFT_AUTOSAVE_SHA_KEY) or ""
             if (
                 coalesce_pre_draft
                 and latest_ms is not None
                 and latest_ms.sections == ()
                 and manuscript.sections == ()
             ):
-                status_row = conn.execute(
-                    "SELECT value FROM meta WHERE key = ?",
-                    (_WRITING_SHEET_STATUS_META_KEY,),
-                ).fetchone()
-                current_status = str(status_row[0]) if status_row is not None else ""
+                current_status = _ops.get_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY) or ""
                 if latest_ms.seed_notes == manuscript.seed_notes and current_status == "imported":
                     return latest_ms
 
@@ -1212,72 +1191,29 @@ class SequenceStore:
 
             if not coalesce_pre_draft:
                 conn.execute(
-                    """
-                    INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at)
-                    VALUES (1, ?, ?)
-                    """,
+                    "INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at) "
+                    "VALUES (1, ?, ?)",
                     (profile_json, now),
                 )
-            max_rev = (
-                int(latest_row[0]) if latest_row is not None and latest_row[0] is not None else None
+            max_rev = latest_ms.revision if latest_ms is not None else None
+            target_rev = (
+                latest_ms.revision
+                if in_place_pre_draft and latest_ms is not None
+                else _next_manuscript_revision(max_rev, manuscript.revision)
             )
-            if in_place_pre_draft and latest_ms is not None:
-                target_rev = latest_ms.revision
-            elif max_rev is None:
-                target_rev = manuscript.revision if manuscript.revision >= 1 else 1
-            elif manuscript.revision <= max_rev:
-                target_rev = max_rev + 1
-            else:
-                target_rev = manuscript.revision
-
-            if target_rev != manuscript.revision:
-                saved = ManuscriptIR(
-                    sequence_id=manuscript.sequence_id,
-                    revision=target_rev,
-                    contract_sha256=manuscript.contract_sha256,
-                    evidence_sha256=manuscript.evidence_sha256,
-                    title=manuscript.title,
-                    sections=manuscript.sections,
-                    rejected_source_ids=manuscript.rejected_source_ids,
-                    seed_notes=manuscript.seed_notes,
-                    student_revision_log=manuscript.student_revision_log,
-                )
-            else:
-                saved = manuscript
-
-            if in_place_pre_draft:
-                conn.execute(
-                    """
-                    UPDATE manuscript_revisions
-                    SET ir_sha256 = ?, payload_json = ?, created_at = ?
-                    WHERE revision = ?
-                    """,
-                    (saved.ir_sha256, saved.canonical_json(), now, saved.revision),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
-                )
+            saved = (
+                _replace_dc(manuscript, ir_sha256="", revision=target_rev)
+                if target_rev != manuscript.revision
+                else manuscript
+            )
+            self._write_manuscript_row_tx(conn, saved, now, in_place=in_place_pre_draft)
             pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_WRITING_SHEET_STATUS_META_KEY, "imported"),
-            )
+            _ops.set_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY, "imported")
             if coalesce_pre_draft:
-                conn.execute(
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (_PRE_DRAFT_AUTOSAVE_SHA_KEY, saved.ir_sha256),
-                )
+                _ops.set_meta_tx(conn, _PRE_DRAFT_AUTOSAVE_SHA_KEY, saved.ir_sha256)
             else:
-                conn.execute("DELETE FROM meta WHERE key = ?", (_PRE_DRAFT_AUTOSAVE_SHA_KEY,))
-            conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
-            resolved_summary = (
-                summary or f"Imported {len(saved.seed_notes)} Micro Writing Sheet note(s)"
-            )
+                _ops.delete_meta_tx(conn, _PRE_DRAFT_AUTOSAVE_SHA_KEY)
+            _ops.delete_meta_tx(conn, _DRAFTING_REOPEN_REQUIRED_META_KEY)
             details: dict[str, Any] = {
                 "revision": saved.revision,
                 "ir_sha256": saved.ir_sha256,
@@ -1286,151 +1222,62 @@ class SequenceStore:
             }
             if coalesce_pre_draft:
                 details["autosave"] = True
-            updated_provenance = False
-            if in_place_pre_draft:
-                autosave_prov_id = self._trailing_autosave_provenance_id(conn)
-                if autosave_prov_id is not None:
-                    conn.execute(
-                        """
-                        UPDATE provenance_events
-                        SET summary = ?, details_json = ?, created_at = ?
-                        WHERE id = ?
-                        """,
-                        (resolved_summary, canonical_json(details), now, autosave_prov_id),
-                    )
-                    updated_provenance = True
-            if not updated_provenance:
-                self._insert_provenance(
-                    conn,
-                    event_type="writing_sheet_imported",
-                    actor=actor,
-                    summary=resolved_summary,
-                    details=details,
-                    created_at=now,
-                )
+            self._record_pre_draft_provenance_tx(
+                conn,
+                in_place=in_place_pre_draft,
+                event_type="writing_sheet_imported",
+                actor=actor,
+                summary=summary or f"Imported {len(saved.seed_notes)} Micro Writing Sheet note(s)",
+                details=details,
+                now=now,
+                update_identity=False,
+            )
         _clear_pruned_fallbacks(pruned_tx_ids)
         return saved
 
     def clear_pre_draft_writing_sheet_notes(self, *, actor: str = "student") -> None:
         """Clear saved seed notes on a pre-draft revision and reset status to 'pending'."""
         now = _utc_now_iso()
-        pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
-            latest_row = conn.execute(
-                """
-                SELECT revision, payload_json FROM manuscript_revisions
-                ORDER BY revision DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            if latest_row is None:
+            latest_ms = self._latest_manuscript_tx(conn)
+            if latest_ms is None or latest_ms.sections != ():
                 return
-            latest_ms = ManuscriptIR.from_dict(json.loads(latest_row[1]))
-            if latest_ms.sections != ():
-                return
-            status_row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_WRITING_SHEET_STATUS_META_KEY,),
-            ).fetchone()
-            current_status = str(status_row[0]) if status_row is not None else ""
+            current_status = _ops.get_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY) or ""
             if latest_ms.seed_notes == () and current_status != "imported":
                 return
-            autosave_sha_row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_PRE_DRAFT_AUTOSAVE_SHA_KEY,),
-            ).fetchone()
-            autosave_sha = str(autosave_sha_row[0]) if autosave_sha_row is not None else ""
+            autosave_sha = _ops.get_meta_tx(conn, _PRE_DRAFT_AUTOSAVE_SHA_KEY) or ""
             in_place_pre_draft = bool(autosave_sha and autosave_sha == latest_ms.ir_sha256)
             target_rev = latest_ms.revision if in_place_pre_draft else latest_ms.revision + 1
-            cleared = ManuscriptIR(
-                sequence_id=latest_ms.sequence_id,
-                revision=target_rev,
-                contract_sha256=latest_ms.contract_sha256,
-                evidence_sha256=latest_ms.evidence_sha256,
-                title=latest_ms.title,
-                sections=(),
-                rejected_source_ids=latest_ms.rejected_source_ids,
-                seed_notes=(),
-                student_revision_log=latest_ms.student_revision_log,
+            cleared = _replace_dc(
+                latest_ms, ir_sha256="", revision=target_rev, sections=(), seed_notes=()
             )
-            if in_place_pre_draft:
-                conn.execute(
-                    """
-                    UPDATE manuscript_revisions
-                    SET ir_sha256 = ?, payload_json = ?, created_at = ?
-                    WHERE revision = ?
-                    """,
-                    (cleared.ir_sha256, cleared.canonical_json(), now, cleared.revision),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (cleared.revision, cleared.ir_sha256, cleared.canonical_json(), now),
-                )
+            self._write_manuscript_row_tx(conn, cleared, now, in_place=in_place_pre_draft)
             pruned_tx_ids = _ops.prune_stale_ir_state(conn, cleared.ir_sha256)
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_WRITING_SHEET_STATUS_META_KEY, "pending"),
+            _ops.set_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY, "pending")
+            _ops.delete_meta_tx(conn, _PRE_DRAFT_AUTOSAVE_SHA_KEY)
+            self._record_pre_draft_provenance_tx(
+                conn,
+                in_place=in_place_pre_draft,
+                event_type="writing_sheet_status_updated",
+                actor=actor,
+                summary="Cleared draft Micro Writing Sheet notes",
+                details={
+                    "revision": cleared.revision,
+                    "ir_sha256": cleared.ir_sha256,
+                    "seed_note_count": 0,
+                    "writing_sheet_status": "pending",
+                },
+                now=now,
+                update_identity=True,
             )
-            conn.execute("DELETE FROM meta WHERE key = ?", (_PRE_DRAFT_AUTOSAVE_SHA_KEY,))
-            details = {
-                "revision": cleared.revision,
-                "ir_sha256": cleared.ir_sha256,
-                "seed_note_count": 0,
-                "writing_sheet_status": "pending",
-            }
-            updated_provenance = False
-            if in_place_pre_draft:
-                autosave_prov_id = self._trailing_autosave_provenance_id(conn)
-                if autosave_prov_id is not None:
-                    conn.execute(
-                        """
-                        UPDATE provenance_events
-                        SET event_type = ?, actor = ?, summary = ?, details_json = ?, created_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            "writing_sheet_status_updated",
-                            actor,
-                            "Cleared draft Micro Writing Sheet notes",
-                            canonical_json(details),
-                            now,
-                            autosave_prov_id,
-                        ),
-                    )
-                    updated_provenance = True
-            if not updated_provenance:
-                self._insert_provenance(
-                    conn,
-                    event_type="writing_sheet_status_updated",
-                    actor=actor,
-                    summary="Cleared draft Micro Writing Sheet notes",
-                    details=details,
-                    created_at=now,
-                )
         _clear_pruned_fallbacks(pruned_tx_ids)
 
     def load_latest_manuscript(self) -> ManuscriptIR | None:
         with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute(
-                """
-                SELECT payload_json FROM manuscript_revisions
-                ORDER BY revision DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            if row is None:
-                return None
-            return ManuscriptIR.from_dict(json.loads(row[0]))
+            return self._latest_manuscript_tx(conn) if conn is not None else None
 
     def load_manuscript_revision(self, revision: int) -> ManuscriptIR | None:
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
-            raise ValueError(f"revision must be a non-negative int, got {revision!r}")
+        _require_non_negative_int(revision, "revision")
         with self._read_conn() as conn:
             if conn is None:
                 return None
@@ -1438,48 +1285,33 @@ class SequenceStore:
                 "SELECT payload_json FROM manuscript_revisions WHERE revision = ?",
                 (revision,),
             ).fetchone()
-            if row is None:
-                return None
-            return ManuscriptIR.from_dict(json.loads(row[0]))
+            return ManuscriptIR.from_dict(json.loads(row[0])) if row is not None else None
 
     def list_manuscript_revisions(
         self,
         *,
         tail_limit: int | None = None,
     ) -> list[tuple[int, str, str]]:
+        if tail_limit is not None:
+            _require_non_negative_int(tail_limit, "tail_limit")
         with self._read_conn() as conn:
             if conn is None:
                 return []
             if tail_limit is not None:
-                if (
-                    isinstance(tail_limit, bool)
-                    or not isinstance(tail_limit, int)
-                    or tail_limit < 0
-                ):
-                    raise ValueError(f"tail_limit must be a non-negative int, got {tail_limit!r}")
                 if tail_limit == 0:
                     return []
                 rows = conn.execute(
-                    """
-                    SELECT revision, ir_sha256, created_at
-                    FROM manuscript_revisions
-                    ORDER BY revision DESC
-                    LIMIT ?
-                    """,
+                    "SELECT revision, ir_sha256, created_at FROM manuscript_revisions "
+                    "ORDER BY revision DESC LIMIT ?",
                     (tail_limit,),
                 ).fetchall()
                 rows.reverse()
             else:
                 rows = conn.execute(
-                    """
-                    SELECT revision, ir_sha256, created_at
-                    FROM manuscript_revisions
-                    ORDER BY revision ASC
-                    """
+                    "SELECT revision, ir_sha256, created_at FROM manuscript_revisions "
+                    "ORDER BY revision ASC"
                 ).fetchall()
             return [(int(rev), str(sha), str(ts)) for rev, sha, ts in rows]
-
-    # --- ReviewVerdicts ---
 
     def save_review_verdict(
         self,
@@ -1488,49 +1320,19 @@ class SequenceStore:
         actor: str = "reviewer",
         summary: str = "",
     ) -> int:
-        if not isinstance(verdict, ReviewVerdict):
-            raise TypeError(f"verdict must be ReviewVerdict, got {type(verdict).__name__}")
+        _require_instance(verdict, ReviewVerdict, "verdict")
         now = verdict.created_at or _utc_now_iso()
-        stored = (
-            verdict
-            if verdict.created_at
-            else ReviewVerdict(
-                ir_sha256=verdict.ir_sha256,
-                passed=verdict.passed,
-                rubric_rows=verdict.rubric_rows,
-                craft_findings=verdict.craft_findings,
-                revision_tickets=verdict.revision_tickets,
-                reviewer_seat=verdict.reviewer_seat,
-                created_at=now,
-                claim_support_notes=verdict.claim_support_notes,
-                examiner_summary=verdict.examiner_summary,
-            )
-        )
+        stored = verdict if verdict.created_at else _replace_dc(verdict, created_at=now)
         pruned_tx_ids: list[str] = []
         with self._write_tx() as conn:
             cursor = conn.execute(
-                """
-                INSERT INTO review_verdicts (ir_sha256, passed, payload_json, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    stored.ir_sha256,
-                    1 if stored.passed else 0,
-                    stored.canonical_json(),
-                    now,
-                ),
+                "INSERT INTO review_verdicts (ir_sha256, passed, payload_json, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (stored.ir_sha256, 1 if stored.passed else 0, stored.canonical_json(), now),
             )
             row_id = int(cursor.lastrowid or 0)
             if not stored.passed:
-                conn.execute(
-                    "DELETE FROM meta WHERE key IN (?, ?, ?)",
-                    (
-                        _DRAFT_APPROVED_META_KEY,
-                        _COMPILED_IR_META_KEY,
-                        _COMPILED_DELIVERABLES_META_KEY,
-                    ),
-                )
-                pruned_tx_ids = _ops.prune_pending_tx(conn, action="approve_draft")
+                pruned_tx_ids = _ops.invalidate_review_compile_tx(conn)
             self._insert_provenance(
                 conn,
                 event_type="review_verdict_saved",
@@ -1553,48 +1355,31 @@ class SequenceStore:
             if conn is None:
                 return None
             row = conn.execute(
-                """
-                SELECT payload_json FROM review_verdicts
-                ORDER BY id DESC
-                LIMIT 1
-                """
+                "SELECT payload_json FROM review_verdicts ORDER BY id DESC LIMIT 1"
             ).fetchone()
-            if row is None:
-                return None
-            return ReviewVerdict.from_dict(json.loads(row[0]))
+            return ReviewVerdict.from_dict(json.loads(row[0])) if row is not None else None
 
     def list_review_verdicts(
         self,
         *,
         tail_limit: int | None = None,
     ) -> list[ReviewVerdict]:
+        if tail_limit is not None:
+            _require_non_negative_int(tail_limit, "tail_limit")
         with self._read_conn() as conn:
             if conn is None:
                 return []
             if tail_limit is not None:
-                if (
-                    isinstance(tail_limit, bool)
-                    or not isinstance(tail_limit, int)
-                    or tail_limit < 0
-                ):
-                    raise ValueError(f"tail_limit must be a non-negative int, got {tail_limit!r}")
                 if tail_limit == 0:
                     return []
                 rows = conn.execute(
-                    """
-                    SELECT payload_json FROM review_verdicts
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
+                    "SELECT payload_json FROM review_verdicts ORDER BY id DESC LIMIT ?",
                     (tail_limit,),
                 ).fetchall()
                 rows.reverse()
             else:
                 rows = conn.execute(
-                    """
-                    SELECT payload_json FROM review_verdicts
-                    ORDER BY id ASC
-                    """
+                    "SELECT payload_json FROM review_verdicts ORDER BY id ASC"
                 ).fetchall()
             return [ReviewVerdict.from_dict(json.loads(row[0])) for row in rows]
 
@@ -1622,8 +1407,7 @@ class SequenceStore:
 
     def save_pending_tx(self, action: PendingAction) -> None:
         """Persist an unconfirmed PendingAction with no time-based expiry."""
-        if not isinstance(action, PendingAction):
-            raise TypeError(f"action must be PendingAction, got {type(action).__name__}")
+        _require_instance(action, PendingAction, "action")
         with self._write_tx() as conn:
             conn.execute(
                 """
@@ -1736,8 +1520,7 @@ class SequenceStore:
 
     def list_provenance(self, *, limit: int | None = None) -> list[dict[str, Any]]:
         if limit is not None:
-            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-                raise ValueError(f"limit must be a non-negative int, got {limit!r}")
+            _require_non_negative_int(limit, "limit")
             if limit == 0:
                 return []
         with self._read_conn() as conn:
@@ -1747,8 +1530,7 @@ class SequenceStore:
 
     def list_provenance_tail(self, limit: int) -> list[dict[str, Any]]:
         """Return the last ``limit`` provenance events in ascending chronological order."""
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-            raise ValueError(f"limit must be a non-negative int, got {limit!r}")
+        _require_non_negative_int(limit, "limit")
         if limit == 0:
             return []
         with self._read_conn() as conn:
@@ -1805,17 +1587,30 @@ class SequenceStore:
 
     def get_meta(self, key: str) -> str | None:
         with self._read_conn() as conn:
-            if conn is None:
-                return None
-            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-            return str(row[0]) if row is not None else None
+            return _ops.get_meta_tx(conn, key) if conn is not None else None
 
     def set_meta(self, key: str, value: str) -> None:
         with self._write_tx() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (key, value),
-            )
+            _ops.set_meta_tx(conn, key, value)
+
+    def _load_json_meta(self, key: str) -> Any | None:
+        raw = self.get_meta(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+
+    def _is_meta_matching_ir(self, key: str, ir_sha256: str | None) -> bool:
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            if latest is None:
+                return False
+            target_sha = latest.ir_sha256
+        stored = self.get_meta(key)
+        return bool(stored and stored == target_sha)
 
     def save_tutor_comments(
         self,
@@ -1828,10 +1623,7 @@ class SequenceStore:
         normalized = _normalize_tutor_comments(comments)
         now = _utc_now_iso()
         with self._write_tx() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_TUTOR_COMMENTS_META_KEY, canonical_json(normalized)),
-            )
+            _ops.set_meta_tx(conn, _TUTOR_COMMENTS_META_KEY, canonical_json(normalized))
             self._insert_provenance(
                 conn,
                 event_type="tutor_comments_imported",
@@ -1844,13 +1636,7 @@ class SequenceStore:
 
     def load_tutor_comments(self) -> list[dict[str, Any]]:
         """Return persisted tutor revision comments for this version, or ``[]``."""
-        raw = self.get_meta(_TUTOR_COMMENTS_META_KEY)
-        if not raw:
-            return []
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return []
+        parsed = self._load_json_meta(_TUTOR_COMMENTS_META_KEY)
         if not isinstance(parsed, list):
             return []
         return [dict(item) for item in parsed if isinstance(item, dict)]
@@ -1869,20 +1655,12 @@ class SequenceStore:
         explicit_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
         now = _utc_now_iso()
         with self._write_tx() as conn:
-            target_sha = explicit_sha
+            target_sha = explicit_sha or _ops.latest_manuscript_sha_tx(conn)
             if not target_sha:
-                row = conn.execute(
-                    "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
-                ).fetchone()
-                if row is None:
-                    raise ValueError(
-                        "Cannot acknowledge word count before a manuscript draft is saved."
-                    )
-                target_sha = str(row[0])
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_WORD_COUNT_ACK_META_KEY, target_sha),
-            )
+                raise ValueError(
+                    "Cannot acknowledge word count before a manuscript draft is saved."
+                )
+            _ops.set_meta_tx(conn, _WORD_COUNT_ACK_META_KEY, target_sha)
             self._insert_provenance(
                 conn,
                 event_type="word_count_acknowledged",
@@ -1895,14 +1673,7 @@ class SequenceStore:
 
     def is_word_count_acknowledged(self, ir_sha256: str | None = None) -> bool:
         """Return True when the given (or latest) manuscript revision has persisted acknowledgement."""
-        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
-        if not target_sha:
-            latest = self.load_latest_manuscript()
-            if latest is None:
-                return False
-            target_sha = latest.ir_sha256
-        stored = self.get_meta(_WORD_COUNT_ACK_META_KEY)
-        return bool(stored and stored == target_sha)
+        return self._is_meta_matching_ir(_WORD_COUNT_ACK_META_KEY, ir_sha256)
 
     def current_plan_sha256(self) -> str | None:
         """Return the combined SHA-256 of the saved contract and claim graph, or None."""
@@ -1921,8 +1692,8 @@ class SequenceStore:
         """Bind explicit student Stop 1 approval to the current brief + argument plan."""
         now = _utc_now_iso()
         with self._write_tx() as conn:
-            c_row = conn.execute("SELECT payload_json FROM contracts WHERE id = 1").fetchone()
-            cg_row = conn.execute("SELECT payload_json FROM claim_graphs WHERE id = 1").fetchone()
+            c_row = conn.execute(_SINGLETON_PAYLOAD_SQL["contracts"]).fetchone()
+            cg_row = conn.execute(_SINGLETON_PAYLOAD_SQL["claim_graphs"]).fetchone()
             if c_row is None or cg_row is None:
                 raise ValueError(
                     "Save both your assignment summary and section argument plan before approving the plan."
@@ -1930,10 +1701,7 @@ class SequenceStore:
             contract = AssignmentContract.from_dict(json.loads(c_row[0]))
             claim_graph = ClaimGraph.from_dict(json.loads(cg_row[0]))
             plan_sha = _compute_plan_sha256(contract, claim_graph)
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_PLAN_APPROVED_META_KEY, plan_sha),
-            )
+            _ops.set_meta_tx(conn, _PLAN_APPROVED_META_KEY, plan_sha)
             self._insert_provenance(
                 conn,
                 event_type="plan_approved",
@@ -1991,15 +1759,9 @@ class SequenceStore:
             else f"Updated Micro Writing Sheet status to {status}"
         )
         with self._write_tx() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_WRITING_SHEET_STATUS_META_KEY, status),
-            )
+            _ops.set_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY, status)
             if status in {"imported", "skipped"}:
-                conn.execute(
-                    "DELETE FROM meta WHERE key = ?",
-                    (_DRAFTING_REOPEN_REQUIRED_META_KEY,),
-                )
+                _ops.delete_meta_tx(conn, _DRAFTING_REOPEN_REQUIRED_META_KEY)
             self._insert_provenance(
                 conn,
                 event_type=event_type,
@@ -2036,10 +1798,7 @@ class SequenceStore:
                 raise ValueError(
                     "Your draft changed since you checked it. Review the latest draft before approving."
                 )
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (_DRAFT_APPROVED_META_KEY, target_sha),
-            )
+            _ops.set_meta_tx(conn, _DRAFT_APPROVED_META_KEY, target_sha)
             self._insert_provenance(
                 conn,
                 event_type="draft_approved_for_compile",
@@ -2052,14 +1811,7 @@ class SequenceStore:
 
     def is_draft_approved_for_compile(self, ir_sha256: str | None = None) -> bool:
         """Return True when the given (or latest) manuscript revision has explicit student compile approval."""
-        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
-        if not target_sha:
-            latest = self.load_latest_manuscript()
-            if latest is None:
-                return False
-            target_sha = latest.ir_sha256
-        stored = self.get_meta(_DRAFT_APPROVED_META_KEY)
-        return bool(stored and stored == target_sha)
+        return self._is_meta_matching_ir(_DRAFT_APPROVED_META_KEY, ir_sha256)
 
     def record_compiled(
         self,
@@ -2079,26 +1831,13 @@ class SequenceStore:
 
     def is_compiled_for(self, ir_sha256: str | None = None) -> bool:
         """Return True when the given (or latest) manuscript revision has been compiled."""
-        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
-        if not target_sha:
-            latest = self.load_latest_manuscript()
-            if latest is None:
-                return False
-            target_sha = latest.ir_sha256
-        stored = self.get_meta(_COMPILED_IR_META_KEY)
-        return bool(stored and stored == target_sha)
+        return self._is_meta_matching_ir(_COMPILED_IR_META_KEY, ir_sha256)
 
     def load_compiled_deliverables(self, ir_sha256: str | None = None) -> dict[str, str]:
         """Return resolved deliverable paths for the compiled revision, or ``{}`` if not compiled."""
         if not self.is_compiled_for(ir_sha256):
             return {}
-        raw = self.get_meta(_COMPILED_DELIVERABLES_META_KEY)
-        if not raw:
-            return {}
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
+        parsed = self._load_json_meta(_COMPILED_DELIVERABLES_META_KEY)
         if not isinstance(parsed, dict):
             return {}
         resolved: dict[str, str] = {}
@@ -2130,13 +1869,10 @@ class SequenceStore:
         with self._read_conn() as conn:
             if conn is None:
                 return {}
-            row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_COMPILED_DELIVERABLES_META_KEY,),
-            ).fetchone()
-            if row is not None and isinstance(row[0], str):
+            deliverables_raw = _ops.get_meta_tx(conn, _COMPILED_DELIVERABLES_META_KEY)
+            if deliverables_raw is not None:
                 try:
-                    parsed = json.loads(row[0])
+                    parsed = json.loads(deliverables_raw)
                 except json.JSONDecodeError:
                     parsed = None
                 if isinstance(parsed, dict):
@@ -2150,22 +1886,7 @@ class SequenceStore:
                                 and digest.strip()
                             ):
                                 hashes[Path(name.strip()).name] = digest.strip().lower()
-                    for path_key, sha_key in (
-                        ("docx_path", "docx_sha256"),
-                        ("findings_path", "findings_sha256"),
-                        ("comments_path", "comments_sha256"),
-                        ("track_changes_path", "track_changes_sha256"),
-                        ("provenance_path", "provenance_sha256"),
-                    ):
-                        raw_path = parsed.get(path_key)
-                        raw_sha = parsed.get(sha_key)
-                        if (
-                            isinstance(raw_path, str)
-                            and raw_path.strip()
-                            and isinstance(raw_sha, str)
-                            and raw_sha.strip()
-                        ):
-                            hashes.setdefault(Path(raw_path.strip()).name, raw_sha.strip().lower())
+                    _record_paired_hashes(hashes, parsed, _DELIVERABLE_PATH_SHA_PAIRS)
             ev_row = conn.execute(
                 "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
                 "ORDER BY id DESC LIMIT 1"
@@ -2178,24 +1899,7 @@ class SequenceStore:
                 if isinstance(details, dict):
                     ev_ir = details.get("ir_sha256")
                     if isinstance(ev_ir, str) and bool(target_sha) and ev_ir.strip() == target_sha:
-                        for file_key, sha_key in (
-                            ("docx_file", "docx_sha256"),
-                            ("findings_file", "findings_sha256"),
-                            ("comments_file", "comments_sha256"),
-                            ("track_changes_file", "track_changes_sha256"),
-                            ("provenance_file", "provenance_sha256"),
-                        ):
-                            raw_name = details.get(file_key)
-                            raw_sha = details.get(sha_key)
-                            if (
-                                isinstance(raw_name, str)
-                                and raw_name.strip()
-                                and isinstance(raw_sha, str)
-                                and raw_sha.strip()
-                            ):
-                                hashes.setdefault(
-                                    Path(raw_name.strip()).name, raw_sha.strip().lower()
-                                )
+                        _record_paired_hashes(hashes, details, _DELIVERABLE_FILE_SHA_PAIRS)
         return hashes
 
     # --- Per-version completion archiving & roll-forward state ---
@@ -2381,13 +2085,9 @@ class SequenceStore:
         now = _utc_now_iso()
 
         with self._write_tx(_allow_archived_reset=True) as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                ("sequence_id", child_id),
-            )
-
-            # Always clear completion, archive, approvals, verdicts, word-count acks, stale tutor comments, and pending previews.
-            clear_keys = (
+            _ops.set_meta_tx(conn, "sequence_id", child_id)
+            _ops.delete_meta_tx(
+                conn,
                 _VERSION_ARCHIVED_META_KEY,
                 _VERSION_ARCHIVED_AT_META_KEY,
                 _VERSION_ARCHIVED_IR_META_KEY,
@@ -2398,29 +2098,20 @@ class SequenceStore:
                 "word_count_acknowledged",
                 _TUTOR_COMMENTS_META_KEY,
             )
-            conn.executemany("DELETE FROM meta WHERE key = ?", [(k,) for k in clear_keys])
             conn.execute("DELETE FROM review_verdicts")
             conn.execute("DELETE FROM pending_tx")
 
             saved_ir_sha: str | None = None
             if fresh_start:
-                # Fresh start preserves brief, voice profile, evidence catalog, and append-only provenance.
                 if target_stage == 1:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                        (_CONTRACT_REOPEN_REQUIRED_META_KEY, "1"),
-                    )
+                    _ops.set_meta_tx(conn, _CONTRACT_REOPEN_REQUIRED_META_KEY, "1")
                 else:
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
-                    )
-                conn.executemany(
-                    "DELETE FROM meta WHERE key = ?",
-                    [
-                        (_PLAN_APPROVED_META_KEY,),
-                        (_DRAFTING_REOPEN_REQUIRED_META_KEY,),
-                        (_WRITING_SHEET_STATUS_META_KEY,),
-                    ],
+                    _ops.delete_meta_tx(conn, _CONTRACT_REOPEN_REQUIRED_META_KEY)
+                _ops.delete_meta_tx(
+                    conn,
+                    _PLAN_APPROVED_META_KEY,
+                    _DRAFTING_REOPEN_REQUIRED_META_KEY,
+                    _WRITING_SHEET_STATUS_META_KEY,
                 )
                 conn.execute("DELETE FROM claim_graphs")
                 conn.execute("DELETE FROM manuscript_revisions")
@@ -2444,91 +2135,45 @@ class SequenceStore:
                     created_at=now,
                 )
             else:
-                # Stage-specific FSM reset rules.
                 if target_stage == 1:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                        (_CONTRACT_REOPEN_REQUIRED_META_KEY, "1"),
-                    )
-                    conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                    _ops.set_meta_tx(conn, _CONTRACT_REOPEN_REQUIRED_META_KEY, "1")
+                    _ops.delete_meta_tx(
+                        conn, _PLAN_APPROVED_META_KEY, _DRAFTING_REOPEN_REQUIRED_META_KEY
                     )
                 elif target_stage == 2:
-                    conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
-                    )
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                    _ops.delete_meta_tx(
+                        conn,
+                        _PLAN_APPROVED_META_KEY,
+                        _CONTRACT_REOPEN_REQUIRED_META_KEY,
+                        _DRAFTING_REOPEN_REQUIRED_META_KEY,
                     )
                 elif target_stage == 3:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                        (_DRAFTING_REOPEN_REQUIRED_META_KEY, "1"),
-                    )
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
-                    )
-                else:  # target_stage == 4
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
-                    )
-                    conn.execute(
-                        "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                    _ops.set_meta_tx(conn, _DRAFTING_REOPEN_REQUIRED_META_KEY, "1")
+                    _ops.delete_meta_tx(conn, _CONTRACT_REOPEN_REQUIRED_META_KEY)
+                else:
+                    _ops.delete_meta_tx(
+                        conn,
+                        _CONTRACT_REOPEN_REQUIRED_META_KEY,
+                        _DRAFTING_REOPEN_REQUIRED_META_KEY,
                     )
 
-                # Determine manuscript to store cleanly at revision 1 for the new version.
-                source_ms = imported_manuscript
-                if source_ms is None:
-                    row = conn.execute(
-                        """
-                        SELECT payload_json FROM manuscript_revisions
-                        ORDER BY revision DESC
-                        LIMIT 1
-                        """
-                    ).fetchone()
-                    if row is not None:
-                        source_ms = ManuscriptIR.from_dict(json.loads(row[0]))
-
+                source_ms = imported_manuscript or self._latest_manuscript_tx(conn)
                 conn.execute("DELETE FROM manuscript_revisions")
                 if source_ms is not None:
-                    fresh_ms = ManuscriptIR(
-                        sequence_id=child_id,
-                        revision=1,
-                        contract_sha256=source_ms.contract_sha256,
-                        evidence_sha256=source_ms.evidence_sha256,
-                        title=source_ms.title,
-                        sections=source_ms.sections,
-                        rejected_source_ids=source_ms.rejected_source_ids,
-                        seed_notes=source_ms.seed_notes,
-                        student_revision_log=source_ms.student_revision_log,
+                    fresh_ms = _replace_dc(
+                        source_ms, ir_sha256="", sequence_id=child_id, revision=1
                     )
-                    conn.execute(
-                        """
-                        INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                        VALUES (?, ?, ?, ?)
-                        """,
-                        (fresh_ms.revision, fresh_ms.ir_sha256, fresh_ms.canonical_json(), now),
-                    )
+                    self._write_manuscript_row_tx(conn, fresh_ms, now)
                     saved_ir_sha = fresh_ms.ir_sha256
 
                     if target_stage == 4:
-                        ws_row = conn.execute(
-                            "SELECT value FROM meta WHERE key = ?",
-                            (_WRITING_SHEET_STATUS_META_KEY,),
-                        ).fetchone()
-                        ws_val = str(ws_row[0]) if ws_row is not None else ""
+                        ws_val = _ops.get_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY) or ""
                         if ws_val not in {"imported", "skipped"} and not fresh_ms.seed_notes:
-                            conn.execute(
-                                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                                (_WRITING_SHEET_STATUS_META_KEY, "skipped"),
-                            )
+                            _ops.set_meta_tx(conn, _WRITING_SHEET_STATUS_META_KEY, "skipped")
 
                 if normalized_comments:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                        (_TUTOR_COMMENTS_META_KEY, canonical_json(normalized_comments)),
+                    _ops.set_meta_tx(
+                        conn, _TUTOR_COMMENTS_META_KEY, canonical_json(normalized_comments)
                     )
                     self._insert_provenance(
                         conn,
@@ -2590,56 +2235,10 @@ class SequenceStore:
 
             meta_rows = conn.execute("SELECT key, value FROM meta ORDER BY key ASC").fetchall()
             meta = {str(k): str(v) for k, v in meta_rows}
-
-            contract_row = conn.execute(
-                "SELECT contract_sha256, payload_json, updated_at FROM contracts WHERE id = 1"
-            ).fetchone()
-            contract = (
-                {
-                    "contract_sha256": str(contract_row[0]),
-                    "payload": json.loads(contract_row[1]),
-                    "updated_at": str(contract_row[2]),
-                }
-                if contract_row is not None
-                else None
-            )
-
-            profile_row = conn.execute(
-                "SELECT payload_json, updated_at FROM stylometric_profiles WHERE id = 1"
-            ).fetchone()
-            stylometric_profile = (
-                {
-                    "payload": json.loads(profile_row[0]),
-                    "updated_at": str(profile_row[1]),
-                }
-                if profile_row is not None
-                else None
-            )
-
-            ev_row = conn.execute(
-                "SELECT catalog_sha256, payload_json, updated_at FROM evidence_catalogs WHERE id = 1"
-            ).fetchone()
-            evidence_catalog = (
-                {
-                    "catalog_sha256": str(ev_row[0]),
-                    "payload": json.loads(ev_row[1]),
-                    "updated_at": str(ev_row[2]),
-                }
-                if ev_row is not None
-                else None
-            )
-
-            cg_row = conn.execute(
-                "SELECT payload_json, updated_at FROM claim_graphs WHERE id = 1"
-            ).fetchone()
-            claim_graph = (
-                {
-                    "payload": json.loads(cg_row[0]),
-                    "updated_at": str(cg_row[1]),
-                }
-                if cg_row is not None
-                else None
-            )
+            contract = _snapshot_singleton(conn, "contracts")
+            stylometric_profile = _snapshot_singleton(conn, "stylometric_profiles")
+            evidence_catalog = _snapshot_singleton(conn, "evidence_catalogs")
+            claim_graph = _snapshot_singleton(conn, "claim_graphs")
 
             rev_rows = conn.execute(
                 """

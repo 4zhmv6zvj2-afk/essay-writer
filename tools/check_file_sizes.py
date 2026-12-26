@@ -18,14 +18,14 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 166_500
+MAX_TOTAL_SRC_LINES: int = 162_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/casing.py": 669,
     "src/camp_cite/coerce.py": 1477,
-    "src/camp_cite/docx_io.py": 1770,
-    "src/camp_cite/engine.py": 1838,
+    "src/camp_cite/docx_io.py": 1732,
+    "src/camp_cite/engine.py": 1805,
     "src/camp_cite/names.py": 980,
     "src/camp_cite/styles/_parse_common.py": 1626,
     "src/camp_cite/styles/apa7/_common.py": 686,
@@ -94,7 +94,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/update.py": 1084,
     "src/essay_writer/mcp/common.py": 936,
     "src/essay_writer/mcp/confirm_mw.py": 663,
-    "src/essay_writer/mcp/schemas.py": 1122,
     "src/essay_writer/mcp/server_vnext.py": 901,
     "src/essay_writer/mcp/tool_camp_cite.py": 661,
     "src/essay_writer/mcp/tool_draft.py": 551,
@@ -111,7 +110,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/saved_sources.py": 1011,
     "src/essay_writer/research/search.py": 1563,
     "src/essay_writer/research/sources.py": 1139,
-    "src/essay_writer/store/sequence_db.py": 2739,
+    "src/essay_writer/store/sequence_db.py": 2338,
     "src/essay_writer/word/docx_primitives.py": 1293,
     "src/essay_writer/word/essay_draft.py": 1005,
     "src/essay_writer/word/render.py": 1617,

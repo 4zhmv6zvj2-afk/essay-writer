@@ -645,3 +645,10 @@ def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
         apa_fmt.format_locator_apa(Locator(kind="page_range", value="pp. 12-15"))
         == "pp. 12\u201315"
     )
+
+
+def test_edition_non_ascii_numeric_parity() -> None:
+    assert ctr_common.edition_label("\u0662") == "2nd edn."
+    assert ctr_common.edition_label("\u0662 edn") == "2nd edn."
+    assert apa_common.format_edition_apa("\u0662") == "\u0662"
+    assert au_common.format_edition_unsw("\u0662") == "\u0662"

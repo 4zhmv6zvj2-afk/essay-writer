@@ -34,7 +34,7 @@ def _write_lines(path: Path, count: int) -> None:
 def test_live_repo_passes_strict_file_size_ratchet() -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
     assert mod.MAX_LINES == 500
-    assert mod.MAX_TOTAL_SRC_LINES == 166_500
+    assert mod.MAX_TOTAL_SRC_LINES == 162_000
     assert mod.LEGACY_FILE_CEILINGS
     assert list(mod.LEGACY_FILE_CEILINGS) == sorted(mod.LEGACY_FILE_CEILINGS)
     assert all(ceiling > mod.MAX_LINES for ceiling in mod.LEGACY_FILE_CEILINGS.values())

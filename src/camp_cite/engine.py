@@ -6,30 +6,22 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from camp_cite._audit_helpers import build_in_text_check_context
-from camp_cite._engine_check_parse import (
-    _check_in_text_citation as _check_in_text_citation,
-)
+from camp_cite._engine_check_parse import _check_in_text_citation as _check_in_text_citation
 from camp_cite._engine_check_parse import (
     _check_reference_formatting as _check_reference_formatting,
 )
 from camp_cite._engine_check_parse import (
     _extract_citations_from_paragraph as _extract_citations_from_paragraph,
 )
-from camp_cite._engine_check_parse import (
-    _is_legal_reference as _is_legal_reference,
-)
-from camp_cite._engine_check_parse import (
-    _parse_reference_line as _parse_reference_line,
-)
+from camp_cite._engine_check_parse import _is_legal_reference as _is_legal_reference
+from camp_cite._engine_check_parse import _parse_reference_line as _parse_reference_line
 from camp_cite._engine_check_parse import (
     _reference_matches_citation as _reference_matches_citation,
 )
-from camp_cite._engine_check_parse import (
-    _split_plain_text_draft as _split_plain_text_draft,
-)
+from camp_cite._engine_check_parse import _split_plain_text_draft as _split_plain_text_draft
 from camp_cite._engine_check_parse import (
     _split_plain_text_preserving_appendix as _split_plain_text_preserving_appendix,
 )
@@ -45,33 +37,15 @@ from camp_cite._engine_convert_match import (
     match_item_to_references,
     strip_placeholder_entry,
 )
-from camp_cite._engine_generate import (
-    _NON_REGISTRY_TITLE_TYPES as _NON_REGISTRY_TITLE_TYPES,
-)
-from camp_cite._engine_generate import (
-    _PLACEHOLDER_RE as _PLACEHOLDER_RE,
-)
-from camp_cite._engine_generate import (
-    GeneratedSourceOutput as GeneratedSourceOutput,
-)
-from camp_cite._engine_generate import (
-    GenerateResult as GenerateResult,
-)
-from camp_cite._engine_generate import (
-    TextDraftInput as TextDraftInput,
-)
-from camp_cite._engine_generate import (
-    _card_from_input as _card_from_input,
-)
-from camp_cite._engine_generate import (
-    _looks_like_doi_string as _looks_like_doi_string,
-)
-from camp_cite._engine_generate import (
-    _merge_resolved_card as _merge_resolved_card,
-)
-from camp_cite._engine_generate import (
-    generate as generate,
-)
+from camp_cite._engine_generate import _NON_REGISTRY_TITLE_TYPES as _NON_REGISTRY_TITLE_TYPES
+from camp_cite._engine_generate import _PLACEHOLDER_RE as _PLACEHOLDER_RE
+from camp_cite._engine_generate import GeneratedSourceOutput as GeneratedSourceOutput
+from camp_cite._engine_generate import GenerateResult as GenerateResult
+from camp_cite._engine_generate import TextDraftInput as TextDraftInput
+from camp_cite._engine_generate import _card_from_input as _card_from_input
+from camp_cite._engine_generate import _looks_like_doi_string as _looks_like_doi_string
+from camp_cite._engine_generate import _merge_resolved_card as _merge_resolved_card
+from camp_cite._engine_generate import generate as generate
 from camp_cite.coerce import (
     normalize_source_type,
     strip_control_and_bidi,
@@ -189,6 +163,68 @@ class _LoadedCheckInput:
     coverage_notes: list[str]
 
 
+def _refusal_issue(code: str, reason: str, next_step: str) -> CheckIssue:
+    return CheckIssue(code=code, severity="error", message=reason, suggestion=next_step)
+
+
+def _make_coverage(
+    snapshot: DocxDocumentSnapshot | None,
+    body_paras: Sequence[DocxParagraph],
+    ref_paras: Sequence[DocxParagraph],
+    notes: Sequence[str],
+    *,
+    pdf_page_checks_run: bool,
+) -> CheckCoverage:
+    return CheckCoverage(
+        body_paragraphs_scanned=len(body_paras),
+        tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
+        references_scanned=len(ref_paras),
+        footnotes_scanned=0,
+        text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
+        citation_manager_fields_detected=(
+            snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
+        ),
+        pdf_page_checks_run=pdf_page_checks_run,
+        notes=tuple(notes),
+    )
+
+
+def _split_explicit_references(
+    target: TextDraftInput,
+    *,
+    strip_controls: bool,
+    collect_post_ref: bool,
+) -> tuple[list[DocxParagraph], list[DocxParagraph], str, list[str]]:
+    def _clean(line: str) -> str:
+        return (strip_control_and_bidi(line) if strip_controls else line).strip()
+
+    body_paras = [
+        DocxParagraph(index=i, text=cleaned, runs=(TextRun(cleaned),))
+        for i, line in enumerate(target.body.splitlines())
+        if (cleaned := _clean(line))
+    ]
+    ref_lines = [cleaned for line in target.references.splitlines() if (cleaned := _clean(line))]
+    ref_paras: list[DocxParagraph] = []
+    post_ref_lines: list[str] = []
+    ref_heading = ""
+    in_post = False
+    for i, line in enumerate(ref_lines):
+        if in_post:
+            post_ref_lines.append(line)
+            continue
+        if is_reference_heading_line(line) and i == 0:
+            ref_heading = line
+            continue
+        if is_appendix_stop_line(line):
+            in_post = True
+            post_ref_lines.append(line)
+            if not collect_post_ref:
+                break
+            continue
+        ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+    return body_paras, ref_paras, ref_heading, post_ref_lines
+
+
 def _load_check_input(
     target: Path | str | TextDraftInput,
     *,
@@ -201,18 +237,8 @@ def _load_check_input(
             return CheckReport(
                 style_id=style_id,
                 verdict="refused",
-                issues=(
-                    CheckIssue(
-                        code=exc.code,
-                        severity="error",
-                        message=exc.reason,
-                        suggestion=exc.next_step,
-                    ),
-                ),
-                coverage=CheckCoverage(
-                    pdf_page_checks_run=False,
-                    notes=(exc.reason,),
-                ),
+                issues=(_refusal_issue(exc.code, exc.reason, exc.next_step),),
+                coverage=CheckCoverage(pdf_page_checks_run=False, notes=(exc.reason,)),
                 summary=f"Refused: {exc.reason} {exc.next_step}",
             )
         return _LoadedCheckInput(
@@ -227,28 +253,11 @@ def _load_check_input(
     coverage_notes: list[str] = []
     if isinstance(target, TextDraftInput):
         if target.references.strip():
-            body_paras = [
-                DocxParagraph(
-                    index=i,
-                    text=strip_control_and_bidi(line).strip(),
-                    runs=(TextRun(strip_control_and_bidi(line).strip()),),
-                )
-                for i, line in enumerate(target.body.splitlines())
-                if strip_control_and_bidi(line).strip()
-            ]
-            ref_lines = [
-                strip_control_and_bidi(line).strip()
-                for line in target.references.splitlines()
-                if strip_control_and_bidi(line).strip()
-            ]
-            ref_paras: list[DocxParagraph] = []
-            for i, line in enumerate(ref_lines):
-                if is_reference_heading_line(line) and i == 0:
-                    continue
-                if is_appendix_stop_line(line):
-                    coverage_notes.append(f"Stopped References scan at '{line}'.")
-                    break
-                ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+            body_paras, ref_paras, _heading, post_ref = _split_explicit_references(
+                target, strip_controls=True, collect_post_ref=False
+            )
+            if post_ref:
+                coverage_notes.append(f"Stopped References scan at '{post_ref[0]}'.")
             return _LoadedCheckInput(
                 snapshot=None,
                 from_docx=False,
@@ -569,19 +578,13 @@ def _build_check_report(
     coverage_notes: Sequence[str],
     pdf_checks_run: bool,
 ) -> CheckReport:
-    snapshot = loaded.snapshot
     meta = plugin.metadata
-    coverage = CheckCoverage(
-        body_paragraphs_scanned=len(loaded.body_paras),
-        tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
-        references_scanned=len(loaded.ref_paras),
-        footnotes_scanned=0,
-        text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
-        citation_manager_fields_detected=(
-            snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
-        ),
+    coverage = _make_coverage(
+        loaded.snapshot,
+        loaded.body_paras,
+        loaded.ref_paras,
+        coverage_notes,
         pdf_page_checks_run=pdf_checks_run,
-        notes=tuple(coverage_notes),
     )
 
     actionable = [i for i in issues if i.severity in {"error", "warning"}]
@@ -706,16 +709,26 @@ def _refuse_convert(
         target_style_id=target_style_id,
         verdict="refused",
         prose_words_changed=0,
-        issues=(
-            CheckIssue(
-                code=code,
-                severity="error",
-                message=reason,
-                suggestion=next_step,
-            ),
-        ),
+        issues=(_refusal_issue(code, reason, next_step),),
         coverage=cov,
         summary=f"Refused: {reason} {next_step}".strip(),
+    )
+
+
+def _refuse_from_docx_error(
+    exc: DocxRefusalError,
+    *,
+    source_style_id: str,
+    target_style_id: str,
+    coverage: CheckCoverage | None = None,
+) -> ConvertReport:
+    return _refuse_convert(
+        source_style_id=source_style_id,
+        target_style_id=target_style_id,
+        code=exc.code,
+        reason=exc.reason,
+        next_step=exc.next_step,
+        coverage=coverage,
     )
 
 
@@ -874,12 +887,8 @@ def _validate_convert_output_path(
     try:
         reject_symlink_chain(out_path)
     except DocxRefusalError as exc:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code=exc.code,
-            reason=exc.reason,
-            next_step=exc.next_step,
+        return _refuse_from_docx_error(
+            exc, source_style_id=source_style_id, target_style_id=target_style_id
         )
     if isinstance(target, Path) and out_path.resolve() == target.resolve():
         return _refuse_convert(
@@ -907,55 +916,52 @@ def _refuse_unsupported_docx_snapshot(
     target_style_id: str,
     allow_flatten_fields: bool,
 ) -> ConvertReport | None:
-    if snapshot.has_tracked_changes:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="tracked-changes-refused",
-            reason="This Word document contains active Track Changes, which cannot be preserved safely during style conversion.",
-            next_step="Accept or reject all Track Changes in Word, save a clean copy, and run convert again.",
-            coverage=snapshot.coverage,
-        )
-    if snapshot.has_comments:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="comments-refused",
-            reason=f"This Word document contains {snapshot.comment_count} unresolved Word comment(s), which cannot be preserved safely during conversion.",
-            next_step="Resolve or remove margin comments in Word and run convert again.",
-            coverage=snapshot.coverage,
-        )
-    if snapshot.has_footnotes or snapshot.has_endnotes:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="footnotes-endnotes-refused",
-            reason="This Word document contains footnotes or endnotes, which are outside scoped author-date conversion.",
-            next_step="Convert footnote/endnote citations manually or remove footnotes/endnotes before converting.",
-            coverage=snapshot.coverage,
-        )
-    if snapshot.has_text_boxes:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="text-boxes-refused",
-            reason=f"This Word document contains {snapshot.text_box_count} text box(es), which cannot be safely converted automatically.",
-            next_step="Move text out of text boxes into regular paragraphs before converting.",
-            coverage=snapshot.coverage,
-        )
+    checks: list[tuple[bool, str, str, str]] = [
+        (
+            snapshot.has_tracked_changes,
+            "tracked-changes-refused",
+            "This Word document contains active Track Changes, which cannot be preserved safely during style conversion.",
+            "Accept or reject all Track Changes in Word, save a clean copy, and run convert again.",
+        ),
+        (
+            snapshot.has_comments,
+            "comments-refused",
+            f"This Word document contains {snapshot.comment_count} unresolved Word comment(s), which cannot be preserved safely during conversion.",
+            "Resolve or remove margin comments in Word and run convert again.",
+        ),
+        (
+            snapshot.has_footnotes or snapshot.has_endnotes,
+            "footnotes-endnotes-refused",
+            "This Word document contains footnotes or endnotes, which are outside scoped author-date conversion.",
+            "Convert footnote/endnote citations manually or remove footnotes/endnotes before converting.",
+        ),
+        (
+            snapshot.has_text_boxes,
+            "text-boxes-refused",
+            f"This Word document contains {snapshot.text_box_count} text box(es), which cannot be safely converted automatically.",
+            "Move text out of text boxes into regular paragraphs before converting.",
+        ),
+    ]
     if snapshot.third_party_citation_fields and not allow_flatten_fields:
         managers = ", ".join(snapshot.third_party_citation_fields)
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="citation-manager-fields-refused",
-            reason=f"This Word document contains live citation-manager fields ({managers}).",
-            next_step=(
-                f"Switch the referencing style directly inside {managers}, or pass "
-                "allow_flatten_fields=True to convert a flattened copy."
-            ),
-            coverage=snapshot.coverage,
+        checks.append(
+            (
+                True,
+                "citation-manager-fields-refused",
+                f"This Word document contains live citation-manager fields ({managers}).",
+                f"Switch the referencing style directly inside {managers}, or pass allow_flatten_fields=True to convert a flattened copy.",
+            )
         )
+    for triggered, code, reason, next_step in checks:
+        if triggered:
+            return _refuse_convert(
+                source_style_id=source_style_id,
+                target_style_id=target_style_id,
+                code=code,
+                reason=reason,
+                next_step=next_step,
+                coverage=snapshot.coverage,
+            )
     return None
 
 
@@ -970,12 +976,8 @@ def _load_convert_input(
         try:
             snapshot = read_docx(target)
         except DocxRefusalError as exc:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code=exc.code,
-                reason=exc.reason,
-                next_step=exc.next_step,
+            return _refuse_from_docx_error(
+                exc, source_style_id=requested_source, target_style_id=target_style_id
             )
         refusal = _refuse_unsupported_docx_snapshot(
             snapshot,
@@ -1004,33 +1006,13 @@ def _load_convert_input(
     coverage_notes = []
     if isinstance(target, TextDraftInput):
         if target.references.strip():
-            body_paras = [
-                DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
-                for i, line in enumerate(target.body.splitlines())
-                if line.strip()
-            ]
-            ref_lines_raw = [
-                line.strip() for line in target.references.splitlines() if line.strip()
-            ]
-            ref_paras: list[DocxParagraph] = []
-            post_ref_lines: list[str] = []
-            ref_heading = ""
-            in_post = False
-            for i, line in enumerate(ref_lines_raw):
-                if in_post:
-                    post_ref_lines.append(line)
-                    continue
-                if is_reference_heading_line(line) and i == 0:
-                    ref_heading = line
-                    continue
-                if is_appendix_stop_line(line):
-                    in_post = True
-                    post_ref_lines.append(line)
-                    coverage_notes.append(
-                        f"Preserved post-references section starting at '{line}'."
-                    )
-                    continue
-                ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+            body_paras, ref_paras, ref_heading, post_ref_lines = _split_explicit_references(
+                target, strip_controls=False, collect_post_ref=True
+            )
+            if post_ref_lines:
+                coverage_notes.append(
+                    f"Preserved post-references section starting at '{post_ref_lines[0]}'."
+                )
             return _LoadedConvertInput(
                 snapshot=None,
                 body_paras=body_paras,
@@ -1240,6 +1222,22 @@ def _link_convert_citations(
     linked_targets: list[tuple[bool, int, ParseCandidate, CitationCluster]] = []
     occ_counter = 0
 
+    def _record(
+        code: str,
+        severity: Literal["error", "warning", "info"],
+        msg: str,
+        loc: str,
+        suggestion: str,
+        *,
+        note: str | None = None,
+    ) -> None:
+        issues.append(
+            CheckIssue(
+                code=code, severity=severity, message=msg, location=loc, suggestion=suggestion
+            )
+        )
+        before_you_submit.append(note if note is not None else f"{loc}: {msg}")
+
     for is_table, group in ((False, body_parsed_cits), (True, table_parsed_cits)):
         for para, cands in group:
             loc_label = (
@@ -1255,39 +1253,26 @@ def _link_convert_citations(
                 if mm_idx is not None:
                     matched_mismatches.add(mm_idx)
                     citations_unchanged += 1
-                    msg = (
+                    _record(
+                        "citation-field-mismatch",
+                        "error",
                         f"Left citation {cand.raw_text} untouched at {loc_label} because its "
-                        "visible text conflicts with the underlying Word citation field."
+                        "visible text conflicts with the underlying Word citation field.",
+                        loc_label,
+                        "Refresh or re-insert this citation field in Word.",
                     )
-                    issues.append(
-                        CheckIssue(
-                            code="citation-field-mismatch",
-                            severity="error",
-                            message=msg,
-                            location=loc_label,
-                            suggestion="Refresh or re-insert this citation field in Word.",
-                        )
-                    )
-                    before_you_submit.append(f"{loc_label}: {msg}")
                     continue
 
                 if cand.extra.get("partial_cluster") or cand.cluster is None:
                     citations_unchanged += 1
-                    msg = (
+                    _record(
+                        "partial-cluster-unresolved",
+                        "warning",
                         f"Left multi-citation parenthesis {cand.raw_text} untouched at {loc_label} "
-                        "because part of the cluster could not be parsed cleanly."
-                    )
-                    issues.append(
-                        CheckIssue(
-                            code="partial-cluster-unresolved",
-                            severity="warning",
-                            message=msg,
-                            location=loc_label,
-                            suggestion=f"Update {cand.raw_text} manually to {target_meta.display_name}.",
-                        )
-                    )
-                    before_you_submit.append(
-                        f"{loc_label}: Review and convert {cand.raw_text} manually."
+                        "because part of the cluster could not be parsed cleanly.",
+                        loc_label,
+                        f"Update {cand.raw_text} manually to {target_meta.display_name}.",
+                        note=f"{loc_label}: Review and convert {cand.raw_text} manually.",
                     )
                     continue
 
@@ -1336,16 +1321,13 @@ def _link_convert_citations(
                             f"Left {cand.raw_text} untouched at {loc_label}: no matching entry "
                             "was found in the parsed References list."
                         )
-                    issues.append(
-                        CheckIssue(
-                            code=code,
-                            severity="warning",
-                            message=msg,
-                            location=loc_label,
-                            suggestion=f"Verify and convert {cand.raw_text} manually.",
-                        )
+                    _record(
+                        code,
+                        "warning",
+                        msg,
+                        loc_label,
+                        f"Verify and convert {cand.raw_text} manually.",
                     )
-                    before_you_submit.append(f"{loc_label}: {msg}")
                     continue
 
                 new_cluster = CitationCluster(
@@ -1361,20 +1343,14 @@ def _link_convert_citations(
     for mm_idx, mm in enumerate(field_mismatches):
         if mm_idx in matched_mismatches:
             continue
-        msg = (
+        _record(
+            "citation-field-mismatch",
+            "error",
             f"Broken or mismatched citation field at {mm.location}: "
-            f"visible text '{mm.visible_text or '(empty)'}'."
+            f"visible text '{mm.visible_text or '(empty)'}'.",
+            mm.location,
+            "Refresh or re-insert this citation field in Word.",
         )
-        issues.append(
-            CheckIssue(
-                code="citation-field-mismatch",
-                severity="error",
-                message=msg,
-                location=mm.location,
-                suggestion="Refresh or re-insert this citation field in Word.",
-            )
-        )
-        before_you_submit.append(f"{mm.location}: {msg}")
 
     return _LinkedConvertCitations(
         linked_targets=linked_targets,
@@ -1535,16 +1511,15 @@ def _apply_convert_output(
     prose_words_changed = 0
 
     if isinstance(target, Path):
-        for p in loaded.body_paras:
-            reps = rendered.body_replacements.get(p.index)
-            if reps:
-                _new_txt, diff = apply_text_replacements(p.text, reps)
-                prose_words_changed += diff
-        for p in loaded.table_paras:
-            reps = rendered.table_replacements.get(p.index)
-            if reps:
-                _new_txt, diff = apply_text_replacements(p.text, reps)
-                prose_words_changed += diff
+        for paras, rep_map in (
+            (loaded.body_paras, rendered.body_replacements),
+            (loaded.table_paras, rendered.table_replacements),
+        ):
+            for p in paras:
+                reps = rep_map.get(p.index)
+                if reps:
+                    _new_txt, diff = apply_text_replacements(p.text, reps)
+                    prose_words_changed += diff
 
         written_docx = ""
         if out_path is not None:
@@ -1564,12 +1539,10 @@ def _apply_convert_output(
                 )
                 written_docx = str(saved)
             except DocxRefusalError as exc:
-                return _refuse_convert(
+                return _refuse_from_docx_error(
+                    exc,
                     source_style_id=source_style_id,
                     target_style_id=target_style_id,
-                    code=exc.code,
-                    reason=exc.reason,
-                    next_step=exc.next_step,
                     coverage=loaded.snapshot.coverage if loaded.snapshot is not None else None,
                 )
             for loc_label, skipped_rep in docx_skipped_spans:
@@ -1638,18 +1611,12 @@ def _build_convert_report(
 ) -> ConvertReport:
     source_meta = source_plugin.metadata
     target_meta = target_plugin.metadata
-    snapshot = loaded.snapshot
-    coverage = CheckCoverage(
-        body_paragraphs_scanned=len(loaded.body_paras),
-        tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
-        references_scanned=len(loaded.ref_paras),
-        footnotes_scanned=0,
-        text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
-        citation_manager_fields_detected=(
-            snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
-        ),
+    coverage = _make_coverage(
+        loaded.snapshot,
+        loaded.body_paras,
+        loaded.ref_paras,
+        loaded.coverage_notes,
         pdf_page_checks_run=False,
-        notes=tuple(loaded.coverage_notes),
     )
 
     items_left_unchanged = applied.citations_unchanged + rendered.references_unchanged
