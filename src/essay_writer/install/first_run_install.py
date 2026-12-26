@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -24,7 +23,10 @@ from typing import Any, BinaryIO
 from essay_writer.install import first_run_host, host_env, mac_handoff, subprocess_helpers
 from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import (
+    BUILD_REQUIREMENTS,
     RESIDUALS,
+    RUNTIME_REQUIREMENTS,
+    SHA256_HEX,
     Enable,
     PipRunner,
     clone_url,
@@ -38,8 +40,6 @@ from essay_writer.workspace import durable, zip_guard
 from essay_writer.workspace import paths as essay_paths
 
 INSTALL_DIRNAME = "essay-writer-install"
-BUILD_REQUIREMENTS = "requirements-build.txt"
-RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
 # Reported as the checksum source when a SHA256SUMS file sits beside the zip but
 # does not name it. It is a constant so the caller can recognise the case and
 # explain it, and so the wording lives in one place.
@@ -59,7 +59,6 @@ GROK_INSTALL_NEEDS_CONSENT = "grok-install-needs-consent"
 GROK_INSTALL_NEEDS_HASH = "grok-install-needs-hash"
 GROK_INSTALL_HASH_MISMATCH = "grok-install-hash-mismatch"
 GROK_VERSION_NOT_UNIFIED = "grok-version-not-unified"
-SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 GROK_MANUAL_INSTALL = (
     f"curl -fsS {GROK_INSTALL_URL} -o grok-install.sh\n"
     "shasum -a 256 grok-install.sh  # Linux: sha256sum grok-install.sh\n"
@@ -85,7 +84,7 @@ def _confined_member_target(dest: Path, parts: tuple[str, ...], raw_name: str) -
     return target
 
 
-def _open_nofollow_write(path: Path) -> BinaryIO:
+def open_nofollow_write(path: Path) -> BinaryIO:
     """Open ``path`` for creation/truncation without following a symlink."""
     flags = (
         os.O_WRONLY
@@ -98,6 +97,10 @@ def _open_nofollow_write(path: Path) -> BinaryIO:
         flags |= os.O_CLOEXEC
     fd = os.open(path, flags, 0o644)
     return os.fdopen(fd, "wb")
+
+
+_open_nofollow_write = open_nofollow_write
+_project_root = host_env.find_project_root
 
 
 def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> None:
@@ -177,29 +180,6 @@ def _safe_extract(
             shutil.rmtree(stage_dir, ignore_errors=True)
 
 
-def _declares_essay_writer(text: str) -> bool:
-    return 'name = "essay-writer"' in text or "name = 'essay-writer'" in text
-
-
-def _project_root(dest: Path) -> Path | None:
-    matches = [path.parent for path in dest.rglob("pyproject.toml")]
-    if (dest / "pyproject.toml").is_file() and dest not in matches:
-        matches.append(dest)
-    named = []
-    for root in matches:
-        try:
-            text = (root / "pyproject.toml").read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if _declares_essay_writer(text):
-            named.append(root)
-    pool = named or matches
-    if not pool:
-        return None
-    pool.sort(key=lambda path: len(path.resolve().relative_to(dest.resolve()).parts))
-    return pool[0]
-
-
 def _archive_project_root(source: Path, dest: Path) -> Path | None:
     """The project folder this zip creates, read from the archive itself.
 
@@ -229,7 +209,7 @@ def _archive_project_root(source: Path, dest: Path) -> Path | None:
                 text = raw_pyproject.decode("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            candidates.append((target.parent, _declares_essay_writer(text)))
+            candidates.append((target.parent, host_env.declares_essay_writer(text)))
     if not candidates:
         return None
     pool = [path for path, named in candidates if named] or [path for path, _named in candidates]
@@ -312,12 +292,7 @@ def _install_commands() -> list[list[str]]:
     when ``pip`` is absent from ``sys.executable`` (for example, an unseeded
     ``uv`` virtual environment).
     """
-    return [
-        host_env.pip_install_command(
-            ["--require-hashes", "-r", BUILD_REQUIREMENTS, "-r", RUNTIME_REQUIREMENTS]
-        ),
-        host_env.pip_install_command(["--no-deps", "--no-build-isolation", "-e", "."]),
-    ]
+    return host_env.pinned_install_commands(["-e", "."])
 
 
 def _copy_and_sha256(source: Path, dest: Path) -> str:
@@ -361,12 +336,7 @@ def _zip_has_requirement(path: Path, requirement_name: str) -> bool:
         return True
 
 
-def _expected_upload_sha256(value: str | None = None) -> str | None:
-    """A 64-character hex pin for the uploaded zip, or None. An invalid pin is not a pin."""
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip().casefold()
-    return normalized if SHA256_HEX.fullmatch(normalized) else None
+_expected_upload_sha256 = host_env.normalize_sha256
 
 
 def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, str | None]:
@@ -449,18 +419,33 @@ def grok_install_consent(allow: bool | None = None) -> bool:
     return value.strip().casefold() in {"1", "true", "yes", "on"}
 
 
+def _grok_error(
+    reason: str,
+    stderr: str,
+    *,
+    stdout: str = "",
+    sha256: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "returncode": 1,
+        "stdout": stdout,
+        "stderr": stderr,
+        "reason": reason,
+        "url": GROK_INSTALL_URL,
+        "sha256": sha256,
+        **extra,
+    }
+
+
 def _download_grok_installer() -> dict[str, Any]:
     """Download the installer to a temp file with a fixed argv. No shell, no execution."""
     curl = shutil.which("curl")
     if not curl:
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "curl is not on PATH, so the installer was not downloaded",
-            "reason": "grok-install-curl-missing",
-            "url": GROK_INSTALL_URL,
-            "sha256": None,
-        }
+        return _grok_error(
+            "grok-install-curl-missing",
+            "curl is not on PATH, so the installer was not downloaded",
+        )
     folder = Path(tempfile.mkdtemp(prefix="essay-writer-grok-"))
     target = folder / "grok-install.sh"
     try:
@@ -492,48 +477,27 @@ def _download_grok_installer() -> dict[str, Any]:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": f"download-failed: {exc}",
-            "reason": "grok-install-download-failed",
-            "url": GROK_INSTALL_URL,
-            "sha256": None,
-        }
+        return _grok_error("grok-install-download-failed", f"download-failed: {exc}")
     if completed.returncode != 0 or durable.is_link(target) or not target.is_file():
         shutil.rmtree(folder, ignore_errors=True)
-        return {
-            "returncode": 1,
-            "stdout": (completed.stdout or "")[-500:],
-            "stderr": (completed.stderr or "")[-500:] or "download-failed",
-            "reason": "grok-install-download-failed",
-            "url": GROK_INSTALL_URL,
-            "sha256": None,
-        }
+        return _grok_error(
+            "grok-install-download-failed",
+            (completed.stderr or "")[-500:] or "download-failed",
+            stdout=(completed.stdout or "")[-500:],
+        )
     try:
         size = target.stat().st_size
         if size > MAX_GROK_INSTALLER_BYTES:
             shutil.rmtree(folder, ignore_errors=True)
-            return {
-                "returncode": 1,
-                "stdout": "",
-                "stderr": f"download-failed: installer exceeded {MAX_GROK_INSTALLER_BYTES} bytes",
-                "reason": "grok-install-download-failed",
-                "url": GROK_INSTALL_URL,
-                "sha256": None,
-            }
+            return _grok_error(
+                "grok-install-download-failed",
+                f"download-failed: installer exceeded {MAX_GROK_INSTALLER_BYTES} bytes",
+            )
         payload = target.read_bytes()
         target.chmod(stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": f"download-failed: {exc}",
-            "reason": "grok-install-download-failed",
-            "url": GROK_INSTALL_URL,
-            "sha256": None,
-        }
+        return _grok_error("grok-install-download-failed", f"download-failed: {exc}")
     return {
         "returncode": 0,
         "stdout": "",
@@ -553,10 +517,7 @@ def _expected_grok_sha256(value: str | None = None) -> str | None:
     waits for an explicit hash instead of trusting the download.
     """
     candidate = value if value is not None else os.environ.get(GROK_INSTALL_SHA256_ENV)
-    if not isinstance(candidate, str):
-        return None
-    normalized = candidate.strip().casefold()
-    return normalized if SHA256_HEX.fullmatch(normalized) else None
+    return host_env.normalize_sha256(candidate)
 
 
 def _run_grok_installer(expected_sha256: str | None = None) -> dict[str, Any]:
@@ -573,40 +534,35 @@ def _run_grok_installer(expected_sha256: str | None = None) -> dict[str, Any]:
     script = Path(str(download["path"]))
     digest = str(download["sha256"])
     pinned = _expected_grok_sha256(expected_sha256)
+    base_extra: dict[str, Any] = {
+        "path": str(script),
+        "bytes": download.get("bytes"),
+        "executed": False,
+    }
     if pinned is None:
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "nothing was executed: execution needs an expected SHA-256",
-            "reason": GROK_INSTALL_NEEDS_HASH,
-            "url": GROK_INSTALL_URL,
-            "path": str(script),
-            "sha256": digest,
-            "bytes": download.get("bytes"),
-            "executed": False,
-            "instruction": (
+        return _grok_error(
+            GROK_INSTALL_NEEDS_HASH,
+            "nothing was executed: execution needs an expected SHA-256",
+            sha256=digest,
+            instruction=(
                 "The installer was downloaded and hashed but not run. Check that hash, "
                 f"then rerun setup with --grok-sha256 {digest} "
                 f"(or set {GROK_INSTALL_SHA256_ENV}={digest}) to run this exact file."
             ),
-        }
+            **base_extra,
+        )
     if pinned != digest:
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "downloaded installer did not match the expected SHA-256",
-            "reason": GROK_INSTALL_HASH_MISMATCH,
-            "url": GROK_INSTALL_URL,
-            "path": str(script),
-            "sha256": digest,
-            "bytes": download.get("bytes"),
-            "expected_sha256": pinned,
-            "executed": False,
-            "instruction": (
+        return _grok_error(
+            GROK_INSTALL_HASH_MISMATCH,
+            "downloaded installer did not match the expected SHA-256",
+            sha256=digest,
+            expected_sha256=pinned,
+            instruction=(
                 "The downloaded file did not match the expected SHA-256, so nothing ran. "
                 "Rerun the download later or install manually; do not run this file."
             ),
-        }
+            **base_extra,
+        )
     shell = shutil.which("bash") or "/bin/bash"
     try:
         completed = subprocess.run(
@@ -618,18 +574,13 @@ def _run_grok_installer(expected_sha256: str | None = None) -> dict[str, Any]:
             shell=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {
-            "returncode": 1,
-            "stdout": "",
-            "stderr": str(exc),
-            "reason": "grok-install-failed",
-            "url": GROK_INSTALL_URL,
-            "path": str(script),
-            "sha256": digest,
-            "bytes": download.get("bytes"),
-            "expected_sha256": pinned,
-            "executed": False,
-        }
+        return _grok_error(
+            "grok-install-failed",
+            str(exc),
+            sha256=digest,
+            expected_sha256=pinned,
+            **base_extra,
+        )
     return {
         "returncode": completed.returncode,
         "stdout": (completed.stdout or "")[-500:],

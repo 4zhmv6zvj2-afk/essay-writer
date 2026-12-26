@@ -840,6 +840,10 @@ def _mac_copy_folder(
     return (mac_dir_fn or mac_deliverables_dir)()
 
 
+def _copy_fail(source: Path | str, reason: str) -> dict[str, Any]:
+    return {"ok": False, "copied": False, "source": str(source), "reason": reason}
+
+
 def copy_deliverable_to_mac(
     source: Path,
     *,
@@ -870,42 +874,19 @@ def copy_deliverable_to_mac(
                 reject_backslash_root=True,
             )
     except ValueError as exc:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": raw_source,
-            "reason": str(exc),
-        }
+        return _copy_fail(raw_source, str(exc))
     anchored_source = path if path.is_absolute() else (Path.cwd() / path)
     if _has_symlink_ancestor(anchored_source):
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Symbolic links are not copied.",
-        }
+        return _copy_fail(path, "Symbolic links are not copied.")
     if internal_volume(anchored_source):
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Files on protected volumes are not copied.",
-        }
+        return _copy_fail(path, "Files on protected volumes are not copied.")
     if is_blocked_handoff_filename(path.name):
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Internal or hidden files are not copied.",
-        }
+        return _copy_fail(path, "Internal or hidden files are not copied.")
     if path.is_dir():
         if confine_source_to_workspace:
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "Provide a single compiled deliverable file rather than a folder.",
-            }
+            return _copy_fail(
+                path, "Provide a single compiled deliverable file rather than a folder."
+            )
         files = [
             child
             for child in sorted(path.iterdir())
@@ -935,36 +916,18 @@ def copy_deliverable_to_mac(
             "files": copies,
         }
     if path.suffix.lower() not in DELIVERABLE_SUFFIXES:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Only a Word .docx or a .zip is copied.",
-        }
+        return _copy_fail(path, "Only a Word .docx or a .zip is copied.")
     if not path.is_file():
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "That deliverable is not a file.",
-        }
+        return _copy_fail(path, "That deliverable is not a file.")
     if confine_source_to_workspace:
         try:
             essays_root = (workspace_root() / SETUP_DIRNAME).resolve()
             if not anchored_source.resolve().is_relative_to(essays_root):
-                return {
-                    "ok": False,
-                    "copied": False,
-                    "source": str(path),
-                    "reason": "Only deliverables inside the essay workspace can be copied.",
-                }
+                return _copy_fail(
+                    path, "Only deliverables inside the essay workspace can be copied."
+                )
         except OSError:
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "That deliverable path is not valid.",
-            }
+            return _copy_fail(path, "That deliverable path is not valid.")
     generated = bool(trusted_generated) or _app_generated_deliverable(path)
     folder = _mac_copy_folder(path, mac_dir, mac_dir_fn=mac_dir_fn, seq_dir_fn=seq_dir_fn)
     if folder is None:
@@ -983,30 +946,15 @@ def copy_deliverable_to_mac(
         confine_to_handoff_root=confine_to_handoff_root,
     )
     if unsafe is not None:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": unsafe,
-        }
+        return _copy_fail(path, unsafe)
     do_remember = remember_fn or remember_mac_deliverable
     try:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / path.name
         if is_link(target):
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "The Mac copy path is a symbolic link.",
-            }
+            return _copy_fail(path, "The Mac copy path is a symbolic link.")
         if target.exists() and not target.is_file():
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "The Mac copy path is a folder.",
-            }
+            return _copy_fail(path, "The Mac copy path is a folder.")
         if path.resolve() == target.resolve():
             cleared = _clear_delivered(target, generated=generated)
             do_remember(path, target)
@@ -1028,12 +976,7 @@ def copy_deliverable_to_mac(
             _quarantine.copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)
     except OSError:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Could not copy the deliverable to the Mac folder.",
-        }
+        return _copy_fail(path, "Could not copy the deliverable to the Mac folder.")
     do_remember(path, target)
     return {
         "ok": True,
