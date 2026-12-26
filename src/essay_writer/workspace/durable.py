@@ -31,9 +31,6 @@ from essay_writer.workspace.windows_acl import (
     create_secret_temp_file_win32,
 )
 
-# Cross-process locks use POSIX fcntl on macOS/Linux and Win32 LockFileEx on
-# Windows. Both branches stay guarded at module level so durable.py imports
-# only pure-stdlib sibling leaves with zero deferred external imports.
 try:
     import fcntl
 except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test
