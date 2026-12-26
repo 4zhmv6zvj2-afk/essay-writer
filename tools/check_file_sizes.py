@@ -98,7 +98,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/mac_keys_dialog.py": 1181,
     "src/essay_writer/install/setup.py": 811,
     "src/essay_writer/install/update.py": 1084,
-    "src/essay_writer/mcp/common.py": 967,
+    "src/essay_writer/mcp/common.py": 966,
     "src/essay_writer/mcp/confirm_mw.py": 669,
     "src/essay_writer/mcp/popup_copy.py": 1737,
     "src/essay_writer/mcp/schemas.py": 1122,
