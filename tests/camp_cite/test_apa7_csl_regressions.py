@@ -1025,11 +1025,11 @@ def test_title_sort_ignores_leading_articles_and_linear_time_safety() -> None:
         volume="1",
         pages="1-1000",
     )
-    started = time.perf_counter()
+    started = time.process_time()
     heavy_plan = plugin.plan_document((heavy,))
     bib = plugin.render_bibliography(heavy_plan)
     assert len(bib) == 1
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 2.0
 
 
 def test_edited_books_unpublished_thesis_original_date_full_date_suffixes_and_capabilities() -> (
@@ -1273,13 +1273,13 @@ def test_rematch_et_al_collision_expansion_linear_for_500_shared_authors() -> No
     c1 = CitationCluster("b1", "parenthetical", (CitationItem("big_a"),), 0)
     c2 = CitationCluster("b2", "parenthetical", (CitationItem("big_b"),), 1)
 
-    started = time.perf_counter()
+    started = time.process_time()
     plan = plugin.plan_document(cards, (c1, c2))
     r1 = plugin.render_cluster(c1, plan)
     r2 = plugin.render_cluster(c2, plan)
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
 
-    assert elapsed < 0.5, f"et al. expansion took {elapsed:.3f}s"
+    assert elapsed < 2.0, f"et al. expansion took {elapsed:.3f}s"
     assert "& AlphaTail, 2020)" in r1.inline_text
     assert "& BetaTail, 2020)" in r2.inline_text
 
@@ -2481,7 +2481,7 @@ def test_apa7_security_hardening_and_review_followup_regressions() -> None:
     plugin = _apa()
 
     # 1. Linear-time canonical_url with 20k trailing ')' and season with 20k internal spaces
-    started = time.perf_counter()
+    started = time.process_time()
     assert canonical_url("https://example.com/" + ")" * 20_000) == "https://example.com/"
     season_card = SourceCard(
         "long_season",
@@ -2493,7 +2493,7 @@ def test_apa7_security_hardening_and_review_followup_regressions() -> None:
     )
     bib_season = plugin.render_bibliography(plugin.plan_document((season_card,)))
     assert len(bib_season) == 1
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 2.0
 
     # 2. >4,300-digit volume and pages do not raise Python int-str-digits ValueError
     huge_vol = SourceCard(

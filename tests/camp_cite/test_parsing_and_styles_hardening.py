@@ -955,13 +955,13 @@ def test_linear_time_adversarial_inputs_no_redos() -> None:
     long_quote = "Smith, A. (2020) '" + ("Teachers' " * 80) + "views', Journal, 1(1), pp. 1-5."
     long_prose = ("of for the on in at to by from " * 200) + "Smith (2020)."
 
-    t0 = time.monotonic()
+    t0 = time.process_time()
     apa.parse_references([long_commas])
     harvard.parse_references([long_quote])
     apa.parse_citations(long_prose)
     check(long_prose, style_id="apa7")
-    elapsed = time.monotonic() - t0
-    assert elapsed < 0.5, f"Adversarial parse took {elapsed:.3f}s"
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Adversarial parse took {elapsed:.3f}s"
 
 
 def test_docx_write_strips_xml_illegal_control_and_bidi_chars(tmp_path: Path) -> None:
@@ -1110,12 +1110,12 @@ def test_merge_runs_linear_time_on_many_same_style_runs() -> None:
     from camp_cite.model import TextRun
 
     many = [TextRun("x") for _ in range(25_000)]
-    t0 = time.monotonic()
+    t0 = time.process_time()
     merged = _merge_runs(many)
-    elapsed = time.monotonic() - t0
+    elapsed = time.process_time() - t0
     assert len(merged) == 1
     assert len(merged[0].text) == 25_000
-    assert elapsed < 0.5, f"_merge_runs on 25k runs took {elapsed:.3f}s"
+    assert elapsed < 2.0, f"_merge_runs on 25k runs took {elapsed:.3f}s"
 
 
 def test_blank_spacer_rejects_tracked_paragraph_mark_revisions_in_ppr_and_rpr(

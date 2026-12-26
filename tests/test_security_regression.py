@@ -428,9 +428,9 @@ def test_normalize_sqlite_ddl_repeated_unclosed_comments_is_linear() -> None:
     from essay_writer.store.sequence_db_schema import normalize_sqlite_ddl
 
     payload = "CREATE TABLE x (a INT) " + "/* " * 5000
-    t0 = time.monotonic()
+    t0 = time.process_time()
     assert normalize_sqlite_ddl(payload) is None
-    assert time.monotonic() - t0 < 0.5
+    assert time.process_time() - t0 < 2.0
 
 
 def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:

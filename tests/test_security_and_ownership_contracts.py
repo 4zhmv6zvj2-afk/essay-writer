@@ -460,6 +460,8 @@ def test_update_prompt_snapshot_accepts_write_flag_in_help() -> None:
 
 
 _TIMING_CLOCKS = frozenset({"perf_counter", "monotonic", "process_time"})
+_WALL_CLOCK_FUNCS = frozenset({"perf_counter", "monotonic", "perf_counter_ns", "monotonic_ns"})
+_REAL_WALL_WAIT_NAMES = frozenset({"sleep", "Thread", "Popen", "Process", "wait"})
 
 
 def _is_time_clock_call(node: ast.AST) -> bool:
@@ -470,6 +472,305 @@ def _is_time_clock_call(node: ast.AST) -> bool:
         and node.func.value.id == "time"
         and node.func.attr in _TIMING_CLOCKS
     )
+
+
+def _collect_wall_clock_bindings(
+    node: ast.AST,
+) -> tuple[set[str], set[str]]:
+    time_aliases: set[str] = {"time"}
+    direct_wall_funcs: set[str] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Import):
+            for alias in sub.names:
+                if alias.name == "time":
+                    time_aliases.add(alias.asname or "time")
+        elif isinstance(sub, ast.ImportFrom) and sub.module == "time":
+            for alias in sub.names:
+                if alias.name in _WALL_CLOCK_FUNCS:
+                    direct_wall_funcs.add(alias.asname or alias.name)
+    return time_aliases, direct_wall_funcs
+
+
+def _is_wall_clock_call(
+    node: ast.AST,
+    time_aliases: set[str],
+    direct_wall_funcs: set[str],
+) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id in time_aliases
+        and func.attr in _WALL_CLOCK_FUNCS
+    ):
+        return True
+    return isinstance(func, ast.Name) and func.id in direct_wall_funcs
+
+
+def _calls_real_wall_wait(scope: ast.AST) -> bool:
+    for node in ast.walk(scope):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = (
+            func.attr
+            if isinstance(func, ast.Attribute)
+            else (func.id if isinstance(func, ast.Name) else "")
+        )
+        if name in _REAL_WALL_WAIT_NAMES:
+            return True
+    return False
+
+
+def _is_wall_elapsed_expr(
+    node: ast.AST,
+    time_aliases: set[str],
+    direct_wall_funcs: set[str],
+    stamp_vars: set[str],
+    elapsed_vars: set[str],
+    list_vars: set[str],
+) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in elapsed_vars
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
+        return _is_wall_clock_call(node.left, time_aliases, direct_wall_funcs) or (
+            isinstance(node.left, ast.Name) and node.left.id in stamp_vars
+        )
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
+        return _is_wall_elapsed_expr(
+            node.left, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+        ) or _is_wall_elapsed_expr(
+            node.right, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+        )
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"max", "min", "sum"}
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id in list_vars
+    ):
+        return True
+    return (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in list_vars
+    )
+
+
+def _find_wall_clock_upper_bounds_in_expr(
+    expr: ast.AST,
+    time_aliases: set[str],
+    direct_wall_funcs: set[str],
+    stamp_vars: set[str],
+    elapsed_vars: set[str],
+    list_vars: set[str],
+    *,
+    negated: bool = False,
+) -> list[tuple[int, str]]:
+    hits: list[tuple[int, str]] = []
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        return _find_wall_clock_upper_bounds_in_expr(
+            expr.operand,
+            time_aliases,
+            direct_wall_funcs,
+            stamp_vars,
+            elapsed_vars,
+            list_vars,
+            negated=not negated,
+        )
+    if isinstance(expr, ast.BoolOp):
+        for val in expr.values:
+            hits.extend(
+                _find_wall_clock_upper_bounds_in_expr(
+                    val,
+                    time_aliases,
+                    direct_wall_funcs,
+                    stamp_vars,
+                    elapsed_vars,
+                    list_vars,
+                    negated=negated,
+                )
+            )
+        return hits
+    if isinstance(expr, ast.Compare):
+        lhs: ast.AST = expr.left
+        for op, rhs in zip(expr.ops, expr.comparators, strict=True):
+            lhs_ops = (ast.Gt, ast.GtE) if negated else (ast.Lt, ast.LtE)
+            rhs_ops = (ast.Lt, ast.LtE) if negated else (ast.Gt, ast.GtE)
+            if isinstance(op, lhs_ops) and _is_wall_elapsed_expr(
+                lhs, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+            ):
+                hits.append((expr.lineno, ast.unparse(expr)))
+            elif isinstance(op, rhs_ops) and _is_wall_elapsed_expr(
+                rhs, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+            ):
+                hits.append((expr.lineno, ast.unparse(expr)))
+            lhs = rhs
+    return hits
+
+
+def _scan_stmts_for_wall_clock_upper_bounds(
+    stmts: list[ast.stmt],
+    time_aliases: set[str],
+    direct_wall_funcs: set[str],
+    stamp_vars: set[str],
+    elapsed_vars: set[str],
+    list_vars: set[str],
+) -> list[tuple[int, str]]:
+    hits: list[tuple[int, str]] = []
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            value = stmt.value
+            targets = list(stmt.targets) if isinstance(stmt, ast.Assign) else [stmt.target]
+            if value is not None:
+                is_stamp = _is_wall_clock_call(value, time_aliases, direct_wall_funcs)
+                is_elapsed = not is_stamp and _is_wall_elapsed_expr(
+                    value, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+                )
+                is_list = (
+                    not is_stamp
+                    and not is_elapsed
+                    and isinstance(value, ast.ListComp)
+                    and _is_wall_elapsed_expr(
+                        value.elt,
+                        time_aliases,
+                        direct_wall_funcs,
+                        stamp_vars,
+                        elapsed_vars,
+                        list_vars,
+                    )
+                )
+                for target in targets:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    stamp_vars.discard(target.id)
+                    elapsed_vars.discard(target.id)
+                    list_vars.discard(target.id)
+                    if is_stamp:
+                        stamp_vars.add(target.id)
+                    elif is_elapsed:
+                        elapsed_vars.add(target.id)
+                    elif is_list:
+                        list_vars.add(target.id)
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr == "append"
+            and isinstance(stmt.value.func.value, ast.Name)
+            and len(stmt.value.args) == 1
+            and _is_wall_elapsed_expr(
+                stmt.value.args[0],
+                time_aliases,
+                direct_wall_funcs,
+                stamp_vars,
+                elapsed_vars,
+                list_vars,
+            )
+        ):
+            list_vars.add(stmt.value.func.value.id)
+        elif isinstance(stmt, ast.Assert):
+            hits.extend(
+                _find_wall_clock_upper_bounds_in_expr(
+                    stmt.test,
+                    time_aliases,
+                    direct_wall_funcs,
+                    stamp_vars,
+                    elapsed_vars,
+                    list_vars,
+                )
+            )
+        elif isinstance(stmt, ast.If):
+            branch_stamps: set[str] = set()
+            branch_elapsed: set[str] = set()
+            branch_lists: set[str] = set()
+            for branch in (stmt.body, stmt.orelse):
+                s_copy = set(stamp_vars)
+                e_copy = set(elapsed_vars)
+                l_copy = set(list_vars)
+                hits.extend(
+                    _scan_stmts_for_wall_clock_upper_bounds(
+                        branch, time_aliases, direct_wall_funcs, s_copy, e_copy, l_copy
+                    )
+                )
+                branch_stamps |= s_copy
+                branch_elapsed |= e_copy
+                branch_lists |= l_copy
+            stamp_vars |= branch_stamps
+            elapsed_vars |= branch_elapsed
+            list_vars |= branch_lists
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            hits.extend(
+                _scan_stmts_for_wall_clock_upper_bounds(
+                    stmt.body, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+                )
+            )
+            hits.extend(
+                _scan_stmts_for_wall_clock_upper_bounds(
+                    stmt.orelse,
+                    time_aliases,
+                    direct_wall_funcs,
+                    stamp_vars,
+                    elapsed_vars,
+                    list_vars,
+                )
+            )
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            hits.extend(
+                _scan_stmts_for_wall_clock_upper_bounds(
+                    stmt.body, time_aliases, direct_wall_funcs, stamp_vars, elapsed_vars, list_vars
+                )
+            )
+        elif isinstance(stmt, ast.Try):
+            for branch in (
+                stmt.body,
+                *[h.body for h in stmt.handlers],
+                stmt.orelse,
+                stmt.finalbody,
+            ):
+                hits.extend(
+                    _scan_stmts_for_wall_clock_upper_bounds(
+                        branch,
+                        time_aliases,
+                        direct_wall_funcs,
+                        stamp_vars,
+                        elapsed_vars,
+                        list_vars,
+                    )
+                )
+    return hits
+
+
+def _wall_clock_upper_bound_violations(tree: ast.Module) -> list[tuple[int, str]]:
+    mod_aliases, mod_direct = _collect_wall_clock_bindings(tree)
+    hits: list[tuple[int, str]] = []
+    hits.extend(
+        _scan_stmts_for_wall_clock_upper_bounds(
+            tree.body, mod_aliases, mod_direct, set(), set(), set()
+        )
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if _calls_real_wall_wait(node):
+            continue
+        fn_aliases, fn_direct = _collect_wall_clock_bindings(node)
+        hits.extend(
+            _scan_stmts_for_wall_clock_upper_bounds(
+                node.body,
+                mod_aliases | fn_aliases,
+                mod_direct | fn_direct,
+                set(),
+                set(),
+                set(),
+            )
+        )
+    return hits
 
 
 def _timing_expr_info(node: ast.AST) -> tuple[bool, bool]:
@@ -536,6 +837,43 @@ def test_no_sub_500ms_timing_assertions_in_tests() -> None:
                                     "(use time.process_time() and >= 0.5s)"
                                 )
                     lhs = rhs
+    assert violations == []
+
+
+def test_no_wall_clock_upper_bound_perf_assertions_in_tests() -> None:
+    """Ban wall-clock upper-bound perf assertions in tests to prevent CI preemption flakes."""
+    for bad_snippet in (
+        "import time\ndef f():\n t0 = time.monotonic()\n assert time.monotonic() - t0 < 1.0\n",
+        "import time\ndef f():\n t0 = time.perf_counter()\n assert (time.perf_counter() - t0) <= 2.5\n",
+        "import time\n_BUDGET = 2.0\ndef f():\n t0 = time.monotonic()\n dt = time.monotonic() - t0\n assert dt < _BUDGET\n",
+        "import time\ndef f():\n t0 = time.monotonic()\n assert 1.0 > time.monotonic() - t0\n",
+        "import time\ndef f():\n t0 = time.monotonic()\n t1 = time.monotonic()\n assert t1 - t0 < 1.0\n",
+        "import time\ndef f():\n t0 = time.perf_counter()\n ms = (time.perf_counter() - t0) * 1000\n assert ms < 500\n",
+        "from time import monotonic\ndef f():\n t0 = monotonic()\n assert monotonic() - t0 < 2.0\n",
+        "import time\ndef f():\n t0 = time.monotonic()\n dt = time.monotonic() - t0\n assert not (dt >= 1.0)\n",
+        "import time\ndef f():\n xs = []\n t0 = time.monotonic()\n xs.append(time.monotonic() - t0)\n assert max(xs) < 1.0\n",
+    ):
+        assert _wall_clock_upper_bound_violations(ast.parse(bad_snippet)), bad_snippet
+
+    for good_snippet in (
+        "import time\ndef f():\n t0 = time.process_time()\n assert time.process_time() - t0 < 2.0\n",
+        "import time\ndef f():\n t0 = time.monotonic()\n assert time.monotonic() - t0 >= 0.5\n",
+        "import time\ndef f():\n assert time.monotonic() >= 0\n",
+        "import time\ndef f():\n deadline = time.monotonic() + 5\n while time.monotonic() < deadline:\n  break\n",
+        "import time\ndef f():\n t0 = time.monotonic()\n time.sleep(0.1)\n assert time.monotonic() - t0 < 5.0\n",
+        "import threading, time\ndef f():\n t0 = time.monotonic()\n t = threading.Thread(target=lambda: None)\n t.start()\n t.join()\n assert time.monotonic() - t0 < 5.0\n",
+    ):
+        assert not _wall_clock_upper_bound_violations(ast.parse(good_snippet)), good_snippet
+
+    violations: list[str] = []
+    for path in _iter_python_files(TESTS_ROOT):
+        tree = _parse_python_file(path)
+        for lineno, rendered in _wall_clock_upper_bound_violations(tree):
+            violations.append(
+                f"{path.relative_to(REPO)}:{lineno}: wall-clock upper-bound perf assertion "
+                f"`{rendered}` (use time.process_time() with a generous bound, e.g. < 2.0s, "
+                "for CPU/linear-time/ReDoS performance assertions)"
+            )
     assert violations == []
 
 

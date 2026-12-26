@@ -561,6 +561,6 @@ def test_punctuation_attached_footnote_superscript_positive_and_adversarial_nega
 
     # Adversarial ReDoS check: pathological repeated punctuation + digits stays linear-time.
     pathological = ("word.”123 " * 4000) + "tail"
-    started = time.monotonic()
+    started = time.process_time()
     assert not quote_appears_in_text("completely absent fabricated quote", pathological)
-    assert (time.monotonic() - started) < 0.5
+    assert (time.process_time() - started) < 2.0

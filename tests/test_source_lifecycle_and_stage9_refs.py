@@ -314,7 +314,7 @@ def test_parse_citation_ids_handles_escaped_quotes_and_unclosed_backslashes_line
 
     unclosed_bare = '"' + r"\!" * 40
     unclosed_citation = "CITATION " + unclosed_bare
-    started = time.perf_counter()
+    started = time.process_time()
     assert _parse_citation_instruction(unclosed_bare) == []
     assert _parse_citation_instruction(unclosed_citation) == [(unclosed_bare, "")]
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 2.0

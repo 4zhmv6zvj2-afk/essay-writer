@@ -637,7 +637,7 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
             ("Discussion", "a (2020) " * 2_000),
         ],
     )
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     adv_res = import_edited_word_manuscript(
         adversarial_docx,
         sequence_id="seq-pr5-adv",
@@ -646,7 +646,7 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
         parent_manuscript=None,
         referencing_style="harvard_ctr",
     )
-    elapsed = time.perf_counter() - t0
+    elapsed = time.process_time() - t0
     assert elapsed < 2.5, f"Non-linear runtime on adversarial .docx: {elapsed:.3f}s"
     assert adv_res.relinked_citations == 0
 

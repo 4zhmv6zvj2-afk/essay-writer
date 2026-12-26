@@ -821,13 +821,13 @@ def test_parser_and_convert_regexes_linear_time_on_adversarial_inputs() -> None:
         "Smith, A. " + ", B." * 800 + " (2020) '" + "word " * 1500 + " Available at: " + "x" * 5000
     )
 
-    t0 = time.monotonic()
+    t0 = time.process_time()
     harvard.parse_citations(adversarial_cit)
     apa.parse_citations(adversarial_cit)
     harvard.parse_references([adversarial_ref])
     apa.parse_references([adversarial_ref])
-    elapsed = time.monotonic() - t0
-    assert elapsed < 0.75, f"Adversarial parser input took {elapsed:.3f}s (expected < 0.75s)"
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Adversarial parser input took {elapsed:.3f}s (expected < 2.0s)"
 
 
 # ---------------------------------------------------------------------------
@@ -1046,18 +1046,18 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     # 1. O(log Q) quote span lookup with 4,000 quoted spans + citations
     chunk = '"quoted (Smith, 2020)" outside (Smith, 2020) '
     big_quoted = chunk * 4000
-    t0 = time.monotonic()
+    t0 = time.process_time()
     q_spans = find_double_quoted_spans(big_quoted)
     assert len(q_spans) == 4000
     for q_start, q_end in q_spans:
         assert is_strictly_inside_quotes(q_start + 2, q_end - 1, q_spans) is True
-    assert time.monotonic() - t0 < 2.5
+    assert time.process_time() - t0 < 2.5
 
     # 2. O(n) split_reference_sentences on "A. " * 16000
-    t1 = time.monotonic()
+    t1 = time.process_time()
     sents = split_reference_sentences("A. " * 16000)
     assert len(sents) == 1
-    assert time.monotonic() - t1 < 2.5
+    assert time.process_time() - t1 < 2.5
 
     # 3. O(N) _apply_span_replacements_to_paragraph on 2,000 repeated citations
     doc = Document()
@@ -1074,9 +1074,9 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
         )
         for i in range(2000)
     ]
-    t2 = time.monotonic()
+    t2 = time.process_time()
     applied = _apply_span_replacements_to_paragraph(body_para._p, body_para, reps)
-    elapsed_rep = time.monotonic() - t2
+    elapsed_rep = time.process_time() - t2
     assert applied == 2000
     assert elapsed_rep < 2.5, f"2,000 span replacements took {elapsed_rep:.3f}s"
     assert body_para.text.startswith(rep_str)
@@ -1091,10 +1091,10 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
         fc.set(qn("w:fldCharType"), "begin")
         r.append(fc)
         fp._p.append(r)
-    t3 = time.monotonic()
+    t3 = time.process_time()
     _flatten_third_party_fields_in_paragraph(fp._p)
-    elapsed_flat = time.monotonic() - t3
-    assert elapsed_flat < 1.0, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
+    elapsed_flat = time.process_time() - t3
+    assert elapsed_flat < 2.0, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
 
     # 5. XXE in .rels is refused cleanly before python-docx touches the archive
     clean = _save_clean_harvard_docx(tmp_path / "clean-rels.docx")

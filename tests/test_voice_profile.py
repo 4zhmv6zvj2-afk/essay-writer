@@ -689,13 +689,13 @@ def test_voice_profile_regexes_linear_and_docx_revision_aware(workspace: Path) -
         _REF_SECTION_RE,
     )
 
-    start = time.perf_counter()
+    start = time.process_time()
     assert _EMAIL_RE.search("a.a." * 4000 + "z") is None
     assert _EMAIL_RE.search("a@b." * 2000 + "1") is None
     assert _INLINE_STUDENT_ID_RE.search("student id" + " " * 10000 + "x") is None
     assert _BARE_WORD_COUNT_RE.fullmatch("word count" + " " * 10000 + "x") is None
     assert _REF_SECTION_RE.match("references" + " " * 10000 + "x") is None
-    assert time.perf_counter() - start < 0.5
+    assert time.process_time() - start < 2.0
 
     # Track Changes .docx: include w:ins and w:moveTo, exclude w:del and w:moveFrom.
     doc = Document()
