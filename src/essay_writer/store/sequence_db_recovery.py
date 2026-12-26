@@ -171,6 +171,22 @@ def unlink_sqlite_sidecars(db_path: Path) -> None:
         sidecar.unlink(missing_ok=True)
 
 
+def _cleanup_lingering_sidecars(db_path: Path) -> None:
+    refuse_symlink_sidecars(db_path)
+    journal_path, wal_path, shm_path = sidecar_paths(db_path)
+    for sidecar, zero_only in ((journal_path, True), (wal_path, True), (shm_path, False)):
+        if not zero_only and _sidecar_present(wal_path):
+            continue
+        try:
+            if is_link(sidecar):
+                raise OSError(f"{sidecar.name} cannot be a symlink.")
+            st = sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(st.st_mode) and (not zero_only or st.st_size == 0):
+            sidecar.unlink(missing_ok=True)
+
+
 def recover_hot_journal(
     db_path: Path,
     *,
@@ -181,12 +197,17 @@ def recover_hot_journal(
     if not db_path.is_file() or not has_sqlite_sidecars(db_path):
         return
     refuse_symlink_sidecars(db_path)
+    delete_mode = False
     conn = sqlite_mod.connect(str(db_path), timeout=5.0, isolation_level=None)
     try:
         configure_write(conn)
         conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        mode_row = conn.execute("PRAGMA journal_mode").fetchone()
+        delete_mode = mode_row is not None and str(mode_row[0]).casefold() == "delete"
     finally:
         conn.close()
+    if delete_mode and has_sqlite_sidecars(db_path):
+        _cleanup_lingering_sidecars(db_path)
 
 
 def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
@@ -226,6 +247,15 @@ def _connect_readonly_validated(
     return conn
 
 
+def _is_transient_sidecar_race(
+    exc: BaseException, sqlite_mod: Any, present_sidecars: Sequence[Path]
+) -> bool:
+    return isinstance(exc, _SidecarVanishedError) or (
+        isinstance(exc, (sqlite_mod.OperationalError, sqlite_mod.DatabaseError))
+        and any(not s.exists() for s in present_sidecars)
+    )
+
+
 @contextmanager
 def open_readonly_recovered_connection(
     db_path: Path,
@@ -258,11 +288,7 @@ def open_readonly_recovered_connection(
         except BaseException as exc:
             tmp_ctx.cleanup()
             tmp_ctx = None
-            is_transient = isinstance(exc, _SidecarVanishedError) or (
-                isinstance(exc, (sqlite_mod.OperationalError, sqlite_mod.DatabaseError))
-                and any(not s.exists() for s in present_sidecars)
-            )
-            if is_last or not is_transient:
+            if is_last or not _is_transient_sidecar_race(exc, sqlite_mod, present_sidecars):
                 raise
 
     try:
@@ -315,62 +341,60 @@ def snapshot_consistent_db_bytes(
     refuse_symlink_sidecars(db_path)
     try:
         with db_path.open("rb") as fh:
-            head = fh.read(SQLITE_MIN_BYTES)
+            if not is_sqlite_database_bytes(fh.read(SQLITE_MIN_BYTES)):
+                return None
     except OSError:
         return None
-    if not is_sqlite_database_bytes(head):
-        return None
 
-    with tempfile.TemporaryDirectory(prefix=".seq-snap-") as tmp_dir:
-        tmp_root = Path(tmp_dir)
-        src_path = db_path
-        if has_sqlite_sidecars(db_path):
-            if read_only:
-                src_path = _copy_db_and_sidecars_to_temp(db_path, tmp_root)
-                try:
+    attempts = _READONLY_SIDECAR_RACE_ATTEMPTS if read_only else 1
+    for attempt in range(attempts):
+        is_last = attempt + 1 >= attempts
+        present_sidecars = (
+            tuple(s for s in sidecar_paths(db_path) if _sidecar_present(s)) if read_only else ()
+        )
+        try:
+            with tempfile.TemporaryDirectory(prefix=".seq-snap-") as tmp_dir:
+                tmp_root = Path(tmp_dir)
+                src_path = db_path
+                if has_sqlite_sidecars(db_path):
+                    if read_only:
+                        src_path = _copy_db_and_sidecars_to_temp(db_path, tmp_root)
+                        if not has_sqlite_sidecars(src_path) and not is_last:
+                            raise _SidecarVanishedError(errno.ENOENT, db_path.name, str(db_path))
                     recover_hot_journal(
                         src_path, sqlite_mod=sqlite_mod, configure_write=configure_write
                     )
-                except sqlite_mod.Error:
-                    return None
-            else:
+                dst_path = tmp_root / "snapshot.db"
+                src_conn: Any = None
+                dst_conn: Any = None
                 try:
-                    recover_hot_journal(
-                        db_path, sqlite_mod=sqlite_mod, configure_write=configure_write
+                    src_conn = _connect_readonly_validated(
+                        src_path, sqlite_mod=sqlite_mod, configure_readonly=configure_readonly
                     )
-                except sqlite_mod.Error:
+                    validate_sqlite_integrity(src_conn, db_error_cls=sqlite_mod.DatabaseError)
+                    dst_conn = sqlite_mod.connect(str(dst_path), timeout=5.0, isolation_level=None)
+                    configure_write(dst_conn)
+                    src_conn.backup(dst_conn)
+                    dst_conn.execute("PRAGMA journal_mode = DELETE")
+                finally:
+                    for conn in (dst_conn, src_conn):
+                        if conn is not None:
+                            conn.close()
+                try:
+                    raw = dst_path.read_bytes()
+                except OSError:
                     return None
-
-        dst_path = tmp_root / "snapshot.db"
-        src_conn: Any = None
-        dst_conn: Any = None
-        try:
-            src_conn = sqlite_mod.connect(
-                readonly_sqlite_uri(src_path), uri=True, timeout=5.0, isolation_level=None
-            )
-            configure_readonly(src_conn)
-            validate_sqlite_schema(src_conn, db_error_cls=sqlite_mod.DatabaseError)
-            validate_sqlite_integrity(src_conn, db_error_cls=sqlite_mod.DatabaseError)
-
-            dst_conn = sqlite_mod.connect(str(dst_path), timeout=5.0, isolation_level=None)
-            configure_write(dst_conn)
-            src_conn.backup(dst_conn)
-            dst_conn.execute("PRAGMA journal_mode = DELETE")
-        except sqlite_mod.Error:
-            return None
-        finally:
-            if dst_conn is not None:
-                dst_conn.close()
-            if src_conn is not None:
-                src_conn.close()
-
-        try:
-            raw = dst_path.read_bytes()
-        except OSError:
-            return None
-        if not is_sqlite_database_bytes(raw) or is_wal_mode_sqlite_bytes(raw):
-            return None
-        return raw
+                if is_sqlite_database_bytes(raw) and not is_wal_mode_sqlite_bytes(raw):
+                    return raw
+                return None
+        except _SidecarVanishedError:
+            if is_last:
+                raise
+        except sqlite_mod.Error as exc:
+            is_race = read_only and not is_last
+            if not (is_race and _is_transient_sidecar_race(exc, sqlite_mod, present_sidecars)):
+                return None
+    return None
 
 
 def sanitize_imported_db_conn(
