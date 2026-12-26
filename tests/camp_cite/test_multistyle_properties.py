@@ -641,3 +641,256 @@ def test_multi_author_same_lead_year_citations_are_distinct(
         assert set(plan.year_suffixes.values()) == {"a", "b"}
     else:
         assert not plan.year_suffixes
+
+
+@pytest.mark.parametrize("style_id", STYLES)
+@pytest.mark.parametrize(
+    ("authors_a", "authors_b"),
+    [
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Alice"),
+            ),
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Benjamin"),
+            ),
+            id="3-author-trailing-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Brown", given="Alice"),
+            ),
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Brown", given="Benjamin"),
+            ),
+            id="2-author-trailing-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Alice"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Benjamin"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="3-author-middle-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Alice"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="Adams", given="Benjamin"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="2-author-leading-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Alice"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="Adams", given="Benjamin"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="3-author-leading-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Alice"),
+            ),
+            (
+                Contributor(family="Adams", given="Ada"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Jean-Luc"),
+            ),
+            id="3-author-trailing-hyphenated-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="Adams", given="Alice"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="Adams", given="Jean-Luc"),
+                Contributor(family="Baker", given="Ada"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="3-author-leading-hyphenated-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="van der Berg", given="Alice"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="van der Berg", given="Benjamin"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="2-author-particle-leading-initial",
+        ),
+        pytest.param(
+            (
+                Contributor(family="O'Connor", given="Alice"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            (
+                Contributor(family="O'Connor", given="Benjamin"),
+                Contributor(family="Brown", given="Ada"),
+            ),
+            id="2-author-apostrophe-leading-initial",
+        ),
+    ],
+)
+def test_disambiguated_multi_author_narrative_citations_self_consistent(
+    style_id: str,
+    authors_a: tuple[Contributor, ...],
+    authors_b: tuple[Contributor, ...],
+) -> None:
+    cards = [
+        SourceCard(
+            source_id="S1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=authors_a,
+            published_date=PartialDate(year=1995),
+            title="Urban transport policy outcomes",
+            container_title="Transport Policy",
+            volume="1",
+            issue="1",
+            pages="1-3",
+        ),
+        SourceCard(
+            source_id="S2",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=authors_b,
+            published_date=PartialDate(year=1995),
+            title="Urban transport policy outcomes phase 2",
+            container_title="Transport Policy",
+            volume="1",
+            issue="1",
+            pages="1-3",
+        ),
+    ]
+    generated = camp_cite.generate(cards, style_id=style_id)
+    references = "\n".join(entry.text for entry in generated.entries)
+
+    mixed_body = (
+        f"Prior research supports this claim {generated.citations[0].parenthetical}. "
+        f"As {generated.citations[1].narrative} reported, prior research supports this claim."
+    )
+    all_narrative_body = " ".join(
+        f"As {cit.narrative} reported, prior research supports this claim."
+        for cit in generated.citations
+    )
+    for body in (mixed_body, all_narrative_body):
+        report = camp_cite.check(
+            camp_cite.TextDraftInput(body=body, references=references),
+            style_id=style_id,
+        )
+        blocking_errors = [issue for issue in report.issues if issue.severity == "error"]
+        assert blocking_errors == [], (
+            f"style={style_id} errors={blocking_errors}\nbody={body}\nrefs={references}"
+        )
+
+
+@pytest.mark.parametrize("style_id", STYLES)
+@pytest.mark.parametrize(
+    ("sentence", "expected_author", "expected_lead"),
+    [
+        (
+            "As Adams, Baker and B. Brown (1995) reported.",
+            "Adams, Baker and B. Brown",
+            "adams",
+        ),
+        (
+            "As Adams, Baker, and B. Brown (1995) reported.",
+            "Adams, Baker, and B. Brown",
+            "adams",
+        ),
+        (
+            "As A. Adams and B. Brown (1995) reported.",
+            "A. Adams and B. Brown",
+            "adams",
+        ),
+        (
+            "As A. Adams, B. Baker and C. Brown (1995) reported.",
+            "A. Adams, B. Baker and C. Brown",
+            "adams",
+        ),
+        (
+            "As Adams, Baker and J.-L. Brown (1995) reported.",
+            "Adams, Baker and J.-L. Brown",
+            "adams",
+        ),
+        (
+            "As A. B. Adams and C. D. Brown (1995) reported.",
+            "A. B. Adams and C. D. Brown",
+            "adams",
+        ),
+        (
+            "As A Adams and B Brown (1995) reported.",
+            "A Adams and B Brown",
+            "adams",
+        ),
+        (
+            "As A. Adams et al. (1995) reported.",
+            "A. Adams et al.",
+            "adams",
+        ),
+        (
+            "As Adams, Baker and B. van der Berg (1995) reported.",
+            "Adams, Baker and B. van der Berg",
+            "adams",
+        ),
+        (
+            "First sentence ends here. Adams (1995) argued.",
+            "Adams",
+            "adams",
+        ),
+        (
+            "First sentence ends with U.S. Adams (1995) argued.",
+            "Adams",
+            "adams",
+        ),
+        (
+            "Compare Option A. Adams, Baker and B. Brown (1995) showed.",
+            "A. Adams, Baker and B. Brown",
+            "adams",
+        ),
+    ],
+)
+def test_narrative_citation_parser_handles_disambiguated_initials_symmetrically(
+    style_id: str,
+    sentence: str,
+    expected_author: str,
+    expected_lead: str,
+) -> None:
+    plugin = camp_cite.get_style(style_id)
+    cands = plugin.parse_citations(sentence)
+    assert len(cands) == 1, f"style={style_id} sentence={sentence!r} cands={cands!r}"
+    meta = cands[0].extra["parsed_items"][0]
+    assert meta["author_text"] == expected_author
+    assert meta["lead_key"] == expected_lead
+
+
+def test_narrative_citation_parser_rejects_trailing_initial_dot_before_year() -> None:
+    from camp_cite.styles._parse_common import extract_narrative_author_span
+
+    text = "See Appendix B. (1995) for details."
+    assert extract_narrative_author_span(text, text.index("(1995)")) is None

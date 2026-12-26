@@ -83,10 +83,13 @@ _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'\u2019-]{2,40}")
-_INITIALS_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[A-Z]\.?\s*+){1,4}$")
 _LEADING_INITIALS_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
-    r"|(?:[A-Z](?:[-\u2010\u2011][A-Z])?\s++)+(?=[A-Z\u00C0-\u024F][a-z\u00C0-\u024F]))"
+    r"^(?:(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+    r"|(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE](?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE])?\s++)+(?=(?:[a-z\u00DF-\u00FF]{1,6}\s++)*+[A-Z\u00C0-\u024F][a-z\u00C0-\u024F'\u2019-]))"
+)
+_NARRATIVE_INITIAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.)?"
+    r"|[A-Z\u00C0-\u00D6\u00D8-\u00DE](?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE])?)$"
 )
 _CASE_NO_QUAL_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+No\.?\s++\d{1,3}\s*+\)", re.IGNORECASE
@@ -101,7 +104,7 @@ _REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _INITIALS_OR_STACKED_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}$"
+    r"^(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.?(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.?)?\s*+){1,5}$"
 )
 _LEGAL_INSTRUMENT_KEYWORDS: Final[frozenset[str]] = frozenset(
     {
@@ -482,7 +485,6 @@ def split_reference_sentences(text: str) -> list[str]:
                     low_win.endswith(f" {abbr}") for abbr in _ABBREV_ENDINGS
                 ):
                     is_abbrev = True
-                # Single capital initial like "A." or "J." before surname/next initial
                 elif (
                     len(tail_win) >= 2
                     and tail_win[-2].isalpha()
@@ -490,7 +492,6 @@ def split_reference_sentences(text: str) -> list[str]:
                     and (i - start == 1 or s[i - 2] in " .-(")
                 ):
                     is_abbrev = True
-                # Numbered abbreviation like "No." or "Vol."
                 elif last_word.endswith(("vol.", "no.", "ed.", "eds.", "pp.", "p.")):
                     is_abbrev = True
             if not is_abbrev:
@@ -536,10 +537,8 @@ def _looks_like_initials_or_given(token: str) -> bool:
     given_core, _dp = _split_given_and_dropping_particle(token)
     if not given_core:
         return False
-    # Dotted or undotted initials: A. / A.B. / A. B. / J.-P. / JA / C (with optional dropping particle)
     if _INITIALS_OR_STACKED_RE.fullmatch(given_core):
         return True
-    # Natural given name(s) without trailing punctuation (1-3 words)
     words = given_core.split()
     if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words if w):
         return True
@@ -616,7 +615,6 @@ def parse_reference_author_slot(
         has_et_al = True
         raw = ET_AL_TAIL.sub("", raw).strip(" ,")
 
-    # Strip trailing period only if it does not belong to an initial (e.g. "A.") or suffix ("Jr.")
     if raw.endswith(".") and not re.search(r"(?:^|[\s.])(?:[A-Z]|Jr|Sr|al)\.$", raw):
         raw = raw[:-1].strip()
 
@@ -625,7 +623,6 @@ def parse_reference_author_slot(
 
     role = "editor" if is_editors else "author"
 
-    # APA 21+ author ellipsis ("A, B., ..., & Z, Y." or "A, B., . . . Z, Y.")
     if "..." in raw or "\u2026" in raw or ". . ." in raw:
         has_et_al = True
         warnings.append("elided-author-list")
@@ -638,7 +635,6 @@ def parse_reference_author_slot(
                 break
         return (tuple(all_contribs[:MAX_CONTRIBUTOR_COUNT]), is_editors, True, tuple(warnings))
 
-    # Organisation check: no comma OR recognised organisation
     if "," not in raw:
         if is_organisation_name(raw) or len(raw.split()) >= 2 or raw.isupper():
             return (
@@ -654,7 +650,6 @@ def parse_reference_author_slot(
             tuple(warnings),
         )
 
-    # Check if the whole string is a parent-child organisation (e.g. "World Health Organization, Regional Office")
     first_chunk, second_chunk = (part.strip() for part in raw.split(",", 1))
     second_is_other_author = bool(
         re.match(r"^(?:&|and)\s++", second_chunk)
@@ -672,8 +667,6 @@ def parse_reference_author_slot(
             tuple(warnings),
         )
 
-    # Split on top-level author conjunctions (", & ", " & ", ", and ", " and ")
-    # Only split when what follows looks like a surname followed by a comma.
     groups = _split_inverted_author_list(raw)
     contributors: list[Contributor] = []
     for fam, given, dropping_particle, suffix in groups:
@@ -694,7 +687,6 @@ def parse_reference_author_slot(
 
 def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str, str]]:
     """Split ``Smith, A., Jones, B., & Lee, C.`` or ``Gaulle, C de`` into ``(family, given, dropping_particle, suffix)``."""
-    # Normalize ", & " / " & " / ", and " / " and " into ", " before pairing comma-separated fields
     normalized = re.sub(r",?\s++(?:&|and)\s++", ", ", raw)
     tokens = [tok.strip() for tok in normalized.split(",") if tok.strip()]
     out: list[tuple[str, str, str, str]] = []
@@ -713,7 +705,6 @@ def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str, str]]:
                 idx += 1
             out.append((fam, given, dropping_particle, suffix))
         else:
-            # Handle trailing generational suffix attached to previous author
             if out and fam.rstrip(".") in {s.rstrip(".") for s in GENERATIONAL_SUFFIXES}:
                 prev_f, prev_g, prev_dp, _prev_s = out[-1]
                 out[-1] = (prev_f, prev_g, prev_dp, fam)
@@ -729,7 +720,6 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
     if not cleaned:
         return ()
 
-    # If inverted ("Brown, C." or "Brown, C. and Patel, D."), reuse inverted author parser
     if "," in cleaned:
         parts_comma = [p.strip() for p in cleaned.split(",") if p.strip()]
         if len(parts_comma) >= 2 and _looks_like_initials_or_given(
@@ -738,7 +728,6 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
             contribs, _ed, _et, _w = parse_reference_author_slot(cleaned)
             return tuple(replace(c, role="editor") for c in contribs[:MAX_CONTRIBUTOR_COUNT])
 
-    # Natural order: "C. Brown & D. Patel" or "A. Smith, B. Jones, & C. Lee"
     segments = [
         p.strip(" ,") for p in re.split(r",?\s++(?:&|and)\s++|,\s++", cleaned) if p.strip(" ,")
     ]
@@ -849,7 +838,7 @@ def count_listed_authors(author_text: str) -> int:
         return 1
     normalized = _AUTHOR_JOIN_RE.sub(", ", cleaned)
     parts = [p.strip() for p in normalized.split(",") if p.strip()]
-    real_authors = [p for p in parts if not _INITIALS_ONLY_RE.fullmatch(p)]
+    real_authors = [p for p in parts if not _INITIALS_OR_STACKED_RE.fullmatch(p)]
     return max(1, len(real_authors))
 
 
@@ -869,7 +858,7 @@ def _is_strong_narrative_org(candidate: str, expected_abbr: str = "") -> bool:
 
 
 def _find_last_sentence_cut(scan_prefix: str) -> int:
-    """Find last sentence/clause cut in ``scan_prefix`` without splitting ``v.`` or balanced ``(Name)``."""
+    """Find last sentence/clause cut in ``scan_prefix`` preserving ``v.``, initials, and balanced ``(Name)``."""
     paren_balance = 0
     for idx in range(len(scan_prefix) - 1, -1, -1):
         ch = scan_prefix[idx]
@@ -884,13 +873,15 @@ def _find_last_sentence_cut(scan_prefix: str) -> int:
         if ch in "?!;:\n":
             return idx
         if ch == ".":
-            # Do not split narrative case names at 'v.' (e.g. "Brown v. Board of Education (1954)")
-            if (
-                idx >= 1
-                and scan_prefix[idx - 1] in ("v", "V")
-                and (idx == 1 or scan_prefix[idx - 2].isspace())
-            ):
-                continue
+            if idx >= 1 and idx + 1 < len(scan_prefix):
+                prev_ch = scan_prefix[idx - 1]
+                before_prev = scan_prefix[idx - 2] if idx >= 2 else ""
+                if prev_ch in ("v", "V") and (idx == 1 or before_prev.isspace()):
+                    continue
+                if prev_ch.isupper() and (
+                    idx == 1 or before_prev.isspace() or before_prev in "-\u2010\u2011'\u2018"
+                ):
+                    continue
             return idx
     return -1
 
@@ -916,7 +907,6 @@ def extract_narrative_author_span(
     win_start = max(0, ws_start - 110)
     preceding = text[win_start:ws_start]
 
-    # Cut at the most recent sentence boundary, keeping 'et al.', 'v.', and balanced '(Name)' intact
     et_m = _TRAILING_ET_AL_RE.search(preceding)
     scan_prefix = preceding[: et_m.start()] if et_m is not None else preceding
     cut_rel = _find_last_sentence_cut(scan_prefix)
@@ -926,7 +916,6 @@ def extract_narrative_author_span(
     if not seg.strip():
         return None
 
-    # Tokenize with exact offsets in `text` (\S+ splits on ASCII space, tab, and \u00a0)
     tok_spans: list[tuple[int, int, str]] = [
         (seg_start + m.start(), seg_start + m.end(), m.group(0)) for m in re.finditer(r"\S+", seg)
     ]
@@ -943,15 +932,15 @@ def extract_narrative_author_span(
     ):
         return None
 
-    # Walk backwards collecting valid author tokens (strictly bounded O(1) per paren)
     collected_indices: list[int] = []
     seen_conj_or_et_al = False
     seen_v_connector = False
+    prev_was_initial = False
     in_single_quote = last_tok.endswith(("'", "\u2019")) and not last_tok.endswith(
         ("'s", "\u2019s")
     )
     idx = len(tok_spans) - 1
-    max_tokens = 12
+    max_tokens = 16
     while idx >= 0 and len(collected_indices) < max_tokens:
         tok = tok_spans[idx][2]
         has_trailing_comma = tok.endswith((",", ";", ":"))
@@ -976,19 +965,27 @@ def extract_narrative_author_span(
             collected_indices.append(idx)
             collected_indices.append(idx - 1)
             seen_conj_or_et_al = True
+            prev_was_initial = False
             idx -= 2
             continue
         if low in {"&", "and"} and not has_trailing_comma and collected_indices:
             collected_indices.append(idx)
             seen_conj_or_et_al = True
+            prev_was_initial = False
             idx -= 1
             continue
         if low in {"v", "v."} and not has_trailing_comma and collected_indices:
             collected_indices.append(idx)
             seen_v_connector = True
+            prev_was_initial = False
             idx -= 1
             continue
-        if low in AUTHOR_PARTICLES and not has_trailing_comma and collected_indices:
+        if (
+            low in AUTHOR_PARTICLES
+            and not has_trailing_comma
+            and collected_indices
+            and not prev_was_initial
+        ):
             collected_indices.append(idx)
             idx -= 1
             continue
@@ -1000,12 +997,12 @@ def extract_narrative_author_span(
             and collected_indices
         ):
             collected_indices.append(idx)
+            prev_was_initial = False
             idx -= 1
             continue
-        is_single_upper_initial = len(unquoted_head) == 1 and unquoted_head.isupper()
+        is_author_initial = _NARRATIVE_INITIAL_RE.fullmatch(unquoted_head) is not None
         if unquoted_head and unquoted_head[0].isupper():
             if has_trailing_comma:
-                # Two narrative authors are never comma-separated without 'and'/'&' or 'et al.'
                 if (
                     not seen_conj_or_et_al
                     or low in _NARRATIVE_LEADIN_STOPWORDS
@@ -1013,27 +1010,30 @@ def extract_narrative_author_span(
                 ):
                     break
                 collected_indices.append(idx)
+                prev_was_initial = False
                 idx -= 1
                 continue
+            if prev_was_initial and not is_author_initial:
+                break
             if (
                 not opens_single_quote
-                and not (is_single_upper_initial and collected_indices)
+                and not (is_author_initial and collected_indices)
                 and (low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS)
             ):
                 break
             collected_indices.append(idx)
+            prev_was_initial = is_author_initial and len(collected_indices) > 1
             idx -= 1
             if opens_single_quote:
                 break
             continue
 
-        # Bounded lookback for lowercase connector words inside multi-word organisations or case names
-        # (e.g. "Office for National Statistics", "Brown v. Board of Education")
         if (
             low in _ORG_CONNECTOR_WORDS
             and tok == tok.lower()
             and not has_trailing_comma
             and collected_indices
+            and not prev_was_initial
         ):
             tentative: list[int] = list(collected_indices)
             t_idx = idx

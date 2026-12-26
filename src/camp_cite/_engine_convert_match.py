@@ -19,11 +19,11 @@ _ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
 _INIT_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[\s.\-\u2010\u2011\u2012\u2013]+")
 _STACKED_CAPS_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,5}$")
 _LEADING_INIT_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
-    r"|(?:[A-Z](?:[-\u2010\u2011][A-Z])?\s++)+(?=[A-Z\u00C0-\u024F][a-z\u00C0-\u024F]))"
+    r"^(?:(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+    r"|(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE](?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE])?\s++)+(?=(?:[a-z\u00DF-\u00FF]{1,6}\s++)*+[A-Z\u00C0-\u024F][a-z\u00C0-\u024F'\u2019-]))"
 )
 _INVERTED_INITS_ONLY_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}$"
+    r"^(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.?(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.?)?\s*+){1,5}$"
 )
 _PLAIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9\u00C0-\u024F']+")
 
@@ -48,7 +48,7 @@ def _citation_named_surnames_folded(author_text: str) -> tuple[str, ...]:
     parts = [p.strip() for p in re.split(r",?\s++(?:&|and)\s++|,\s++", cleaned) if p.strip()]
     out: list[str] = []
     for p in parts:
-        if re.fullmatch(r"(?:[A-Z]\.?\s*+){1,3}", p):
+        if _INVERTED_INITS_ONLY_RE.fullmatch(p):
             continue
         k = lead_author_key(p)
         if k:
