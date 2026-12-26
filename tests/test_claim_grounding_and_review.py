@@ -1738,3 +1738,41 @@ def test_heuristic_page_slice_with_overlap_falls_back_for_missing_number_and_cen
     )
     assert "0.15" in passage.text
     assert "2.4" in passage.text
+
+    bare_digit_pdf = (
+        "1\n"
+        "General methodology notes on regional transport corridors.\n"
+        "2\n"
+        "Fare revenues rose by 38% during the autumn quarter.\n"
+    )
+    for bare_claim in ("38% [@S1, p. 1].", "It was 38% [@S1, p. 1]."):
+        res_bare = assess_claim_grounding(bare_claim, bare_digit_pdf, page="1", source_id="S1")
+        assert res_bare.support_signal == "number_mismatch"
+        assert res_bare.numeric_mismatches == ("38%",)
+
+    weighted_doc = (
+        "Summary notes on canopy, also moisture, with roof, plus panel.\n"
+        "Filler context sentence without matching vocabulary.\n"
+        "Additional neutral observation separating the two sections.\n"
+        "Thermal cooling reached 34.6%.\n"
+    )
+    weighted_passage = extract_best_passage(
+        weighted_doc,
+        "Thermal cooling roof panel moisture canopy 35%.",
+        max_chars=90,
+    )
+    assert "34.6%" in weighted_passage.text
+    assert "Summary notes" not in weighted_passage.text
+
+    mixed_pdf = (
+        "1\n"
+        "General methodology notes on regional transport corridors.\n"
+        "2\n"
+        "Unrelated canopy summary without any numeric figure.\n"
+        "Revenue climbed by 38% during the autumn quarter.\n"
+    )
+    res_mixed = assess_claim_grounding(
+        "Canopy summary 38% [@S1, p. 1].", mixed_pdf, page="1", source_id="S1"
+    )
+    assert res_mixed.support_signal == "number_mismatch"
+    assert res_mixed.numeric_mismatches == ("38%",)

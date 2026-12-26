@@ -1179,7 +1179,11 @@ def test_pdf_bracket_punct_whitespace_and_degree_lookalikes() -> None:
         "The cooling effect did not stabilize.",
     )
     assert not quote_appears_in_text(
-        "the cooling effect stabilized.",
+        "the cooling effect stabilize.",
+        "Did the cooling effect stabilize ?",
+    )
+    assert not quote_appears_in_text(
+        "the cooling effect stabilize",
         "Did the cooling effect stabilize ?",
     )
     assert not quote_appears_in_text(

@@ -1455,7 +1455,8 @@ def extract_best_passage(
 
     raw_q_tokens = tokenize_academic_terms(query_text)
     q_tokens = [tok for tok in raw_q_tokens if tok not in _ESSAY_TASK_VERBS] or raw_q_tokens
-    q_facts = frozenset(extract_key_numeric_facts(query_text))
+    q_facts_ordered = extract_key_numeric_facts(query_text)
+    q_facts = frozenset(q_facts_ordered)
     q_raw_nums = extract_passage_raw_nums(strip_citation_markers(query_text))
     if not q_tokens and not q_facts and not q_raw_nums:
         joined_leading = " ".join(segments)
@@ -1472,9 +1473,9 @@ def extract_best_passage(
     for tok in q_tokens:
         if tok not in q_weights:
             q_weights[tok] = _BOILERPLATE_WEIGHT if tok in _ACADEMIC_BOILERPLATE_TERMS else 1.0
-    for fact in q_facts:
+    for fact in q_facts_ordered:
         q_weights[f"\0f:{fact}"] = 2.5
-    for num in q_raw_nums:
+    for num in sorted(q_raw_nums):
         q_weights[f"\0r:{num}"] = 1.5
     q_bigrams = _adjacent_bigrams(q_tokens)
 
@@ -1548,20 +1549,14 @@ def _num_fallback_supported(
     unique_q: Sequence[str],
     slice_substantive_count: int,
 ) -> bool:
-    unique_substantive = frozenset(
-        tok for tok in unique_q if tok not in _ACADEMIC_BOILERPLATE_TERMS
-    )
+    unique_substantive = frozenset(t for t in unique_q if t not in _ACADEMIC_BOILERPLATE_TERMS)
     if not unique_substantive:
-        return True
-    unwrapped = unwrap_line_hyphens(source_text)
-    for seg in _SENTENCE_BREAK_RE.split(unwrapped):
-        if not seg.strip():
-            continue
-        if not any(num in resolved_nums for num in extract_key_numeric_facts(seg)):
-            continue
-        seg_sub = len(unique_substantive.intersection(tokenize_academic_terms(seg)))
-        if seg_sub > slice_substantive_count or seg_sub == len(unique_substantive):
-            return True
+        return False
+    for seg in _SENTENCE_BREAK_RE.split(unwrap_line_hyphens(source_text)):
+        if seg.strip() and any(num in resolved_nums for num in extract_key_numeric_facts(seg)):
+            seg_sub = len(unique_substantive.intersection(tokenize_academic_terms(seg)))
+            if seg_sub > slice_substantive_count or seg_sub == len(unique_substantive):
+                return True
     return False
 
 
@@ -1712,18 +1707,22 @@ def assess_claim_grounding(
             else _filter_missing(_cached_full_nums(source_id, source_text))
         )
 
-        num_resolved = bool(numeric_mismatches) and len(full_missing) < len(numeric_mismatches)
-        if num_resolved and overlap_terms:
-            resolved_nums = frozenset(numeric_mismatches) - frozenset(full_missing)
-            num_resolved = _num_fallback_supported(
-                source_text, resolved_nums, unique_q, len(substantive_overlap)
+        num_fallback_ok = bool(numeric_mismatches) and (
+            len(full_missing) < len(numeric_mismatches)
+            and _num_fallback_supported(
+                source_text,
+                frozenset(numeric_mismatches) - frozenset(full_missing),
+                unique_q,
+                len(substantive_overlap),
             )
+        )
         overlap_resolved = bool(unique_q) and not overlap_terms and bool(full_overlap)
-        if num_resolved or overlap_resolved:
+        if num_fallback_ok or overlap_resolved:
             scope_tokens = full_tokens
             overlap_terms = full_overlap
             substantive_overlap = full_substantive
-            numeric_mismatches = tuple(full_missing)
+            if not numeric_mismatches or num_fallback_ok:
+                numeric_mismatches = tuple(full_missing)
             if include_excerpt:
                 passage = extract_best_passage(
                     source_text,
