@@ -46,6 +46,8 @@ from essay_writer.brief.brief_io import (
     marking_table_span,
     safe_folder_and_file,
 )
+from essay_writer.brief.brief_io import BAND_RANK as BAND_RANK
+from essay_writer.brief.brief_io import clean_label_text as _clean_label_text
 from essay_writer.brief.cover_spec import (
     CoverFieldRow,
     ResolvedCoverSpec,
@@ -74,6 +76,7 @@ from essay_writer.citations.textutil import (
     COMMON_STOPWORDS,
     citations_excluded_from_text,
     content_words,
+    norm_space,
     unmarked_labels,
     word_band_from_brief_text,
 )
@@ -109,55 +112,17 @@ _DIARY_KIND = (
     r"(?:reflective[ \t]+(?:diary|journal|log|portfolio)|learning[ \t]+(?:diary|journal|log))"
 )
 _FORMAT_KIND = rf"({_DIARY_KIND}|{_REPORT_KIND}|{_ESSAY_KIND})"
-_FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?format[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
-    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
-)
-_GENRE_FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?genre[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
-    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
-)
-# Same question, whichever field the brief uses. Question wins over Title.
-_QUESTION_FIELDS = (
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?report\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?task\s++description[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?prompt[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-    re.compile(
-        r"(?im)^[ \t]*+(?:\|[ \t]*+)?title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
-    ),
-)
+
+
+def _format_line_re(label: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?im)^[ \t]*+(?:\|[ \t]*+)?{label}[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+        rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
+    )
+
+
+_FORMAT_LINE = _format_line_re("format")
+_GENRE_FORMAT_LINE = _format_line_re("genre")
 _QUESTION_LABELS = (
     "assignment question",
     "essay question",
@@ -219,23 +184,6 @@ _BAND_LINE = re.compile(
     r"|(?P<prose_band>first|pass|fail)\b(?=[ \t]*+$|[ \t]*+[:|(–—\-/]| {2,}|\t|[ \t]++\d)"
     r")[^\n]{0,80}"
 )
-BAND_RANK = {
-    "high distinction": 100,
-    "exemplary": 95,
-    "outstanding": 95,
-    "excellent": 90,
-    "distinction": 85,
-    "first class": 84,
-    "first": 80,
-    "1st": 80,
-    "merit": 70,
-    "credit": 65,
-    "2:1": 65,
-    "2:2": 55,
-    "pass": 50,
-    "3rd": 45,
-    "fail": 0,
-}
 
 # Spoken gap lines. The same sentences reach the chat from every seat, so they
 # live here as the one definition. Nothing is written back to the brief.
@@ -520,10 +468,6 @@ def _line_is_ambiguous_format(line: str) -> bool:
     return False
 
 
-def _clean_label_text(text: str) -> str:
-    return unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
-
-
 def _format_of(text: str) -> str | None:
     if not text:
         return None
@@ -553,7 +497,7 @@ def _labelled_choice(scheme_format: str | None, brief_format: str | None) -> str
 
 
 def _kind_name(raw: str) -> str:
-    name = re.sub(r"\s+", " ", raw).strip().casefold()
+    name = norm_space(raw).casefold()
     if name.endswith(("diary", "journal")) or (
         name.endswith(("log", "portfolio")) and ("reflective" in name or "learning" in name)
     ):
@@ -719,13 +663,19 @@ def _brief_without_scheme(brief: str) -> str:
     return "\n".join(lines)
 
 
-_QUESTION_PAIRS = tuple(zip(_QUESTION_LABELS, _QUESTION_FIELDS, strict=True))
-_STANDALONE_QUESTION_LABELS = tuple(
-    (
-        label,
-        re.compile(rf"(?i)^#{{0,3}}\s*{re.escape(label).replace(r'\ ', r'\s+')}\s*:?$"),
+def _question_entry(label: str) -> tuple[str, re.Pattern[str], re.Pattern[str]]:
+    field_re = re.compile(
+        rf"(?im)^[ \t]*+(?:\|[ \t]*+)?{re.escape(label).replace(r'\ ', r'\s++')}"
+        r"[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
     )
-    for label in _QUESTION_LABELS
+    standalone_re = re.compile(rf"(?i)^#{{0,3}}\s*{re.escape(label).replace(r'\ ', r'\s+')}\s*:?$")
+    return (label, field_re, standalone_re)
+
+
+_QUESTION_ENTRIES = tuple(_question_entry(label) for label in _QUESTION_LABELS)
+_QUESTION_GROUPS = (
+    tuple(entry for entry in _QUESTION_ENTRIES if entry[0] not in _TITLE_QUESTION_LABELS),
+    tuple(entry for entry in _QUESTION_ENTRIES if entry[0] in _TITLE_QUESTION_LABELS),
 )
 _TASK_UNORDERED_BULLET = re.compile(r"^\s*[-*•–—▪◦●○]\s+(.*)$")
 _TASK_NUMBERED_BULLET = re.compile(r"^\s*(\d{1,2}[.)]\s+.*)$")
@@ -749,7 +699,7 @@ def _question_stop_line(line: str, *, mid_wrap: bool) -> bool:
         return False
     if stripped.startswith("#") or stripped.startswith("|"):
         return True
-    if any(pattern.fullmatch(stripped) for _label, pattern in _STANDALONE_QUESTION_LABELS):
+    if any(pattern.fullmatch(stripped) for _label, _field, pattern in _QUESTION_ENTRIES):
         return True
     if _TASK_STOP_HEADING.match(stripped) or _SCHEME_HEAD.match(stripped):
         return True
@@ -773,7 +723,7 @@ def _parse_task_bullet(line: str) -> str | None:
 
 
 def _join_task_items(items: list[str]) -> str:
-    cleaned = [re.sub(r"\s+", " ", item).strip() for item in items if item and item.strip()]
+    cleaned = [norm_space(item) for item in items if item and item.strip()]
     if not cleaned:
         return ""
     out = cleaned[0]
@@ -837,23 +787,12 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
 
     labeled = _clean_label_text(text)
     lines = labeled.splitlines()
-    for group in (
-        tuple(
-            pair
-            for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
-            if pair[0][0] not in _TITLE_QUESTION_LABELS
-        ),
-        tuple(
-            pair
-            for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
-            if pair[0][0] in _TITLE_QUESTION_LABELS
-        ),
-    ):
-        for (_label, field_pattern), _standalone in group:
+    for group in _QUESTION_GROUPS:
+        for _label, field_pattern, _standalone in group:
             match = field_pattern.search(labeled)
             if match and match.group(1).strip():
                 return match.group(1).strip()
-        for _field, (_std_label, standalone_pattern) in group:
+        for _label, _field, standalone_pattern in group:
             for index, line in enumerate(lines):
                 if not standalone_pattern.fullmatch(line.strip()):
                     continue
@@ -905,53 +844,37 @@ def _highest_band(text: str) -> str | None:
         return None
     best_label: str | None = None
     best_score = -1.0
-    for match in _BAND_LINE.finditer(text):
-        raw_label = match.group("label") or match.group("prose_band") or ""
-        label = re.sub(r"\s+", " ", raw_label).strip()
-        window = text[match.start() : match.end() + 40]
-        numbers = BAND_RANGE.search(window)
-        if numbers:
-            parsed_win = numeric_band(numbers.group(0))
-            score = (
-                parsed_win[0]
-                if parsed_win is not None
-                else float(BAND_RANK.get(label.casefold(), -1))
-            )
-        else:
-            score = float(BAND_RANK.get(label.casefold(), -1))
+
+    def _consider(label: str, score: float) -> None:
+        nonlocal best_label, best_score
         if score > best_score:
             best_score = score
             best_label = label
+
+    for match in _BAND_LINE.finditer(text):
+        label = norm_space(match.group("label") or match.group("prose_band") or "")
+        window = text[match.start() : match.end() + 40]
+        numbers = BAND_RANGE.search(window)
+        parsed_win = numeric_band(numbers.group(0)) if numbers else None
+        score = (
+            parsed_win[0] if parsed_win is not None else float(BAND_RANK.get(label.casefold(), -1))
+        )
+        _consider(label, score)
     for match in _NUMERIC_BAND.finditer(text):
         parsed = numeric_band(match.group("label"))
-        if parsed is None:
-            continue
-        score, printed = parsed
-        if score > best_score:
-            best_score = score
-            best_label = printed
+        if parsed is not None:
+            _consider(parsed[1], parsed[0])
     for match in _NOTCHED_BAND.finditer(text):
-        score = float(int(match.group("score")))
-        if score > best_score:
-            best_score = score
-            best_label = re.sub(r"\s+", " ", match.group("label")).strip()
+        _consider(norm_space(match.group("label")), float(int(match.group("score"))))
     if best_label is None:
         for match in _TABLE_UK_BAND.finditer(text):
-            label = re.sub(r"\s+", " ", match.group("label")).strip()
-            score = float(BAND_RANK.get(label.casefold(), -1))
-            if score > best_score:
-                best_score = score
-                best_label = label
+            label = norm_space(match.group("label"))
+            _consider(label, float(BAND_RANK.get(label.casefold(), -1)))
     if best_label is None:
         for line in text.splitlines():
             for label in canonical_named_bands_in_line(line):
-                score = float(BAND_RANK.get(label.casefold(), -1))
-                if score > best_score:
-                    best_score = score
-                    best_label = label
-    if best_label is None:
-        return _highest_au_abbrev_band(text)
-    return best_label
+                _consider(label, float(BAND_RANK.get(label.casefold(), -1)))
+    return best_label if best_label is not None else _highest_au_abbrev_band(text)
 
 
 def covers_words(text: str, words: list[str]) -> bool:
@@ -1011,7 +934,7 @@ _ALLOWED_FORMAT_RE = re.compile(rf"(?i)^(?:an?\s+)?{_FORMAT_KIND}$")
 def _allowed_format(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = re.sub(r"\s+", " ", value).strip().casefold()
+    cleaned = norm_space(value).casefold()
     if not cleaned:
         return None
     direct = _FORMAT_ANSWERS.get(cleaned)

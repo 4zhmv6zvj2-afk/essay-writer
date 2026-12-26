@@ -257,6 +257,28 @@ def _is_prose_part_limit(sentence: str, start: int) -> bool:
     return bool(words) and all(word in _PART_LIMIT_GAP for word in words)
 
 
+def _iter_total_sentences(text: str) -> list[str]:
+    found: list[str] = []
+    if not isinstance(text, str) or not text.strip():
+        return found
+    for line in text.splitlines():
+        for sentence in _SENTENCE_LINE.split(line):
+            if not _NOT_TOTAL.search(sentence) and _TOTAL_HINT.search(sentence):
+                found.append(sentence)
+    return found
+
+
+def _is_whole_piece_match(sentence: str, start: int) -> bool:
+    before = sentence[max(0, start - 50) : start]
+    if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
+        return False
+    if _is_prose_part_limit(sentence, start):
+        return False
+    return bool(
+        _REF_SUBJECT_ONLY.match(sentence) or not is_component_word_sentence(sentence, start)
+    )
+
+
 def stated_word_totals(text: str) -> list[int]:
     """Whole-piece word counts the brief states, in the order it states them.
 
@@ -264,40 +286,31 @@ def stated_word_totals(text: str) -> list[int]:
     sentence such as "The abstract is limited to 150 words"), a penalty threshold,
     a compatible min/max band endpoint, and a printed range are not this list.
     """
-    if not isinstance(text, str) or not text.strip():
+    candidates = _iter_total_sentences(text)
+    if not candidates:
         return []
     band = word_band_from_brief_text(text)
     band_edges = {v for k in ("min", "max") if isinstance((v := band.get(k)), int)}
     band_limit = band.get("limit") if isinstance(band.get("limit"), int) else None
     totals: list[int] = []
-    for line in text.splitlines():
-        for sentence in _SENTENCE_LINE.split(line):
-            if _NOT_TOTAL.search(sentence) or not _TOTAL_HINT.search(sentence):
+    for sentence in candidates:
+        has_min = _MIN_BOUND_CUE.search(sentence) is not None
+        has_max = _MAX_BOUND_CUE.search(sentence) is not None
+        if has_min and has_max:
+            continue
+        ranges = [match.span() for match in _RANGE_TOKEN.finditer(sentence)]
+        for match in _WORD_COUNT.finditer(sentence):
+            if any(start <= match.start() < end for start, end in ranges):
                 continue
-            has_min = _MIN_BOUND_CUE.search(sentence) is not None
-            has_max = _MAX_BOUND_CUE.search(sentence) is not None
-            if has_min and has_max:
+            if not _is_whole_piece_match(sentence, match.start()):
                 continue
-            ranges = [match.span() for match in _RANGE_TOKEN.finditer(sentence)]
-            for match in _WORD_COUNT.finditer(sentence):
-                if any(start <= match.start() < end for start, end in ranges):
-                    continue
-                before = sentence[max(0, match.start() - 50) : match.start()]
-                if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
-                    continue
-                if _is_prose_part_limit(sentence, match.start()):
-                    continue
-                if not _REF_SUBJECT_ONLY.match(sentence) and is_component_word_sentence(
-                    sentence, match.start()
-                ):
-                    continue
-                value = int(match.group(1).replace(",", ""))
-                if not (100 <= value <= 20000):
-                    continue
-                if (has_min or has_max) and totals and band_limit in totals and value in band_edges:
-                    continue
-                if value not in totals:
-                    totals.append(value)
+            value = int(match.group(1).replace(",", ""))
+            if not (100 <= value <= 20000):
+                continue
+            if (has_min or has_max) and totals and band_limit in totals and value in band_edges:
+                continue
+            if value not in totals:
+                totals.append(value)
     return totals
 
 
@@ -309,42 +322,29 @@ _WORD_RANGE = re.compile(
 
 def _stated_word_ranges(text: str) -> list[tuple[int, int]]:
     """Whole-piece word-count ranges (low, high) stated in the brief."""
-    if not isinstance(text, str) or not text.strip():
-        return []
     found: list[tuple[int, int]] = []
-    for line in text.splitlines():
-        for sentence in _SENTENCE_LINE.split(line):
-            if _NOT_TOTAL.search(sentence) or not _TOTAL_HINT.search(sentence):
+    for sentence in _iter_total_sentences(text):
+        for match in _WORD_RANGE.finditer(sentence):
+            if re.match(r"^\s*%", sentence[match.end() :]):
                 continue
-            for match in _WORD_RANGE.finditer(sentence):
-                after = sentence[match.end() :]
-                if re.match(r"^\s*%", after):
-                    continue
-                before = sentence[max(0, match.start() - 50) : match.start()]
-                if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
-                    continue
-                if _is_prose_part_limit(sentence, match.start()):
-                    continue
-                if not _REF_SUBJECT_ONLY.match(sentence) and is_component_word_sentence(
-                    sentence, match.start()
-                ):
-                    continue
-                low = int(match.group(1).replace(",", ""))
-                high = int(match.group(2).replace(",", ""))
-                if low > high:
-                    low, high = high, low
-                if not (100 <= low < high <= 20000):
-                    continue
-                directly_words = bool(re.search(r"(?i)words?\s*$", match.group(0)))
-                if (
-                    1900 <= low <= 2100
-                    and 1900 <= high <= 2100
-                    and (high - low) <= 20
-                    and not directly_words
-                ):
-                    continue
-                if (low, high) not in found:
-                    found.append((low, high))
+            if not _is_whole_piece_match(sentence, match.start()):
+                continue
+            low = int(match.group(1).replace(",", ""))
+            high = int(match.group(2).replace(",", ""))
+            if low > high:
+                low, high = high, low
+            if not (100 <= low < high <= 20000):
+                continue
+            directly_words = bool(re.search(r"(?i)words?\s*$", match.group(0)))
+            if (
+                1900 <= low <= 2100
+                and 1900 <= high <= 2100
+                and (high - low) <= 20
+                and not directly_words
+            ):
+                continue
+            if (low, high) not in found:
+                found.append((low, high))
     return found
 
 

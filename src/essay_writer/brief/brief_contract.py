@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from essay_writer.brief.brief_io import clean_label_text
 from essay_writer.brief.cover_spec import (
     layout_spec,
     module_id_from_brief,
@@ -27,7 +28,6 @@ from essay_writer.brief.diary import (
     entry_count,
     named_entries,
 )
-from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.workspace.paths import module_code
 
 FINDINGS_HOW_TO_SCORE_HIGH = "how_to_score_high"
@@ -68,7 +68,7 @@ def genre_from_brief_text(text: str) -> str | None:
     """Genre the brief names. Nothing is guessed from the module code."""
     if not isinstance(text, str) or not text.strip():
         return None
-    plain = unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
+    plain = clean_label_text(text)
     match = _BRIEF_GENRE_LINE.search(plain)
     if match is not None:
         raw = re.sub(r"\s+", " ", match.group(1)).strip(" .").casefold()
@@ -145,7 +145,7 @@ def finalize_contract_title_page(
         if found_title:
             record["module_title"] = found_title
     if cleaned_tp.get("programme") is True or "programme" in tp_labels:
-        plain_source = unmarked_labels(source_text.replace("\u00a0", " ").replace("\u202f", " "))
+        plain_source = clean_label_text(source_text)
         prog_match = _PROGRAMME_LINE.search(plain_source)
         if prog_match and prog_match.group(1).strip():
             record["programme"] = prog_match.group(1).strip()
