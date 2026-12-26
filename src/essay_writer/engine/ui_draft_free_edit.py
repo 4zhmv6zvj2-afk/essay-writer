@@ -41,8 +41,9 @@ from essay_writer.engine.ui_draft import (
 )
 from essay_writer.engine.ui_draft_guard import (
     DraftActionError,
-    prepare_draft_edit,
+    require_manuscript_matching_sha,
     save_draft_manuscript_checked,
+    validate_draft_edit_header,
 )
 
 MAX_SECTION_MARKDOWN_CHARS: Final[int] = 60_000
@@ -153,8 +154,8 @@ def save_draft_section_free_edit(
     markdown: str,
 ) -> DraftState:
     """Validate, Gate 1-check, and atomically save a free-edited draft section."""
-    writable, sec_id, expected_sha, manuscript = prepare_draft_edit(
-        essay_id, section_id, expected_ir_sha256, stale_code="draft-stale"
+    writable, sec_id, expected_sha = validate_draft_edit_header(
+        essay_id, section_id, expected_ir_sha256
     )
     cleaned_id, db_file, store, snapshot, phase = (
         writable.essay_id,
@@ -199,6 +200,13 @@ def save_draft_section_free_edit(
             phase=phase,
         )
 
+    manuscript = require_manuscript_matching_sha(
+        snapshot.manuscript,
+        expected_sha,
+        stale_code="draft-stale",
+        essay_id=cleaned_id,
+        phase=phase,
+    )
     existing_section = next((sec for sec in manuscript.sections if sec.section_id == sec_id), None)
     if existing_section is None:
         raise DraftActionError(

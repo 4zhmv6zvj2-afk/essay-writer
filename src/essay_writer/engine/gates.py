@@ -154,6 +154,7 @@ def _citation_finding(
     section_id: str | None = None,
     sentence_id: str | None = None,
     excerpt: str = "",
+    truncate_excerpt: bool = True,
 ) -> GateFinding:
     return GateFinding(
         code=code,
@@ -162,7 +163,7 @@ def _citation_finding(
         section_id=section_id,
         sentence_id=sentence_id,
         message=message,
-        excerpt=excerpt[:180],
+        excerpt=excerpt[:180] if truncate_excerpt else excerpt,
         remediation=remediation,
     )
 
@@ -462,6 +463,7 @@ def _check_writer_marker_scan(
                 section_id=section_id,
                 sentence_id=sentence_id,
                 excerpt=", ".join(issue.found[:4]) if issue.found else text,
+                truncate_excerpt=not issue.found,
             )
         )
     return findings, scan.has_markers

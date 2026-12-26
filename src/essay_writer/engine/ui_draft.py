@@ -73,8 +73,9 @@ from essay_writer.engine.ui_draft_guard import (
 )
 from essay_writer.engine.ui_draft_guard import (
     draft_err,
-    prepare_draft_edit,
     require_draft_id,
+    require_expected_sha,
+    require_manuscript_matching_sha,
     save_draft_manuscript_checked,
 )
 from essay_writer.engine.ui_draft_guard import (
@@ -155,7 +156,7 @@ def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
     return scrub_ui_text(text, allow_multiline_ws=allow_multiline_ws)
 
 
-def _record_excerpt(rec: EvidenceRecord | None) -> str:
+def _record_excerpt(rec: EvidenceRecord | None, *, truncate_first: bool = False) -> str:
     if rec is None:
         return ""
     raw = (
@@ -163,6 +164,10 @@ def _record_excerpt(rec: EvidenceRecord | None) -> str:
         if rec.quotes
         else (rec.key_findings[0].strip() if rec.key_findings else "")
     )
+    if truncate_first:
+        if len(raw) > _MAX_EXCERPT_CHARS:
+            raw = f"{raw[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
+        return scrub_opt(raw)
     excerpt = scrub_opt(raw)
     if len(excerpt) > _MAX_EXCERPT_CHARS:
         return f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
@@ -496,7 +501,7 @@ def _attach_exact_hash_notes(
                     severity="blocker" if sev_str == "blocker" else "advisory",
                     label=label,
                     detail=scrub_opt(detail_text),
-                    source_says=_record_excerpt(rec),
+                    source_says=_record_excerpt(rec, truncate_first=True),
                     suggested_fix="",
                     source_id=first_sid,
                 )
@@ -898,14 +903,15 @@ def edit_draft_sentence(
     text: str,
 ) -> DraftState:
     """Validate and save a single student sentence edit with citation-lock preservation."""
-    writable, sec_id, expected_sha, manuscript = prepare_draft_edit(
-        essay_id,
-        section_id,
-        expected_ir_sha256,
-        stale_code="stale-draft",
-        section_next_step="Refresh the Draft tab and select a sentence again.",
-    )
+    writable = validate_writable_essay(essay_id)
     cleaned_id, phase = writable.essay_id, writable.phase
+    sec_id = require_draft_id(
+        section_id,
+        message="Choose a valid section to edit.",
+        next_step="Refresh the Draft tab and select a sentence again.",
+        essay_id=cleaned_id,
+        phase=phase,
+    )
     sent_id = require_draft_id(
         sentence_id,
         message="Choose a valid sentence to edit.",
@@ -913,6 +919,7 @@ def edit_draft_sentence(
         essay_id=cleaned_id,
         phase=phase,
     )
+    expected_sha = require_expected_sha(expected_ir_sha256, essay_id=cleaned_id, phase=phase)
 
     def _err(code: str, message: str, next_step: str) -> DraftActionError:
         return draft_err(code, message, next_step, essay_id=cleaned_id, phase=phase)
@@ -951,6 +958,13 @@ def edit_draft_sentence(
         )
 
     snapshot = writable.snapshot
+    manuscript = require_manuscript_matching_sha(
+        snapshot.manuscript,
+        expected_sha,
+        stale_code="stale-draft",
+        essay_id=cleaned_id,
+        phase=phase,
+    )
     ref_style = (
         snapshot.contract.referencing_style if snapshot.contract is not None else "harvard_ctr"
     )
