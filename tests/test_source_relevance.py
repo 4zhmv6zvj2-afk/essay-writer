@@ -1631,6 +1631,140 @@ def test_candidate_dedupe_is_linear_on_large_batches() -> None:
     assert merged_10["cited_by_count"] == 99
 
 
+def test_dedupe_first_association_tie_breaking_randomized_equivalence_and_bounded_memory() -> None:
+    """Cross-title DOI merges match reference first-association order and stay O(N) in memory."""
+    import random
+
+    from essay_writer.domain.source_identity import (
+        _TitleDedupIndex,
+        canonical_doi,
+        dedupe_candidate_entries,
+        find_matching_dedup_slot,
+        merge_duplicate_candidate_metadata,
+    )
+    from essay_writer.domain.source_relevance import normalized_title_key
+
+    def _ref_dedupe(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        deduped: list[dict[str, Any]] = []
+        doi_to_slot: dict[str, int] = {}
+        title_to_slots: dict[str, list[int]] = {}
+        for cand in entries:
+            doi_key = canonical_doi(cand.get("doi"))
+            title_key = normalized_title_key(cand.get("title"))
+            slot = find_matching_dedup_slot(
+                cand, doi_key, title_key, doi_to_slot, title_to_slots, deduped
+            )
+            if slot is None:
+                slot = len(deduped)
+                deduped.append(cand)
+                if doi_key:
+                    doi_to_slot[doi_key] = slot
+                if title_key:
+                    title_to_slots.setdefault(title_key, []).append(slot)
+                continue
+            merged = merge_duplicate_candidate_metadata(deduped[slot], cand)
+            deduped[slot] = merged
+            for kd in (doi_key, canonical_doi(merged.get("doi"))):
+                if kd and kd not in doi_to_slot:
+                    doi_to_slot[kd] = slot
+            if title_key and slot not in title_to_slots.get(title_key, ()):
+                title_to_slots.setdefault(title_key, []).append(slot)
+        return deduped
+
+    def _run_prod(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return dedupe_candidate_entries(
+            entries,
+            get_candidate=lambda item: item,
+            title_key_fn=normalized_title_key,
+            merge_entries=lambda a, b, merge_meta: merge_meta(a, b),
+        )
+
+    # 1. Exact 4-entry cross-title DOI merge: Beta associates with slot 1 before slot 0.
+    cross_title = [
+        {"title": "Alpha", "doi": "10.1000/pub-1", "authors": ["Smith, A."], "cited_by_count": 1},
+        {"title": "Beta", "doi": "10.1000/pub-2", "authors": ["Smith, A."], "cited_by_count": 2},
+        {"title": "Beta", "doi": "10.1000/pub-1", "authors": ["Smith, A."], "cited_by_count": 3},
+        {"title": "Beta", "doi": "", "authors": ["Smith, A."], "cited_by_count": 99},
+    ]
+    prod_cross = _run_prod(cross_title)
+    ref_cross = _ref_dedupe(cross_title)
+    assert prod_cross == ref_cross
+    assert prod_cross[1]["cited_by_count"] == 99
+    assert prod_cross[0]["cited_by_count"] == 3
+
+    # 2. Same cross-title order when promoted above threshold (> 8 slots sharing "Beta").
+    promoted_cross = [
+        {"title": "Alpha", "doi": "10.1000/pub-1", "authors": ["Smith, A."], "cited_by_count": 1},
+        {"title": "Beta", "doi": "10.1000/pub-2", "authors": ["Smith, A."], "cited_by_count": 2},
+        *[
+            {
+                "title": "Beta",
+                "doi": f"10.1000/other-{i}",
+                "authors": [f"Other{i}, B."],
+                "cited_by_count": 1,
+            }
+            for i in range(10)
+        ],
+        {"title": "Beta", "doi": "10.1000/pub-1", "authors": ["Smith, A."], "cited_by_count": 3},
+        {"title": "Beta", "doi": "", "authors": ["Smith, A."], "cited_by_count": 88},
+    ]
+    assert _run_prod(promoted_cross) == _ref_dedupe(promoted_cross)
+
+    # 3. Randomized equivalence over 300 sequences (including >16-author overflow slots).
+    rng = random.Random(20260401)  # noqa: S311
+    title_pool = ["Alpha", "Beta", "Gamma", "Delta"]
+    doi_pool = [
+        "",
+        "10.1000/p1",
+        "10.1000/p2",
+        "10.1000/p3",
+        "10.1000/p4",
+        "10.48550/arxiv.2401.00001",
+        "10.48550/arxiv.2401.00002",
+    ]
+    author_pool = [f"Author{i}, A." for i in range(24)]
+    for _ in range(300):
+        seq_len = rng.randint(5, 22)
+        seq: list[dict[str, Any]] = []
+        for idx in range(seq_len):
+            n_auth = rng.choice([0, 1, 2, 18])
+            seq.append(
+                {
+                    "title": rng.choice(title_pool),
+                    "doi": rng.choice(doi_pool),
+                    "authors": rng.sample(author_pool, k=n_auth),
+                    "cited_by_count": idx,
+                }
+            )
+        assert _run_prod(seq) == _ref_dedupe(seq)
+
+    # 4. Bounded memory & linear time on 300 same-DOI hits with distinct titles and 50 authors.
+    ctx = RelevanceContext(question="urban congestion pricing")
+    same_doi_burst = [
+        {
+            "title": f"Distinct Urban Congestion Pricing Title {i}",
+            "abstract": "Urban congestion pricing study across municipal bus corridors.",
+            "doi": "10.1000/single-shared-doi",
+            "authors": [f"Writer{i}_{j}, A." for j in range(50)],
+            "cited_by_count": i + 1,
+        }
+        for i in range(300)
+    ]
+    t0 = time.process_time()
+    ranked_burst = rank_and_filter_candidates(same_doi_burst, ctx, dedupe_by_doi=True)
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Same-DOI multi-title burst took {elapsed:.3f}s"
+    assert len(ranked_burst) == 1
+    assert ranked_burst[0]["cited_by_count"] == 300
+
+    idx = _TitleDedupIndex()
+    idx.add(0, "t0", 2, frozenset(f"w0_{j}" for j in range(50)))
+    for i in range(1, 300):
+        idx.update(0, f"t{i}", 2, frozenset(f"w{i}_{j}" for j in range(50)))
+    assert idx._heaps == {}
+    assert idx._overflow == {}
+
+
 def test_ligatures_soft_hyphens_diacritics_and_cjk_tokenization_and_grounding() -> None:
     """Ligatures, soft hyphens, Latin diacritics, and CJK scripts tokenize and ground cleanly."""
     from essay_writer.domain.source_relevance import (

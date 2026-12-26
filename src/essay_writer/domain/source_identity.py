@@ -77,27 +77,8 @@ _PREPRINT_DOI_PREFIXES: Final[tuple[str, ...]] = (
 )
 _LATIN_TRANSLIT_TABLE: Final[dict[int, str]] = str.maketrans(
     {
-        "Ø": "O",
-        "ø": "o",
-        "Ł": "L",
-        "ł": "l",
-        "Đ": "D",
-        "đ": "d",
-        "Ð": "D",
-        "ð": "d",
-        "Þ": "Th",
-        "þ": "th",
-        "ß": "ss",
-        "Æ": "AE",
-        "æ": "ae",
-        "Œ": "OE",
-        "œ": "oe",
-        "İ": "I",
-        "ı": "i",
-        "Ħ": "H",
-        "ħ": "h",
-        "Ŧ": "T",
-        "ŧ": "t",
+        **dict(zip("ØøŁłĐđÐðİıĦħŦŧ", "OoLlDdDdIiHhTt", strict=True)),
+        **{"Þ": "Th", "þ": "th", "ß": "ss", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe"},
     }
 )
 BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
@@ -108,15 +89,8 @@ BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     0x061C: None,
     0x200E: None,
     0x200F: None,
-    0x202A: None,
-    0x202B: None,
-    0x202C: None,
-    0x202D: None,
-    0x202E: None,
-    0x2066: None,
-    0x2067: None,
-    0x2068: None,
-    0x2069: None,
+    **{code: None for code in range(0x202A, 0x202F)},
+    **{code: None for code in range(0x2066, 0x206A)},
     **{code: None for code in range(0xE0000, 0xE0080)},
 }
 
@@ -356,6 +330,8 @@ def find_matching_dedup_slot(
 
 
 _ELIGIBLE_DOI_KINDS: Final[tuple[tuple[int, ...], ...]] = ((0, 1, 2), (0, 2), (0, 1))
+_TITLE_INDEX_PROMOTE_THRESHOLD: Final[int] = 8
+_MAX_INDEXED_SURNAMES_PER_SLOT: Final[int] = 16
 
 
 def _doi_kind(doi_key: str) -> int:
@@ -366,63 +342,103 @@ class _TitleDedupIndex:
     def __init__(self) -> None:
         self._slot_kind: list[int] = []
         self._slot_surnames: list[frozenset[str]] = []
-        self._slot_titles: list[set[str]] = []
-        self._heaps: dict[tuple[str, int, str | None], list[int]] = {}
+        self._title_slots: dict[str, list[int]] = {}
+        self._promoted: set[str] = set()
+        self._slot_promoted: list[dict[str, int]] = []
+        self._heaps: dict[tuple[str, int, str | None], list[tuple[int, int]]] = {}
+        self._overflow: dict[tuple[str, int], dict[int, int]] = {}
 
-    def _push(self, title_key: str, slot: int, kind: int, surnames: frozenset[str]) -> None:
-        heapq.heappush(self._heaps.setdefault((title_key, kind, None), []), slot)
+    def _push(self, tk: str, order: int, slot: int) -> None:
+        kind, surnames = self._slot_kind[slot], self._slot_surnames[slot]
+        heapq.heappush(self._heaps.setdefault((tk, kind, None), []), (order, slot))
         if not surnames:
-            heapq.heappush(self._heaps.setdefault((title_key, kind, ""), []), slot)
-            return
-        for surname in surnames:
-            heapq.heappush(self._heaps.setdefault((title_key, kind, surname), []), slot)
+            heapq.heappush(self._heaps.setdefault((tk, kind, ""), []), (order, slot))
+        elif len(surnames) <= _MAX_INDEXED_SURNAMES_PER_SLOT:
+            for s in surnames:
+                heapq.heappush(self._heaps.setdefault((tk, kind, s), []), (order, slot))
+        else:
+            self._overflow.setdefault((tk, kind), {})[slot] = order
 
-    def add(self, slot: int, title_key: str, kind: int, surnames: frozenset[str]) -> None:
+    def _associate(self, tk: str, slot: int) -> None:
+        if not tk:
+            return
+        if tk in self._promoted:
+            if tk not in self._slot_promoted[slot]:
+                slots = self._title_slots[tk]
+                self._slot_promoted[slot][tk] = len(slots)
+                slots.append(slot)
+                self._push(tk, len(slots) - 1, slot)
+            return
+        slots = self._title_slots.setdefault(tk, [])
+        if slot in slots:
+            return
+        slots.append(slot)
+        if len(slots) > _TITLE_INDEX_PROMOTE_THRESHOLD:
+            self._promoted.add(tk)
+            for order, s in enumerate(slots):
+                self._slot_promoted[s][tk] = order
+                self._push(tk, order, s)
+
+    def add(self, slot: int, tk: str, kind: int, surnames: frozenset[str]) -> None:
         self._slot_kind.append(kind)
         self._slot_surnames.append(surnames)
-        titles = {title_key} if title_key else set()
-        self._slot_titles.append(titles)
-        if title_key:
-            self._push(title_key, slot, kind, surnames)
+        self._slot_promoted.append({})
+        self._associate(tk, slot)
 
-    def update(self, slot: int, title_key: str, kind: int, surnames: frozenset[str]) -> None:
-        changed = kind != self._slot_kind[slot] or surnames != self._slot_surnames[slot]
-        self._slot_kind[slot] = kind
-        self._slot_surnames[slot] = surnames
-        titles = self._slot_titles[slot]
-        if changed:
-            if title_key:
-                titles.add(title_key)
-            for tk in titles:
-                self._push(tk, slot, kind, surnames)
-        elif title_key and title_key not in titles:
-            titles.add(title_key)
-            self._push(title_key, slot, kind, surnames)
+    def update(self, slot: int, tk: str, kind: int, surnames: frozenset[str]) -> None:
+        old_kind, old_surnames = self._slot_kind[slot], self._slot_surnames[slot]
+        self._slot_kind[slot], self._slot_surnames[slot] = kind, surnames
+        if kind != old_kind or surnames != old_surnames:
+            drop_ov = old_kind != kind or len(surnames) <= _MAX_INDEXED_SURNAMES_PER_SLOT
+            for ptk, order in self._slot_promoted[slot].items():
+                if drop_ov and (ov := self._overflow.get((ptk, old_kind))):
+                    ov.pop(slot, None)
+                self._push(ptk, order, slot)
+        self._associate(tk, slot)
 
-    def _peek(self, title_key: str, kind: int, key: str | None) -> int | None:
-        heap = self._heaps.get((title_key, kind, key))
+    def _peek(self, tk: str, kind: int, key: str | None) -> tuple[int, int] | None:
+        heap = self._heaps.get((tk, kind, key))
         while heap:
-            slot = heap[0]
+            order, slot = heap[0]
+            cur = self._slot_surnames[slot]
             if self._slot_kind[slot] == kind and (
                 key is None
-                or (key == "" and not self._slot_surnames[slot])
-                or (key != "" and key in self._slot_surnames[slot])
+                or (key == "" and not cur)
+                or (key != "" and len(cur) <= _MAX_INDEXED_SURNAMES_PER_SLOT and key in cur)
             ):
-                return slot
+                return (order, slot)
             heapq.heappop(heap)
         return None
 
-    def find(self, title_key: str, kind: int, surnames: frozenset[str]) -> int | None:
-        if not title_key:
+    def find(self, tk: str, kind: int, surnames: frozenset[str]) -> int | None:
+        slots = self._title_slots.get(tk) if tk else None
+        if not slots:
             return None
-        best: int | None = None
+        eligible = _ELIGIBLE_DOI_KINDS[kind]
+        if tk not in self._promoted:
+            for slot in slots:
+                prev = self._slot_surnames[slot]
+                if self._slot_kind[slot] in eligible and (
+                    not surnames or not prev or (surnames & prev)
+                ):
+                    return slot
+            return None
+        best: tuple[int, int] | None = None
         keys: tuple[str | None, ...] = (None,) if not surnames else ("", *surnames)
-        for target_kind in _ELIGIBLE_DOI_KINDS[kind]:
+        for target in eligible:
             for key in keys:
-                hit = self._peek(title_key, target_kind, key)
-                if hit is not None and (best is None or hit < best):
+                if (hit := self._peek(tk, target, key)) and (best is None or hit[0] < best[0]):
                     best = hit
-        return best
+            for ov_slot, ov_order in (
+                self._overflow.get((tk, target), {}).items() if surnames else ()
+            ):
+                if (
+                    (best is None or ov_order < best[0])
+                    and self._slot_kind[ov_slot] == target
+                    and (surnames & self._slot_surnames[ov_slot])
+                ):
+                    best = (ov_order, ov_slot)
+        return None if best is None else best[1]
 
 
 def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
@@ -442,33 +458,26 @@ def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
         cand = get_candidate(entry)
         doi_key = canonical_doi(cand.get("doi"))
         title_key = title_key_fn(cand.get("title"))
-        kind = _doi_kind(doi_key)
-        surnames = frozenset(candidate_author_surnames(cand))
-        existing_slot = (
+        kind, surnames = _doi_kind(doi_key), frozenset(candidate_author_surnames(cand))
+        slot = (
             doi_to_slot[doi_key]
-            if (doi_key and doi_key in doi_to_slot)
+            if doi_key and doi_key in doi_to_slot
             else title_index.find(title_key, kind, surnames)
         )
-        if existing_slot is None:
-            slot = len(deduped)
+        if slot is None:
+            new_slot = len(deduped)
             deduped.append(entry)
             if doi_key:
-                doi_to_slot[doi_key] = slot
-            title_index.add(slot, title_key, kind, surnames)
+                doi_to_slot[doi_key] = new_slot
+            title_index.add(new_slot, title_key, kind, surnames)
             continue
-        merged_entry = merge_entries(
-            deduped[existing_slot], entry, merge_duplicate_candidate_metadata
-        )
-        deduped[existing_slot] = merged_entry
-        winner_cand = get_candidate(merged_entry)
-        winner_doi = canonical_doi(winner_cand.get("doi"))
+        merged = merge_entries(deduped[slot], entry, merge_duplicate_candidate_metadata)
+        deduped[slot] = merged
+        winner = get_candidate(merged)
+        winner_doi = canonical_doi(winner.get("doi"))
         for key_doi in (doi_key, winner_doi):
             if key_doi and key_doi not in doi_to_slot:
-                doi_to_slot[key_doi] = existing_slot
-        title_index.update(
-            existing_slot,
-            title_key,
-            _doi_kind(winner_doi),
-            frozenset(candidate_author_surnames(winner_cand)),
-        )
+                doi_to_slot[key_doi] = slot
+        w_surnames = frozenset(candidate_author_surnames(winner))
+        title_index.update(slot, title_key, _doi_kind(winner_doi), w_surnames)
     return deduped
