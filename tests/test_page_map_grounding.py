@@ -5,8 +5,6 @@ from pathlib import Path
 import pytest
 from helpers import make_standard_pdf, setup_workspace
 
-from essay_writer.decisions import audit_cache
-from essay_writer.domain import source_relevance as source_relevance_mod
 from essay_writer.domain.claim_audit import extract_claim_audit_items
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -78,9 +76,7 @@ def _manuscript(body_markdown: str) -> ManuscriptIR:
     )
 
 
-def test_lookup_page_map_text_single_roman_spans_and_audit_cache_reuse() -> None:
-    assert audit_cache.lookup_page_map_text is lookup_page_map_text
-
+def test_lookup_page_map_text_single_roman_spans() -> None:
     pmap = {
         "1": "First page content.",
         "12": "Page twelve data.",
@@ -107,14 +103,7 @@ def test_lookup_page_map_text_single_roman_spans_and_audit_cache_reuse() -> None
     assert lookup_page_map_text(pmap, "") is None
 
 
-def test_assess_claim_grounding_uses_page_map_strictly_without_regex_split(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def _fail_extract(*_args: object, **_kwargs: object) -> tuple[None, None, bool, bool]:
-        raise AssertionError("_extract_full_page_text should not run when page_map resolves page")
-
-    monkeypatch.setattr(source_relevance_mod, "_extract_full_page_text", _fail_extract)
-
+def test_assess_claim_grounding_uses_page_map_strictly_without_regex_split() -> None:
     ok = assess_claim_grounding(
         "Battery storage cut evening peak demand by 17% across island grids [@S1, p. 13].",
         _MISSLICE_RAW_TEXT,

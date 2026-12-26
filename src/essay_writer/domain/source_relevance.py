@@ -1,29 +1,14 @@
 """Pure, zero-I/O public facade for source relevance scoring, passage extraction, and claim grounding.
 
-Re-exports the public API and compatibility symbols from focused ``essay_writer.domain.*``
-modules with zero file I/O, zero network, and zero sibling-package dependencies.
+Re-exports the public API from focused ``essay_writer.domain.*`` modules with zero file I/O,
+zero network, and zero sibling-package dependencies.
 """
 
 from __future__ import annotations
 
-import sys
-from types import ModuleType
-from typing import Any, Final
-
-import essay_writer.domain.claim_graph_audit as _claim_graph_audit
-import essay_writer.domain.grounding_index as _grounding_index
-import essay_writer.domain.passage_extract as _passage_extract
-import essay_writer.domain.relevance_models as _relevance_models
-import essay_writer.domain.relevance_scoring as _relevance_scoring
 from camp_cite.identifiers import canonical_doi as canonical_doi
 from essay_writer.domain.claim_graph_audit import (
     audit_claim_graph_evidence as audit_claim_graph_evidence,
-)
-from essay_writer.domain.claim_graph_audit import (
-    contract_rubric_criteria_texts as _contract_rubric_criteria_texts,  # noqa: F401
-)
-from essay_writer.domain.claim_graph_audit import (
-    evidence_record_as_candidate as _evidence_record_as_candidate,  # noqa: F401
 )
 from essay_writer.domain.claim_graph_audit import (
     is_evidence_record_off_topic as is_evidence_record_off_topic,
@@ -51,30 +36,6 @@ from essay_writer.domain.relevance_decisions import (
 )
 from essay_writer.domain.relevance_decisions import (
     select_decision_batch_indices as select_decision_batch_indices,
-)
-from essay_writer.domain.relevance_lexicon import (
-    ACADEMIC_BOILERPLATE_TERMS as _ACADEMIC_BOILERPLATE_TERMS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    DOUBLE_L_EXCEPTIONS as _DOUBLE_L_EXCEPTIONS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    ESSAY_TASK_VERBS as _ESSAY_TASK_VERBS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    ISE_EXCEPTIONS as _ISE_EXCEPTIONS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    OUR_EXCEPTIONS as _OUR_EXCEPTIONS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    SHORT_ACADEMIC_TOKENS as _SHORT_ACADEMIC_TOKENS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    STOPWORDS as _STOPWORDS,  # noqa: F401
-)
-from essay_writer.domain.relevance_lexicon import (
-    UK_US_EXACT_MAP as _UK_US_EXACT_MAP,  # noqa: F401
 )
 from essay_writer.domain.relevance_models import (
     BLEND_LEXICAL_WEIGHT as BLEND_LEXICAL_WEIGHT,
@@ -131,22 +92,13 @@ from essay_writer.domain.relevance_models import (
     normalize_term as normalize_term,
 )
 from essay_writer.domain.relevance_models import (
-    normalize_term_str as _normalize_term_str,  # noqa: F401
-)
-from essay_writer.domain.relevance_models import (
     normalized_title_key as normalized_title_key,
-)
-from essay_writer.domain.relevance_models import (
-    prepare_context_profile as _prepare_context_profile,  # noqa: F401
 )
 from essay_writer.domain.relevance_models import (
     sanitize_evidence_text as sanitize_evidence_text,
 )
 from essay_writer.domain.relevance_models import (
     tokenize_academic_terms as tokenize_academic_terms,
-)
-from essay_writer.domain.relevance_scoring import (
-    evaluate_candidate as _evaluate_candidate,  # noqa: F401
 )
 from essay_writer.domain.relevance_scoring import (
     find_uncovered_terms as find_uncovered_terms,
@@ -173,55 +125,5 @@ from essay_writer.domain.source_identity import (
     transliterate_unicode as transliterate_unicode,
 )
 from essay_writer.domain.source_page_extract import (
-    EXPLICIT_PAGE_HEADER_RE as _EXPLICIT_PAGE_HEADER_RE,  # noqa: F401
-)
-from essay_writer.domain.source_page_extract import (
-    PAGE_RANGE_SEP_RE as _PAGE_RANGE_SEP_RE,  # noqa: F401
-)
-from essay_writer.domain.source_page_extract import (
     extract_full_page_text as extract_full_page_text,
 )
-from essay_writer.domain.source_page_extract import (
-    extract_full_page_text_raw as _extract_full_page_text,  # noqa: F401
-)
-from essay_writer.domain.source_page_extract import (
-    looks_like_non_page_standalone_digit as _looks_like_non_page_standalone_digit,  # noqa: F401
-)
-from essay_writer.domain.source_page_extract import (
-    parse_page_targets as _parse_page_targets,  # noqa: F401
-)
-from essay_writer.domain.source_page_extract import (
-    standalone_page_token as _standalone_page_token,  # noqa: F401
-)
-
-_PATCH_TARGETS: Final[dict[str, tuple[tuple[ModuleType, str], ...]]] = {
-    "_evaluate_candidate": ((_relevance_scoring, "evaluate_candidate"),),
-    "_extract_full_page_text": (
-        (_passage_extract, "extract_full_page_text_raw"),
-        (_grounding_index, "extract_full_page_text_raw"),
-    ),
-    "extract_key_numeric_facts": (
-        (_passage_extract, "extract_key_numeric_facts"),
-        (_grounding_index, "extract_key_numeric_facts"),
-    ),
-    "normalize_quote_text": (
-        (_grounding_index, "normalize_quote_text"),
-        (_claim_graph_audit, "normalize_quote_text"),
-    ),
-    "tokenize_academic_terms": (
-        (_relevance_models, "tokenize_academic_terms"),
-        (_relevance_scoring, "tokenize_academic_terms"),
-        (_passage_extract, "tokenize_academic_terms"),
-        (_grounding_index, "tokenize_academic_terms"),
-    ),
-}
-
-
-class _SourceRelevanceModule(ModuleType):
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        for target_mod, attr in _PATCH_TARGETS.get(name, ()):
-            setattr(target_mod, attr, value)
-
-
-sys.modules[__name__].__class__ = _SourceRelevanceModule

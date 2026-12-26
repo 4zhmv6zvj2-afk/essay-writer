@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from helpers import make_standard_pdf, setup_workspace
 
-from essay_writer.domain import source_relevance as source_relevance_mod
+from essay_writer.domain import passage_extract as passage_extract_mod
 from essay_writer.domain.claim_audit import (
     extract_claim_audit_items,
     priority_audit_sentence_ids,
@@ -27,6 +27,7 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.domain.manuscript_codec import parse_section_markdown, strip_citation_markers
+from essay_writer.domain.source_page_extract import looks_like_non_page_standalone_digit
 from essay_writer.domain.source_relevance import (
     ClaimGroundingResult,
     assess_claim_grounding,
@@ -903,7 +904,7 @@ def test_oversized_29_digit_numeric_tokens_never_raise_invalid_operation() -> No
 def test_multi_citation_grounding_caches_peer_numeric_scans_once_per_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    orig_extract = source_relevance_mod.extract_key_numeric_facts
+    orig_extract = passage_extract_mod.extract_key_numeric_facts
     peer_calls: dict[str, int] = {"S1": 0, "S2": 0, "S3": 0}
     texts = {
         "S1": "Peak private car traffic fell 18 percent in the inner charging zone. TOKEN_S1.",
@@ -917,7 +918,7 @@ def test_multi_citation_grounding_caches_peer_numeric_scans_once_per_source(
                 peer_calls[sid] += 1
         return orig_extract(text)
 
-    monkeypatch.setattr(source_relevance_mod, "extract_key_numeric_facts", _counting_extract)
+    monkeypatch.setattr(passage_extract_mod, "extract_key_numeric_facts", _counting_extract)
 
     sec = parse_section_markdown(
         "sec-1",
@@ -1195,7 +1196,7 @@ def test_raw_pdf_standalone_footnotes_and_url_footnotes_preserve_page_grounding(
     assert "suburban freight logistics" not in page2_axis
 
     # Direct checks on O(1) helper: prefixes, clean end-of-doc footer, and linear-time safety.
-    helper = source_relevance_mod._looks_like_non_page_standalone_digit
+    helper = looks_like_non_page_standalone_digit
     assert helper(["2", "http://example.org/a"], 0) is True
     assert helper(["2", "WWW.example.org/a"], 0) is True
     assert helper(["2", "DOI: 10.1000/test"], 0) is True

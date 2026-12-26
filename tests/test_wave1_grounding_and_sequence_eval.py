@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from helpers import make_standard_pdf, setup_workspace
 
+from essay_writer.domain import grounding_index as grounding_index_mod
 from essay_writer.domain import manuscript_codec as codec_mod
-from essay_writer.domain import source_relevance as relevance_mod
 from essay_writer.domain.ir import (
     AssignmentContract,
     CitationAnchor,
@@ -495,9 +495,9 @@ def test_source_grounding_index_caches_normalized_text_numerics_and_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = {"norm": 0, "num": 0, "tok": 0}
-    orig_norm = relevance_mod.normalize_quote_text
-    orig_num = relevance_mod.extract_key_numeric_facts
-    orig_tok = relevance_mod.tokenize_academic_terms
+    orig_norm = grounding_index_mod.normalize_quote_text
+    orig_num = grounding_index_mod.extract_key_numeric_facts
+    orig_tok = grounding_index_mod.tokenize_academic_terms
 
     def _count_norm(text: str) -> str:
         calls["norm"] += 1
@@ -511,9 +511,9 @@ def test_source_grounding_index_caches_normalized_text_numerics_and_tokens(
         calls["tok"] += 1
         return orig_tok(text)
 
-    monkeypatch.setattr(relevance_mod, "normalize_quote_text", _count_norm)
-    monkeypatch.setattr(relevance_mod, "extract_key_numeric_facts", _count_num)
-    monkeypatch.setattr(relevance_mod, "tokenize_academic_terms", _count_tok)
+    monkeypatch.setattr(grounding_index_mod, "normalize_quote_text", _count_norm)
+    monkeypatch.setattr(grounding_index_mod, "extract_key_numeric_facts", _count_num)
+    monkeypatch.setattr(grounding_index_mod, "tokenize_academic_terms", _count_tok)
     # Also ensure quote_appears_in_normalized uses domain helpers cleanly without re-normalizing source.
     assert hasattr(codec_mod, "find_quote_spans")
 

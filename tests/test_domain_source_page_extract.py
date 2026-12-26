@@ -8,9 +8,7 @@ from essay_writer.domain import source_page_extract as spe
 from essay_writer.domain import source_relevance as sr
 
 
-def test_regex_constants_exported_and_reexported_identically() -> None:
-    assert spe.EXPLICIT_PAGE_HEADER_RE is sr._EXPLICIT_PAGE_HEADER_RE
-    assert spe.PAGE_RANGE_SEP_RE is sr._PAGE_RANGE_SEP_RE
+def test_regex_constants_exported() -> None:
     assert spe.EXPLICIT_PAGE_OF_HINT_RE.search("Article Page 2 of 15") is not None
     assert spe.EXPLICIT_PAGE_OF_HINT_RE.search("3 of 10 survey items") is None
     assert spe.STANDALONE_ARABIC_PAGE_RE.match("  42  ") is not None
@@ -20,10 +18,6 @@ def test_regex_constants_exported_and_reexported_identically() -> None:
 
 def test_reexport_identity_on_source_relevance() -> None:
     assert sr.extract_full_page_text is spe.extract_full_page_text
-    assert sr._extract_full_page_text is spe.extract_full_page_text_raw
-    assert sr._parse_page_targets is spe.parse_page_targets
-    assert sr._standalone_page_token is spe.standalone_page_token
-    assert sr._looks_like_non_page_standalone_digit is spe.looks_like_non_page_standalone_digit
 
 
 @pytest.mark.parametrize(

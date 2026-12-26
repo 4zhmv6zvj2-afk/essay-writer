@@ -13,11 +13,7 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.domain.source_page_extract import PAGE_RANGE_SEP_RE, parse_page_targets
 
-_SINGLE_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:pp?\.|pages?)?\s*([0-9]{1,5}|[ivxlc]{1,9})\.?$",
-    re.IGNORECASE,
-)
-_RANGE_ENDPOINT_RE: Final[re.Pattern[str]] = re.compile(
+_PAGE_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:pp?\.|pages?)?\s*([0-9]{1,5}|[ivxlc]{1,9})\.?$",
     re.IGNORECASE,
 )
@@ -59,8 +55,8 @@ def lookup_page_map_text(page_map: Mapping[str, str] | None, page: str) -> str |
         parts = [part.strip() for part in PAGE_RANGE_SEP_RE.split(cleaned) if part.strip()]
         if len(parts) != 2:
             return None
-        lo_m = _RANGE_ENDPOINT_RE.fullmatch(parts[0])
-        hi_m = _RANGE_ENDPOINT_RE.fullmatch(parts[1])
+        lo_m = _PAGE_LOCATOR_RE.fullmatch(parts[0])
+        hi_m = _PAGE_LOCATOR_RE.fullmatch(parts[1])
         if lo_m is None or hi_m is None:
             return None
         lo_tok = lo_m.group(1).casefold()
@@ -86,7 +82,7 @@ def lookup_page_map_text(page_map: Mapping[str, str] | None, page: str) -> str |
                 return None
             chunks.append(text)
         return "\n".join(chunks) if chunks else None
-    single_m = _SINGLE_LOCATOR_RE.fullmatch(cleaned)
+    single_m = _PAGE_LOCATOR_RE.fullmatch(cleaned)
     if single_m is None:
         return None
     first_tok, allowed = parse_page_targets(single_m.group(1))
