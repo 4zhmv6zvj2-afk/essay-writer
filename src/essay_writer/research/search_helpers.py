@@ -430,6 +430,40 @@ def merge_pdf_files(
     return merged
 
 
+def compact_candidate_row(row: Mapping[str, Any]) -> dict[str, str]:
+    """Project a ranked download candidate down to ``url`` plus optional ``doi`` and ``title``."""
+    out: dict[str, str] = {"url": str(row.get("url") or "")}
+    for key in ("doi", "title"):
+        val = row.get(key)
+        if isinstance(val, str) and val.strip():
+            out[key] = val.strip()
+    return out
+
+
+def extract_decision_order(card: Mapping[str, Any]) -> list[str] | None:
+    raw_order = card.get("decision_order")
+    return (
+        [key for key in raw_order if isinstance(key, str) and key]
+        if isinstance(raw_order, list)
+        else None
+    )
+
+
+def decision_record_from_outcome(outcome: Any) -> dict[str, Any]:
+    """Build the persisted decision metadata dict from a rerank outcome."""
+    record: dict[str, Any] = {
+        "band": outcome.verdict.band,
+        "study_type": outcome.study_type,
+        "demoted": outcome.demoted,
+        "check_needed": outcome.check_needed,
+        "reason": outcome.verdict.reason,
+        "offers_counter_evidence": outcome.offers_counter_evidence,
+    }
+    if outcome.offers_counter_evidence:
+        record["advisory_badge"] = "Offers counter-evidence / limitations"
+    return record
+
+
 def compact_slot_hit(hit: dict[str, Any]) -> dict[str, Any]:
     """Minimal citation identity for a per-question slot; preserves retraction status."""
     compact: dict[str, Any] = {}

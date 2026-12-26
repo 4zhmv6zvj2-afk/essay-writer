@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import http.client
-import json
-import urllib.error
 import urllib.parse
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final, Protocol
@@ -25,18 +22,17 @@ from essay_writer.research.openalex_parse import (
     validated_openalex_cited_by_url,
 )
 from essay_writer.research.registry_check import (
-    MAX_LOOKUP_BYTES,
     OPENALEX_ALLOWED_HOSTS,
-    USER_AGENT,
+    fetch_json_object,
     openalex_api_key,
     openalex_work_id,
     unpaywall_email,
 )
 from essay_writer.research.registry_parse import (
     registry_title_matches,
-    scrub_registry_text,
     year_int,
 )
+from essay_writer.research.search_helpers import decision_record_from_outcome
 from essay_writer.research.snowball_rank import (
     SNOWBALL_MAX_BATCH_REFS,
     clamp_snowball_limit,
@@ -84,36 +80,21 @@ def _snowball_fetch_json(
     """GET one OpenAlex snowball URL through ``safe_url`` with strict ``api.openalex.org`` host pinning."""
     if not is_pinned_openalex_url(url):
         return None, "Refused non-OpenAlex URL."
-    try:
-        with safe_url.open_url(
-            url,
-            timeout=_SNOWBALL_LOOKUP_TIMEOUT,
-            deadline_seconds=_SNOWBALL_LOOKUP_TIMEOUT,
-            max_bytes=MAX_LOOKUP_BYTES,
-            headers={"User-Agent": USER_AGENT},
-            max_attempts=1,
-            allowed_hosts=OPENALEX_ALLOWED_HOSTS,
-        ) as response:
-            status = int(getattr(response, "status", 200) or 200)
-            if status < 200 or status >= 300:
-                return None, f"OpenAlex returned HTTP {status}."
-            payload = json.loads(response.read().decode("utf-8"))
-    except (
-        safe_url.Refused,
-        urllib.error.URLError,
-        http.client.HTTPException,
-        TimeoutError,
-        OSError,
-        UnicodeDecodeError,
-        json.JSONDecodeError,
-        RecursionError,
-        ValueError,
-    ) as exc:
-        detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
-        return None, (detail[:220] or "OpenAlex lookup failed.")
-    if not isinstance(payload, dict):
-        return None, "OpenAlex returned an unexpected payload."
-    return payload, None
+    payload, status, err = fetch_json_object(
+        url,
+        timeout=_SNOWBALL_LOOKUP_TIMEOUT,
+        allowed_hosts=OPENALEX_ALLOWED_HOSTS,
+        extra_secrets=extra_secrets,
+    )
+    if payload is not None:
+        return payload, None
+    if status:
+        return None, (
+            "OpenAlex returned an unexpected payload."
+            if err == "unexpected payload"
+            else f"OpenAlex returned HTTP {status}."
+        )
+    return None, err or "OpenAlex lookup failed."
 
 
 def _rank_snowball_bucket(
@@ -175,17 +156,7 @@ def _rank_snowball_bucket(
             cand["relevance_band"] = outcome.verdict.band
             cand["matched_terms"] = list(outcome.verdict.matched_terms[:10])
             if outcome.decision_applied:
-                dec_meta: dict[str, Any] = {
-                    "band": outcome.verdict.band,
-                    "study_type": outcome.study_type,
-                    "demoted": outcome.demoted,
-                    "check_needed": outcome.check_needed,
-                    "reason": outcome.verdict.reason,
-                    "offers_counter_evidence": outcome.offers_counter_evidence,
-                }
-                if outcome.offers_counter_evidence:
-                    dec_meta["advisory_badge"] = "Offers counter-evidence / limitations"
-                cand["decision"] = dec_meta
+                cand["decision"] = decision_record_from_outcome(outcome)
             out.append(cand)
         return out
 

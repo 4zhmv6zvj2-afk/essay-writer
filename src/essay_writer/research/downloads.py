@@ -64,9 +64,11 @@ from essay_writer.research.download_state import (
 )
 from essay_writer.research.oa_links import extract_html_pdf_url
 from essay_writer.research.registry_parse import scrub_registry_text
+from essay_writer.research.search_helpers import compact_candidate_row
 from essay_writer.research.search_state import (
     enrich_candidate_rows,
     is_retracted_in_index,
+    iter_research_sources,
     iter_search_card_bucket_hits,
     load_search_card,
     retracted_dois_in_search_card,
@@ -100,7 +102,7 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.roll_forward import without_keepers
-from essay_writer.workspace.state import guard_damaged_records, load_state
+from essay_writer.workspace.state import guard_damaged_records
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]
 
@@ -329,29 +331,25 @@ def fetch_url(url: str) -> tuple[int, str | None, bytes]:
 _DEFAULT_FETCH_URL = fetch_url
 
 
+def _as_utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
+
+
 def _parse_time(value: str | None) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value)
+        return _as_utc(datetime.fromisoformat(value))
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed
 
 
 def _stamp(moment: datetime) -> str:
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC).replace(microsecond=0).isoformat()
+    return _as_utc(moment).astimezone(UTC).replace(microsecond=0).isoformat()
 
 
 def _clock(now: datetime | None) -> datetime:
-    moment = now or datetime.now(UTC)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment
+    return _as_utc(now or datetime.now(UTC))
 
 
 def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
@@ -452,6 +450,22 @@ def _upsert_failure(failures: list[DownloadFailureRow], row: DownloadFailureRow)
     failures.append(row)
 
 
+_STOPPED_TEMPLATES: dict[str, tuple[str, str]] = {
+    "retries": (
+        "The same download failed 3 times, so that path has stopped.",
+        "Fetch the missing ones from the university library. Do not retry the failed address.",
+    ),
+    "idle": (
+        "No new PDF was saved for more than 10 minutes, so that path has stopped.",
+        "Fetch the missing ones from the university library.",
+    ),
+    "budget": (
+        "This download run reached its size limit, so the remaining files were held back.",
+        "Fetch the missing ones from the university library or download the remaining files in a new run.",
+    ),
+}
+
+
 def _next_text(
     failures: Sequence[DownloadFailureRow],
     skipped: Sequence[DownloadCandidate],
@@ -459,33 +473,17 @@ def _next_text(
     stopped: bool,
     reason: str | None,
 ) -> str | None:
-    parts: list[str] = []
-    for failure in failures:
-        parts.append(f"{cite_text(failure)} ({bucket_label(str(failure.get('bucket')))})")
-    for candidate in skipped:
-        parts.append(f"{cite_text(candidate)} (not fetched)")
+    parts = [
+        *(f"{cite_text(f)} ({bucket_label(str(f.get('bucket')))})" for f in failures),
+        *(f"{cite_text(c)} (not fetched)" for c in skipped),
+    ]
     listed = "; ".join(parts) if parts else "nothing further"
     saved = ", ".join(cite_text(paper) for paper in papers) if papers else "none"
-    if stopped and reason == "retries":
+    if stopped and reason in _STOPPED_TEMPLATES:
+        lead, tail = _STOPPED_TEMPLATES[reason]
         return (
-            "The same download failed 3 times, so that path has stopped. "
-            f"Saved PDFs: {saved}. Still missing: {listed}. "
-            "annotation.docx and download-list.docx are written from the files already saved. "
-            "Fetch the missing ones from the university library. Do not retry the failed address."
-        )
-    if stopped and reason == "idle":
-        return (
-            "No new PDF was saved for more than 10 minutes, so that path has stopped. "
-            f"Saved PDFs: {saved}. Still missing: {listed}. "
-            "annotation.docx and download-list.docx are written from the files already saved. "
-            "Fetch the missing ones from the university library."
-        )
-    if stopped and reason == "budget":
-        return (
-            "This download run reached its size limit, so the remaining files were held back. "
-            f"Saved PDFs: {saved}. Still missing: {listed}. "
-            "annotation.docx and download-list.docx are written from the files already saved. "
-            "Fetch the missing ones from the university library or download the remaining files in a new run."
+            f"{lead} Saved PDFs: {saved}. Still missing: {listed}. "
+            f"annotation.docx and download-list.docx are written from the files already saved. {tail}"
         )
     if failures:
         return (
@@ -550,39 +548,33 @@ def _merge_download_state(
 ) -> DownloadStateRecord:
     """Merge fresh on-disk state with this run's state so concurrent sibling writes survive."""
     fetched_set = set(fetched)
-    papers_by_url: dict[str, SavedPaperRow] = {}
-    for paper in disk.get("papers") or []:
-        url = paper.get("url")
-        if isinstance(url, str) and url:
-            papers_by_url[url] = paper
-    for paper in local.get("papers") or []:
-        url = paper.get("url")
-        if isinstance(url, str) and url:
-            papers_by_url[url] = paper
-    merged_papers = list(papers_by_url.values())
+    papers_by_url: dict[str, SavedPaperRow] = {
+        url: paper
+        for seq in (disk.get("papers") or (), local.get("papers") or ())
+        for paper in seq
+        if isinstance((url := paper.get("url")), str) and url
+    }
     paper_urls = set(papers_by_url)
-
-    failures_by_url: dict[str, DownloadFailureRow] = {}
-    for failure in disk.get("failures") or []:
+    failures_by_url: dict[str, DownloadFailureRow] = {
+        url: failure
+        for failure in disk.get("failures") or ()
+        if isinstance((url := failure.get("url")), str) and url and url not in paper_urls
+    }
+    for failure in local.get("failures") or ():
         url = failure.get("url")
-        if isinstance(url, str) and url and url not in paper_urls:
+        if not isinstance(url, str) or not url or url in paper_urls:
+            continue
+        existing = failures_by_url.get(url)
+        if (
+            existing is None
+            or url in fetched_set
+            or _safe_nonneg_int(failure.get("attempts", 0))
+            >= _safe_nonneg_int(existing.get("attempts", 0))
+        ):
             failures_by_url[url] = failure
-    for failure in local.get("failures") or []:
-        url = failure.get("url")
-        if isinstance(url, str) and url and url not in paper_urls:
-            existing = failures_by_url.get(url)
-            if (
-                existing is None
-                or url in fetched_set
-                or _safe_nonneg_int(failure.get("attempts", 0))
-                >= _safe_nonneg_int(existing.get("attempts", 0))
-            ):
-                failures_by_url[url] = failure
-    merged_failures = list(failures_by_url.values())
 
-    disk_attempts = disk.get("attempts") or {}
-    local_attempts = local.get("attempts") or {}
-    merged_attempts: dict[str, int] = {
+    disk_attempts, local_attempts = disk.get("attempts") or {}, local.get("attempts") or {}
+    merged_attempts = {
         url: max(
             _safe_nonneg_int(disk_attempts.get(url, 0)),
             _safe_nonneg_int(local_attempts.get(url, 0)),
@@ -590,39 +582,28 @@ def _merge_download_state(
         for url in set(disk_attempts) | set(local_attempts)
     }
 
-    merged_seen = sorted(set(disk.get("seen_urls") or ()) | set(local.get("seen_urls") or ()))
-
     def _pick_time(left: str | None, right: str | None, *, latest: bool) -> str | None:
-        left_dt = _parse_time(left)
-        right_dt = _parse_time(right)
+        left_dt, right_dt = _parse_time(left), _parse_time(right)
         if left_dt is not None and right_dt is not None:
-            if latest:
-                return left if left_dt >= right_dt else right
-            return left if left_dt <= right_dt else right
+            return left if ((left_dt >= right_dt) if latest else (left_dt <= right_dt)) else right
         return left or right
 
-    started_at = _pick_time(disk.get("started_at"), local.get("started_at"), latest=False)
-    last_useful_at = _pick_time(
-        disk.get("last_useful_at"), local.get("last_useful_at"), latest=True
-    )
-
     if local.get("stopped"):
-        stopped = True
-        stop_reason = local.get("stop_reason")
+        stopped, stop_reason = True, local.get("stop_reason")
     elif not fetched_set and disk.get("stopped"):
-        stopped = True
-        stop_reason = disk.get("stop_reason")
+        stopped, stop_reason = True, disk.get("stop_reason")
     else:
-        stopped = False
-        stop_reason = None
+        stopped, stop_reason = False, None
 
     return {
         "attempts": merged_attempts,
-        "seen_urls": merged_seen,
-        "failures": merged_failures,
-        "papers": merged_papers,
-        "started_at": started_at,
-        "last_useful_at": last_useful_at,
+        "seen_urls": sorted(set(disk.get("seen_urls") or ()) | set(local.get("seen_urls") or ())),
+        "failures": list(failures_by_url.values()),
+        "papers": list(papers_by_url.values()),
+        "started_at": _pick_time(disk.get("started_at"), local.get("started_at"), latest=False),
+        "last_useful_at": _pick_time(
+            disk.get("last_useful_at"), local.get("last_useful_at"), latest=True
+        ),
         "stopped": stopped,
         "stop_reason": stop_reason,
     }
@@ -834,6 +815,11 @@ def _run_work_loop(
     )
     run_bytes = 0
     saved_new_pdf = False
+    next_idx = 0
+    saw_exhausted = False
+    buffered_bytes = 0
+    stopped_loop = False
+    results: dict[int, _CandidateOutcome] = {}
     total_work = len(work)
     paper_word = "paper" if total_work == 1 else "papers"
 
@@ -848,105 +834,11 @@ def _run_work_loop(
             f"Checked {checked_count} of {total_work} {paper_word} ({saved_count} {pdf_word} saved)",
         )
 
-    def _mark_retries_if_all_exhausted(saw_exhausted: bool) -> None:
-        if state.get("stopped") or saved_new_pdf or not saw_exhausted:
-            return
-        if all(
-            item["url"] in paper_urls or attempts.get(item["url"], 0) >= MAX_ATTEMPTS
-            for item in work
-        ):
-            state["stopped"] = True
-            state["stop_reason"] = "retries"
-
-    fetchable_hosts = {
-        _url_host(item["url"])
-        for item in work
-        if item["url"] not in paper_urls
-        and attempts.get(item["url"], 0) < MAX_ATTEMPTS
-        and http_url(item["url"])
-    }
-    workers = max(1, min(int(MAX_DOWNLOAD_WORKERS), len(fetchable_hosts)))
-    if workers <= 1:
-        next_idx = 0
-        saw_exhausted = False
-        while next_idx < len(work):
-            if (
-                now is None
-                and live_mark is not None
-                and datetime.now(UTC) - live_mark > STUCK_AFTER
-            ):
-                state["stopped"] = True
-                state["stop_reason"] = "idle"
-                break
-            candidate = work[next_idx]
-            url = candidate["url"]
-            if url in paper_urls:
-                seen.add(url)
-                next_idx += 1
-                _emit_checked(next_idx)
-                continue
-            if attempts.get(url, 0) >= MAX_ATTEMPTS:
-                seen.add(url)
-                saw_exhausted = True
-                next_idx += 1
-                _emit_checked(next_idx)
-                continue
-            bucket, body, reason, http_status, bytes_read = _fetch_candidate_with_fallbacks(
-                candidate,
-                getter,
-                use_rich=use_rich,
-                remaining_bytes=max(0, MAX_RUN_BYTES - run_bytes),
-            )
-            before_papers = len(paper_urls)
-            run_bytes, live_mark, should_break = _commit_candidate(
-                essay_id,
-                candidate,
-                bucket,
-                body,
-                state=state,
-                attempts=attempts,
-                paper_urls=paper_urls,
-                fetched=fetched,
-                run_bytes=run_bytes,
-                moment=moment,
-                now=now,
-                live_mark=live_mark,
-                reason=reason,
-                http_status=http_status,
-                bytes_read=bytes_read,
-            )
-            if len(paper_urls) > before_papers:
-                saved_new_pdf = True
-            if attempts.get(url, 0) >= MAX_ATTEMPTS:
-                saw_exhausted = True
-            if state.get("stop_reason") == "budget":
-                break
-            seen.add(url)
-            next_idx += 1
-            _emit_checked(next_idx)
-            if should_break:
-                break
-        _mark_retries_if_all_exhausted(saw_exhausted)
-        if next_idx < len(work):
-            skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
-        return
-
-    bound_root = bound_workspace_root()
-    next_idx = 0
-    saw_exhausted = False
-    scheduled: set[int] = set()
-    results: dict[int, _CandidateOutcome] = {}
-    in_flight: dict[Future[_CandidateOutcome], tuple[int, str]] = {}
-    busy_hosts: set[str] = set()
-    buffered_bytes = 0
-    max_buffered = workers * 2
-    stopped_loop = False
-
     def _needs_fetch(idx: int) -> bool:
         url = work[idx]["url"]
         return url not in paper_urls and attempts.get(url, 0) < MAX_ATTEMPTS and http_url(url)
 
-    def _drain_ready() -> None:
+    def _drain_ready(*, fetch_sync: bool) -> None:
         nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop
         nonlocal saw_exhausted, saved_new_pdf
         while next_idx < len(work):
@@ -972,8 +864,14 @@ def _run_work_loop(
                 next_idx += 1
                 _emit_checked(next_idx)
                 continue
-            reason: str | None
-            if not http_url(url):
+            if fetch_sync:
+                bucket, body, reason, http_status, bytes_read = _fetch_candidate_with_fallbacks(
+                    candidate,
+                    getter,
+                    use_rich=use_rich,
+                    remaining_bytes=max(0, MAX_RUN_BYTES - run_bytes),
+                )
+            elif not http_url(url):
                 bucket, body, reason, http_status, bytes_read = "empty", b"", "blocked-url", 0, 0
             else:
                 if next_idx not in results:
@@ -1012,58 +910,72 @@ def _run_work_loop(
                 stopped_loop = True
                 return
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        try:
-            while not stopped_loop:
-                _drain_ready()
-                if stopped_loop or next_idx >= len(work):
-                    break
-                seen_hosts_in_scan: set[str] = set()
-                for idx in range(next_idx, len(work)):
-                    if len(in_flight) >= workers:
+    fetchable_hosts = {_url_host(work[i]["url"]) for i in range(len(work)) if _needs_fetch(i)}
+    workers = max(1, min(int(MAX_DOWNLOAD_WORKERS), len(fetchable_hosts)))
+    if workers <= 1:
+        _drain_ready(fetch_sync=True)
+    else:
+        bound_root = bound_workspace_root()
+        scheduled: set[int] = set()
+        in_flight: dict[Future[_CandidateOutcome], tuple[int, str]] = {}
+        busy_hosts: set[str] = set()
+        max_buffered = workers * 2
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            try:
+                while not stopped_loop:
+                    _drain_ready(fetch_sync=False)
+                    if stopped_loop or next_idx >= len(work):
                         break
-                    if idx in scheduled:
-                        continue
-                    if not _needs_fetch(idx):
-                        continue
-                    if idx > next_idx and (
-                        len(results) >= max_buffered or run_bytes + buffered_bytes > MAX_RUN_BYTES
-                    ):
-                        break
-                    candidate = work[idx]
-                    url = candidate["url"]
-                    host = _url_host(url)
-                    if host in busy_hosts or host in seen_hosts_in_scan:
+                    seen_hosts_in_scan: set[str] = set()
+                    for idx in range(next_idx, len(work)):
+                        if len(in_flight) >= workers:
+                            break
+                        if idx in scheduled or not _needs_fetch(idx):
+                            continue
+                        if idx > next_idx and (
+                            len(results) >= max_buffered
+                            or run_bytes + buffered_bytes > MAX_RUN_BYTES
+                        ):
+                            break
+                        candidate = work[idx]
+                        host = _url_host(candidate["url"])
+                        if host in busy_hosts or host in seen_hosts_in_scan:
+                            seen_hosts_in_scan.add(host)
+                            continue
                         seen_hosts_in_scan.add(host)
-                        continue
-                    seen_hosts_in_scan.add(host)
-                    scheduled.add(idx)
-                    busy_hosts.add(host)
-                    remaining = max(0, MAX_RUN_BYTES - (run_bytes + buffered_bytes))
-                    future = pool.submit(
-                        call_in_context,
-                        bound_root,
-                        contextvars.copy_context(),
-                        _fetch_candidate_with_fallbacks,
-                        candidate,
-                        getter,
-                        use_rich=use_rich,
-                        remaining_bytes=remaining,
-                    )
-                    in_flight[future] = (idx, host)
-                if not in_flight:
-                    break
-                done, _pending = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
-                for future in done:
-                    idx, host = in_flight.pop(future)
-                    busy_hosts.discard(host)
-                    outcome = future.result()
-                    results[idx] = outcome
-                    buffered_bytes += max(len(outcome[1]), outcome[4])
-        finally:
-            for future in in_flight:
-                future.cancel()
-    _mark_retries_if_all_exhausted(saw_exhausted)
+                        scheduled.add(idx)
+                        busy_hosts.add(host)
+                        remaining = max(0, MAX_RUN_BYTES - (run_bytes + buffered_bytes))
+                        future = pool.submit(
+                            call_in_context,
+                            bound_root,
+                            contextvars.copy_context(),
+                            _fetch_candidate_with_fallbacks,
+                            candidate,
+                            getter,
+                            use_rich=use_rich,
+                            remaining_bytes=remaining,
+                        )
+                        in_flight[future] = (idx, host)
+                    if not in_flight:
+                        break
+                    done, _pending = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
+                    for future in done:
+                        idx, host = in_flight.pop(future)
+                        busy_hosts.discard(host)
+                        outcome = future.result()
+                        results[idx] = outcome
+                        buffered_bytes += max(len(outcome[1]), outcome[4])
+            finally:
+                for future in in_flight:
+                    future.cancel()
+    if not state.get("stopped") and not saved_new_pdf and saw_exhausted:
+        if all(
+            item["url"] in paper_urls or attempts.get(item["url"], 0) >= MAX_ATTEMPTS
+            for item in work
+        ):
+            state["stopped"] = True
+            state["stop_reason"] = "retries"
     if next_idx < len(work):
         skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
 
@@ -1082,16 +994,13 @@ def run_downloads(
     can still be saved. retry_known fetches leftover addresses already
     stored, still stopping after 3 tries, and does not open a new look-up.
     """
-    id_error = sequence_write_error(essay_id)
-    if id_error:
+    if id_error := sequence_write_error(essay_id):
         return refuse(
             "essay-id",
             id_error,
             next="Choose an existing essay ID, then try downloading sources again.",
         )
-
-    blocked = guard_write_door(work_dir(essay_id), uploads_dir(essay_id))
-    if blocked:
+    if blocked := guard_write_door(work_dir(essay_id), uploads_dir(essay_id)):
         return blocked
     moment = _clock(now)
     use_rich = fetch is None and fetch_url is _DEFAULT_FETCH_URL
@@ -1104,10 +1013,10 @@ def run_downloads(
     if use_rich and safe_url.resolver_mode() != "live":
         return _finish_run(essay_id, state, fetched=fetched, skipped=rows)
     seen = set(state["seen_urls"])
-    fresh = [item for item in rows if item["url"] not in seen]
+    paper_urls = {item["url"] for item in state["papers"]}
+    attempts: dict[str, int] = state["attempts"]
+    initial_live_mark: datetime | None = None
     if retry_known:
-        paper_urls = {item["url"] for item in state["papers"]}
-        attempts = state["attempts"]
         pending = [
             item
             for item in rows
@@ -1120,74 +1029,49 @@ def run_downloads(
             if item["url"] not in paper_urls and attempts.get(item["url"], 0) >= MAX_ATTEMPTS
         ]
         skipped.extend(pending[MAX_CANDIDATES_PER_RUN:])
-        if state.get("started_at") is None:
-            state["started_at"] = _stamp(moment)
         state["stopped"] = False
         state["stop_reason"] = None
-        paper_urls = {item["url"] for item in state["papers"]}
-        _run_work_loop(
-            essay_id,
-            work,
-            getter=getter,
-            state=state,
-            seen=seen,
-            attempts=attempts,
-            paper_urls=paper_urls,
-            fetched=fetched,
-            skipped=skipped,
-            moment=moment,
-            now=now,
-            initial_live_mark=moment,
-            use_rich=use_rich,
-        )
-        state["seen_urls"] = sorted(seen)
-        state["attempts"] = attempts
-        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
-    if state.get("stopped") and not fresh:
-        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
-    if state.get("stopped") and fresh:
-        state["stopped"] = False
-        state["stop_reason"] = None
-
-    mark = _parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at"))
-    idle = bool(mark and moment - mark > STUCK_AFTER)
-    if idle and not fresh:
-        state["stopped"] = True
-        state["stop_reason"] = "idle"
-        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
-
+        initial_live_mark = moment
+    else:
+        fresh = [item for item in rows if item["url"] not in seen]
+        if state.get("stopped") and not fresh:
+            return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
+        if state.get("stopped") and fresh:
+            state["stopped"] = False
+            state["stop_reason"] = None
+        mark = _parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at"))
+        idle = bool(mark and moment - mark > STUCK_AFTER)
+        if idle and not fresh:
+            state["stopped"] = True
+            state["stop_reason"] = "idle"
+            return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
+        pool_rows = fresh if idle else rows
+        work = pool_rows[:MAX_CANDIDATES_PER_RUN]
+        if idle:
+            state["stopped"] = False
+            state["stop_reason"] = None
+            known = paper_urls | {item["url"] for item in state["failures"]}
+            skipped = [item for item in rows if item["url"] not in known and item not in work]
+        skipped.extend(pool_rows[MAX_CANDIDATES_PER_RUN:])
     if state.get("started_at") is None:
         state["started_at"] = _stamp(moment)
-    work = (fresh if idle else rows)[:MAX_CANDIDATES_PER_RUN]
-    overflow = (fresh if idle else rows)[MAX_CANDIDATES_PER_RUN:]
-    if idle:
-        state["stopped"] = False
-        state["stop_reason"] = None
-        known = {item["url"] for item in state["papers"]} | {
-            item["url"] for item in state["failures"]
-        }
-        skipped = [item for item in rows if item["url"] not in known and item not in work]
-    skipped.extend(overflow)
-
-    paper_urls = {item["url"] for item in state["papers"]}
-    url_attempts: dict[str, int] = state["attempts"]
     _run_work_loop(
         essay_id,
         work,
         getter=getter,
         state=state,
         seen=seen,
-        attempts=url_attempts,
+        attempts=attempts,
         paper_urls=paper_urls,
         fetched=fetched,
         skipped=skipped,
         moment=moment,
         now=now,
+        initial_live_mark=initial_live_mark,
         use_rich=use_rich,
     )
-
     state["seen_urls"] = sorted(seen)
-    state["attempts"] = url_attempts
+    state["attempts"] = attempts
     return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
 
 
@@ -1444,17 +1328,9 @@ def leftover_addresses(
                         title=item.get("title"),
                     )
 
-    research = load_state(essay_id).get("research") or {}
-    if isinstance(research, dict):
-        for depth in ("summary", "full"):
-            record = research.get(depth)
-            if not isinstance(record, dict):
-                continue
-            for source in record.get("sources") or []:
-                if isinstance(source, dict) and not is_retracted_in_index(
-                    source, retracted_dois, retracted_titles
-                ):
-                    add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
+    for _depth, source in iter_research_sources(essay_id):
+        if not is_retracted_in_index(source, retracted_dois, retracted_titles):
+            add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
 
     if relevance_context is None:
         return without_keepers(essay_id, found)
@@ -1470,20 +1346,12 @@ def leftover_addresses(
     )
     merged: list[dict[str, str]] = []
     merged_urls: set[str] = set()
-    for row in explicit_kept:
-        if row["url"] not in merged_urls:
-            merged_urls.add(row["url"])
-            merged.append(row)
-    for row in ranked_auto:
-        url = str(row.get("url") or "")
+    for row in (*explicit_kept, *ranked_auto):
+        clean_row = compact_candidate_row(row)
+        url = clean_row["url"]
         if not url or url in merged_urls:
             continue
         merged_urls.add(url)
-        clean_row: dict[str, str] = {"url": url}
-        if isinstance(row.get("doi"), str) and row["doi"].strip():
-            clean_row["doi"] = row["doi"].strip()
-        if isinstance(row.get("title"), str) and row["title"].strip():
-            clean_row["title"] = row["title"].strip()
         merged.append(clean_row)
     return merged
 

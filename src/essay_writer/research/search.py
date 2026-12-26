@@ -17,7 +17,6 @@ import logging
 import threading
 import urllib.error
 import urllib.parse
-from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
@@ -68,6 +67,7 @@ from essay_writer.research.openalex_parse import (
     openalex_cited_by_count,
     openalex_oa_urls,
     openalex_primary_topic,
+    url_contains_secret,
     valid_lookup_url,
 )
 from essay_writer.research.registry_parse import (
@@ -82,11 +82,28 @@ from essay_writer.research.resolvers import (
     unpaywall_doi_url,
     unpaywall_email,
 )
+from essay_writer.research.search_cards import (
+    append_unique_urls,
+    http_url,
+    same_question,
+    slot_hits,
+)
 from essay_writer.research.search_helpers import (
     MAX_ABSTRACT_CHARS,
+    biblio_text,
     build_search_hit,
+    compact_candidate_row,
+    decision_record_from_outcome,
+    extract_decision_order,
+    fill_blank_details,
+    fold_lookup,
+    lookup_author,
+    merge_pdf_files,
+    normalize_locator,
+    provided_details,
 )
 from essay_writer.research.search_state import (
+    assign_candidate_urls,
     is_retracted_in_index,
     load_prior_abstract_files,
     load_prior_pdf_files,
@@ -123,20 +140,11 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 
-_biblio_text = search_helpers.biblio_text
-_fill_blank_details = search_helpers.fill_blank_details
-_fold_lookup = search_helpers.fold_lookup
-_lookup_author = search_helpers.lookup_author
-_merge_pdf_files = search_helpers.merge_pdf_files
-_provided_details = search_helpers.provided_details
 _save_lookup_abstracts = search_helpers.save_lookup_abstracts
 _build_floor_card = search_cards.build_floor_card
 _card_hits_for_summary = search_cards.card_hits_for_summary
 _card_markdown = search_cards.card_markdown
 _dig_reply = search_cards.dig_reply
-_http_url = search_cards.http_url
-_same_question = search_cards.same_question
-_slot_hits = search_cards.slot_hits
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
@@ -150,6 +158,11 @@ MAX_UNPAYWALL_WORKERS = 4
 MAX_FLOOR_CARD_HITS = 1_000
 MAX_FLOOR_CARD_BYTES = 10 * 1024 * 1024
 MAX_GATHER_FLOOR = 200
+MAX_SEARCH_RESULTS = 100
+MAX_UNPAYWALL_LOOKUPS = 60
+_PAGE_CAP = 200
+_QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
+_DIG_DISK_SKIP = frozenset({"digest", "downloads", "abstract_files", "pdf_files"})
 
 _NETWORK_ERRORS = (
     safe_url.Refused,
@@ -163,13 +176,6 @@ _OPENALEX_GATE = threading.BoundedSemaphore(MAX_SEARCH_WORKERS)
 _UNPAYWALL_GATE = threading.BoundedSemaphore(MAX_UNPAYWALL_WORKERS)
 
 
-def _lookup_refused_record(exc: BaseException) -> dict[str, Any]:
-    if isinstance(exc, LookupRefused):
-        return exc.record()
-    detail = str(exc).strip() or "the look-up did not answer"
-    return LookupRefused(0, _student_lookup_detail(detail)).record()
-
-
 class LookupRefused(Exception):
     """A look-up service answered with an error, or the fetch never connected."""
 
@@ -181,6 +187,13 @@ class LookupRefused(Exception):
     def record(self) -> dict[str, Any]:
         """What the card keeps. The request key is never part of it."""
         return {"status": self.status, "detail": self.detail}
+
+
+def _lookup_refused_record(exc: BaseException) -> dict[str, Any]:
+    if isinstance(exc, LookupRefused):
+        return exc.record()
+    detail = str(exc).strip() or "the look-up did not answer"
+    return LookupRefused(0, _student_lookup_detail(detail)).record()
 
 
 def openalex_status() -> dict[str, Any]:
@@ -201,43 +214,36 @@ def _redact_remote_detail(text: str) -> str:
 
 
 def _url_contains_secret(url: str) -> bool:
-    for secret in _active_lookup_secrets():
-        if len(secret) < 4:
-            continue
-        variants = (
-            secret,
-            urllib.parse.quote(secret, safe=""),
-            urllib.parse.quote_plus(secret),
-        )
-        if any(variant in url or variant.casefold() in url.casefold() for variant in variants):
-            return True
-    return False
+    return url_contains_secret(url, [s for s in _active_lookup_secrets() if len(s) >= 4])
 
 
 def _clean_remote_url(value: object) -> str | None:
     return valid_lookup_url(value, extra_secrets=_active_lookup_secrets())
 
 
-_QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
+def _clean_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _extract_error_strings(payload: dict[str, Any]) -> list[str]:
     found: list[str] = []
     for name in ("detail", "message"):
-        value = payload.get(name)
-        if isinstance(value, str) and value.strip():
-            found.append(value.strip())
+        val = _clean_str(payload.get(name))
+        if val:
+            found.append(val)
     error_val = payload.get("error")
     if isinstance(error_val, dict):
         for name in ("message", "detail", "code"):
-            value = error_val.get(name)
-            if isinstance(value, str) and value.strip():
-                found.append(value.strip())
-    elif isinstance(error_val, str) and error_val.strip():
-        found.append(error_val.strip())
-    code_val = payload.get("code")
-    if isinstance(code_val, str) and code_val.strip():
-        found.append(code_val.strip())
+            val = _clean_str(error_val.get(name))
+            if val:
+                found.append(val)
+    else:
+        val = _clean_str(error_val)
+        if val:
+            found.append(val)
+    code = _clean_str(payload.get("code"))
+    if code:
+        found.append(code)
     return found
 
 
@@ -265,9 +271,7 @@ def _student_lookup_detail(detail: str) -> str:
     if match is None:
         return scrubbed[:200]
     _OPERATOR.warning("look-up refused: non-public address")
-    rest = scrubbed[match.end() :].lstrip(" .")
-    if rest.endswith(">"):
-        rest = rest[:-1].rstrip()
+    rest = scrubbed[match.end() :].lstrip(" .").removesuffix(">").rstrip()
     student = "the host resolves to a non-public address"
     if rest:
         student = f"{student}. {rest}"
@@ -275,11 +279,7 @@ def _student_lookup_detail(detail: str) -> str:
 
 
 def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any] | None:
-    """GET one look-up URL through safe_url. A refusal raises LookupRefused.
-
-    The reason is kept so a bad key, an exhausted plan, or a blocked network
-    is not reported to the student as "no papers found".
-    """
+    """GET one look-up URL through safe_url. A refusal raises LookupRefused."""
     if resolver_mode() != "live":
         raise LookupRefused(0, "resolvers are disabled")
     try:
@@ -298,58 +298,31 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     except LookupRefused:
         raise
     except (json.JSONDecodeError, RecursionError):
-        note(
-            "read-bad-json",
-            severity="warn",
-            disposition="fallback",
-            tool="read",
-            step="json",
-        )
+        note("read-bad-json", severity="warn", disposition="fallback", tool="read", step="json")
         raise LookupRefused(0, "The look-up did not return JSON. Try this look-up again.") from None
-    except (
-        safe_url.Refused,
-        urllib.error.URLError,
-        http.client.HTTPException,
-        TimeoutError,
-        OSError,
-    ) as exc:
+    except _NETWORK_ERRORS as exc:
         detail = str(exc).strip() or "the look-up did not answer"
         raise LookupRefused(0, _student_lookup_detail(detail)) from None
     except ValueError:
         raise LookupRefused(0, "invalid request header") from None
-    if not isinstance(payload, dict):
-        return None
-    return payload
-
-
-MAX_SEARCH_RESULTS = 100
-MAX_UNPAYWALL_LOOKUPS = 60
+    return payload if isinstance(payload, dict) else None
 
 
 def _hit(
     title: object, year: object, doi: object, authors: object, source: str
 ) -> dict[str, Any] | None:
     return build_search_hit(
-        title,
-        year,
-        doi,
-        authors,
-        source,
-        url_contains_secret=_url_contains_secret,
+        title, year, doi, authors, source, url_contains_secret=_url_contains_secret
     )
 
 
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
     if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "hits": []}
-    # Official page size is per_page. mailto is ignored and is not sent.
-    # A stored key goes as api_key. Keyless calls still run.
-    # A later page follows the cursor the previous response returned.
     params: dict[str, Any] = {"search": query, "per_page": 5}
     if isinstance(cursor, str) and cursor.strip():
         params["cursor"] = cursor.strip()
-    key = openalex_api_key()
-    if key:
+    if key := openalex_api_key():
         params["api_key"] = key
     url = OPENALEX_URL + "?" + urllib.parse.urlencode(params)
     try:
@@ -366,46 +339,40 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
         return {"called": True, "hits": [], "miss": "openalex"}
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
-    active_secrets = [secret for secret in _active_lookup_secrets() if len(secret) >= 4]
+    active_secrets = [s for s in _active_lookup_secrets() if len(s) >= 4]
     hits: list[dict[str, Any]] = []
-    for work in results[:MAX_SEARCH_RESULTS] if isinstance(results, list) else []:
+    for work in results[:MAX_SEARCH_RESULTS] if isinstance(results, list) else ():
         if not isinstance(work, dict):
             continue
         authors = openalex_authors(work, extra_secrets=active_secrets)
         hit = _hit(
             work.get("title"), work.get("publication_year"), work.get("doi"), authors, "openalex"
         )
-        if hit:
-            if is_retracted_source(work):
-                hit["retracted"] = True
-            raw_cited = openalex_cited_by_count(work)
-            if raw_cited is not None:
-                hit["cited_by_count"] = raw_cited
-            cleaned_topic = openalex_primary_topic(
-                work,
-                max_chars=OPENALEX_MAX_TOPIC_CHARS,
-                extra_secrets=active_secrets,
-            )
-            if cleaned_topic:
-                hit["primary_topic"] = cleaned_topic
-            abstract = openalex_abstract_from_index(
-                work.get("abstract_inverted_index"),
-                max_chars=MAX_ABSTRACT_CHARS,
-                extra_secrets=active_secrets,
-                drop_placeholder=True,
-            )
-            if abstract:
-                hit["abstract"] = abstract
-            hit.update(openalex_oa_urls(work, limit=5, extra_secrets=active_secrets))
-            hit.update(openalex_biblio_fields(work, extra_secrets=active_secrets))
-            hits.append(hit)
+        if not hit:
+            continue
+        if is_retracted_source(work):
+            hit["retracted"] = True
+        if (raw_cited := openalex_cited_by_count(work)) is not None:
+            hit["cited_by_count"] = raw_cited
+        if topic := openalex_primary_topic(
+            work, max_chars=OPENALEX_MAX_TOPIC_CHARS, extra_secrets=active_secrets
+        ):
+            hit["primary_topic"] = topic
+        if abstract := openalex_abstract_from_index(
+            work.get("abstract_inverted_index"),
+            max_chars=MAX_ABSTRACT_CHARS,
+            extra_secrets=active_secrets,
+            drop_placeholder=True,
+        ):
+            hit["abstract"] = abstract
+        hit.update(openalex_oa_urls(work, limit=5, extra_secrets=active_secrets))
+        hit.update(openalex_biblio_fields(work, extra_secrets=active_secrets))
+        hits.append(hit)
     body: dict[str, Any] = {"called": True, "hits": hits, "row_count": row_count}
-    meta_value = payload.get("meta")
-    meta = meta_value if isinstance(meta_value, dict) else {}
+    raw_meta = payload.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     next_cursor = meta.get("next_cursor")
-    # A short page, or a missing cursor, has no further official page.
-    if isinstance(next_cursor, str) and next_cursor.strip() and row_count >= 5:
-        cursor_text = next_cursor.strip()
+    if isinstance(next_cursor, str) and (cursor_text := next_cursor.strip()) and row_count >= 5:
         if (
             not _url_contains_secret(cursor_text)
             and _redact_remote_detail(cursor_text) == cursor_text
@@ -420,8 +387,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
     if resolver_mode() != "live":
         return {"called": False, "tier": None, "hits": [], "skipped": "resolvers-off"}
-    key = setup_store.consensus_api_key()
-    if not key:
+    if not (key := setup_store.consensus_api_key()):
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
     params: dict[str, Any] = {"query": query}
     if isinstance(page, int) and not isinstance(page, bool) and page > 0:
@@ -440,14 +406,16 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         }
     if payload is None:
         return {"called": True, "tier": None, "hits": [], "miss": "consensus"}
-    tier = payload.get("plan") or payload.get("tier")
-    if not isinstance(tier, str) or not tier.strip():
-        tier = "unspecified"
-    else:
-        tier = _redact_remote_detail(tier.strip()).casefold()
-    hits: list[dict[str, Any]] = []
+    raw_tier = payload.get("plan") or payload.get("tier")
+    tier = (
+        _redact_remote_detail(raw_tier.strip()).casefold()
+        if isinstance(raw_tier, str) and raw_tier.strip()
+        else "unspecified"
+    )
     raw_results = payload.get("results")
-    for paper in raw_results[:MAX_SEARCH_RESULTS] if isinstance(raw_results, list) else []:
+    row_count = len(raw_results) if isinstance(raw_results, list) else 0
+    hits: list[dict[str, Any]] = []
+    for paper in raw_results[:MAX_SEARCH_RESULTS] if isinstance(raw_results, list) else ():
         if not isinstance(paper, dict):
             continue
         hit = _hit(
@@ -457,47 +425,37 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
             paper.get("authors"),
             "consensus",
         )
-        if hit:
-            abstract = paper.get("abstract")
-            if isinstance(abstract, str):
-                cleaned_abstract = _redact_remote_detail(strip_jats_html(abstract).strip())
-                if cleaned_abstract and not is_placeholder_abstract(cleaned_abstract):
-                    hit["abstract"] = cleaned_abstract[:MAX_ABSTRACT_CHARS]
-            journal = _biblio_text(paper.get("journal_name"))
-            if journal:
-                hit["journal"] = journal
-            for key in ("pages", "volume", "issue"):
-                cleaned = _biblio_text(paper.get(key))
-                if cleaned:
-                    hit[key] = cleaned
-            url_val = _clean_remote_url(paper.get("url"))
-            if url_val:
-                hit["url"] = url_val
-            hits.append(hit)
-    results = payload.get("results") or []
-    row_count = len(results) if isinstance(results, list) else 0
+        if not hit:
+            continue
+        if isinstance((abstract := paper.get("abstract")), str):
+            cleaned_abs = _redact_remote_detail(strip_jats_html(abstract).strip())
+            if cleaned_abs and not is_placeholder_abstract(cleaned_abs):
+                hit["abstract"] = cleaned_abs[:MAX_ABSTRACT_CHARS]
+        if journal := biblio_text(paper.get("journal_name")):
+            hit["journal"] = journal
+        for field in ("pages", "volume", "issue"):
+            if cleaned := biblio_text(paper.get(field)):
+                hit[field] = cleaned
+        if url_val := _clean_remote_url(paper.get("url")):
+            hit["url"] = url_val
+        hits.append(hit)
     page_size = payload.get("page_size")
     if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
         page_size = 20
     body: dict[str, Any] = {"called": True, "tier": tier, "hits": hits, "row_count": row_count}
     next_page = payload.get("next_page")
-    ended = payload.get("is_end") is True
     has_next = isinstance(next_page, int) and not isinstance(next_page, bool) and next_page > 0
-    full = row_count >= page_size
-    if ended or not has_next:
+    if payload.get("is_end") is True or not has_next:
         return body
-    # A later page is asked only when the stored plan allows it.
     if setup_store.consensus_paid_flag() == "1":
         body["next_page"] = next_page
-        return body
-    if full or has_next:
+    elif row_count >= page_size or has_next:
         body["pagination"] = "This plan does not return another page."
     return body
 
 
 def unpaywall_lookup(doi: str) -> dict[str, Any]:
-    email = unpaywall_email()
-    if not email:
+    if not (email := unpaywall_email()):
         return {"called": False, "skipped": "no-email", "doi": doi}
     if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "doi": doi}
@@ -519,34 +477,25 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     if payload is None:
         return {"called": True, "doi": doi, "oa_url": None, "miss": "unpaywall"}
     location = payload.get("best_oa_location")
-    oa_url = None
-    if isinstance(location, dict):
-        # url_for_pdf, then the official url only when no PDF URL is provided.
-        # z_authors is deprecated and is not copied.
-        pdf = _clean_remote_url(location.get("url_for_pdf"))
-        if pdf:
-            oa_url = pdf
-        else:
-            landing = _clean_remote_url(location.get("url"))
-            if landing:
-                oa_url = landing
+    oa_url = (
+        _clean_remote_url(location.get("url_for_pdf")) or _clean_remote_url(location.get("url"))
+        if isinstance(location, dict)
+        else None
+    )
     row: dict[str, Any] = {"called": True, "doi": doi, "oa_url": oa_url}
-    mirrors = [
+    if mirrors := [
         cleaned
         for raw_url in extract_unpaywall_oa_urls(payload, limit=5)
         if (cleaned := _clean_remote_url(raw_url))
-    ]
-    if mirrors:
+    ]:
         row["oa_urls"] = mirrors
-    title = payload.get("title")
-    if isinstance(title, str) and (
+    if isinstance((title := payload.get("title")), str) and (
         cleaned_title := _redact_remote_detail(strip_jats_html(title))[
             :MAX_REGISTRY_TITLE_CHARS
         ].rstrip()
     ):
         row["title"] = cleaned_title
-    clean_year = parse_calendar_year(payload.get("year"))
-    if clean_year:
+    if clean_year := parse_calendar_year(payload.get("year")):
         row["year"] = clean_year
     return row
 
@@ -554,231 +503,141 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
 def _pdf_dois(downloads: object) -> set[str]:
     if not isinstance(downloads, dict):
         return set()
-    found: set[str] = set()
-    for paper in downloads.get("papers") or []:
-        if isinstance(paper, dict):
-            key = canonical_doi(paper.get("doi"))
-            if key:
-                found.add(key)
-    return found
-
-
-_PDF_LOOKUP_FIELDS = PDF_LOOKUP_FIELDS
-
-
-def _pdf_field_details(hit: dict[str, Any], *, author: bool) -> dict[str, str]:
     return {
-        field: value
-        for field, value in _provided_details(hit).items()
-        if field in _PDF_LOOKUP_FIELDS and (author or field != "author")
+        key
+        for paper in downloads.get("papers") or ()
+        if isinstance(paper, dict) and (key := canonical_doi(paper.get("doi")))
     }
-
-
-def _remember_lookup(index: dict[str, dict[str, str]], key: str, details: dict[str, str]) -> None:
-    if not key or not details:
-        return
-    _fill_blank_details(index.setdefault(key, {}), details)
 
 
 def _index_lookup_hit(
     index: dict[str, dict[str, str]], hit: dict[str, Any], *, author: bool
 ) -> None:
-    """Key one hit by DOI, by locator or URL, and by title with author."""
-    details = _pdf_field_details(hit, author=author)
+    details = {
+        field: value
+        for field, value in provided_details(hit).items()
+        if field in PDF_LOOKUP_FIELDS and (author or field != "author")
+    }
     if not details:
         return
-    doi = details.get("doi")
-    if doi:
-        _remember_lookup(index, "doi:" + doi, details)
-    for field in ("locator", "path", "pdf_url", "oa_url", "url"):
-        raw = hit.get(field)
-        if not isinstance(raw, str) or not raw.strip():
-            continue
-        kind = "locator" if field in {"locator", "path"} else "url"
-        _remember_lookup(index, f"{kind}:{raw.strip().replace('\\', '/')}", details)
-    title = details.get("title")
-    writer = details.get("author")
-    if title and writer:
-        _remember_lookup(index, f"work:{_fold_lookup(title)}|{_fold_lookup(writer)}", details)
+    keys: list[str] = []
+    if doi := details.get("doi"):
+        keys.append("doi:" + doi)
+    for field in ("locator", "path"):
+        if norm := normalize_locator(hit.get(field)):
+            keys.append(f"locator:{norm}")
+    for field in ("pdf_url", "oa_url", "url"):
+        if raw_url := _clean_str(hit.get(field)):
+            keys.append(f"url:{raw_url}")
+    if (title := details.get("title")) and (writer := details.get("author")):
+        keys.append(f"work:{fold_lookup(title)}|{fold_lookup(writer)}")
+    for key in keys:
+        fill_blank_details(index.setdefault(key, {}), details)
 
 
 def _lookup_index(card: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """Look-up author, year, title, and DOI.
-
-    OpenAlex and Consensus supply those fields. Unpaywall may fill a blank
-    year, title, or DOI. Unpaywall does not supply an author. A title alone
-    is not a key.
-    """
+    """Look-up author, year, title, and DOI (Unpaywall fills blank non-author fields only)."""
     index: dict[str, dict[str, str]] = {}
     for key in ("openalex", "consensus"):
         block = card.get(key)
-        hits = block.get("hits") if isinstance(block, dict) else None
-        if not isinstance(hits, list):
-            continue
-        for hit in hits:
-            if isinstance(hit, dict):
-                _index_lookup_hit(index, hit, author=True)
-    unpaywall = card.get("unpaywall")
-    if isinstance(unpaywall, list):
-        for item in unpaywall:
-            if isinstance(item, dict):
-                _index_lookup_hit(index, item, author=False)
+        for hit in slot_hits(block) if isinstance(block, dict) else ():
+            _index_lookup_hit(index, hit, author=True)
+    for item in card.get("unpaywall") or () if isinstance(card.get("unpaywall"), list) else ():
+        if isinstance(item, dict):
+            _index_lookup_hit(index, item, author=False)
     return index
 
 
 def _paper_lookup_keys(paper: dict[str, Any]) -> list[str]:
     """DOI, then URL, then locator, then title with author. A bare title is not a key."""
     keys: list[str] = []
-    doi = canonical_doi(paper.get("doi"))
-    if doi:
+    if doi := canonical_doi(paper.get("doi")):
         keys.append("doi:" + doi)
-    url = paper.get("url")
-    if isinstance(url, str) and url.strip():
-        keys.append("url:" + url.strip())
-    path = paper.get("path")
-    if isinstance(path, str) and path.strip():
-        keys.append("locator:" + path.strip().replace("\\", "/"))
-    title = paper.get("title")
-    author = paper.get("author")
-    if isinstance(author, list):
-        author = _lookup_author(paper)
-    if isinstance(title, str) and title.strip() and isinstance(author, str) and author.strip():
-        keys.append(f"work:{_fold_lookup(title)}|{_fold_lookup(author)}")
+    if url := _clean_str(paper.get("url")):
+        keys.append("url:" + url)
+    if path := normalize_locator(paper.get("path")):
+        keys.append("locator:" + path)
+    author = (
+        lookup_author(paper)
+        if isinstance(paper.get("author"), list)
+        else _clean_str(paper.get("author"))
+    )
+    if (title := _clean_str(paper.get("title"))) and author:
+        keys.append(f"work:{fold_lookup(title)}|{fold_lookup(author)}")
     return keys
 
 
-def _save_lookup_pdfs(
-    card: dict[str, Any],
-    papers: object,
-) -> list[dict[str, Any]]:
-    """Copy look-up author, year, title, and DOI onto each kept PDF.
-
-    A field the look-up did not return stays off the record. A name is not
-    read from the PDF. A hit with no DOI still matches on its URL, its
-    locator, or its title together with its author.
-    """
+def _save_lookup_pdfs(card: dict[str, Any], papers: object) -> list[dict[str, Any]]:
+    """Copy look-up author, year, title, and DOI onto each kept PDF."""
     if not isinstance(papers, list) or not papers:
         return []
     index = _lookup_index(card)
     saved: list[dict[str, Any]] = []
     for paper in papers:
-        if not isinstance(paper, dict):
+        if not isinstance(paper, dict) or not (locator := normalize_locator(paper.get("path"))):
             continue
-        path = paper.get("path")
-        if not isinstance(path, str) or not path.strip():
-            continue
-        details: dict[str, str] = {}
-        for key in _paper_lookup_keys(paper):
-            found = index.get(key)
-            if found:
-                details = found
-                break
+        details = next(
+            (found for key in _paper_lookup_keys(paper) if (found := index.get(key))), {}
+        )
         present = {
-            field: details[field]
-            for field in _PDF_LOOKUP_FIELDS
-            if isinstance(details.get(field), str) and details[field].strip()
+            field: value.strip()
+            for field in PDF_LOOKUP_FIELDS
+            if isinstance((value := details.get(field)), str) and value.strip()
         }
-        if not present:
-            continue
-        row: dict[str, Any] = {"locator": path.strip().replace("\\", "/")}
-        provenance: dict[str, str] = {}
-        for field, value in present.items():
-            row[field] = value.strip()
-            provenance[field] = LOOKUP
-        row["field_sources"] = provenance
-        saved.append(row)
+        if present:
+            saved.append(
+                {
+                    "locator": locator,
+                    **present,
+                    "field_sources": dict.fromkeys(present, LOOKUP),
+                }
+            )
     return saved
 
 
-def _load_prior_pdf_files(essay_id: str) -> list[dict[str, Any]]:
-    """Prior pdf_files lookup metadata saved on search-results.json, if any."""
-    return load_prior_pdf_files(essay_id)
-
-
-def _load_prior_abstract_files(essay_id: str) -> list[dict[str, Any]]:
-    """Prior abstract_files lookup metadata saved on search-results.json, if any."""
-    return load_prior_abstract_files(essay_id)
-
-
 def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
-    """OpenAlex and Unpaywall PDF or open-access URLs already on the card.
-
-    A Consensus URL is not fetched. A hit with neither official URL adds nothing.
-    Retracted papers (and their preprint/no-DOI twins) are strictly excluded from downloads.
-    """
-    titles: dict[str, str] = {}
+    """OpenAlex and Unpaywall PDF or open-access URLs already on the card (excluding retracted)."""
     retracted_dois = retracted_dois_in_search_card(card)
     retracted_titles = retracted_titles_in_search_card(card)
-    for hit in list(card["openalex"]["hits"]) + list(card["consensus"]["hits"]):
-        if not isinstance(hit, dict):
+    titles: dict[str, str] = {}
+    for hit in (*card["openalex"]["hits"], *card["consensus"]["hits"]):
+        if not isinstance(hit, dict) or is_retracted_in_index(
+            hit, retracted_dois, retracted_titles
+        ):
             continue
-        if is_retracted_in_index(hit, retracted_dois, retracted_titles):
+        if (doi_key := canonical_doi(hit.get("doi"))) and (title := _clean_str(hit.get("title"))):
+            titles[doi_key] = title
+
+    unpaywall_mirrors: dict[str, list[str]] = {}
+    for item in card.get("unpaywall") or ():
+        if not isinstance(item, dict) or is_retracted_in_index(
+            item, retracted_dois, retracted_titles
+        ):
             continue
-        doi_key = canonical_doi(hit.get("doi"))
-        title = hit.get("title")
-        if doi_key and isinstance(title, str) and title.strip():
-            titles[doi_key] = title.strip()
+        if doi_key := canonical_doi(item.get("doi")):
+            bucket = unpaywall_mirrors.setdefault(doi_key, [])
+            append_unique_urls(bucket, item.get("oa_urls"))
+            append_unique_urls(bucket, [item.get("oa_url")])
+
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    def _collect_hit_oa_urls(hit: Mapping[str, Any], doi_key: str) -> list[str]:
-        mirrors: list[str] = []
-        raw_list = hit.get("oa_urls")
-        if isinstance(raw_list, list):
-            for entry in raw_list:
-                cleaned = _http_url(entry)
-                if cleaned and cleaned not in mirrors:
-                    mirrors.append(cleaned)
-        if doi_key:
-            for item in card.get("unpaywall") or []:
-                if not isinstance(item, dict) or is_retracted_in_index(
-                    item, retracted_dois, retracted_titles
-                ):
-                    continue
-                if canonical_doi(item.get("doi")) != doi_key:
-                    continue
-                up_list = item.get("oa_urls")
-                if isinstance(up_list, list):
-                    for entry in up_list:
-                        cleaned = _http_url(entry)
-                        if cleaned and cleaned not in mirrors:
-                            mirrors.append(cleaned)
-                up_oa = _http_url(item.get("oa_url"))
-                if up_oa and up_oa not in mirrors:
-                    mirrors.append(up_oa)
-        return mirrors
-
-    def add(
-        url: str | None,
-        doi: object,
-        title: object,
-        mirrors: list[str] | None = None,
-    ) -> None:
+    def add(url: str | None, doi: object, title: object, mirrors: list[str] | None = None) -> None:
         if url is None or url in seen:
             return
         doi_key = canonical_doi(doi)
-        named = title if isinstance(title, str) and title.strip() else None
-        if doi_key and named is None:
-            named = titles.get(doi_key)
-        probe: dict[str, Any] = {}
-        if doi_key:
-            probe["doi"] = doi_key
-        if isinstance(named, str) and named.strip():
-            probe["title"] = named.strip()
+        named = _clean_str(title) or (titles.get(doi_key, "") if doi_key else "")
+        probe = {k: v for k, v in (("doi", doi_key), ("title", named)) if v}
         if is_retracted_in_index(probe, retracted_dois, retracted_titles):
             return
         seen.add(url)
         candidate: dict[str, Any] = {"url": url}
-        if doi_key:
-            candidate["doi"] = doi_key
-        elif isinstance(doi, str) and doi.strip():
-            candidate["doi"] = doi.strip()
-        if isinstance(named, str) and named.strip():
-            candidate["title"] = named.strip()
-        if mirrors:
-            fallbacks = [m for m in mirrors if m != url][:4]
-            if fallbacks:
-                candidate["fallback_urls"] = fallbacks
+        if doi_val := (doi_key or _clean_str(doi)):
+            candidate["doi"] = doi_val
+        if named:
+            candidate["title"] = named
+        if mirrors and (fallbacks := [m for m in mirrors if m != url][:4]):
+            candidate["fallback_urls"] = fallbacks
         candidates.append(candidate)
 
     for hit in card["openalex"]["hits"]:
@@ -787,37 +646,29 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
         ):
             continue
         doi_key = canonical_doi(hit.get("doi"))
-        mirrors = _collect_hit_oa_urls(hit, doi_key)
-        add(_http_url(hit.get("pdf_url")), hit.get("doi"), hit.get("title"), mirrors)
-        add(_http_url(hit.get("oa_url")), hit.get("doi"), hit.get("title"), mirrors)
+        mirrors: list[str] = []
+        append_unique_urls(mirrors, hit.get("oa_urls"))
+        if doi_key and doi_key in unpaywall_mirrors:
+            append_unique_urls(mirrors, unpaywall_mirrors[doi_key])
+        add(http_url(hit.get("pdf_url")), hit.get("doi"), hit.get("title"), mirrors)
+        add(http_url(hit.get("oa_url")), hit.get("doi"), hit.get("title"), mirrors)
     for item in card["unpaywall"]:
         if not isinstance(item, dict) or is_retracted_in_index(
             item, retracted_dois, retracted_titles
         ):
             continue
         up_mirrors: list[str] = []
-        raw_up_list = item.get("oa_urls")
-        if isinstance(raw_up_list, list):
-            for entry in raw_up_list:
-                cleaned = _http_url(entry)
-                if cleaned and cleaned not in up_mirrors:
-                    up_mirrors.append(cleaned)
-        add(_http_url(item.get("oa_url")), item.get("doi"), item.get("title"), up_mirrors)
-    # Exclude URLs already scheduled as standalone candidates so fallbacks only
-    # try genuinely additional mirrors instead of duplicating another candidate's fetch.
+        append_unique_urls(up_mirrors, item.get("oa_urls"))
+        add(http_url(item.get("oa_url")), item.get("doi"), item.get("title"), up_mirrors)
+
     primary_urls = {cand["url"] for cand in candidates}
     for cand in candidates:
-        raw_fb = cand.get("fallback_urls")
-        if isinstance(raw_fb, list):
-            trimmed = [u for u in raw_fb if u not in primary_urls]
-            if trimmed:
+        if isinstance((raw_fb := cand.get("fallback_urls")), list):
+            if trimmed := [u for u in raw_fb if u not in primary_urls]:
                 cand["fallback_urls"] = trimmed
             else:
                 cand.pop("fallback_urls", None)
     return candidates
-
-
-_PAGE_CAP = 200
 
 
 def _new_question_slot(text: str, role: str) -> dict[str, Any]:
@@ -825,12 +676,7 @@ def _new_question_slot(text: str, role: str) -> dict[str, Any]:
         "question": text,
         "role": role,
         "openalex": {"called": False, "hits": []},
-        "consensus": {
-            "called": False,
-            "tier": None,
-            "hits": [],
-            "remind": "",
-        },
+        "consensus": {"called": False, "tier": None, "hits": [], "remind": ""},
         "unpaywall": [],
         "crossref": {"called": False, "note": CROSSREF_NOTE},
         "gaps": [],
@@ -838,20 +684,17 @@ def _new_question_slot(text: str, role: str) -> dict[str, Any]:
 
 
 def _refresh_gaps(slot: dict[str, Any]) -> None:
-
     gaps: list[dict[str, Any]] = []
-    for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
+    for hit in slot_hits(slot["openalex"]) + slot_hits(slot["consensus"]):
         if not is_gap(hit):
             continue
-        gap: dict[str, Any] = {}
-        for field in ("title", "year", "doi"):
-            value = hit.get(field)
-            if isinstance(value, str) and value.strip():
-                gap[field] = value.strip()
-        authors = hit.get("authors")
-        if isinstance(authors, list):
-            names = [name.strip() for name in authors if isinstance(name, str) and name.strip()]
-            if names:
+        gap: dict[str, Any] = {
+            field: val for field in ("title", "year", "doi") if (val := _clean_str(hit.get(field)))
+        }
+        if isinstance((authors := hit.get("authors")), list):
+            if names := [
+                name.strip() for name in authors if isinstance(name, str) and name.strip()
+            ]:
                 gap["authors"] = names
         gaps.append(gap)
     slot["gaps"] = gaps
@@ -860,64 +703,54 @@ def _refresh_gaps(slot: dict[str, Any]) -> None:
 def _collect_unpaywall_dois(slot: dict[str, Any], seen: set[str]) -> list[str]:
     if not unpaywall_email():
         slot["unpaywall_skipped"] = "no-email"
-    slot_hits = _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"])
-    retracted_dois, retracted_titles = retracted_sets_from_hits(slot_hits)
+    hits = slot_hits(slot["openalex"]) + slot_hits(slot["consensus"])
+    retracted_dois, retracted_titles = retracted_sets_from_hits(hits)
     pending: list[str] = []
-    for hit in slot_hits:
+    for hit in hits:
         if len(seen) >= MAX_UNPAYWALL_LOOKUPS:
             break
         if is_retracted_in_index(hit, retracted_dois, retracted_titles):
             continue
-        doi_key = canonical_doi(hit.get("doi"))
-        if doi_key and doi_key not in seen:
+        if (doi_key := canonical_doi(hit.get("doi"))) and doi_key not in seen:
             seen.add(doi_key)
             pending.append(doi_key)
     return pending
 
 
 def _remember_unpaywall_slots(slots: list[dict[str, Any]], seen: set[str]) -> None:
-    jobs: list[tuple[int, str]] = []
-    for slot_index, slot in enumerate(slots):
-        for doi in _collect_unpaywall_dois(slot, seen):
-            jobs.append((slot_index, doi))
+    jobs = [
+        (idx, doi) for idx, slot in enumerate(slots) for doi in _collect_unpaywall_dois(slot, seen)
+    ]
     if not jobs:
         return
     workers = max(1, min(int(MAX_UNPAYWALL_WORKERS), len(jobs)))
     if workers <= 1 or not unpaywall_email() or resolver_mode() != "live":
-        for slot_index, doi in jobs:
-            slots[slot_index]["unpaywall"].append(unpaywall_lookup(doi))
+        for idx, doi in jobs:
+            slots[idx]["unpaywall"].append(unpaywall_lookup(doi))
         return
     bound_root = bound_workspace_root()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures: list[tuple[int, Future[dict[str, Any]]]] = [
             (
-                slot_index,
+                idx,
                 pool.submit(
-                    call_in_context,
-                    bound_root,
-                    contextvars.copy_context(),
-                    unpaywall_lookup,
-                    doi,
+                    call_in_context, bound_root, contextvars.copy_context(), unpaywall_lookup, doi
                 ),
             )
-            for slot_index, doi in jobs
+            for idx, doi in jobs
         ]
-        for slot_index, future in futures:
-            slots[slot_index]["unpaywall"].append(future.result())
-
-
-def _remember_unpaywall(slot: dict[str, Any], seen: set[str]) -> None:
-    _remember_unpaywall_slots([slot], seen)
+        for idx, future in futures:
+            slots[idx]["unpaywall"].append(future.result())
 
 
 def _is_quota_cap_refusal(body: dict[str, Any]) -> bool:
     refused = body.get("refused")
-    if not isinstance(refused, dict):
-        return False
-    if refused.get("status") != 429:
-        return False
-    detail = refused.get("detail")
-    return isinstance(detail, str) and safe_url.is_quota_cap_text(detail)
+    return (
+        isinstance(refused, dict)
+        and refused.get("status") == 429
+        and isinstance((detail := refused.get("detail")), str)
+        and safe_url.is_quota_cap_text(detail)
+    )
 
 
 def _quota_skipped_consensus(refused: dict[str, Any]) -> dict[str, Any]:
@@ -950,66 +783,73 @@ def _run_initial_searches(
     resume: str | None,
     status: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    cursors = [resume if _same_question(slot["question"], question) else None for slot in slots]
+    cursors = [resume if same_question(slot["question"], question) else None for slot in slots]
     run_consensus_async = bool(status.get("enabled")) and resolver_mode() == "live"
-    task_count = len(slots) + (1 if run_consensus_async else 0)
-    workers = max(1, min(int(MAX_SEARCH_WORKERS), task_count))
+    workers = max(1, min(int(MAX_SEARCH_WORKERS), len(slots) + int(run_consensus_async)))
     if workers <= 1 or resolver_mode() != "live":
-        oa_results = [
-            openalex_search(slot["question"], cursor=cursor)
-            for slot, cursor in zip(slots, cursors, strict=True)
-        ]
-        cs_results = _run_consensus_slots(slots)
-        return oa_results, cs_results
-
+        return (
+            [openalex_search(s["question"], cursor=c) for s, c in zip(slots, cursors, strict=True)],
+            _run_consensus_slots(slots),
+        )
     bound_root = bound_workspace_root()
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        consensus_future: Future[list[dict[str, Any]]] | None = None
-        if run_consensus_async:
-            consensus_future = pool.submit(
-                call_in_context,
-                bound_root,
-                contextvars.copy_context(),
-                _run_consensus_slots,
-                slots,
+        consensus_future: Future[list[dict[str, Any]]] | None = (
+            pool.submit(
+                call_in_context, bound_root, contextvars.copy_context(), _run_consensus_slots, slots
             )
-        oa_futures: list[Future[dict[str, Any]]] = [
+            if run_consensus_async
+            else None
+        )
+        oa_futures = [
             pool.submit(
                 call_in_context,
                 bound_root,
                 contextvars.copy_context(),
                 openalex_search,
-                slot["question"],
-                cursor,
+                s["question"],
+                c,
             )
-            for slot, cursor in zip(slots, cursors, strict=True)
+            for s, c in zip(slots, cursors, strict=True)
         ]
-        oa_results = [future.result() for future in oa_futures]
-        cs_results = (
+        return (
+            [f.result() for f in oa_futures],
             consensus_future.result()
             if consensus_future is not None
-            else _run_consensus_slots(slots)
+            else _run_consensus_slots(slots),
         )
-    return oa_results, cs_results
 
 
-def _take_openalex(slot: dict[str, Any], body: dict[str, Any], *, extend: bool) -> None:
-    current = slot["openalex"]
+def _apply_provider_hits(
+    slot: dict[str, Any],
+    provider: str,
+    body: dict[str, Any],
+    *,
+    cursor_key: str,
+    extend: bool,
+) -> bool:
+    current = slot[provider]
     current["called"] = body.get("called", False)
     if body.get("skipped"):
         current["skipped"] = body["skipped"]
     if body.get("refused"):
         current["refused"] = body["refused"]
-        current["miss"] = body.get("miss", "openalex")
-        current.pop("next_cursor", None)
+        current["miss"] = body.get("miss", provider)
+        current.pop(cursor_key, None)
         _refresh_gaps(slot)
-        return
+        return False
     hits = list(current.get("hits") or []) if extend else []
-    hits.extend(hit for hit in body.get("hits") or [] if isinstance(hit, dict))
+    hits.extend(hit for hit in body.get("hits") or () if isinstance(hit, dict))
     current["hits"] = hits
     current.pop("refused", None)
-    if isinstance(body.get("next_cursor"), str) and body["next_cursor"].strip():
-        current["next_cursor"] = body["next_cursor"].strip()
+    return True
+
+
+def _take_openalex(slot: dict[str, Any], body: dict[str, Any], *, extend: bool) -> None:
+    if not _apply_provider_hits(slot, "openalex", body, cursor_key="next_cursor", extend=extend):
+        return
+    current = slot["openalex"]
+    if cursor := _clean_str(body.get("next_cursor")):
+        current["next_cursor"] = cursor
     else:
         current.pop("next_cursor", None)
     _refresh_gaps(slot)
@@ -1023,33 +863,20 @@ def _take_consensus(
     extend: bool,
 ) -> None:
     current = slot["consensus"]
-    current["called"] = body.get("called", False)
-    current["tier"] = body.get("tier")
-    current["switch"] = status["switch"]
-    current["enabled"] = status["enabled"]
-    current["key_present"] = status["key_present"]
-    current["remind"] = body.get("remind") or status["remind"]
-    if body.get("skipped"):
-        current["skipped"] = body["skipped"]
-    if body.get("refused"):
-        current["refused"] = body["refused"]
-        current["miss"] = body.get("miss", "consensus")
-        current.pop("next_page", None)
-        _refresh_gaps(slot)
+    current.update(
+        tier=body.get("tier"),
+        switch=status["switch"],
+        enabled=status["enabled"],
+        key_present=status["key_present"],
+        remind=body.get("remind") or status["remind"],
+    )
+    if not _apply_provider_hits(slot, "consensus", body, cursor_key="next_page", extend=extend):
         return
-    hits = list(current.get("hits") or []) if extend else []
-    hits.extend(hit for hit in body.get("hits") or [] if isinstance(hit, dict))
-    current["hits"] = hits
-    current.pop("refused", None)
-    if isinstance(body.get("pagination"), str) and body["pagination"].strip():
-        current["pagination"] = body["pagination"].strip()
+    if pagination := _clean_str(body.get("pagination")):
+        current["pagination"] = pagination
         current.pop("next_page", None)
-    elif (
-        isinstance(body.get("next_page"), int)
-        and not isinstance(body.get("next_page"), bool)
-        and body["next_page"] > 0
-    ):
-        current["next_page"] = body["next_page"]
+    elif isinstance((nxt := body.get("next_page")), int) and not isinstance(nxt, bool) and nxt > 0:
+        current["next_page"] = nxt
         current.pop("pagination", None)
     else:
         current.pop("next_page", None)
@@ -1058,9 +885,7 @@ def _take_consensus(
 
 def _non_retracted_slot_records(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     all_hits = [
-        hit
-        for slot in slots
-        for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"])
+        hit for slot in slots for hit in slot_hits(slot["openalex"]) + slot_hits(slot["consensus"])
     ]
     retracted_dois, retracted_titles = retracted_sets_from_hits(all_hits)
     return [
@@ -1080,57 +905,37 @@ def _count_slots_with_relevance(
     relevance_cache: dict[int, bool] | None = None,
 ) -> tuple[int, int]:
     records = _non_retracted_slot_records(slots)
-    raw_count = len(distinct_works(records))
     cache = relevance_cache if relevance_cache is not None else {}
-    relevant_records: list[dict[str, Any]] = []
+    relevant: list[dict[str, Any]] = []
     for hit in records:
         hit_id = id(hit)
-        is_relevant = cache.get(hit_id)
-        if is_relevant is None:
-            is_relevant = score_candidate_relevance(hit, relevance_context).band != "off_topic"
-            cache[hit_id] = is_relevant
-        if is_relevant:
-            relevant_records.append(hit)
-    return raw_count, len(distinct_works(relevant_records))
-
-
-def _upload_count(essay_id: str) -> int:
-
-    return len(distinct_works(saved_upload_records(essay_id)))
+        if (is_rel := cache.get(hit_id)) is None:
+            is_rel = score_candidate_relevance(hit, relevance_context).band != "off_topic"
+            cache[hit_id] = is_rel
+        if is_rel:
+            relevant.append(hit)
+    return len(distinct_works(records)), len(distinct_works(relevant))
 
 
 def _resume_cursor(essay_id: str, question: str) -> str | None:
     """The OpenAlex cursor saved when the page budget stopped the previous gather."""
     stored = load_search_card(essay_id)
-    if not stored:
+    if not stored or not isinstance((saved_q := stored.get("question")), str):
         return None
-    saved_question = stored.get("question")
-    if not isinstance(saved_question, str) or not _same_question(saved_question, question):
+    if not same_question(saved_q, question):
         return None
     gather = stored.get("gather")
-    if not isinstance(gather, dict):
-        return None
-    cursor = gather.get("openalex_cursor")
-    if isinstance(cursor, str) and cursor.strip():
-        return cursor.strip()
+    if isinstance(gather, dict) and (cursor := _clean_str(gather.get("openalex_cursor"))):
+        return cursor
     return None
 
 
 def _further_page(slots: list[dict[str, Any]]) -> bool:
     for slot in slots:
-        openalex = slot.get("openalex")
-        consensus = slot.get("consensus")
-        if (
-            isinstance(openalex, dict)
-            and openalex.get("next_cursor")
-            and not openalex.get("refused")
-        ):
+        oa, cs = slot.get("openalex"), slot.get("consensus")
+        if isinstance(oa, dict) and oa.get("next_cursor") and not oa.get("refused"):
             return True
-        if (
-            isinstance(consensus, dict)
-            and isinstance(consensus.get("next_page"), int)
-            and not consensus.get("refused")
-        ):
+        if isinstance(cs, dict) and isinstance(cs.get("next_page"), int) and not cs.get("refused"):
             return True
     return False
 
@@ -1144,7 +949,7 @@ def _slot_value_bytes(val: object) -> int:
 def _slots_over_budget(slots: list[dict[str, Any]]) -> bool:
     total_hits = total_bytes = 0
     for item_slot in slots:
-        oa_cs = _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"])
+        oa_cs = slot_hits(item_slot["openalex"]) + slot_hits(item_slot["consensus"])
         total_hits += len(oa_cs)
         if total_hits >= MAX_FLOOR_CARD_HITS:
             return True
@@ -1173,7 +978,7 @@ def _gather_floor_slots(
     searches = _min_sources.accept_smaller_questions(question, reply) or [question]
     status = setup_store.consensus_status()
     slots = [
-        _new_question_slot(text, "confirmed" if _same_question(text, question) else "split")
+        _new_question_slot(text, "confirmed" if same_question(text, question) else "split")
         for text in searches
     ]
     seen: set[str] = set()
@@ -1215,7 +1020,7 @@ def _gather_floor_slots(
 
     def _advance(slot: dict[str, Any]) -> bool:
         nonlocal pages, raw_count, count
-        _remember_unpaywall(slot, seen)
+        _remember_unpaywall_slots([slot], seen)
         pages += 1
         raw_count, count = _measure()
         return count >= needed or pages >= _PAGE_CAP
@@ -1284,7 +1089,7 @@ def _gather_floor_slots(
         floor,
         count,
         _further_page(slots),
-        _upload_count(essay_id),
+        len(distinct_works(saved_upload_records(essay_id))),
         page_capped=page_capped,
         page_cursor=page_cursor,
     )
@@ -1296,42 +1101,30 @@ def _gather_floor_slots(
 search_cards.register_floor_gatherer(_gather_floor_slots)
 
 
-def _dig_fingerprint(query: str) -> dict[str, Any]:
-    """Student arguments only. Live look-up bodies are not fingerprint fields."""
-    return {"query": query}
-
-
-_DIG_DISK_SKIP = frozenset({"digest", "downloads", "abstract_files", "pdf_files"})
-
-
 def _dig_lookup_body(card: dict[str, Any]) -> dict[str, Any]:
-    """Look-up rows. The stored digest and a later download list are not the card."""
     return {key: value for key, value in card.items() if key not in _DIG_DISK_SKIP}
 
 
 def _dig_already_confirmed(essay_id: str, query: str, digest: str, card: dict[str, Any]) -> bool:
-    """True when this query and this look-up card are already the file on disk."""
     stored = load_search_card(essay_id)
-    if not stored:
-        return False
-    if stored.get("query") != query or stored.get("digest") != digest:
-        return False
-    return _dig_lookup_body(stored) == _dig_lookup_body(card)
+    return (
+        bool(stored)
+        and stored.get("query") == query
+        and stored.get("digest") == digest
+        and _dig_lookup_body(stored) == _dig_lookup_body(card)
+    )
 
 
 def _stored_dig_card(record: dict[str, Any]) -> dict[str, Any] | None:
-    """The card stored with the draft. Confirm does not build another one."""
     card = record.get("shown")
-    if not isinstance(card, dict):
-        return None
-    openalex = card.get("openalex")
-    consensus = card.get("consensus")
-    unpaywall = card.get("unpaywall")
-    if not isinstance(openalex, dict) or not isinstance(consensus, dict):
-        return None
-    if not isinstance(unpaywall, list):
-        return None
-    return card
+    if (
+        isinstance(card, dict)
+        and isinstance(card.get("openalex"), dict)
+        and isinstance(card.get("consensus"), dict)
+        and isinstance(card.get("unpaywall"), list)
+    ):
+        return card
+    return None
 
 
 _MERGEABLE_HIT_FIELDS: tuple[str, ...] = (
@@ -1363,25 +1156,36 @@ def _has_hit_field(record: dict[str, Any], field: str) -> bool:
     return val is not None
 
 
-def _copy_hit_field_value(field: str, value: Any) -> Any:
-    if field in {"decision", "primary_topic"} and isinstance(value, dict):
-        return dict(value)
-    return value
+def _copy_missing_hit_fields(target: dict[str, Any], source: dict[str, Any]) -> None:
+    for field in _MERGEABLE_HIT_FIELDS:
+        if not _has_hit_field(target, field) and _has_hit_field(source, field):
+            val = source[field]
+            target[field] = (
+                dict(val)
+                if field in {"decision", "primary_topic"} and isinstance(val, dict)
+                else val
+            )
 
 
 def _merge_missing_hit_fields(target: dict[str, Any], source: dict[str, Any]) -> None:
-    """Merge missing relevance and URL metadata from a duplicate-DOI ``source`` onto ``target``."""
-    for field in _MERGEABLE_HIT_FIELDS:
-        if not _has_hit_field(target, field) and _has_hit_field(source, field):
-            target[field] = _copy_hit_field_value(field, source[field])
+    _copy_missing_hit_fields(target, source)
     if not _has_hit_field(target, "title") and _has_hit_field(source, "title"):
         target["title"] = source["title"].strip()
-    source_pdf = _http_url(source.get("pdf_url"))
-    source_oa = _http_url(source.get("oa_url"))
-    if source_pdf and not _http_url(target.get("pdf_url")):
+    source_pdf = http_url(source.get("pdf_url"))
+    source_oa = http_url(source.get("oa_url"))
+    if source_pdf and not http_url(target.get("pdf_url")):
         target["pdf_url"] = source_pdf
-    if source_oa and not _http_url(target.get("oa_url")):
+    if source_oa and not http_url(target.get("oa_url")):
         target["oa_url"] = source_oa
+
+
+def _can_share_preprint_title(left_doi: str, right_doi: str) -> bool:
+    return (
+        not left_doi
+        or not right_doi
+        or left_doi == right_doi
+        or (is_preprint_doi(left_doi) != is_preprint_doi(right_doi))
+    )
 
 
 def _filter_candidates_for_relevance(
@@ -1399,13 +1203,10 @@ def _filter_candidates_for_relevance(
 
     for bucket in ("openalex", "consensus"):
         block = card.get(bucket)
-        raw_hits = block.get("hits") if isinstance(block, dict) else None
-        if not isinstance(raw_hits, list):
+        if not isinstance(block, dict):
             continue
-        for hit in raw_hits:
-            if not isinstance(hit, dict) or is_retracted_in_index(
-                hit, retracted_dois, retracted_titles
-            ):
+        for hit in slot_hits(block):
+            if is_retracted_in_index(hit, retracted_dois, retracted_titles):
                 continue
             doi_key = canonical_doi(hit.get("doi"))
             title_key = normalized_title_key(hit.get("title"))
@@ -1423,19 +1224,11 @@ def _filter_candidates_for_relevance(
                 existing_title = by_title.get(title_key)
                 if existing_title is None:
                     by_title[title_key] = merged_hit
-                else:
-                    existing_doi = canonical_doi(existing_title.get("doi"))
-                    can_share_title = (
-                        not doi_key
-                        or not existing_doi
-                        or doi_key == existing_doi
-                        or (is_preprint_doi(doi_key) != is_preprint_doi(existing_doi))
-                    )
-                    if can_share_title:
-                        _merge_missing_hit_fields(existing_title, merged_hit)
-                        _merge_missing_hit_fields(merged_hit, existing_title)
-            pdf_url = _http_url(hit.get("pdf_url"))
-            oa_url = _http_url(hit.get("oa_url"))
+                elif _can_share_preprint_title(doi_key, canonical_doi(existing_title.get("doi"))):
+                    _merge_missing_hit_fields(existing_title, merged_hit)
+                    _merge_missing_hit_fields(merged_hit, existing_title)
+            pdf_url = http_url(hit.get("pdf_url"))
+            oa_url = http_url(hit.get("oa_url"))
             if pdf_url:
                 pdf_urls.add(pdf_url)
                 by_url.setdefault(pdf_url, merged_hit)
@@ -1451,79 +1244,54 @@ def _filter_candidates_for_relevance(
         doi_key = canonical_doi(row.get("doi"))
         row_url = row.get("url")
         title_key = normalized_title_key(row.get("title"))
-        hit = by_doi.get(doi_key) if doi_key else None
-        if hit is None and isinstance(row_url, str):
-            hit = by_url.get(row_url)
-        if hit is None and title_key:
-            hit = by_title.get(title_key)
+        matched_hit: dict[str, Any] | None = by_doi.get(doi_key) if doi_key else None
+        if matched_hit is None and isinstance(row_url, str):
+            matched_hit = by_url.get(row_url)
+        if matched_hit is None and title_key:
+            matched_hit = by_title.get(title_key)
         title_hit = by_title.get(title_key) if title_key else None
-        if hit is not None:
-            for field in _MERGEABLE_HIT_FIELDS:
-                if not _has_hit_field(item, field) and _has_hit_field(hit, field):
-                    item[field] = _copy_hit_field_value(field, hit[field])
+        if matched_hit is not None:
+            _copy_missing_hit_fields(item, matched_hit)
             if not _has_hit_field(item, "abstract") and _has_hit_field(item, "abstract_snippet"):
                 item["abstract"] = item["abstract_snippet"]
-            if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
-                item["title"] = hit["title"].strip()
-        if title_hit is not None and title_hit is not hit:
-            title_doi = canonical_doi(title_hit.get("doi"))
-            if (
-                not doi_key
-                or not title_doi
-                or doi_key == title_doi
-                or (is_preprint_doi(doi_key) != is_preprint_doi(title_doi))
-            ):
-                for field in _MERGEABLE_HIT_FIELDS:
-                    if not _has_hit_field(item, field) and _has_hit_field(title_hit, field):
-                        item[field] = _copy_hit_field_value(field, title_hit[field])
-                if not _has_hit_field(item, "abstract") and _has_hit_field(
-                    item, "abstract_snippet"
-                ):
-                    item["abstract"] = item["abstract_snippet"]
-        hit_pdf_url = _http_url(hit.get("pdf_url")) if hit is not None else None
-        hit_oa_url = _http_url(hit.get("oa_url")) if hit is not None else None
-        if isinstance(row_url, str) and row_url.strip():
-            if row_url == hit_pdf_url or row_url in pdf_urls:
-                item["pdf_url"] = row_url
-            elif row_url == hit_oa_url or row_url in oa_urls:
-                item.pop("pdf_url", None)
-                item["oa_url"] = row_url
-        else:
-            if hit_pdf_url:
-                item["pdf_url"] = hit_pdf_url
-            elif hit_oa_url:
-                item["oa_url"] = hit_oa_url
+            hit_title = matched_hit.get("title")
+            if not item.get("title") and isinstance(hit_title, str) and hit_title.strip():
+                item["title"] = hit_title.strip()
+        if (
+            title_hit is not None
+            and title_hit is not matched_hit
+            and _can_share_preprint_title(doi_key, canonical_doi(title_hit.get("doi")))
+        ):
+            _copy_missing_hit_fields(item, title_hit)
+            if not _has_hit_field(item, "abstract") and _has_hit_field(item, "abstract_snippet"):
+                item["abstract"] = item["abstract_snippet"]
+        hit_pdf_url = http_url(matched_hit.get("pdf_url")) if matched_hit is not None else None
+        hit_oa_url = http_url(matched_hit.get("oa_url")) if matched_hit is not None else None
+        has_row_url = isinstance(row_url, str) and bool(row_url.strip())
+        assign_candidate_urls(
+            item,
+            row_url if isinstance(row_url, str) else "",
+            hit_pdf_url,
+            hit_oa_url,
+            pdf_urls,
+            oa_urls,
+            has_row_url=has_row_url,
+        )
         enriched.append(item)
 
-    raw_order = card.get("decision_order")
-    decision_order = (
-        [key for key in raw_order if isinstance(key, str) and key]
-        if isinstance(raw_order, list)
-        else None
-    )
     ranked = rank_and_filter_candidates(
         enriched,
         relevance_context,
         dedupe_by_doi=True,
-        decision_order=decision_order,
+        decision_order=extract_decision_order(card),
     )
-    cleaned: list[dict[str, Any]] = []
-    for row in ranked:
-        out: dict[str, Any] = {"url": row["url"]}
-        if isinstance(row.get("doi"), str) and row["doi"].strip():
-            out["doi"] = row["doi"].strip()
-        if isinstance(row.get("title"), str) and row["title"].strip():
-            out["title"] = row["title"].strip()
-        cleaned.append(out)
-    return cleaned
+    return [compact_candidate_row(row) for row in ranked]
 
 
 def _decision_hit_key(hit: dict[str, Any]) -> str:
-    doi_key = canonical_doi(hit.get("doi"))
-    if doi_key:
+    if doi_key := canonical_doi(hit.get("doi")):
         return f"doi:{doi_key}"
-    title_key = normalized_title_key(hit.get("title"))
-    if title_key:
+    if title_key := normalized_title_key(hit.get("title")):
         return f"title:{title_key}"
     return ""
 
@@ -1578,47 +1346,30 @@ def _apply_decision_rerank_to_card(
     by_title: dict[str, dict[str, Any]] = {}
     decision_order: list[str] = []
     seen_order: set[str] = set()
-
     for cand, outcome in reranked:
-        key = _decision_hit_key(cand)
-        if key and key not in seen_order:
+        if (key := _decision_hit_key(cand)) and key not in seen_order:
             seen_order.add(key)
             decision_order.append(key)
         if not outcome.decision_applied:
             continue
-        dec_record: dict[str, Any] = {
-            "band": outcome.verdict.band,
-            "study_type": outcome.study_type,
-            "demoted": outcome.demoted,
-            "check_needed": outcome.check_needed,
-            "reason": outcome.verdict.reason,
-            "offers_counter_evidence": outcome.offers_counter_evidence,
-        }
-        if outcome.offers_counter_evidence:
-            dec_record["advisory_badge"] = "Offers counter-evidence / limitations"
-        doi_k = canonical_doi(cand.get("doi"))
-        title_k = normalized_title_key(cand.get("title"))
-        if doi_k:
+        dec_record = decision_record_from_outcome(outcome)
+        if doi_k := canonical_doi(cand.get("doi")):
             by_doi[doi_k] = dec_record
-        if title_k:
+        if title_k := normalized_title_key(cand.get("title")):
             by_title[title_k] = dec_record
 
     for bucket in ("openalex", "consensus"):
         block = card.get(bucket)
-        raw_hits = block.get("hits") if isinstance(block, dict) else None
-        if not isinstance(raw_hits, list):
-            continue
-        for hit in raw_hits:
-            if not isinstance(hit, dict) or is_retracted_source(hit):
+        for hit in slot_hits(block) if isinstance(block, dict) else ():
+            if is_retracted_source(hit):
                 continue
             doi_k = canonical_doi(hit.get("doi"))
             title_k = normalized_title_key(hit.get("title"))
-            matched = by_doi.get(doi_k) if doi_k else None
-            if matched is None and title_k:
-                matched = by_title.get(title_k)
+            matched = (by_doi.get(doi_k) if doi_k else None) or (
+                by_title.get(title_k) if title_k else None
+            )
             if matched is not None:
                 hit["decision"] = dict(matched)
-
     if decision_order:
         card["decision_order"] = decision_order
 
@@ -1631,16 +1382,10 @@ def _attach_relevance_summary(
     if relevance_context is None:
         return
     summary_hits = _card_hits_for_summary(card)
-    raw_order = card.get("decision_order")
-    decision_order = (
-        [key for key in raw_order if isinstance(key, str) and key]
-        if isinstance(raw_order, list)
-        else None
-    )
     body["candidate_summary"] = summarize_candidates_for_host(
         summary_hits,
         relevance_context,
-        decision_order=decision_order,
+        decision_order=extract_decision_order(card),
     )
     body["uncovered_terms"] = find_uncovered_terms(summary_hits, relevance_context)
 
@@ -1658,27 +1403,14 @@ def essay_dig(
     relevance_context: RelevanceContext | None = None,
     backfill_abstracts: bool = False,
 ) -> dict[str, Any]:
-    """Preview the local search results. Save writes the results that were shown.
-
-    The preview reply carries previewFingerprint. Save rebuilds it from the stored
-    results and refuses a save that does not send the same value.
-    smallerQuestions is the list the shell asked for once, at most three
-    ordinary-language questions. Omit it when that reply is missing.
-    The gather does not ask again. Save does not search again.
-    """
-    id_error = sequence_write_error(essay_id)
-    if id_error:
+    """Preview the local search results. Save writes the results that were shown."""
+    if id_error := sequence_write_error(essay_id):
         return refuse(
-            "essay-id",
-            id_error,
-            next="Choose an existing essay ID, then ask to search again.",
+            "essay-id", id_error, next="Choose an existing essay ID, then ask to search again."
         )
-    phase = phase_refusal(step)
-    if phase:
+    if phase := phase_refusal(step):
         return phase
-
-    blocked = guard_write_door(work_dir(essay_id))
-    if blocked:
+    if blocked := guard_write_door(work_dir(essay_id)):
         return blocked
 
     resolved_question = confirmed_question(essay_id)
@@ -1696,15 +1428,10 @@ def essay_dig(
     else:
         missing = parse_confirmed_question(resolved_question, required=True)
         reason = missing.reason if isinstance(missing, ContractRefusal) else ASK_QUESTION
-        return refuse(
-            "search",
-            reason,
-            next=reason,
-            stored=False,
-            wrote=False,
-        )
+        return refuse("search", reason, next=reason, stored=False, wrote=False)
+
     payload = {"essay_id": essay_id, "query": query}
-    fingerprint = _dig_fingerprint(query)
+    fingerprint = {"query": query}
     if step == PREVIEW:
         parsed_smaller = parse_smaller_questions(smallerQuestions, resolved_question)
         if isinstance(parsed_smaller, ContractRefusal):
@@ -1718,19 +1445,24 @@ def essay_dig(
             reply = None
         else:
             reply = list(parsed_smaller.questions)
-        card_kwargs: dict[str, Any] = {}
-        if target_words is not None:
-            card_kwargs["target_words"] = target_words
-        if gather_floor is not None:
-            card_kwargs["gather_floor"] = gather_floor
-        if relevance_context is not None:
-            card_kwargs["relevance_context"] = relevance_context
+        card_kwargs: dict[str, Any] = {
+            k: v
+            for k, v in (
+                ("target_words", target_words),
+                ("gather_floor", gather_floor),
+                ("relevance_context", relevance_context),
+            )
+            if v is not None
+        }
         card = _build_floor_card(resolved_question, essay_id, reply, **card_kwargs)
         card["query"] = query
         if backfill_abstracts and resolver_mode() == "live":
             oa_block = card.get("openalex")
-            oa_hits = oa_block.get("hits") if isinstance(oa_block, dict) else None
-            if isinstance(oa_hits, list) and oa_hits:
+            if (
+                isinstance(oa_block, dict)
+                and isinstance((oa_hits := oa_block.get("hits")), list)
+                and oa_hits
+            ):
                 backfill_missing_abstracts(oa_hits, max_lookups=5)
         _apply_decision_rerank_to_card(card, relevance_context, essay_id=essay_id)
         report_progress(3, 3, "Search preview ready")
@@ -1748,13 +1480,9 @@ def essay_dig(
                 " An HTML page is not a paper."
             )
         return body
+
     ready = confirm_ready(
-        essay_id,
-        TOOL,
-        payload,
-        fingerprint,
-        card_digest=previewFingerprint,
-        require_card=True,
+        essay_id, TOOL, payload, fingerprint, card_digest=previewFingerprint, require_card=True
     )
     if ready.get("ok") is False:
         ready["step"] = SAVE
@@ -1771,12 +1499,14 @@ def essay_dig(
     body = _dig_reply(essay_id, query, SAVE, card)
     _attach_relevance_summary(body, card, relevance_context)
     if _dig_already_confirmed(essay_id, query, str(ready.get("digest") or ""), card):
-        body["wrote"] = False
-        body["stored"] = False
-        body["noop"] = True
-        body["digest"] = ready["digest"]
-        body["json"] = f"{essay_id}/search-results.json"
-        body["markdown"] = f"{essay_id}/search-results.md"
+        body.update(
+            wrote=False,
+            stored=False,
+            noop=True,
+            digest=ready["digest"],
+            json=f"{essay_id}/search-results.json",
+            markdown=f"{essay_id}/search-results.md",
+        )
         return body
     candidates = _open_candidates(card)
     if relevance_context is not None and candidates:
@@ -1805,31 +1535,29 @@ def essay_dig(
     else:
         report_progress(1, 2, "Saving search results")
     downloads_body = body.get("downloads")
-    pdf_dois = _pdf_dois(downloads_body)
-    prior_abstract_files = _load_prior_abstract_files(essay_id)
-    abstract_files = _merge_pdf_files(
-        prior_abstract_files, _save_lookup_abstracts(essay_id, card, pdf_dois)
-    )
-    if abstract_files:
+    if abstract_files := merge_pdf_files(
+        load_prior_abstract_files(essay_id),
+        _save_lookup_abstracts(essay_id, card, _pdf_dois(downloads_body)),
+    ):
         card["abstract_files"] = abstract_files
         body["abstract_files"] = abstract_files
-    prior_pdf_files = _load_prior_pdf_files(essay_id)
     papers = downloads_body.get("papers") if isinstance(downloads_body, dict) else None
-    pdf_files = _merge_pdf_files(prior_pdf_files, _save_lookup_pdfs(card, papers))
-    if pdf_files:
+    if pdf_files := merge_pdf_files(
+        load_prior_pdf_files(essay_id), _save_lookup_pdfs(card, papers)
+    ):
         card["pdf_files"] = pdf_files
         body["pdf_files"] = pdf_files
     folder = work_dir(essay_id)
     folder.mkdir(parents=True, exist_ok=True)
-    to_write = dict(card)
-    to_write["digest"] = ready["digest"]
     replace_text(folder / "search-results.md", _card_markdown(query, essay_id, card))
-    save_search_card(essay_id, to_write)
+    save_search_card(essay_id, {**card, "digest": ready["digest"]})
     if not candidates:
         report_progress(2, 2, "Saved search results")
-    body["wrote"] = True
-    body["stored"] = True
-    body["json"] = f"{essay_id}/search-results.json"
-    body["markdown"] = f"{essay_id}/search-results.md"
-    body["digest"] = ready["digest"]
+    body.update(
+        wrote=True,
+        stored=True,
+        json=f"{essay_id}/search-results.json",
+        markdown=f"{essay_id}/search-results.md",
+        digest=ready["digest"],
+    )
     return body
