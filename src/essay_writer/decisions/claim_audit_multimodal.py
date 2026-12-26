@@ -9,12 +9,19 @@ from typing import Any, Final, Literal, Protocol
 
 from essay_writer.citations.pdf_visual import lookup_page_visual_entry
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache
+from essay_writer.decisions import audit_cache, audit_common
 from essay_writer.decisions.audit_cache import SENTINEL_PROMPT_VERSION, scrub_audit_text
 from essay_writer.decisions.claim_audit_text_batch import (
-    scrub_slotted_sentence,
-    scrub_source_authors,
-    secondary_question_for_claim,
+    scrub_slotted_sentence as scrub_slotted_sentence,
+)
+from essay_writer.decisions.claim_audit_text_batch import (
+    scrub_source_authors as scrub_source_authors,
+)
+from essay_writer.decisions.claim_audit_text_batch import (
+    scrub_source_metadata as scrub_source_metadata,
+)
+from essay_writer.decisions.claim_audit_text_batch import (
+    secondary_question_for_claim as secondary_question_for_claim,
 )
 from essay_writer.domain.claim_audit import SemanticAuditStatus
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, SentenceUnit
@@ -22,7 +29,6 @@ from essay_writer.domain.manuscript_codec import (
     replace_citation_markers_with_slots,
     strip_citation_markers,
 )
-from essay_writer.domain.source_relevance import extract_best_passage, extract_full_page_text
 
 type PageVisualMetrics = Mapping[str, Mapping[str, tuple[int, int, float, bool] | tuple[int, int]]]
 type AuditLaneKind = Literal["claim", "claim_multimodal"]
@@ -93,12 +99,6 @@ class SentinelRunContext(Protocol):
     def expected_mm_primary(self) -> str | None: ...
 
 
-def scrub_source_metadata(rec: EvidenceRecord | None) -> tuple[str, str, list[str]]:
-    title = scrub_audit_text(rec.title, max_chars=200) if rec is not None else ""
-    year = audit_cache.source_year_safe(rec) if rec is not None else ""
-    return title, year, scrub_source_authors(rec)
-
-
 def scrub_preceding_sentence(preceding_text: str | None) -> str:
     if not isinstance(preceding_text, str) or not preceding_text.strip():
         return ""
@@ -125,26 +125,14 @@ def resolve_sibling_anchor_texts(
     ]
     if t_anchor.selected_tokens and not non_vis:
         return None
-    page_map = page_maps_by_source_id.get(sid) if page_maps_by_source_id else None
-    full_text = (source_texts_by_id.get(sid) or "") if source_texts_by_id else ""
-    matched: list[str] = []
-    page_texts: dict[str, str] = {}
-    for tok in non_vis:
-        key = (sid, tok)
-        txt = page_text_cache.get(key) if page_text_cache is not None else None
-        if txt is None:
-            txt = audit_cache.lookup_page_map_text(page_map, tok) or (
-                extract_full_page_text(full_text, tok, max_page_chars=8000) if full_text else None
-            )
-            if txt and page_text_cache is not None:
-                page_text_cache[key] = txt
-        if txt:
-            matched.append(tok)
-            page_texts[tok] = txt
-    fb = (
-        extract_best_passage(full_text, prose_only, page=t_anchor.raw_page, max_chars=2400).text
-        if not matched and full_text
-        else ""
+    matched, page_texts, fb = audit_common.resolve_page_texts_and_fallback(
+        sid,
+        non_vis,
+        query_text=prose_only,
+        raw_page=t_anchor.raw_page,
+        source_texts_by_id=source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
+        page_text_cache=page_text_cache,
     )
     return (matched, page_texts, fb) if matched or fb else None
 

@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from decision_model.providers import parse_probabilities
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, provenance_store
+from essay_writer.decisions import audit_cache, audit_common, provenance_store
 from essay_writer.decisions.audit_cache import (
     LEGACY_PLAN_LABEL_ALIASES,
     MAX_AUDIT_ITEMS,
@@ -20,7 +20,6 @@ from essay_writer.decisions.audit_cache import (
     SAFE_RHETORICAL_MOVES,
     scrub_audit_text,
 )
-from essay_writer.diagnostics import operator_event
 from essay_writer.domain.claim_audit import (
     PLAN_AUDIT_SKIPPED_MOVES,
     expand_bounded_page_tokens,
@@ -35,7 +34,6 @@ from essay_writer.domain.ir import (
     EvidenceRecord,
     EvidenceSpanRef,
 )
-from essay_writer.domain.source_relevance import extract_best_passage, extract_full_page_text
 from essay_writer.research import safe_url
 from essay_writer.workspace.paths import work_dir as _essay_work_dir
 
@@ -127,33 +125,20 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
     probs = ans.probabilities
     valid_probs: dict[str, float] | None = None
     if isinstance(probs, Mapping) and probs:
-        candidate: dict[str, float] = {}
-        is_valid = True
+        remapped: dict[str, object] = {}
+        invalid_key = False
         for k, v in probs.items():
             raw_k: object = k
             if not isinstance(raw_k, str):
-                is_valid = False
+                invalid_key = True
                 break
             canon_k = LEGACY_PLAN_LABEL_ALIASES.get(raw_k, raw_k)
-            if (
-                canon_k not in PLAN_VERDICT_LABELS
-                or canon_k in candidate
-                or isinstance(v, bool)
-                or not isinstance(v, (int, float))
-            ):
-                is_valid = False
+            if canon_k in remapped:
+                invalid_key = True
                 break
-            try:
-                val = float(v)
-            except (OverflowError, ValueError):
-                is_valid = False
-                break
-            if not math.isfinite(val) or val < 0.0 or val > 1.0:
-                is_valid = False
-                break
-            candidate[canon_k] = val
-        if is_valid and abs(sum(candidate.values()) - 1.0) <= 0.02:
-            valid_probs = candidate
+            remapped[canon_k] = v
+        if not invalid_key:
+            valid_probs = parse_probabilities(remapped, allowed_keys=PLAN_VERDICT_LABELS)
     if valid_probs is not None:
         contra_prob = valid_probs.get("contradicts_claim", 0.0)
         if contra_prob >= PLAN_CONTRADICTION_MIN_PROB:
@@ -420,15 +405,8 @@ def audit_plan_evidence(
     ``{"claim_id::source_id": "supports_claim" | "partial_or_weak" | "not_addressed" | "contradicts_claim"}``
     (zero floats) or ``None`` cleanly when disabled, offline, unconfigured, over budget, or on error.
     """
-    if not decision_client.decision_audit_opted_in():
-        return None
-    live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
-    if not live_check():
-        return None
-    expected_primary = decision_client.primary_configured_provider()
-    if expected_primary is None:
-        return None
-    if evidence is None or not evidence.records or not graph.nodes:
+    live_check, expected_primary, _expected_mm_primary = audit_common.resolve_audit_gate(is_live)
+    if expected_primary is None or evidence is None or not evidence.records or not graph.nodes:
         return None
 
     # Expand up to MAX_AUDIT_ITEMS deduplicated (claim_node, evidence_ref) pairs,
@@ -462,30 +440,20 @@ def audit_plan_evidence(
             sid_to_slot[rec.source_id] = slot
             slot_to_record[slot] = rec
 
-        page_map = page_maps_by_source_id.get(rec.source_id) if page_maps_by_source_id else None
-        full_text = (source_texts_by_id.get(rec.source_id) or "") if source_texts_by_id else ""
         tokens = expand_bounded_page_tokens(ref.page, max_pages=MAX_RANGE_PAGES)
-        matched_tokens: list[str] = []
-        for tok in tokens:
-            if (slot, tok) not in dedup_pages:
-                page_txt = audit_cache.lookup_page_map_text(page_map, tok)
-                if page_txt is None and full_text:
-                    page_txt = extract_full_page_text(full_text, tok, max_page_chars=6000)
-                if page_txt:
-                    dedup_pages[(slot, tok)] = page_txt
-            if (slot, tok) in dedup_pages:
-                matched_tokens.append(tok)
-
-        fallback_passage = ""
-        if not matched_tokens and full_text:
-            query_text = f"{node.claim_text} {ref.quote_or_fact}".strip()
-            passage = extract_best_passage(
-                full_text,
-                query_text,
-                page=ref.page,
-                max_chars=2400,
+        matched_tokens, _page_texts, fallback_passage = (
+            audit_common.resolve_page_texts_and_fallback(
+                rec.source_id,
+                tokens,
+                query_text=f"{node.claim_text} {ref.quote_or_fact}".strip(),
+                raw_page=ref.page,
+                source_texts_by_id=source_texts_by_id,
+                page_maps_by_source_id=page_maps_by_source_id,
+                page_text_cache=dedup_pages,
+                cache_key_prefix=slot,
+                max_page_chars=6000,
             )
-            fallback_passage = passage.text
+        )
 
         claim_specs.append(
             {
@@ -524,67 +492,37 @@ def audit_plan_evidence(
     )
     clean_question = scrub_audit_text(raw_question, max_chars=400)
 
-    # Progressive char-budget shrink loop (excerpt_chars >= 300 floor). If the payload still
-    # exceeds the byte or OpenRouter token cap at excerpt_chars == 300, drop trailing pairs
-    # down to >= 1 instead of shrinking excerpts below 300 chars.
     enforce_or_cap = decision_client.should_enforce_openrouter_token_cap(
         exclude_providers=exclude_providers
     )
-    fitted_input_text: str | None = None
-    fitted_specs: list[dict[str, Any]] = claim_specs
-    fitted_questions: list[decision_client.DecisionQuestion] = questions
 
-    for budget in PLAN_SHRINK_BUDGETS:
-        candidate_text = _build_plan_envelope(
-            claim_specs,
+    def _serialize_plan(
+        keep_count: int,
+        budget: tuple[int, int, int, int, int],
+    ) -> tuple[str, list[decision_client.DecisionQuestion], list[dict[str, Any]]]:
+        active_specs = claim_specs if keep_count == len(claim_specs) else claim_specs[:keep_count]
+        active_questions = (
+            questions
+            if keep_count == len(claim_specs)
+            else [*questions[:keep_count], decision_client.make_sentinel_question()]
+        )
+        envelope = _build_plan_envelope(
+            active_specs,
             slot_to_record=slot_to_record,
             dedup_pages=dedup_pages,
             abstracts_by_source_id=abstracts_by_source_id,
             clean_question=clean_question,
             budget=budget,
         )
-        if (
-            decision_client.build_decision_request_body(
-                decision_client.MAX_MODEL_PLACEHOLDER,
-                candidate_text,
-                questions,
-                input_field="state",
-                enforce_openrouter_token_cap=enforce_or_cap,
-            )
-            is not None
-        ):
-            fitted_input_text = candidate_text
-            break
+        return envelope, active_questions, active_specs
 
-    if fitted_input_text is None and len(claim_specs) > 1:
-        min_budget = PLAN_SHRINK_BUDGETS[-1]
-        for keep_count in range(len(claim_specs) - 1, 0, -1):
-            sliced_specs = claim_specs[:keep_count]
-            sliced_questions = [*questions[:keep_count], decision_client.make_sentinel_question()]
-            candidate_text = _build_plan_envelope(
-                sliced_specs,
-                slot_to_record=slot_to_record,
-                dedup_pages=dedup_pages,
-                abstracts_by_source_id=abstracts_by_source_id,
-                clean_question=clean_question,
-                budget=min_budget,
-            )
-            if (
-                decision_client.build_decision_request_body(
-                    decision_client.MAX_MODEL_PLACEHOLDER,
-                    candidate_text,
-                    sliced_questions,
-                    input_field="state",
-                    enforce_openrouter_token_cap=enforce_or_cap,
-                )
-                is not None
-            ):
-                fitted_input_text = candidate_text
-                fitted_specs = sliced_specs
-                fitted_questions = sliced_questions
-                break
-
-    if fitted_input_text is None:
+    fitted = audit_common.fit_shrinking_decision_payload(
+        PLAN_SHRINK_BUDGETS,
+        len(claim_specs),
+        serialize=_serialize_plan,
+        enforce_openrouter_token_cap=enforce_or_cap,
+    )
+    if fitted is None:
         decision_client.emit_decision_diagnostic(
             diag_tool=PLAN_DIAG_TOOL,
             outcome="payload_too_large",
@@ -592,6 +530,7 @@ def audit_plan_evidence(
             item_count=len(eligible_pairs),
         )
         return None
+    fitted_input_text, fitted_questions, fitted_specs = fitted
 
     active_qid_to_verdict_key = {
         str(spec["id"]): qid_to_verdict_key[str(spec["id"])] for spec in fitted_specs
@@ -639,10 +578,7 @@ def audit_plan_evidence(
         failed_providers_out=failed_providers_out,
         fallback_tracker=fallback_tracker,
     )
-    if fallback_out is not None:
-        hint = fallback_tracker.build_hint()
-        if hint is not None:
-            fallback_out.update(hint)
+    audit_common.publish_fallback_hint(fallback_tracker, fallback_out)
     fallback_hops = provenance_store.fallback_hops_from_tracker(fallback_tracker)
     skip_disk = (
         bool(is_archived)
@@ -671,23 +607,11 @@ def audit_plan_evidence(
     if evaluated is None:
         return None
 
-    sentinel_flag = decision_client.evaluate_sentinel_answer(
-        answers.get(decision_client.SENTINEL_QUESTION_ID)
+    sentinel_flag = audit_common.evaluate_and_report_sentinel(
+        answers,
+        diag_tool=PLAN_DIAG_TOOL,
+        sentinel_out=sentinel_out,
     )
-    if sentinel_flag is True:
-        if sentinel_out is not None:
-            sentinel_out[decision_client.SENTINEL_QUESTION_ID] = True
-        if operator_event.events_enabled():
-            operator_event.emit(
-                {
-                    "tool": PLAN_DIAG_TOOL,
-                    "phase": "read",
-                    "ok": True,
-                    "reason": "sentinel=prompt_injection",
-                }
-            )
-    elif sentinel_flag is False and sentinel_out is not None:
-        sentinel_out.setdefault(decision_client.SENTINEL_QUESTION_ID, False)
 
     verdicts: dict[str, str] = {}
     for qid, verdict_key in active_qid_to_verdict_key.items():

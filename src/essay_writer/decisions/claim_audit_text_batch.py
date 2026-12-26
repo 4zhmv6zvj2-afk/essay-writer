@@ -290,12 +290,10 @@ def pack_text_microbatches(
     return ordered
 
 
-def _source_meta(rec: EvidenceRecord) -> tuple[str, str, list[str]]:
-    return (
-        scrub_audit_text(rec.title, max_chars=200),
-        audit_cache.source_year_safe(rec),
-        scrub_source_authors(rec),
-    )
+def scrub_source_metadata(rec: EvidenceRecord | None) -> tuple[str, str, list[str]]:
+    title = scrub_audit_text(rec.title, max_chars=200) if rec is not None else ""
+    year = audit_cache.source_year_safe(rec) if rec is not None else ""
+    return title, year, scrub_source_authors(rec)
 
 
 def build_text_batch_envelope(
@@ -331,7 +329,7 @@ def build_text_batch_envelope(
     meta_by_slot: dict[str, tuple[str, str, list[str]]] = {}
     pages_by_slot: dict[str, dict[str, str]] = {}
     for slot, rec in slot_to_record.items():
-        meta = _source_meta(rec)
+        meta = scrub_source_metadata(rec)
         pages_obj = {tok: txt for (ps, tok), txt in scrubbed_pages.items() if ps == slot}
         meta_by_slot[slot] = meta
         pages_by_slot[slot] = pages_obj
