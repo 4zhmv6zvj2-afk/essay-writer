@@ -47,6 +47,7 @@ from essay_writer.domain.numeric_grounding import (
     select_best_weighted_span,
     unwrap_line_hyphens,
 )
+from essay_writer.domain.page_map_lookup import lookup_page_map_text
 from essay_writer.domain.relevance_lexicon import (
     ACADEMIC_BOILERPLATE_TERMS as _ACADEMIC_BOILERPLATE_TERMS,
 )
@@ -143,9 +144,6 @@ SEMANTIC_SUPPORT_WEIGHT: Final[float] = 0.45
 BLEND_LEXICAL_WEIGHT: Final[float] = 0.35
 BLEND_SEMANTIC_WEIGHT: Final[float] = 0.65
 
-# Fixed, frozen, non-tunable academic boilerplate downweight (0.35).
-# Automatically disabled (1.0) for any normalized term appearing in
-# context.question or context.rubric_criteria.
 _BOILERPLATE_WEIGHT: Final[float] = 0.35
 _MAX_CITED_BY_TIEBREAK: Final[int] = 500
 _TITLE_ONLY_ABSTRACT_THRESHOLD: Final[int] = 20
@@ -1000,7 +998,6 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
         if v_title:
             title_verdicts.setdefault(v_title, []).append((v_doi, raw_dv))
 
-    # Tuple layout: (cand, outcome, sort_score, co_cites, capped_cites, url_prio, first_idx)
     entries: list[tuple[CandidateT, QualitativeDecision, float, int, int, int, int]] = []
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping):
@@ -1246,7 +1243,6 @@ def rank_snowball_candidates(
     )
     profile = _prepare_context_profile(effective_ctx)
 
-    # Tuple layout: (candidate_copy, verdict, co_citation_count, score, capped_cites, first_idx)
     entries: list[tuple[dict[str, Any], RelevanceVerdict, int, float, int, int]] = []
     for idx, cand in enumerate(candidates):
         raw_cand: object = cand
@@ -1439,7 +1435,6 @@ def extract_best_passage(
             page_matched = True
             page_clipped = clipped
 
-    # Rejoin hyphenated PDF line-wraps ("-\n" before lowercase letters) in O(N).
     dehyphenated = unwrap_line_hyphens(scope_text)
     segments = _split_into_segments(dehyphenated, max_chars)
     if not segments:
@@ -1565,6 +1560,7 @@ def assess_claim_grounding(
     source_text: str | None,
     *,
     page: str | None = None,
+    page_map: Mapping[str, str] | None = None,
     secondary_primary_author: str | None = None,
     peer_source_texts: Sequence[tuple[str, str | None]] = (),
     max_excerpt_chars: int = 600,
@@ -1616,13 +1612,16 @@ def assess_claim_grounding(
     page_text: str | None = None
     page_boundary_explicit = False
     if isinstance(page, str) and page.strip() and not is_non_page_locator(page):
-        extracted_page, _tok, _clipped, page_boundary_explicit = _extract_full_page_text(
-            source_text,
-            page,
-            max_page_chars=12_000,
-        )
-        if extracted_page is not None:
-            page_text = unwrap_line_hyphens(extracted_page)
+        mapped_page = lookup_page_map_text(page_map, page)
+        if mapped_page is not None:
+            page_text = unwrap_line_hyphens(mapped_page)
+            page_boundary_explicit = True
+        else:
+            extracted_page, _tok, _clipped, page_boundary_explicit = _extract_full_page_text(
+                source_text, page, max_page_chars=12_000
+            )
+            if extracted_page is not None:
+                page_text = unwrap_line_hyphens(extracted_page)
 
     match_mode: MatchMode
     excerpt = ""
@@ -1632,13 +1631,9 @@ def assess_claim_grounding(
             if len(collapsed_page) <= max_excerpt_chars:
                 excerpt = collapsed_page
             else:
-                passage = extract_best_passage(
-                    page_text,
-                    query_text,
-                    page=None,
-                    max_chars=max_excerpt_chars,
-                )
-                excerpt = passage.text
+                excerpt = extract_best_passage(
+                    page_text, query_text, page=None, max_chars=max_excerpt_chars
+                ).text
         match_mode = "page"
         scope_tokens: frozenset[str] = frozenset(tokenize_academic_terms(page_text))
         use_full_source_for_nums = clean_secondary is not None
@@ -1646,10 +1641,7 @@ def assess_claim_grounding(
         scope_tokens = _cached_full_tokens(source_id, source_text)
         if include_excerpt:
             passage = extract_best_passage(
-                source_text,
-                query_text,
-                page=None,
-                max_chars=max_excerpt_chars,
+                source_text, query_text, page=None, max_chars=max_excerpt_chars
             )
             excerpt = passage.text
             match_mode = "keyword" if passage.matched_terms else "leading"
@@ -1777,6 +1769,7 @@ class SourceGroundingIndex:
         source_texts_by_id: Mapping[str, str] | None = None,
         *,
         edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+        page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
     ) -> None:
         self._texts: dict[str, str] = {
             sid: text
@@ -1787,6 +1780,11 @@ class SourceGroundingIndex:
             sid: text
             for sid, text in (edge_stripped_source_texts_by_id or {}).items()
             if isinstance(sid, str) and isinstance(text, str) and text.strip()
+        }
+        self._page_maps: dict[str, Mapping[str, str]] = {
+            sid: pmap
+            for sid, pmap in (page_maps_by_source_id or {}).items()
+            if isinstance(sid, str) and isinstance(pmap, Mapping) and pmap
         }
         self._primary_quote_cache: dict[str, tuple[str, str | None]] = {}
         self._secondary_quote_cache: dict[str, tuple[str, ...]] = {}
@@ -1913,6 +1911,27 @@ class SourceGroundingIndex:
             secondary and quote_appears_in_normalized(norm_quote, "", extra_norm_sources=secondary)
         )
 
+    def _edge_page_has_quote(self, source_id: str, page: str, norm_quote: str) -> bool:
+        edge_text = self._edge_texts.get(source_id)
+        if not edge_text:
+            return False
+        edge_page, _tok, _clipped, _explicit = _extract_full_page_text(
+            edge_text, page, max_page_chars=12_000
+        )
+        return edge_page is not None and quote_appears_in_text(norm_quote, edge_page)
+
+    def _page_text(self, source_id: str, page: str) -> tuple[str | None, bool]:
+        mapped = lookup_page_map_text(self._page_maps.get(source_id), page)
+        if mapped is not None:
+            return mapped, True
+        src_text = self._texts.get(source_id)
+        if src_text is None:
+            return None, False
+        extracted, _tok, _clipped, _explicit = _extract_full_page_text(
+            src_text, page, max_page_chars=12_000
+        )
+        return extracted, False
+
     def contains_quote_on_page(
         self,
         source_id: str,
@@ -1922,12 +1941,9 @@ class SourceGroundingIndex:
         normalized: bool = False,
     ) -> bool | None:
         """Check ``quote`` within a resolved cited page/range; return None if page is unresolved."""
-        src_text = self._texts.get(source_id)
-        if src_text is None or not page.strip() or is_non_page_locator(page):
+        if not page.strip() or is_non_page_locator(page):
             return None
-        page_text, _tok, _clipped, _explicit = _extract_full_page_text(
-            src_text, page, max_page_chars=12_000
-        )
+        page_text, from_map = self._page_text(source_id, page)
         if page_text is None:
             return None
         norm_quote = quote if normalized else normalize_quote_text(quote)
@@ -1936,12 +1952,12 @@ class SourceGroundingIndex:
         first_tok, allowed = _parse_page_targets(page)
         is_range = _PAGE_RANGE_SEP_RE.search(page) is not None
         if is_range and 2 <= len(allowed) <= 11:
-            numeric_pairs: list[tuple[int, str]] = []
-            for tok in allowed:
-                num = int(tok) if (tok.isascii() and tok.isdigit()) else parse_roman_page(tok)
-                if num is not None:
-                    numeric_pairs.append((num, tok))
-            numeric_pairs.sort(key=lambda pair: pair[0])
+            numeric_pairs = sorted(
+                (num, tok)
+                for tok in allowed
+                if (num := int(tok) if (tok.isascii() and tok.isdigit()) else parse_roman_page(tok))
+                is not None
+            )
             contiguous = len(numeric_pairs) == len(allowed) and (
                 numeric_pairs[-1][0] - numeric_pairs[0][0] + 1
             ) == len(numeric_pairs)
@@ -1949,52 +1965,36 @@ class SourceGroundingIndex:
             all_present = contiguous
             if contiguous:
                 for _num, tok in numeric_pairs:
-                    chunk, _ctok, _cclipped, _cexplicit = _extract_full_page_text(
-                        src_text, tok, max_page_chars=12_000
-                    )
+                    chunk, _c_from_map = self._page_text(source_id, tok)
                     if chunk is None:
                         all_present = False
                         break
                     page_chunks.append(chunk)
             if not all_present:
                 return False
-            if quote_appears_in_text(norm_quote, page_text):
+            if quote_appears_in_text(norm_quote, page_text) or (
+                not from_map and self._edge_page_has_quote(source_id, page, norm_quote)
+            ):
                 return True
-            edge_text = self._edge_texts.get(source_id)
-            if edge_text:
-                edge_page, _etok, _eclipped, _eexplicit = _extract_full_page_text(
-                    edge_text, page, max_page_chars=12_000
+            return any(
+                quote_crosses_page_seam(
+                    norm_quote, page_chunks[i], page_chunks[i + 1], normalized=True
                 )
-                if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
-                    return True
-            for idx in range(len(page_chunks) - 1):
-                if quote_crosses_page_seam(
-                    norm_quote, page_chunks[idx], page_chunks[idx + 1], normalized=True
-                ):
-                    return True
-            return False
-
-        if quote_appears_in_text(norm_quote, page_text):
-            return True
-        edge_text = self._edge_texts.get(source_id)
-        if edge_text:
-            edge_page, _etok, _eclipped, _eexplicit = _extract_full_page_text(
-                edge_text, page, max_page_chars=12_000
+                for i in range(len(page_chunks) - 1)
             )
-            if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
-                return True
+
+        if quote_appears_in_text(norm_quote, page_text) or (
+            not from_map and self._edge_page_has_quote(source_id, page, norm_quote)
+        ):
+            return True
         if not is_range and first_tok is not None and len(allowed) == 1:
-            next_tok: str | None = None
             if first_tok.isascii() and first_tok.isdigit():
-                next_tok = str(int(first_tok) + 1)
+                next_tok: str | None = str(int(first_tok) + 1)
             else:
                 r_val = parse_roman_page(first_tok)
-                if r_val is not None:
-                    next_tok = format_roman_page(r_val + 1)
+                next_tok = format_roman_page(r_val + 1) if r_val is not None else None
             if next_tok is not None:
-                next_page, _ntok, _nclipped, _nexplicit = _extract_full_page_text(
-                    src_text, next_tok, max_page_chars=12_000
-                )
+                next_page, _n_from_map = self._page_text(source_id, next_tok)
                 if next_page is not None and quote_crosses_page_seam(
                     norm_quote, page_text, next_page, normalized=True
                 ):
@@ -2042,6 +2042,7 @@ class SourceGroundingIndex:
                 sentence_text,
                 src_text,
                 page=anchor.page,
+                page_map=self._page_maps.get(sid),
                 secondary_primary_author=anchor.primary_author,
                 peer_source_texts=peer_texts,
                 max_excerpt_chars=max_excerpt_chars,
@@ -2165,7 +2166,6 @@ def audit_claim_graph_evidence(
 
     for node in graph.nodes:
         stats = section_stats.setdefault(node.section_id, [0, 0])
-        # Score strictly against node.claim_text — never mix ref.quote_or_fact into the query.
         claim_ctx = RelevanceContext(question=node.claim_text)
         claim_profile = _prepare_context_profile(claim_ctx)
 

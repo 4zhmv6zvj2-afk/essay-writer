@@ -27,6 +27,7 @@ from essay_writer.domain.claim_audit import (
     normalize_claim_verdict_label,
 )
 from essay_writer.domain.ir import AssignmentContract, EvidenceRecord
+from essay_writer.domain.page_map_lookup import lookup_page_map_text as lookup_page_map_text
 from essay_writer.domain.source_identity import sanitize_remote_text
 from essay_writer.workspace.paths import work_dir as _essay_work_dir
 
@@ -697,19 +698,6 @@ def cache_store(
         expected_primary_provider=expected_primary_provider,
         force_memory_only=force_memory_only,
     )
-
-
-def lookup_page_map_text(page_map: Mapping[str, str] | None, token: str) -> str | None:
-    if not page_map or not token:
-        return None
-    direct = page_map.get(token)
-    if isinstance(direct, str) and direct.strip():
-        return direct
-    folded = token.casefold()
-    for k, v in page_map.items():
-        if k.casefold() == folded and isinstance(v, str) and v.strip():
-            return v
-    return None
 
 
 def normalize_fingerprints(
