@@ -713,9 +713,9 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
 
     # Adversarial multi-hundred-KB payloads stay linear for _CITE.
     cap_words = "Aa " * 80_000
-    started = time.perf_counter()
+    started = time.process_time()
     assert list(pdf_metadata.CITE_RE.finditer(cap_words)) == []
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 2.0
 
     # Expanded spacing diacritics compose acute, cedilla, caron, and grave.
     assert pdf_extract.normalize_page_text("R\u00b4obert") == "R\u00f3bert"

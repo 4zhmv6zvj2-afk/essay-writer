@@ -448,7 +448,7 @@ def test_write_track_changes_docx_identical_and_bounded_pathological_input(tmp_p
     big_old = " ".join(f"alpha{i}" for i in range(2500))
     big_new = " ".join(f"beta{i}" for i in range(2500))
     big_path = tmp_path / "big.docx"
-    t0 = time.monotonic()
+    t0 = time.process_time()
     big_stats = write_track_changes_docx(
         big_path,
         module="BUS101",
@@ -457,7 +457,7 @@ def test_write_track_changes_docx_identical_and_bounded_pathological_input(tmp_p
         from_sections=(TrackChangesSection(heading="Large", paragraphs=(big_old,)),),
         to_sections=(TrackChangesSection(heading="Large", paragraphs=(big_new,)),),
     )
-    elapsed = time.monotonic() - t0
+    elapsed = time.process_time() - t0
     assert elapsed < 3.0
     assert big_stats.insertions > 0
     assert big_stats.deletions > 0

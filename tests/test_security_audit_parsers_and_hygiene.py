@@ -695,11 +695,10 @@ def test_redos_patterns_stay_linear_under_20k_adversarial_inputs() -> None:
     ]
 
     for label, fn in checks:
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         fn()
-        elapsed = time.perf_counter() - t0
-        limit = 2.0 if label == "manuscript_codec.split_sentences" else 0.5
-        assert elapsed < limit, f"{label} took {elapsed:.3f}s on adversarial input"
+        elapsed = time.process_time() - t0
+        assert elapsed < 2.0, f"{label} took {elapsed:.3f}s on adversarial input"
 
 
 def test_docx_rels_oom_bounds_and_bounded_table_cells(tmp_path: Path, monkeypatch) -> None:

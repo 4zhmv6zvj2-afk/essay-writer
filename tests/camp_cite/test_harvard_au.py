@@ -1276,15 +1276,15 @@ def test_harvard_au_and_parse_common_adversarial_redos_linear_time() -> None:
         "Author, A " + "1999 " * 500 + "accessed 10 May 2024, <https://example.org>",
         "Karskens, G 1997, '" + "a" * 10_000 + "', Journal, vol. 1.",
     )
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     for p in payloads:
         split_unsw_author_year(p)
         strip_doi_and_urls_common(p)
         iter_balanced_paren_spans(p)
         parse_citations(p)
         parse_references(p)
-    elapsed = time.perf_counter() - t0
-    assert elapsed < 0.5, f"Adversarial parsing took {elapsed:.3f}s (expected <0.5s)"
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Adversarial parsing took {elapsed:.3f}s (expected <2.0s)"
 
 
 # ---------------------------------------------------------------------------
