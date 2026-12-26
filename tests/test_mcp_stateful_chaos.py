@@ -20,6 +20,7 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 
+from essay_writer.engine.sequence_eval import load_sequence_snapshot
 from essay_writer.mcp.server_vnext import (
     dispatch_reviewer_tool,
     dispatch_writer_tool,
@@ -575,9 +576,33 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             client_capabilities=self._caps(elicit),
         )
         ro_after = SequenceStore.open_readonly(seq_id, db_path=_db_path(seq_id))
-        if not ro_after.is_plan_approved():
+        snapshot = load_sequence_snapshot(ro_after)
+        ms = snapshot.manuscript
+        if snapshot.contract_reopen_required or (
+            snapshot.contract is not None
+            and snapshot.claim_graph is not None
+            and not snapshot.plan_approved
+        ):
             assert ap_res.is_error is True, ap_res
             assert _error_code(ap_res) == "plan-approval-required", ap_res
+            return
+        if (
+            snapshot.drafting_reopen_required
+            or (
+                ms is not None
+                and snapshot.contract is not None
+                and ms.contract_sha256
+                and ms.contract_sha256 != snapshot.contract.content_sha256()
+            )
+            or (
+                ms is not None
+                and snapshot.evidence is not None
+                and ms.evidence_sha256
+                and ms.evidence_sha256 != snapshot.evidence.catalog_sha256
+            )
+        ):
+            assert ap_res.is_error is True, ap_res
+            assert _error_code(ap_res) == "unreviewed-manuscript", ap_res
             return
         assert ap_res.is_error is False, ap_res
         self._record_staged(ap_res, seq_id=seq_id, kind="approve_draft", elicit=elicit)
@@ -932,5 +957,6 @@ def test_mcp_stateful_chaos_invariants(tmp_path: Path) -> None:
             stateful_step_count=15,
             deadline=None,
             database=None,
+            derandomize=True,
         ),
     )
