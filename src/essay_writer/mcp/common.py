@@ -14,6 +14,7 @@ from mcp import types
 
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction as diagnostics_redaction
+from essay_writer.diagnostics.log_io import strip_ansi_escapes
 from essay_writer.domain.ir import MAX_CHARTS_PER_DOC, ManuscriptIR, RubricRow, VisualBlock
 from essay_writer.domain.manuscript_codec import collect_visual_anchors, extract_citation_anchors
 from essay_writer.engine.compiler import CompileError
@@ -25,12 +26,10 @@ from essay_writer.engine.roll_forward import (
     prepare_roll_forward_plan,
     resolve_roll_forward_parent,
 )
+from essay_writer.engine.ui_access import strip_invisible_format_chars
 from essay_writer.mcp.archive_guard import find_archived_version
 from essay_writer.mcp.confirm_mw import stage_roll_forward_action
-from essay_writer.mcp.elicitation import (
-    build_confirmation_prompt,
-    supports_elicitation,
-)
+from essay_writer.mcp.elicitation import build_confirmation_prompt, supports_elicitation
 from essay_writer.mcp.popup_copy import (
     reopen_module_popup_body,
     roll_forward_popup_body,
@@ -90,7 +89,8 @@ def sanitize_student_text(text: str, *, fallback: str = "Done.") -> str:
     """Guarantee calm, plain-English student prose free of tracebacks, hashes, secrets, and paths."""
     if not isinstance(text, str) or not text.strip():
         return fallback
-    cleaned = _TRACEBACK_RE.sub("", text).strip()
+    cleaned = strip_invisible_format_chars(strip_ansi_escapes(text))
+    cleaned = _TRACEBACK_RE.sub("", cleaned).strip()
     if "previewfingerprint" in cleaned.casefold():
         cleaned = _LEGACY_FINGERPRINT_SENTENCE_RE.sub("", cleaned).strip()
     cleaned = _SQLITE_ERR_RE.sub("storage issue", cleaned)

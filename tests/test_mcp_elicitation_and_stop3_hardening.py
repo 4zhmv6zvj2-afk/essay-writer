@@ -819,3 +819,161 @@ def test_writing_sheet_import_discards_stale_tx_when_plan_changes_and_reapproved
     assert confirmed.structured_content is not None
     assert confirmed.structured_content["error_code"] == "plan-approval-required"
     assert store.load_pending_tx(tx_id) is None
+
+
+def test_bare_module_id_refused_when_child_version_archived_while_sibling_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp import archive_guard
+    from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    mod = "MOD7701"
+    archived_id, archived_store, archived_dir = _seed_approved_essay(mod, 1, approve_plan=True)
+    archived_store.mark_version_archived("a" * 64)
+    sibling_id, _sibling_store, _sibling_dir = _seed_approved_essay(mod, 2, approve_plan=True)
+
+    mod_root = essay_dir(mod)
+    assert not (mod_root / ARCHIVED_NAME).exists()
+    root_entries_before = sorted(p.name for p in mod_root.iterdir())
+    assert root_entries_before == ["versions"]
+
+    bare_calls = (
+        (
+            "essay_intake",
+            {"action": "save_contract", "essay_id": mod, "question": "Changed?"},
+        ),
+        (
+            "essay_intake",
+            {"action": "voice_profile_save", "essay_id": mod, "preset": "esl_plain"},
+        ),
+        ("essay_intake", {"action": "voice_profile_clear", "essay_id": mod}),
+        (
+            "essay_draft",
+            {
+                "action": "writing_sheet_create",
+                "essay_id": mod,
+                "title": "Blocked Sheet",
+                "copy_to_documents": False,
+            },
+        ),
+        (
+            "essay_draft",
+            {"action": "writing_sheet_skip", "essay_id": mod, "reason": "Blocked skip"},
+        ),
+        ("essay_system", {"action": "backups", "essay_id": mod, "mode": "create"}),
+    )
+    for tool_name, args in bare_calls:
+        res = dispatch_writer_tool(tool_name, args)
+        assert res.is_error is True, (tool_name, args, res)
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "version-archived-readonly", (
+            tool_name,
+            args,
+            res.structured_content,
+        )
+        assert res.structured_content["essay_id"] == archived_id
+        assert sorted(p.name for p in mod_root.iterdir()) == ["versions"]
+
+    delete_refusal = version_archived_refusal("essay_project", "delete", mod, {})
+    assert delete_refusal is not None and delete_refusal.is_error is True
+    assert delete_refusal.structured_content is not None
+    assert delete_refusal.structured_content["error_code"] == "version-archived-readonly"
+    assert delete_refusal.structured_content["essay_id"] == archived_id
+    assert delete_refusal.structured_content["data"]["folder_path"] == str(archived_dir)
+
+    probed_ids: list[str] = []
+    real_probe = archive_guard.probe_version_archived
+
+    def _recording_probe(
+        target_id: str, *, db_override: Path | None = None
+    ) -> tuple[str | None, dict[str, Any]]:
+        probed_ids.append(target_id)
+        return real_probe(target_id, db_override=db_override)
+
+    monkeypatch.setattr(archive_guard, "probe_version_archived", _recording_probe)
+    found_id, _info, err = archive_guard.find_archived_version(mod, None, check_module_versions=mod)
+    assert err is None
+    assert found_id == archived_id
+    assert probed_ids == [mod, archived_id]
+    monkeypatch.setattr(archive_guard, "probe_version_archived", real_probe)
+
+    corrupt_mod = "MOD7702"
+    corrupt_dir = sequence_dir(corrupt_mod, 1)
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_dir / SEQUENCE_DB_NAME).write_bytes(b"corrupt child sqlite")
+    corrupt_ref = version_archived_refusal("essay_system", "backups", corrupt_mod, {})
+    assert corrupt_ref is not None and corrupt_ref.is_error is True
+
+    sibling_calls = (
+        (
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": sibling_id,
+                "question": "Updated sibling question?",
+                "min_words": 500,
+                "target_words": 1000,
+                "max_words": 1500,
+                "gather_floor": 1,
+            },
+        ),
+        (
+            "essay_intake",
+            {"action": "voice_profile_save", "essay_id": sibling_id, "preset": "esl_plain"},
+        ),
+        ("essay_intake", {"action": "voice_profile_clear", "essay_id": sibling_id}),
+        (
+            "essay_draft",
+            {
+                "action": "writing_sheet_create",
+                "essay_id": sibling_id,
+                "title": "Sibling Sheet",
+                "copy_to_documents": False,
+            },
+        ),
+        (
+            "essay_draft",
+            {"action": "writing_sheet_skip", "essay_id": sibling_id, "reason": "Sibling skip"},
+        ),
+        ("essay_system", {"action": "backups", "essay_id": sibling_id, "mode": "create"}),
+    )
+    for tool_name, args in sibling_calls:
+        res = dispatch_writer_tool(tool_name, args)
+        assert res.is_error is False, (tool_name, args, res.structured_content)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("\x1b[31mred\x1b[0m", "red"),
+        ("\x1b]0;title\x07hello", "hello"),
+        ("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\", "link"),
+        ("alpha\u202ebeta\u202c", "alphabeta"),
+        ("\u2066left\u2069\u200f\u200e\u061c\u200b\u180eright", "leftright"),
+        ("Line 1\n\x1b[32mLine 2\x1b[0m\u202e", "Line 1\nLine 2"),
+    ],
+)
+def test_sanitize_student_text_strips_ansi_and_bidi_controls(raw: str, expected: str) -> None:
+    from essay_writer.mcp.common import sanitize_student_text
+
+    cleaned = sanitize_student_text(raw, fallback="Fallback.")
+    assert cleaned == expected
+    assert sanitize_student_text(cleaned, fallback="Fallback.") == cleaned
+
+
+@pytest.mark.parametrize(
+    "only_controls",
+    [
+        "\x1b[31m\x1b[0m",
+        "\x1b]0;window\x07",
+        "\u202e\u202c\u2066\u2069\u200f\u200e\u061c\u200b\u180e",
+        "\x1b[31m\u202e   \u200b\x1b[0m",
+    ],
+)
+def test_sanitize_student_text_returns_fallback_when_only_controls_remain(
+    only_controls: str,
+) -> None:
+    from essay_writer.mcp.common import sanitize_student_text
+
+    assert sanitize_student_text(only_controls, fallback="Fallback.") == "Fallback."

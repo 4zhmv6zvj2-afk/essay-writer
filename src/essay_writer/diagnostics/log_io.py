@@ -45,9 +45,14 @@ class LogTarget:
     rotated: Path
 
 
+def strip_ansi_escapes(text: str) -> str:
+    """Remove ANSI CSI, OSC, and 2-character ESC sequences."""
+    return _ANSI_RE.sub("", text)
+
+
 def strip_terminal_controls(text: str) -> str:
     """Remove ANSI CSI/OSC/ESC sequences and replace non-printable control chars with spaces."""
-    cleaned = _ANSI_RE.sub("", text)
+    cleaned = strip_ansi_escapes(text)
     return "".join(ch if ch.isprintable() else " " for ch in cleaned)
 
 

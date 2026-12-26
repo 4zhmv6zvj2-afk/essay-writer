@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.paths import essay_id_error, sequence_numbers
+from essay_writer.workspace.paths import essay_id_error, sequence_number, sequence_numbers
 
 
 def is_archive_probe_error(exc: BaseException) -> bool:
@@ -59,6 +59,7 @@ def find_archived_version(
                 raise
             return None, {}, (fallback_id, exc)
 
+    modules_to_probe: list[str] = []
     if check_essay_id and isinstance(essay_id, str) and essay_id.strip():
         seq_id = essay_id.strip()
         try:
@@ -69,6 +70,8 @@ def find_archived_version(
             if not is_archive_probe_error(exc):
                 raise
             return None, {}, (seq_id, exc)
+        if sequence_number(seq_id) is None and essay_id_error(seq_id) is None:
+            modules_to_probe.append(seq_id)
 
     if (
         isinstance(check_module_versions, str)
@@ -76,7 +79,17 @@ def find_archived_version(
         and essay_id_error(check_module_versions.strip()) is None
     ):
         mod = check_module_versions.strip()
-        for num in sequence_numbers(mod):
+        if mod not in modules_to_probe:
+            modules_to_probe.append(mod)
+
+    for mod in modules_to_probe:
+        try:
+            nums = sequence_numbers(mod)
+        except Exception as exc:
+            if not is_archive_probe_error(exc):
+                raise
+            return None, {}, (mod, exc)
+        for num in nums:
             cand_id = f"{mod}-{num}"
             try:
                 found_id, info = probe_version_archived(cand_id)
