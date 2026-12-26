@@ -193,9 +193,11 @@ jobs:
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term --cov-fail-under=83
-      - name: Docs-truth tests
+      - name: Docs-only contract tests
         if: matrix.python-version == '3.12' && github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
-        run: python -m pytest -q tests/test_docs_truth.py
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+        run: python -m pytest -q -m contract
 
   changes:
     name: Changed paths
