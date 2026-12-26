@@ -17,6 +17,10 @@ from typing import Any, Final
 
 from essay_ui import EssayProjectOption
 from essay_writer.domain.ir import AssignmentContract, ManuscriptIR
+from essay_writer.domain.text_norm import BIDI_CONTROL_CHARS as BIDI_CONTROL_CHARS
+from essay_writer.domain.text_norm import (
+    strip_invisible_format_chars as strip_invisible_format_chars,
+)
 from essay_writer.engine.sequence_eval import (
     SequenceSnapshot,
     derive_phase,
@@ -40,9 +44,6 @@ from essay_writer.workspace.paths import (
 
 MAX_UI_PROJECTS: Final[int] = 100
 
-BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-)
 INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
     frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | BIDI_CONTROL_CHARS
 )
@@ -124,11 +125,6 @@ def has_forbidden_single_line_chars(text: str) -> bool:
 def has_forbidden_multiline_chars(text: str) -> bool:
     """Return True when ``text`` contains forbidden characters other than ``\\n``, ``\\r``, ``\\t``."""
     return any(is_forbidden_unicode_char(ch, allow_multiline_ws=True) for ch in text)
-
-
-def strip_invisible_format_chars(text: str) -> str:
-    """Strip Unicode ``Cf`` and legacy Mongolian vowel separator characters."""
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch != "\u180e")
 
 
 def strip_forbidden_unicode_chars(text: str, *, allow_multiline_ws: bool = False) -> str:

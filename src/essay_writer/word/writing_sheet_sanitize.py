@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from typing import Final
 
+from essay_writer.domain.text_norm import ZERO_WIDTH_RE as ZERO_WIDTH_RE
+from essay_writer.domain.text_norm import strip_control_and_bidi, strip_invisible_format_chars
 from essay_writer.student_voice import prose_for_surface
-from essay_writer.word.docx_primitives import strip_control_and_bidi
 
-ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 INSTRUCTIONS_START_PATTERN: Final[str] = r"\[instructions\]"
 INSTRUCTIONS_END_PATTERN: Final[str] = r"\[end\s*instructions\]"
 GUIDE_START_PATTERN: Final[str] = r"\[section\s*guide\]"
@@ -46,15 +45,9 @@ _SPACE_BEFORE_PUNCT: Final[re.Pattern[str]] = re.compile(r" +([.,;:])")
 _MAX_SANITIZE_PASSES: Final[int] = 4
 
 
-def _strip_invisible_format_chars(text: str) -> str:
-    if text.isascii():
-        return text
-    return "".join(ch for ch in text if ch != "\u180e" and unicodedata.category(ch) != "Cf")
-
-
 def strip_writing_sheet_markers(text: str) -> str:
     """Strip invisible format chars and writing-sheet delimiter markers in linear time."""
-    cleaned = _strip_invisible_format_chars(text)
+    cleaned = strip_invisible_format_chars(text)
     for _ in range(_MAX_SANITIZE_PASSES):
         updated = " ".join(_COMBINED_MARKER_RE.sub(" ", cleaned).split())
         if updated == cleaned:
@@ -73,9 +66,7 @@ def clean_writing_sheet_text(value: object) -> str:
     """Clean caller-supplied text for the student-facing Word writing sheet."""
     if not isinstance(value, str):
         return ""
-    cleaned = _strip_invisible_format_chars(
-        strip_control_and_bidi(prose_for_surface(value, "word"))
-    )
+    cleaned = strip_invisible_format_chars(strip_control_and_bidi(prose_for_surface(value, "word")))
     for _ in range(_MAX_SANITIZE_PASSES):
         updated = _BANNED_TERMS.sub(" ", cleaned)
         updated = strip_writing_sheet_markers(updated)

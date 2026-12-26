@@ -17,6 +17,7 @@ from essay_writer.citations.camp_cite_adapter import (
     strip_possessive_suffix,
 )
 from essay_writer.citations.writer_markers import parse_secondary_citation_clause
+from essay_writer.domain.text_norm import strip_zero_width
 from essay_writer.engine.word_import_lookup import (
     PAGE_TAIL_PAT,
     CitationLookup,
@@ -33,7 +34,6 @@ from essay_writer.word.docx_primitives import (
     paragraph_page_break_flags,
 )
 
-ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _AUTHOR_DELIM_RE: Final[re.Pattern[str]] = re.compile(
     r"[\u2013\u2014\u2015(\[{\u201c\"/，。、؛،]|(?<!\w)['\u2018]"
 )
@@ -48,11 +48,6 @@ class ParagraphSlot:
     """Minimal ``_p`` adapter so ``render.paragraph_segments`` can inspect any OOXML paragraph."""
 
     _p: Any
-
-
-def strip_zero_width(text: str) -> str:
-    """Strip zero-width formatting code points that break citation matching."""
-    return ZERO_WIDTH_RE.sub("", text)
 
 
 def is_author_lead_char(ch: str) -> bool:

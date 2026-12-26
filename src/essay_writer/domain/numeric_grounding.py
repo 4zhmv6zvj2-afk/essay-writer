@@ -12,7 +12,7 @@ from collections.abc import Callable, Collection, Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
-from essay_writer.domain.page_seam import LIGATURE_SOFT_HYPHEN_TRANS
+from essay_writer.domain.text_norm import LIGATURE_SOFT_HYPHEN_TRANS
 
 HYPHEN_LINEWRAP_EXT_RE: Final[re.Pattern[str]] = re.compile(
     r"([A-Za-z])[-\u2010\u2011\u00ad][ \t]*+\r?\n[ \t]*+([a-z])"

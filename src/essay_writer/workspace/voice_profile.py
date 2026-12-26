@@ -6,10 +6,8 @@ sample excerpt extraction/scrubbing, and style-only prompt rendering.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import json
-import os
 import re
 import stat
 import tempfile
@@ -33,7 +31,7 @@ from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
     docx_style_names,
-    iter_body_blocks,
+    iter_body_paragraphs,
     open_docx_safe,
     paragraph_style_name,
     paragraph_text,
@@ -66,6 +64,7 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
+from essay_writer.workspace.zip_guard import ZipGuardError, read_file_bytes_bounded
 
 VOICE_PROFILE_TOOL = "essay_voice_profile"
 _VOICE_LEDGER_ID = "voice-profile"
@@ -275,42 +274,14 @@ def voice_profile_path() -> Path:
 
 def _read_bounded_bytes_no_symlink(path: Path, max_bytes: int) -> bytes | None:
     """Read raw bytes without following symlinks and within a strict byte ceiling."""
-    if is_link(path):
-        raise ValueError("Path must not be a symlink.")
-    flags = os.O_RDONLY
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    flags |= getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(path, flags)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        return read_file_bytes_bounded(path, max_bytes=max_bytes, check_symlink_ancestors=False)
+    except ZipGuardError as exc:
+        if exc.code == "symlink":
             raise ValueError("Path must not be a symlink.") from exc
         return None
-    chunks: list[bytes] = []
-    total = 0
-    limit = max_bytes + 1
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        if st.st_size > max_bytes:
-            return None
-        while total < limit:
-            chunk = os.read(fd, min(65536, limit - total))
-            if not chunk:
-                break
-            total += len(chunk)
-            chunks.append(chunk)
     except OSError:
         return None
-    finally:
-        os.close(fd)
-    if total > max_bytes:
-        return None
-    return b"".join(chunks)
 
 
 def _read_bounded_utf8_no_symlink(path: Path, max_bytes: int) -> str | None:
@@ -582,7 +553,7 @@ def _docx_bytes_to_paragraphs(raw_bytes: bytes) -> list[tuple[str, bool]]:
     styles = docx_style_names(document)
     result: list[tuple[str, bool]] = []
     total_chars = 0
-    for para in (node for kind, node in iter_body_blocks(document) if kind == "p"):
+    for para in iter_body_paragraphs(document):
         text = paragraph_text(para)
         if not text.strip():
             continue

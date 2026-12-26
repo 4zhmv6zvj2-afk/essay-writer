@@ -19,21 +19,17 @@ from essay_writer.citations.camp_cite_adapter import (
 from essay_writer.citations.textutil import fold_name
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
 from essay_writer.domain.manuscript_codec import NON_PAGE_LOCATOR_PAT, STRICT_ROMAN_PAT
+from essay_writer.domain.text_norm import LATIN_TRANSLIT_TABLE, strip_control_and_bidi
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     is_organisation_name,
     split_natural_person,
     surname,
 )
-from essay_writer.word.docx_primitives import strip_control_and_bidi
 
 HYPHEN_TRANS: Final[dict[int, str | None]] = str.maketrans(
     {"\u00a0": " ", "\u00ad": None, "\u200b": None, "\u200c": None, "\u200d": None, "\ufeff": None}
     | dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"), "-")
-)
-_TRANSLIT_TRANS: Final[dict[int, str]] = str.maketrans(
-    {"ß": "ss", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "æ": "ae"}
-    | {"Æ": "AE", "œ": "oe", "Œ": "OE", "þ": "th", "Þ": "TH", "ð": "d", "Ð": "D"}
 )
 YEAR_CORE_PAT: Final[str] = (
     r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-?[a-z])?|no\s+date(?:\s+[a-z])?|"
@@ -87,7 +83,7 @@ def fold_diacritics(text: str) -> str:
     """Fold case, dashes, transliterations, and combining diacritics for lookup keys."""
     cleaned = fold_name(strip_control_and_bidi(text))
     decomposed = unicodedata.normalize(
-        "NFKD", cleaned.translate(HYPHEN_TRANS).translate(_TRANSLIT_TRANS)
+        "NFKD", cleaned.translate(HYPHEN_TRANS).translate(LATIN_TRANSLIT_TABLE)
     )
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 

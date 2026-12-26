@@ -52,45 +52,22 @@ from essay_writer.domain.manuscript_codec import (
     is_non_page_locator,
     parse_section_markdown,
 )
-from essay_writer.engine.word_import_lookup import (
-    BARE_GEN_SUFFIX_RE as _BARE_GEN_SUFFIX_RE,
-)
-from essay_writer.engine.word_import_lookup import (
-    CITE_ITEM_TAIL_RE as _CITE_ITEM_TAIL_RE,
-)
-from essay_writer.engine.word_import_lookup import (
-    HYPHEN_TRANS as _HYPHEN_TRANS,
-)
-from essay_writer.engine.word_import_lookup import (
-    PAGE_LIST_CORE as _PAGE_LIST_CORE,
-)
-from essay_writer.engine.word_import_lookup import (
-    PAGE_SPAN_CORE as _PAGE_SPAN_CORE,
-)
-from essay_writer.engine.word_import_lookup import (
-    PAGE_TAIL_PAT as _PAGE_TAIL_PAT,
-)
+from essay_writer.domain.text_norm import strip_zero_width
+from essay_writer.engine.word_import_lookup import BARE_GEN_SUFFIX_RE as _BARE_GEN_SUFFIX_RE
+from essay_writer.engine.word_import_lookup import CITE_ITEM_TAIL_RE as _CITE_ITEM_TAIL_RE
+from essay_writer.engine.word_import_lookup import HYPHEN_TRANS as _HYPHEN_TRANS
+from essay_writer.engine.word_import_lookup import PAGE_LIST_CORE as _PAGE_LIST_CORE
+from essay_writer.engine.word_import_lookup import PAGE_SPAN_CORE as _PAGE_SPAN_CORE
+from essay_writer.engine.word_import_lookup import PAGE_TAIL_PAT as _PAGE_TAIL_PAT
 from essay_writer.engine.word_import_lookup import (
     TRAILING_ORG_BRACKET_ACRONYM_RE as _TRAILING_ORG_BRACKET_ACRONYM_RE,
 )
-from essay_writer.engine.word_import_lookup import (
-    YEAR_CORE_PAT as _YEAR_CORE_PAT,
-)
-from essay_writer.engine.word_import_lookup import (
-    CitationLookup as _CitationLookup,
-)
-from essay_writer.engine.word_import_lookup import (
-    build_citation_lookup as _build_citation_lookup,
-)
-from essay_writer.engine.word_import_lookup import (
-    fold_diacritics as _fold_diacritics,
-)
-from essay_writer.engine.word_import_lookup import (
-    is_corporate_author as _is_corporate_author,
-)
-from essay_writer.engine.word_import_lookup import (
-    normalize_author_key as _normalize_author_key,
-)
+from essay_writer.engine.word_import_lookup import YEAR_CORE_PAT as _YEAR_CORE_PAT
+from essay_writer.engine.word_import_lookup import CitationLookup as _CitationLookup
+from essay_writer.engine.word_import_lookup import build_citation_lookup as _build_citation_lookup
+from essay_writer.engine.word_import_lookup import fold_diacritics as _fold_diacritics
+from essay_writer.engine.word_import_lookup import is_corporate_author as _is_corporate_author
+from essay_writer.engine.word_import_lookup import normalize_author_key as _normalize_author_key
 from essay_writer.engine.word_import_ooxml import (
     author_candidate_starts,
     citation_field_visible_edited,
@@ -101,13 +78,13 @@ from essay_writer.engine.word_import_ooxml import (
     is_author_lead_char,
     looks_like_cover_block_texts,
     preserve_narrative_field_author,
-    strip_zero_width,
 )
 from essay_writer.research.sources import is_surname_particle
 from essay_writer.word.citation_fields import (
     SECONDARY_PHRASE_RE as _SECONDARY_PHRASE_RE,
 )
 from essay_writer.word.citation_fields import (
+    format_secondary_citation_item,
     normalize_secondary_clause,
 )
 from essay_writer.word.docx_primitives import (
@@ -353,6 +330,25 @@ def _overlaps_any(spans: Sequence[tuple[int, int]], start: int, end: int) -> boo
     return any(left < end and start < right for left, right in spans)
 
 
+def _apply_non_overlapping_replacements(
+    text: str,
+    replacements: Sequence[tuple[int, int, str]],
+) -> tuple[str, list[tuple[int, int, str]]]:
+    if not replacements:
+        return text, []
+    filtered: list[tuple[int, int, str]] = []
+    last_end = -1
+    for start, end, repl in sorted(replacements, key=lambda item: item[0]):
+        if start < last_end:
+            continue
+        filtered.append((start, end, repl))
+        last_end = end
+    out = text
+    for start, end, repl in reversed(filtered):
+        out = out[:start] + repl + out[end:]
+    return out, filtered
+
+
 _VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?i)(?:,\s*+({NON_PAGE_LOCATOR_PAT})|\bpp?\.?\s*+({_PAGE_LIST_CORE})|:\s*+({_PAGE_LIST_CORE})(?!:))"
 )
@@ -435,10 +431,15 @@ def _extract_single_paragraph(
                         )
                         if secondary is not None:
                             primary_author, primary_year, primary_locator, _ = secondary
-                            prim_tail = f", {primary_locator}" if primary_locator else ""
                             rebuilt.append(
-                                f"[{primary_author}, {primary_year}{prim_tail}, cited in "
-                                f"{_format_marker_item(items[0][0], items[0][1])}]"
+                                "["
+                                + format_secondary_citation_item(
+                                    primary_author,
+                                    primary_year,
+                                    primary_locator,
+                                    _format_marker_item(items[0][0], items[0][1]),
+                                )
+                                + "]"
                             )
                             field_relinked += 1
                             continue
@@ -930,10 +931,12 @@ def _relink_narrative_secondary_citations(
             continue
 
         primary_loc = (sec_match.group("primary_loc") or "").strip()
-        prim_tail = f", {primary_loc}" if primary_loc else ""
         marker = (
-            f"[{primary_author}, {primary_year}{prim_tail}, cited in "
-            f"{_format_marker_item(sid, sec_page)}]"
+            "["
+            + format_secondary_citation_item(
+                primary_author, primary_year, primary_loc, _format_marker_item(sid, sec_page)
+            )
+            + "]"
         )
         replacements.append((abs_start, p_end, marker))
 
@@ -971,21 +974,7 @@ def _relink_narrative_secondary_citations(
         )
         replacements.append((abs_start, m_end, marker))
 
-    if not replacements:
-        return text, 0, unrecognized
-
-    replacements.sort(key=lambda item: item[0])
-    filtered: list[tuple[int, int, str]] = []
-    last_end = -1
-    for start, end, repl in replacements:
-        if start < last_end:
-            continue
-        filtered.append((start, end, repl))
-        last_end = end
-
-    out = text
-    for start, end, repl in reversed(filtered):
-        out = out[:start] + repl + out[end:]
+    out, filtered = _apply_non_overlapping_replacements(text, replacements)
     return out, len(filtered), unrecognized
 
 
@@ -1049,10 +1038,13 @@ def _relink_parenthetical_citations(
                         last_author_part = None
                         sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
                         if sid is not None:
-                            prim_tail = f", {primary_locator}" if primary_locator else ""
                             resolved_markers.append(
-                                f"{primary_author}, {primary_year}{prim_tail}, cited in "
-                                f"{_format_marker_item(sid, sec_page)}"
+                                format_secondary_citation_item(
+                                    primary_author,
+                                    primary_year,
+                                    primary_locator,
+                                    _format_marker_item(sid, sec_page),
+                                )
                             )
                             continue
                         unresolved_parts.append(part)
@@ -1143,12 +1135,7 @@ def _relink_parenthetical_citations(
             if _has_plausible_unrecognized_citation(full_surface, lookup):
                 unrecognized.append(full_surface)
 
-    if not replacements:
-        return text, relinked, unrecognized
-
-    out = text
-    for start, end, repl in reversed(replacements):
-        out = out[:start] + repl + out[end:]
+    out, _ = _apply_non_overlapping_replacements(text, replacements)
     return out, relinked, unrecognized
 
 
@@ -1245,25 +1232,9 @@ def _relink_narrative_citations(
             replacements.append((replace_start, p_end, "[" + "; ".join(formatted) + "]"))
         relinked_count += len(sids)
 
-    if not replacements:
-        return text, 0
-
-    replacements.sort(key=lambda item: item[0])
-    filtered: list[tuple[int, int, str]] = []
-    last_end = -1
-    for start, end, repl in replacements:
-        if start < last_end:
-            continue
-        filtered.append((start, end, repl))
-        last_end = end
-
+    out, filtered = _apply_non_overlapping_replacements(text, replacements)
     if len(filtered) != len(replacements):
-        # Recompute relinked count if any overlap was dropped.
         relinked_count = sum(max(1, repl.count("@S")) for _, _, repl in filtered)
-
-    out = text
-    for start, end, repl in reversed(filtered):
-        out = out[:start] + repl + out[end:]
     return out, relinked_count
 
 
@@ -1311,19 +1282,7 @@ def _relink_narrative_group_first_mentions(
         else:
             replacements.append((p_start, p_end, f"[{_format_marker_item(abbr_sid, pg)}]"))
 
-    if not replacements:
-        return text, 0
-    replacements.sort(key=lambda item: item[0])
-    filtered: list[tuple[int, int, str]] = []
-    last_end = -1
-    for start, end, repl in replacements:
-        if start < last_end:
-            continue
-        filtered.append((start, end, repl))
-        last_end = end
-    out = text
-    for start, end, repl in reversed(filtered):
-        out = out[:start] + repl + out[end:]
+    out, filtered = _apply_non_overlapping_replacements(text, replacements)
     return out, len(filtered)
 
 

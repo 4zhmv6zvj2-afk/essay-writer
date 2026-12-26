@@ -1,6 +1,6 @@
 """Pure zero-I/O source identity, JATS/HTML sanitisation, placeholder detection, and dedup helpers.
 
-Depends solely on stdlib, ``camp_cite.identifiers``, and ``essay_writer.domain.manuscript_codec``.
+Depends solely on stdlib, ``camp_cite.identifiers``, and ``essay_writer.domain.text_norm``.
 """
 
 from __future__ import annotations
@@ -12,10 +12,9 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
-from camp_cite.identifiers import (
-    canonical_doi as canonical_doi,
-)
-from essay_writer.domain.manuscript_codec import ZERO_WIDTH_TRANS
+from camp_cite.identifiers import canonical_doi as canonical_doi
+from essay_writer.domain.text_norm import BIDI_AND_CONTROL_TRANS as BIDI_AND_CONTROL_TRANS
+from essay_writer.domain.text_norm import transliterate_unicode as transliterate_unicode
 
 _STANDALONE_PLACEHOLDER_MAX_CHARS: Final[int] = 120
 
@@ -75,24 +74,6 @@ _PREPRINT_DOI_PREFIXES: Final[tuple[str, ...]] = (
     "10.22541/",
     "10.33774/",
 )
-_LATIN_TRANSLIT_TABLE: Final[dict[int, str]] = str.maketrans(
-    {
-        **dict(zip("ØøŁłĐđÐðİıĦħŦŧ", "OoLlDdDdIiHhTt", strict=True)),
-        **{"Þ": "Th", "þ": "th", "ß": "ss", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe"},
-    }
-)
-BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
-    **ZERO_WIDTH_TRANS,
-    **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
-    0x7F: None,
-    **{code: None for code in range(0x80, 0xA0)},
-    0x061C: None,
-    0x200E: None,
-    0x200F: None,
-    **{code: None for code in range(0x202A, 0x202F)},
-    **{code: None for code in range(0x2066, 0x206A)},
-    **{code: None for code in range(0xE0000, 0xE0080)},
-}
 
 
 def strip_jats_html(text: object) -> str:
@@ -108,16 +89,6 @@ def strip_jats_html(text: object) -> str:
         cleaned = _JATS_BLOCK_TAG_RE.sub(" ", cleaned)
         cleaned = _JATS_TAG_RE.sub("", cleaned)
     return " ".join(cleaned.split()).strip()
-
-
-def transliterate_unicode(value: str) -> str:
-    """NFC + Latin diacritic/Nordic transliteration while preserving non-Latin scripts (e.g. CJK)."""
-    if value.isascii():
-        return value.lower()
-    nfc = unicodedata.normalize("NFC", value).translate(_LATIN_TRANSLIT_TABLE)
-    nfkd = unicodedata.normalize("NFKD", nfc)
-    stripped = "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
-    return unicodedata.normalize("NFC", stripped).casefold()
 
 
 def sanitize_remote_text(text: object) -> str:
