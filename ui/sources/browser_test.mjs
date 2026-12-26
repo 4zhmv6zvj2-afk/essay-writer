@@ -1397,7 +1397,6 @@ async function main() {
       const args = [
         "--headless=new",
         "--disable-gpu",
-        "--no-sandbox",
         "--disable-dev-shm-usage",
         "--remote-debugging-port=0",
         `--user-data-dir=${userDataDir}`,
@@ -1406,6 +1405,12 @@ async function main() {
         "--no-default-browser-check",
         "about:blank",
       ];
+      if (
+        (process.platform === "linux" && process.env.CI === "true") ||
+        process.env.ESSAY_WRITER_UI_BROWSER_NO_SANDBOX === "1"
+      ) {
+        args.push("--no-sandbox");
+      }
 
       proc = spawn(browserBin, args, { stdio: ["ignore", "ignore", "pipe"] });
       const exitState = { exited: false, code: null, signal: null, stderr: "", wsPort: null };
