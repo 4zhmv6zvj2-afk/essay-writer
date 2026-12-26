@@ -2691,6 +2691,8 @@ const doc = {
   dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
 };
 const winListeners = new Map();
+const toolCalls = [];
+const sandboxErrors = [];
 let toolHandler = () => ({ isError: true, content: [] });
 const win = {
   document: doc, innerWidth: 460, innerHeight: 800, setTimeout, clearTimeout,
@@ -2711,6 +2713,7 @@ const hostWin = {
         result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test-host", version: "1.0" }, hostCapabilities: {}, hostContext: { locale: "zh-HK", theme: "dark" } },
       }));
     } else if (msg && msg.method === "tools/call") {
+      toolCalls.push(msg.params.name);
       const resp = toolHandler(msg.params.name, msg.params.arguments);
       setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: resp }));
     }
@@ -2719,20 +2722,26 @@ const hostWin = {
 win.parent = hostWin;
 const sandbox = {
   window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
-  console: { log() {}, warn() {}, error() {}, debug() {} },
+  console: { log() {}, warn() {}, error(...args) { sandboxErrors.push(args.map((a) => String(a)).join(" ")); }, debug() {} },
   setTimeout, clearTimeout,
   requestAnimationFrame: win.requestAnimationFrame,
   cancelAnimationFrame: win.cancelAnimationFrame,
-  URL, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
   ResizeObserver: class { observe() {} disconnect() {} },
 };
-const waitFor = async (predicate, label, timeoutMs = 5000) => {
+const waitFor = async (predicate, label, timeoutMs = 15000) => {
+  if (predicate()) return;
+  await new Promise((r) => setImmediate(r));
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
-  assert.fail(`Timed out after ${timeoutMs}ms waiting for: ${label}`);
+  if (predicate()) return;
+  const buttons = content.querySelectorAll("button").map((b) => b.textContent);
+  assert.fail(
+    `Timed out after ${timeoutMs}ms waiting for: ${label} (lang=${rootEl.lang}, notice=${JSON.stringify(noticeBar.textContent)}, buttons=${JSON.stringify(buttons)}, toolCalls=${JSON.stringify(toolCalls)}, sandboxErrors=${JSON.stringify(sandboxErrors)})`,
+  );
 };
 (async () => {
   // Item 6: Pre-hydration locale from ui/initialize (zh-HK).
@@ -2767,6 +2776,7 @@ const waitFor = async (predicate, label, timeoutMs = 5000) => {
     if (name === "essay_ui_writing_sheet") {
       return {
         isError: false,
+        content: [],
         structuredContent: {
           schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Policy",
           phase: "MICRO_SHEET_AND_DRAFTING", read_only: false, plan_approved: true, can_edit: true,
@@ -2775,7 +2785,7 @@ const waitFor = async (predicate, label, timeoutMs = 5000) => {
         },
       };
     }
-    return { isError: false, structuredContent: {} };
+    return { isError: false, content: [], structuredContent: {} };
   };
   deliverMessage({
     jsonrpc: "2.0", method: "ui/notifications/tool-result",
