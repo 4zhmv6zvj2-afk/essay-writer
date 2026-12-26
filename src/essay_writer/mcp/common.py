@@ -260,7 +260,7 @@ def format_student_error(exc: BaseException) -> tuple[str, str, str]:
 
 
 def _scrub_mcp_data_value(
-    value: Any, *, key: str | None = None, stored_pattern: re.Pattern[str] | None = None
+    value: Any, *, key: str | None = None, stored_pattern: re.Pattern[str] | None
 ) -> Any:
     """Recursively scrub secrets from MCP data payloads and scrub paths from student text fields."""
     if isinstance(value, Mapping):
