@@ -22,7 +22,7 @@ from essay_writer.domain.source_relevance import (
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
-from essay_writer.research import safe_url, search, snowball
+from essay_writer.research import safe_url, search, search_cards, snowball
 from essay_writer.research.search_state import load_search_card
 from tests._decision_audit_helpers import _stub_openrouter_decision_url
 
@@ -1583,7 +1583,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     }
     search._apply_decision_rerank_to_card(card, ctx)
     assert card.get("untrusted_source_warning") is True
-    compact = search._save_reply_card(card)
+    compact = search_cards.save_reply_card(card)
     assert compact.get("untrusted_source_warning") is True
     _no_floats_anywhere(card)
 

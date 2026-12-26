@@ -1,8 +1,4 @@
-"""Citation grounding checks tying sources and in-text citations to opened PDFs.
-
-``NARRATIVE_PAGE_RE`` captures joint labels (such as ``"Smith and Jones"``) and
-``"et al."`` labels so page checks inspect every named author, not only the last.
-"""
+"""Citation grounding checks tying sources and in-text citations to opened PDFs."""
 
 from __future__ import annotations
 
@@ -18,13 +14,6 @@ from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_
 from essay_writer.workspace.known_paths import allow_research_path
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, module_code
 
-NARRATIVE_PAGE_RE = re.compile(
-    r"\b([A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,5}"
-    r"(?:[ \t]++(?:and|&)[ \t]++[A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,3})?"
-    r"(?:[ \t]++et[ \t]++al\.?)?)\s++\(\s*+\d{4}[a-z]?,\s*+pp?\.\s*+"
-    r"([0-9]+(?:\s*+[–-]\s*+[0-9]+)?|[ivxlc]{1,9}(?:\s*+[–-]\s*+[ivxlc]{1,9})?)\)"
-)
-BRACKET_WITH_YEAR_RE = re.compile(r"\(((?:[^()\n\d]++|\d(?!\d{3}))*+\d{4}[^()\n]*+)\)")
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
 _MAX_PRINTED_SPAN_PAGES = 500
 
