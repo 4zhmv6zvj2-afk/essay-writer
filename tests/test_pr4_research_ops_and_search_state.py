@@ -1241,9 +1241,39 @@ def test_open_sequence_source_resolves_source_id_and_doi_with_path_guards(
         providers=_make_fake_providers(),
     )
     assert mcp_ok.is_error is False
+    for alias_payload in (
+        {"source_path": pdf_rel},
+        {"locator": "   ", "source_path": pdf_rel},
+        {"doi": doi_saved},
+        {"source_id": "S1"},
+        {"locator": None, "source_id": "S1"},
+    ):
+        alias_res = tool_research.handle_research(
+            {"action": "open_source", "essay_id": seq_id, **alias_payload},
+            providers=_make_fake_providers(),
+        )
+        assert alias_res.is_error is False, alias_payload
+        assert alias_res.structured_content is not None
+        assert alias_res.structured_content["data"]["locator"] == pdf_rel
+    for bad_locator in (123, True, ["S1"]):
+        with pytest.raises(ValueError, match=r"saved source ID.*DOI"):
+            tool_research.handle_research(
+                {
+                    "action": "open_source",
+                    "essay_id": seq_id,
+                    "locator": bad_locator,
+                    "source_path": pdf_rel,
+                },
+                providers=_make_fake_providers(),
+            )
     with pytest.raises(ValueError, match=r"saved source ID.*DOI"):
         tool_research.handle_research(
             {"action": "open_source", "essay_id": seq_id},
+            providers=_make_fake_providers(),
+        )
+    with pytest.raises(ValueError, match=r"saved source ID.*DOI"):
+        tool_research.handle_research(
+            {"action": "open_source", "essay_id": seq_id, "locator": "  ", "doi": ""},
             providers=_make_fake_providers(),
         )
 

@@ -182,6 +182,8 @@ _SAMPLE_VERB_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"analysed|analyzed|comprising|across|among|total|involving|covering|evaluating)\s+$"
 )
 
+_AFFILIATION_OF_RE: Final[re.Pattern[str]] = re.compile(r"^\s+of\b")
+
 _NON_MODIFIER_WORDS: Final[frozenset[str]] = frozenset(
     {
         "a",
@@ -347,6 +349,10 @@ def _classify_study_type(title_slice: str, body_slice: str) -> StudyType:
     return "unspecified"
 
 
+def _is_plural_sample_unit(unit: str) -> bool:
+    return unit == "children" or unit.endswith("s")
+
+
 def _extract_sample_size(combined: str) -> tuple[int | None, str | None]:
     if not combined:
         return None, None
@@ -357,7 +363,7 @@ def _extract_sample_size(combined: str) -> tuple[int | None, str | None]:
             continue
         unit = (match.group(2) or "").strip().lower()
         if unit:
-            if val < 2:
+            if val < 2 or not _is_plural_sample_unit(unit):
                 continue
             return val, f"n = {val:,} {unit}"
         if val < 5:
@@ -379,6 +385,10 @@ def _extract_sample_size(combined: str) -> tuple[int | None, str | None]:
         if any(word.casefold() in _NON_MODIFIER_WORDS for word in modifiers):
             continue
         unit = re.sub(r"\s+", " ", match.group(3).strip().lower())
+        if not _is_plural_sample_unit(unit):
+            continue
+        if unit == "schools" and _AFFILIATION_OF_RE.match(combined[match.end() :]):
+            continue
         min_val = 3 if unit in _AGGREGATE_UNITS else 5
         if val < min_val:
             continue
