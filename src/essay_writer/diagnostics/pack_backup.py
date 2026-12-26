@@ -35,6 +35,7 @@ from essay_writer.workspace.durable import (
 from essay_writer.workspace.paths import (
     essay_dir,
     has_symlink_ancestor,
+    is_link,
     refuse_absolute_symlink_chain,
 )
 
@@ -48,7 +49,7 @@ def backups_dir(essay_id: str) -> Path:
 
 
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
-    if path.is_symlink():
+    if is_link(path):
         return None
     flags = (
         os.O_RDONLY
@@ -147,7 +148,7 @@ def _snapshot_child(root: Path, snapshot_id: str) -> Path | None:
 
 def _stored_file(path: Path) -> bool:
     """A regular file stored in the snapshot. A link is not the snapshot's bytes."""
-    return path.is_file() and not path.is_symlink()
+    return path.is_file() and not is_link(path)
 
 
 def _read_json_object(path: Path) -> dict[str, Any] | None:
@@ -256,7 +257,7 @@ def list_sequence_backups(
     names: list[str] = []
     for path in sorted(root.iterdir()):
         if (
-            not path.is_symlink()
+            not is_link(path)
             and path.is_dir()
             and _snapshot_child(root, path.name) is not None
             and _stored_file(path / "manifest.json")

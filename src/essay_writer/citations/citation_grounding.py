@@ -12,7 +12,7 @@ from essay_writer.citations.cite_open import OpenedPaper, open_for_citation
 from essay_writer.citations.pdf_metadata import fold_author_case, normalize_source_authors
 from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_page
 from essay_writer.workspace.known_paths import allow_research_path
-from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, module_code
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, is_link, module_code
 
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
 _MAX_PRINTED_SPAN_PAGES = 500
@@ -89,7 +89,7 @@ def pdf_from_source(source: dict[str, Any], essay_id: str | None = None) -> Path
         if not isinstance(path_text, str) or not path_text:
             continue
         allowed = Path(path_text)
-        if allowed.is_symlink() or not allowed.is_file():
+        if is_link(allowed) or not allowed.is_file():
             continue
         return allowed
     return None

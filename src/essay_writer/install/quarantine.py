@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from essay_writer.workspace.paths import is_link
+
 QUARANTINE_ATTRS = ("com.apple.quarantine", "com.apple.provenance")
 XATTR_NOFOLLOW = 0x0001
 _DARWIN_LIB: Any = None
@@ -131,7 +133,7 @@ def _removexattr(path: Path, name: str) -> None:
 def clear_mac_quarantine(path: Path) -> dict[str, object]:
     """Drop quarantine and provenance on one file. Absent marks are a no-op."""
     target = Path(path)
-    if target.is_symlink() or not target.is_file():
+    if is_link(target) or not target.is_file():
         return {"ok": True, "cleared": [], "absent": list(QUARANTINE_ATTRS), "noop": True}
     cleared: list[str] = []
     absent: list[str] = []
@@ -156,7 +158,7 @@ def copy_mac_quarantine(source: Path, target: Path) -> None:
     """Preserve macOS quarantine and provenance marks across copies; fail closed on write error."""
     src = Path(source)
     dst = Path(target)
-    if src.is_symlink() or dst.is_symlink() or not src.is_file() or not dst.is_file():
+    if is_link(src) or is_link(dst) or not src.is_file() or not dst.is_file():
         return
     marks: list[tuple[str, bytes]] = []
     for name in QUARANTINE_ATTRS:

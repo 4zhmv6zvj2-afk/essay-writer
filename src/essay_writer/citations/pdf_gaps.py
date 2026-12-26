@@ -20,6 +20,7 @@ from essay_writer.workspace.durable import (
     replace_text,
 )
 from essay_writer.workspace.paths import (
+    is_link,
     refuse_absolute_symlink_chain,
     uploads_dir,
     work_dir,
@@ -87,7 +88,7 @@ def is_byte_mask_gap(gap: dict[str, Any]) -> bool:
 
 
 def can_record_gaps(folder: Path, essay_id: str | None) -> bool:
-    if folder.is_symlink():
+    if is_link(folder):
         return False
     if not essay_id:
         return True
@@ -105,7 +106,7 @@ def can_record_gaps(folder: Path, essay_id: str | None) -> bool:
 
 
 def _load_gaps(path: Path) -> list[dict[str, Any]]:
-    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+    if is_link(path) or is_link(path.parent) or not path.is_file():
         return []
     try:
         if path.stat().st_size > MAX_GAPS_FILE_BYTES:
@@ -132,11 +133,11 @@ def clear_read_gaps(folder: Path, source_name: str) -> bool:
     """
     target_dir = Path(folder)
     path = target_dir / GAPS_NAME
-    if target_dir.is_symlink() or not path.is_file() or path.is_symlink():
+    if is_link(target_dir) or not path.is_file() or is_link(path):
         return False
     refuse_repo_write(path)
     with file_lock(path.with_name(f".{GAPS_NAME}.lock")):
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or is_link(path):
             return False
         existing = _load_gaps(path)
         remaining = [
@@ -162,7 +163,7 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
         return None
     target_dir = Path(folder)
     path = target_dir / GAPS_NAME
-    if target_dir.is_symlink() or path.is_symlink():
+    if is_link(target_dir) or is_link(path):
         raise OSError(f"{path.name} cannot be a symlink.")
     refuse_repo_write(path)
     with file_lock(path.with_name(f".{GAPS_NAME}.lock")):
@@ -338,7 +339,7 @@ def _write_chop_parts_and_gaps(
         if readable_pdf(piece) and len(piece) <= limit:
             folder.mkdir(parents=True, exist_ok=True)
             dest = folder / f"part-{index}.pdf"
-            if dest.is_symlink():
+            if is_link(dest):
                 gaps.append(
                     {
                         "source": target.name,
@@ -432,7 +433,7 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
             "gaps_path": None,
         }
     folder = target.parent / f"{target.stem}-read-parts"
-    if folder.is_symlink():
+    if is_link(folder):
         gap = {
             "source": target.name,
             "part": 1,

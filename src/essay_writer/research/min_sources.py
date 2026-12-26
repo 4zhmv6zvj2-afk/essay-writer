@@ -24,7 +24,7 @@ from essay_writer.research.saved_sources import UNFINISHED as UNFINISHED
 from essay_writer.research.saved_sources import draft_block_reason
 from essay_writer.research.search_state import load_gather_record
 from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
-from essay_writer.workspace.paths import BRIEF_NAMES, module_code, uploads_dir
+from essay_writer.workspace.paths import BRIEF_NAMES, is_link, module_code, uploads_dir
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
@@ -192,7 +192,7 @@ def saved_upload_records(essay_id: str) -> list[dict[str, Any]]:
     module = module_code(essay_id)
     found: list[dict[str, Any]] = []
     for path in sorted(folder.iterdir()):
-        if path.is_symlink() or not path.is_file():
+        if is_link(path) or not path.is_file():
             continue
         try:
             with path.open("rb") as handle:

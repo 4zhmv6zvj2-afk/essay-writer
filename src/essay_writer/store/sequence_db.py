@@ -82,7 +82,7 @@ from essay_writer.store.sequence_db_schema import (
     stream_sha256_regular_nofollow,
 )
 from essay_writer.workspace.chat_fallback import clear_chat_fallback_markers
-from essay_writer.workspace.durable import file_lock, replace_bytes
+from essay_writer.workspace.durable import file_lock, is_link, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     sequence_number,
@@ -177,7 +177,7 @@ def run_readonly_safe[T](fn: Callable[[], T]) -> T:
 def is_version_archived_readonly(essay_id: str, *, db_path: Path | None = None) -> bool:
     """Return True when ``essay_id`` is a sealed archived vNext version without mutating disk."""
     target_db = db_path if db_path is not None else sequence_db_path(essay_id)
-    if target_db.is_symlink() or not target_db.is_file():
+    if is_link(target_db) or not target_db.is_file():
         return False
     try:
         return SequenceStore.open_readonly(essay_id, db_path=db_path).is_version_archived()
@@ -802,7 +802,7 @@ class SequenceStore:
             archive_dirs.append(self._db_path.parent.parent.parent)
         for candidate_dir in archive_dirs:
             marker = candidate_dir / ARCHIVED_NAME
-            if marker.is_symlink() or marker.exists():
+            if is_link(marker) or marker.exists():
                 raise ArchivedSequenceError(
                     "This module is archived and read-only.",
                     code="module-archived",
