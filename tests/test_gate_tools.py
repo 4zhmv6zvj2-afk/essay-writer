@@ -315,7 +315,7 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert "coverage312" not in run_gates.FULL_STEPS
-    assert run_gates.FULL_STEPS == run_gates.FAST_STEPS + ("sdist",)
+    assert run_gates.FULL_STEPS == run_gates.FAST_STEPS + ("dsh_node", "js_typecheck", "sdist")
 
     recorded: list[tuple[list[str], dict[str, str] | None]] = []
 
@@ -341,6 +341,14 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     monkeypatch.setattr(run_gates, "command", fake)
     monkeypatch.setattr(run_gates, "_run_sdist", lambda root: (0, "sdist ok\n"))
     monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
+    assert run_gates.main(["--allow-dirty"]) == 0
+    assert not any(args[:2] == ["node", "--test"] for args, _env in recorded)
+    assert not any(
+        args[1:5] == ["--prefix", "ui/sources", "run", "typecheck"] for args, _env in recorded
+    )
+    assert not any("--strict" in args and "--noEmit" in args for args, _env in recorded)
+
+    recorded.clear()
     assert run_gates.main(["--full", "--allow-dirty"]) == 0
     assert not _stamp_path(git_box).exists()
     pytest_calls = [(args, env) for args, env in recorded if args[1:3] == ["-m", "pytest"]]
@@ -363,6 +371,15 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     assert env is not None
     assert env.get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1"
     assert not any(cmd[0] == "uv" for cmd, _env in recorded)
+    assert any(
+        cmd == ["node", "--test", "tests/dsh_bridge.test.mjs", "tests/dsh_launcher.test.mjs"]
+        for cmd, _env in recorded
+    )
+    assert any(cmd[1:5] == ["--prefix", "ui/sources", "run", "typecheck"] for cmd, _env in recorded)
+    assert any(
+        cmd[0].endswith(("tsc", "tsc.cmd")) and "--strict" in cmd and "--noEmit" in cmd
+        for cmd, _env in recorded
+    )
 
     recorded.clear()
     git_box["dirty"] = False
@@ -379,6 +396,28 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     assert stamp["mode"] == "full"
     assert list(stamp["steps"]) == list(run_gates.FULL_STEPS)
     assert all(state == "pass" for state in stamp["steps"].values())
+
+
+def test_run_js_typecheck_hints_when_tsc_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake(
+        args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        del cwd, env
+        calls.append(list(args))
+        if args[1:5] == ["--prefix", "ui/sources", "run", "typecheck"]:
+            return 0, "ok\n"
+        return 127, "tsc not found\n"
+
+    monkeypatch.setattr(run_gates, "command", fake)
+    code, output = run_gates._run_js_typecheck(tmp_path)
+    assert code == 127
+    assert "npm --prefix ui/sources ci --ignore-scripts" in output
+    assert len(calls) == 2
 
 
 def test_run_gates_full_exits_2_without_coverage_plugin(

@@ -16,8 +16,11 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+OSV_SCANNER = ROOT / ".github" / "workflows" / "osv-scanner.yml"
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 VENDOR = ROOT / "src" / "essay_writer" / "_vendor"
 
@@ -149,9 +152,63 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     assert "docs_only=false" in changes
     assert "README.md" in changes
     assert "HISTORY.md" in changes
-    assert "tests/test_docs_truth.py" in test
+    assert "python -m pytest -q -m contract" in test
     assert "needs.changes.outputs.docs_only != 'true'" in test
     assert "needs.changes.outputs.docs_only == 'true'" in test
+
+
+def _normalize_dist_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _pinned_requirements(path: Path) -> list[tuple[str, str]]:
+    pinned: list[tuple[str, str]] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "--")):
+            continue
+        match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", line)
+        if match:
+            pinned.append((_normalize_dist_name(match.group(1)), match.group(2)))
+    return pinned
+
+
+@pytest.mark.contract
+def test_requirements_lockfiles_match_uv_lock() -> None:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    resolved = {_normalize_dist_name(pkg["name"]): pkg["version"] for pkg in lock["package"]}
+    for filename in ("requirements-runtime.txt", "requirements-ci.txt"):
+        mismatches = [
+            (name, version, resolved.get(name))
+            for name, version in _pinned_requirements(ROOT / filename)
+            if resolved.get(name) != version
+        ]
+        assert not mismatches, f"{filename} drifted from uv.lock: {mismatches}"
+
+
+@pytest.mark.contract
+def test_osv_scanner_splits_blocking_runtime_and_advisory_dev_ui() -> None:
+    workflow = OSV_SCANNER.read_text(encoding="utf-8")
+    push_block = workflow.split("  pull_request:", maxsplit=1)[0]
+    pr_block = workflow.split("  pull_request:", maxsplit=1)[1].split("  schedule:", maxsplit=1)[0]
+    assert '"ui/sources/package-lock.json"' in push_block
+    assert '"ui/sources/package-lock.json"' in pr_block
+
+    runtime_job = _job(workflow, "scan-runtime")
+    assert "--lockfile=requirements-runtime.txt" in runtime_job
+    assert "fail-on-vuln: true" in runtime_job
+    assert "upload-sarif: false" in runtime_job
+
+    advisory_job = _job(workflow, "scan-dev-and-ui")
+    for lockfile in (
+        "--lockfile=uv.lock",
+        "--lockfile=requirements-ci.txt",
+        "--lockfile=requirements-build.txt",
+        "--lockfile=ui/sources/package-lock.json",
+    ):
+        assert lockfile in advisory_job, lockfile
+    assert "fail-on-vuln: false" in advisory_job
+    assert "upload-sarif: true" in advisory_job
 
 
 def test_artifact_job_builds_on_the_3_12_line() -> None:

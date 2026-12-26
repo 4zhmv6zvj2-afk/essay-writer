@@ -8,6 +8,7 @@ on:
       - "uv.lock"
       - "requirements-*.txt"
       - "requirements-*.in"
+      - "ui/sources/package-lock.json"
       - ".github/workflows/osv-scanner.yml"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "uv.lock"
       - "requirements-*.txt"
       - "requirements-*.in"
+      - "ui/sources/package-lock.json"
       - ".github/workflows/osv-scanner.yml"
   schedule:
     - cron: "0 2 * * 1"
@@ -28,8 +30,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scan-locks:
-    name: Advisory OSV scan (SARIF)
+  scan-runtime:
+    name: Runtime dependency OSV scan (blocking)
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e  # v2.8.0
+    permissions:
+      contents: read
+      actions: read
+    with:
+      scan-args: --lockfile=requirements-runtime.txt
+      upload-sarif: false
+      # Temporary emergency waivers belong in a time-limited osv-scanner.toml entry rather than disabling fail-on-vuln.
+      fail-on-vuln: true
+
+  scan-dev-and-ui:
+    name: Dev, build & UI lockfile OSV scan (advisory)
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e  # v2.8.0
     permissions:
       contents: read
@@ -38,8 +52,8 @@ jobs:
     with:
       scan-args: |-
         --lockfile=uv.lock
-        --lockfile=requirements-runtime.txt
         --lockfile=requirements-ci.txt
         --lockfile=requirements-build.txt
+        --lockfile=ui/sources/package-lock.json
       upload-sarif: true
       fail-on-vuln: false
