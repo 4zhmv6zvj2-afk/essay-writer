@@ -260,18 +260,17 @@ def execute_confirmed_payload(
                 next_step="Upload your edited Word file or start a new version to make changes.",
             )
         snapshot_id = str(payload["snapshot"])
-        expected_sha = (
-            str(payload["sequence_db_sha256"])
-            if isinstance(payload.get("sequence_db_sha256"), str)
-            and payload["sequence_db_sha256"].strip()
-            else None
-        )
+        raw_sha = payload.get("sequence_db_sha256")
+        expected_sha = raw_sha if isinstance(raw_sha, str) and raw_sha.strip() else None
+        prior_tx_ids = [row.tx_id for row in store.list_pending_tx()]
         restore_res = restore_sequence_backup(
             store.essay_id,
             snapshot_id,
             db_path=None,
             expected_sha256=expected_sha,
         )
+        for tid in prior_tx_ids:
+            clear_chat_fallback(tid)
         return {"result": restore_res}
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
 
