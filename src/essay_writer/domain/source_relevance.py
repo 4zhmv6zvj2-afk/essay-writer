@@ -43,6 +43,8 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.domain.numeric_grounding import (
     extract_numeric_facts_v2,
+    extract_passage_raw_nums,
+    select_best_weighted_span,
     unwrap_line_hyphens,
 )
 from essay_writer.domain.relevance_lexicon import (
@@ -1453,7 +1455,10 @@ def extract_best_passage(
 
     raw_q_tokens = tokenize_academic_terms(query_text)
     q_tokens = [tok for tok in raw_q_tokens if tok not in _ESSAY_TASK_VERBS] or raw_q_tokens
-    if not q_tokens:
+    q_facts_ordered = extract_key_numeric_facts(query_text)
+    q_facts = frozenset(q_facts_ordered)
+    q_raw_nums = extract_passage_raw_nums(strip_citation_markers(query_text))
+    if not q_tokens and not q_facts and not q_raw_nums:
         joined_leading = " ".join(segments)
         clamped = _clamp_text(joined_leading, max_chars)
         return PassageExtract(
@@ -1468,82 +1473,36 @@ def extract_best_passage(
     for tok in q_tokens:
         if tok not in q_weights:
             q_weights[tok] = _BOILERPLATE_WEIGHT if tok in _ACADEMIC_BOILERPLATE_TERMS else 1.0
+    for fact in q_facts_ordered:
+        q_weights[f"\0f:{fact}"] = 2.5
+    for num in sorted(q_raw_nums):
+        q_weights[f"\0r:{num}"] = 1.5
     q_bigrams = _adjacent_bigrams(q_tokens)
 
+    scan_nums = len(segments) > 1
     seg_matched_terms: list[frozenset[str]] = []
     seg_matched_bigrams: list[frozenset[tuple[str, str]]] = []
     for seg in segments:
         s_toks = tokenize_academic_terms(seg)
-        seg_matched_terms.append(frozenset(tok for tok in s_toks if tok in q_weights))
+        hits = {tok for tok in s_toks if tok in q_weights}
+        if scan_nums or not hits:
+            if q_raw_nums:
+                hits.update(
+                    f"\0r:{n}"
+                    for n in extract_passage_raw_nums(strip_citation_markers(seg))
+                    if n in q_raw_nums
+                )
+            if q_facts and (scan_nums or not hits):
+                hits.update(f"\0f:{f}" for f in extract_key_numeric_facts(seg) if f in q_facts)
+        seg_matched_terms.append(frozenset(hits))
         if q_bigrams and len(s_toks) >= 2:
             seg_matched_bigrams.append(frozenset(_adjacent_bigrams(s_toks) & q_bigrams))
         else:
             seg_matched_bigrams.append(frozenset())
 
-    term_counts: dict[str, int] = {}
-    bigram_counts: dict[tuple[str, str], int] = {}
-    unique_term_weight = 0.0
-    unique_bigram_count = 0
-    total_term_hits = 0
-
-    best_score = -1.0
-    best_span = (0, 0)
-    best_terms: tuple[str, ...] = ()
-
-    left = 0
-    window_chars = 0
-
-    def _add_seg(idx: int) -> None:
-        nonlocal unique_term_weight, unique_bigram_count, total_term_hits
-        for tok in seg_matched_terms[idx]:
-            prev = term_counts.get(tok, 0)
-            if prev == 0:
-                unique_term_weight += q_weights[tok]
-            term_counts[tok] = prev + 1
-            total_term_hits += 1
-        for bg in seg_matched_bigrams[idx]:
-            prev_b = bigram_counts.get(bg, 0)
-            if prev_b == 0:
-                unique_bigram_count += 1
-            bigram_counts[bg] = prev_b + 1
-
-    def _remove_seg(idx: int) -> None:
-        nonlocal unique_term_weight, unique_bigram_count, total_term_hits
-        for tok in seg_matched_terms[idx]:
-            prev = term_counts.get(tok, 0)
-            if prev <= 1:
-                term_counts.pop(tok, None)
-                unique_term_weight -= q_weights[tok]
-            else:
-                term_counts[tok] = prev - 1
-            total_term_hits -= 1
-        for bg in seg_matched_bigrams[idx]:
-            prev_b = bigram_counts.get(bg, 0)
-            if prev_b <= 1:
-                bigram_counts.pop(bg, None)
-                unique_bigram_count -= 1
-            else:
-                bigram_counts[bg] = prev_b - 1
-
-    for right, seg in enumerate(segments):
-        seg_len = len(seg)
-        window_chars += seg_len if right == left else (seg_len + 1)
-        _add_seg(right)
-
-        while left < right and window_chars > max_chars:
-            removed_len = len(segments[left])
-            window_chars -= removed_len + 1
-            _remove_seg(left)
-            left += 1
-
-        if unique_term_weight > 0.0:
-            window_score = (
-                unique_term_weight + (0.6 * unique_bigram_count) + (0.05 * total_term_hits)
-            )
-            if window_score > best_score:
-                best_score = window_score
-                best_span = (left, right)
-                best_terms = tuple(tok for tok in q_weights if tok in term_counts)
+    best_score, best_span, best_terms = select_best_weighted_span(
+        segments, seg_matched_terms, seg_matched_bigrams, q_weights, max_chars
+    )
 
     if best_score <= 0.0:
         joined = " ".join(segments)
@@ -1582,6 +1541,23 @@ def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
         clean_text_fn=strip_citation_markers,
         bidi_trans=_BIDI_AND_CONTROL_TRANS,
     )
+
+
+def _num_fallback_supported(
+    source_text: str,
+    resolved_nums: frozenset[str],
+    unique_q: Sequence[str],
+    slice_substantive_count: int,
+) -> bool:
+    unique_substantive = frozenset(t for t in unique_q if t not in _ACADEMIC_BOILERPLATE_TERMS)
+    if not unique_substantive:
+        return False
+    for seg in _SENTENCE_BREAK_RE.split(unwrap_line_hyphens(source_text)):
+        if seg.strip() and any(num in resolved_nums for num in extract_key_numeric_facts(seg)):
+            seg_sub = len(unique_substantive.intersection(tokenize_academic_terms(seg)))
+            if seg_sub > slice_substantive_count or seg_sub == len(unique_substantive):
+                return True
+    return False
 
 
 def assess_claim_grounding(
@@ -1694,53 +1670,59 @@ def assess_claim_grounding(
     sent_nums = extract_key_numeric_facts(clean_sentence)
     numeric_mismatches: tuple[str, ...] = ()
     peer_nums: set[str] | None = None
+
+    def _filter_missing(primary: frozenset[str]) -> list[str]:
+        nonlocal peer_nums
+        missing = [num for num in sent_nums if num not in primary]
+        if missing and peer_source_texts:
+            if peer_nums is None:
+                peer_nums = set()
+                for peer_sid, peer_text in peer_source_texts:
+                    if isinstance(peer_text, str) and peer_text.strip():
+                        peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
+            missing = [num for num in missing if num not in peer_nums]
+        return missing
+
     if sent_nums:
-        if use_full_source_for_nums or page_text is None:
-            primary_nums = _cached_full_nums(source_id, source_text)
-        else:
-            primary_nums = frozenset(extract_key_numeric_facts(page_text))
-        missing_nums = [num for num in sent_nums if num not in primary_nums]
-        if missing_nums and peer_source_texts:
-            peer_nums = set()
-            for peer_sid, peer_text in peer_source_texts:
-                if isinstance(peer_text, str) and peer_text.strip():
-                    peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
-            missing_nums = [num for num in missing_nums if num not in peer_nums]
-        numeric_mismatches = tuple(missing_nums)
+        primary_nums = (
+            _cached_full_nums(source_id, source_text)
+            if use_full_source_for_nums or page_text is None
+            else frozenset(extract_key_numeric_facts(page_text))
+        )
+        numeric_mismatches = tuple(_filter_missing(primary_nums))
 
     if (
         page_text is not None
         and not page_boundary_explicit
-        and bool(unique_q)
-        and not overlap_terms
+        and ((bool(unique_q) and not overlap_terms) or bool(numeric_mismatches))
     ):
         full_tokens = _cached_full_tokens(source_id, source_text)
         full_overlap = tuple(tok for tok in unique_q if tok in full_tokens)
         full_substantive = tuple(
             tok for tok in full_overlap if tok not in _ACADEMIC_BOILERPLATE_TERMS
         )
-        full_missing: list[str] = []
-        if sent_nums:
-            if use_full_source_for_nums:
-                full_missing = list(numeric_mismatches)
-            else:
-                full_primary_nums = _cached_full_nums(source_id, source_text)
-                full_missing = [num for num in sent_nums if num not in full_primary_nums]
-                if full_missing and peer_source_texts:
-                    if peer_nums is None:
-                        peer_nums = set()
-                        for peer_sid, peer_text in peer_source_texts:
-                            if isinstance(peer_text, str) and peer_text.strip():
-                                peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
-                    full_missing = [num for num in full_missing if num not in peer_nums]
+        full_missing = (
+            list(numeric_mismatches)
+            if not sent_nums or use_full_source_for_nums
+            else _filter_missing(_cached_full_nums(source_id, source_text))
+        )
 
-        num_resolved = bool(numeric_mismatches) and len(full_missing) < len(numeric_mismatches)
+        num_fallback_ok = bool(numeric_mismatches) and (
+            len(full_missing) < len(numeric_mismatches)
+            and _num_fallback_supported(
+                source_text,
+                frozenset(numeric_mismatches) - frozenset(full_missing),
+                unique_q,
+                len(substantive_overlap),
+            )
+        )
         overlap_resolved = bool(unique_q) and not overlap_terms and bool(full_overlap)
-        if num_resolved or overlap_resolved:
+        if num_fallback_ok or overlap_resolved:
             scope_tokens = full_tokens
             overlap_terms = full_overlap
             substantive_overlap = full_substantive
-            numeric_mismatches = tuple(full_missing)
+            if not numeric_mismatches or num_fallback_ok:
+                numeric_mismatches = tuple(full_missing)
             if include_excerpt:
                 passage = extract_best_passage(
                     source_text,

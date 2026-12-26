@@ -35,6 +35,7 @@ from essay_writer.engine.fsm_models import (
     build_voice_targets,
     canonicalize_seed_notes,
     humanize_section_id,
+    merge_section_ordered,
     normalize_slug,
     planned_section_ids,
     resolve_section_heading,
@@ -418,3 +419,69 @@ def test_section_slice_and_commit_result_to_dict() -> None:
     assert res_dict["unanchored_citation_notes"] == [
         {"source_id": "S1", "printed_pages": ["12", "13"]}
     ]
+
+
+def test_merge_section_ordered_precedence_and_duplicate_slug_guard() -> None:
+    req = ("Introduction", "Thermal Performance", "Conclusion")
+    planned = ("thermal-performance", "design-limits")
+
+    secs: tuple[SectionIR, ...] = ()
+    secs = merge_section_ordered(
+        secs,
+        _make_section("extra-a", "Appendix A"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("design-limits", "Design Limits"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("thermal-performance", "Thermal Performance"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("extra-b", "Appendix B"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("conclusion", "Overview Ending"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("intro-alt", "Introduction"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    secs = merge_section_ordered(
+        secs,
+        _make_section("introduction", "Preface"),
+        required_headings=req,
+        planned_ids=planned,
+    )
+    assert [sec.section_id for sec in secs] == [
+        "intro-alt",
+        "thermal-performance",
+        "conclusion",
+        "design-limits",
+        "extra-a",
+        "extra-b",
+        "introduction",
+    ]
+
+    updated = merge_section_ordered(
+        tuple(reversed(secs)),
+        _make_section("design-limits", "Design Limits Updated"),
+        required_headings=(),
+        planned_ids=planned,
+    )
+    assert [sec.section_id for sec in updated[:2]] == ["thermal-performance", "design-limits"]
