@@ -113,9 +113,20 @@ def test_signing_is_followed_by_cosign_verification() -> None:
     assert "--bundle" in verify
     assert f'--certificate-identity "{CERTIFICATE_IDENTITY}"' in verify
     assert f'--certificate-oidc-issuer "{CERTIFICATE_OIDC_ISSUER}"' in verify
-    # The wheel, the sdist, and the checksum file are all verified.
-    for artifact in ('"dist/*.whl"', '"dist/*.tar.gz"', '"dist/SHA256SUMS"'):
+    # The wheel, the sdist, desktop-compat.json, and the checksum file are all verified.
+    for artifact in (
+        '"dist/*.whl"',
+        '"dist/*.tar.gz"',
+        '"dist/desktop-compat.json"',
+        '"dist/SHA256SUMS"',
+    ):
         assert artifact in verify
+    assert _step_index(job, "Generate desktop-compat.json") < _step_index(
+        job, "Generate SHA256SUMS"
+    )
+    assert _step_index(job, "Generate SHA256SUMS") < _step_index(
+        job, "Sign the build artifacts with Sigstore"
+    )
     # The verification runs before the bundles are uploaded, so nothing that
     # does not verify can ship.
     assert _step_index(job, "Sign the build artifacts with Sigstore") < _step_index(

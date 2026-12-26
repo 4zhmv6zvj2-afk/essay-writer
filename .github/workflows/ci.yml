@@ -292,6 +292,8 @@ jobs:
                 MANIFEST.in|\
                 tools/normalize_sdist.py|\
                 tools/reproducible_build.py|\
+                tools/generate_desktop_compat.py|\
+                ui/sources/src/styles.css|\
                 docs/*|\
                 contracts/*|\
                 src/essay_writer/FIRST-RUN.txt|\
@@ -776,8 +778,15 @@ jobs:
           set -euo pipefail
           # Reproducible releases: artifact timestamps come from the commit.
           python tools/reproducible_build.py --outdir dist
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/; found ${#wheels[@]}"
+            exit 1
+          fi
+          python tools/generate_desktop_compat.py --wheel "${wheels[0]}" --output dist/desktop-compat.json
           cd dist
-          sha256sum *.whl *.tar.gz | tee SHA256SUMS
+          sha256sum *.whl *.tar.gz desktop-compat.json | tee SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Install the wheel into a clean virtualenv
         run: |

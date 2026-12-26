@@ -143,6 +143,40 @@ def download_assets(tag: str, repo: str, folder: Path) -> tuple[Path, Path, Path
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         print(f"  got {name} sha256={digest}")
         paths[name] = target
+    compat_name = "desktop-compat.json"
+    sums_text = paths[sums_name].read_text(encoding="utf-8")
+    lists_compat = any(
+        len(parts) == 2 and parts[1].strip().lstrip("*") == compat_name
+        for raw in sums_text.splitlines()
+        if (parts := raw.strip().split(maxsplit=1))
+    )
+    if lists_compat:
+        if gh is not None:
+            subprocess.run(
+                [
+                    gh,
+                    "release",
+                    "download",
+                    tag,
+                    "--repo",
+                    repo,
+                    "--dir",
+                    str(folder),
+                    "--clobber",
+                    "--pattern",
+                    compat_name,
+                ],
+                check=True,
+            )
+        else:
+            url = f"https://github.com/{repo}/releases/download/{tag}/{compat_name}"
+            print(f"download {url}")
+            _download_one(url, folder / compat_name)
+        compat_target = folder / compat_name
+        if not compat_target.is_file():
+            fail(f"download left {compat_name} missing", code=2)
+        compat_digest = hashlib.sha256(compat_target.read_bytes()).hexdigest()
+        print(f"  got {compat_name} sha256={compat_digest}")
     return paths[wheel_name], paths[sdist_name], paths[sums_name]
 
 

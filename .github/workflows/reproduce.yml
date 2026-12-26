@@ -134,6 +134,22 @@ jobs:
       - name: Rebuild the artifacts from the tag
         run: python tools/reproducible_build.py --outdir rebuilt
 
+      - name: Rebuild desktop-compat.json when present in the tag
+        run: |
+          set -euo pipefail
+          if [ -f tools/generate_desktop_compat.py ] && [ -f "${PUBLISHED}/desktop-compat.json" ]; then
+            shopt -s nullglob
+            wheels=(rebuilt/*.whl)
+            if [ "${#wheels[@]}" -ne 1 ]; then
+              echo "::error::expected exactly one wheel in rebuilt/; found ${#wheels[@]}"
+              exit 1
+            fi
+            python tools/generate_desktop_compat.py \
+              --tag "${TAG}" \
+              --wheel "${wheels[0]}" \
+              --output rebuilt/desktop-compat.json
+          fi
+
       - name: Compare the rebuilt hashes with the published SHA256SUMS
         run: |
           set -euo pipefail
@@ -157,7 +173,7 @@ jobs:
           actual = {
               path.name: digest(path)
               for path in sorted(rebuilt.iterdir())
-              if path.suffix in {".whl", ".gz"}
+              if path.suffix in {".whl", ".gz"} or path.name == "desktop-compat.json"
           }
           if not expected:
               print("FAIL: the release's SHA256SUMS lists no artifacts", file=sys.stderr)
