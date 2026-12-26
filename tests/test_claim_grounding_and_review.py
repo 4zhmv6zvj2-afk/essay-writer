@@ -1688,3 +1688,53 @@ def test_semantic_plan_audit_opens_each_cited_pdf_once(
     assert len(captured) == 1
     assert "S1" in captured[0][0]
     assert "12" in captured[0][1]["S1"]
+
+
+def test_heuristic_page_slice_with_overlap_falls_back_for_missing_number_and_centers_excerpt() -> (
+    None
+):
+    iop_style_pdf = (
+        "1\n"
+        "Abstract: thermal cooling performance of urban green roof panels across summer trials.\n"
+        "Summary of cooling panel measurements across monitored urban roof sites.\n"
+        "13\n"
+        "Table 1. Thermal cooling roof panel overview without percentage figures.\n"
+        + ("Additional thermal cooling roof panel commentary on experimental setup. " * 14)
+        + "\n"
+        "14\n"
+        "Measured thermal cooling panels reduced peak roof demand by 34.6% under dry 0.15 m3 m-3 soil.\n"
+    )
+    res_resolved = assess_claim_grounding(
+        "Thermal cooling panels reduced peak roof demand by 35% [@S1, p. 13].",
+        iop_style_pdf,
+        page="13",
+        source_id="S1",
+        max_excerpt_chars=260,
+    )
+    assert res_resolved.support_signal == "grounded"
+    assert res_resolved.match_mode == "keyword"
+    assert res_resolved.numeric_mismatches == ()
+    assert "34.6%" in res_resolved.excerpt
+
+    res_fabricated = assess_claim_grounding(
+        "Thermal cooling panels reduced peak roof demand by 67% [@S1, p. 13].",
+        iop_style_pdf,
+        page="13",
+        source_id="S1",
+    )
+    assert res_fabricated.support_signal == "number_mismatch"
+    assert res_fabricated.numeric_mismatches == ("67%",)
+
+    decimal_doc = (
+        "Table 1. Thermal cooling roof panel summary for urban rooftop stations.\n"
+        + ("General thermal cooling roof panel background notes for summer sites. " * 12)
+        + "\n"
+        "Results show thermal cooling dropped 2.4 C at 0.15 moisture across rooftop stations.\n"
+    )
+    passage = extract_best_passage(
+        decimal_doc,
+        "Thermal cooling dropped 2.4 C at 0.15 moisture across rooftop stations.",
+        max_chars=200,
+    )
+    assert "0.15" in passage.text
+    assert "2.4" in passage.text

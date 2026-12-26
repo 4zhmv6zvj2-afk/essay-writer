@@ -85,6 +85,79 @@ def normalize_slug(text: str) -> str:
     return " ".join(cleaned.split()).casefold()
 
 
+def _match_required_heading_index(
+    section: SectionIR,
+    req_entries: Sequence[tuple[str, str]],
+    *,
+    by_heading_only: bool,
+) -> int | None:
+    heading_exact = " ".join(section.heading.split()).casefold()
+    heading_slug = normalize_slug(section.heading)
+    for idx, (req_exact, req_slug) in enumerate(req_entries):
+        if (heading_exact and heading_exact == req_exact) or (
+            heading_slug and heading_slug == req_slug
+        ):
+            return idx
+    if by_heading_only:
+        return None
+    sid_slug = normalize_slug(section.section_id)
+    if sid_slug:
+        for idx, (_req_exact, req_slug) in enumerate(req_entries):
+            if sid_slug == req_slug:
+                return idx
+    return None
+
+
+def merge_section_ordered(
+    existing_sections: Sequence[SectionIR],
+    new_section: SectionIR,
+    *,
+    required_headings: Sequence[str] = (),
+    planned_ids: Sequence[str] = (),
+) -> tuple[SectionIR, ...]:
+    """Insert or replace ``new_section`` sorted by required headings, planned IDs, then insertion order."""
+    if any(sec.section_id == new_section.section_id for sec in existing_sections):
+        combined = [
+            new_section if sec.section_id == new_section.section_id else sec
+            for sec in existing_sections
+        ]
+    else:
+        combined = [*existing_sections, new_section]
+
+    req_entries = [
+        (" ".join(req.split()).casefold(), normalize_slug(req))
+        for req in required_headings
+        if req.strip()
+    ]
+    planned_index = {sid: idx for idx, sid in enumerate(planned_ids)}
+
+    assigned: dict[int, tuple[int, int, int]] = {}
+    if req_entries:
+        used_req_indices: set[int] = set()
+        for orig_idx, sec in enumerate(combined):
+            req_idx = _match_required_heading_index(sec, req_entries, by_heading_only=True)
+            if req_idx is not None:
+                assigned[orig_idx] = (0, req_idx, orig_idx)
+                used_req_indices.add(req_idx)
+        for orig_idx, sec in enumerate(combined):
+            if orig_idx in assigned:
+                continue
+            req_idx = _match_required_heading_index(sec, req_entries, by_heading_only=False)
+            if req_idx is not None and req_idx not in used_req_indices:
+                assigned[orig_idx] = (0, req_idx, orig_idx)
+                used_req_indices.add(req_idx)
+
+    def _sort_key(item: tuple[int, SectionIR]) -> tuple[int, int, int]:
+        orig_idx, sec = item
+        if orig_idx in assigned:
+            return assigned[orig_idx]
+        if sec.section_id in planned_index:
+            return (1, planned_index[sec.section_id], orig_idx)
+        return (2, orig_idx, orig_idx)
+
+    return tuple(sec for _orig_idx, sec in sorted(enumerate(combined), key=_sort_key))
+
+
 def humanize_section_id(section_id: str) -> str:
     """Convert a section identifier into a readable fallback heading."""
     words = _SLUG_SEP_RE.sub(" ", _SECTION_PREFIX_RE.sub("", section_id.strip())).strip()

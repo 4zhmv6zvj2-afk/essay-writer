@@ -1145,3 +1145,44 @@ def test_negated_framing_clause_before_colon_blocks_but_contrastive_colon_passes
     ]
     for quote, src in allowed_colon_cases:
         assert quote_appears_in_text(quote, src) is True, (quote, src)
+
+
+def test_pdf_bracket_punct_whitespace_and_degree_lookalikes() -> None:
+    assert normalize_quote_text("0.15 m3 m\u20133\n), the cooling") == "0.15 m3 m-3), the cooling"
+    assert normalize_quote_text("0.3 \u25e6C and 1.2 \u00baC and 2.5 \u02daC") == (
+        "0.3 \u00b0c and 1.2 \u00b0c and 2.5 \u00b0c"
+    )
+    assert normalize_quote_text("( cooling ) [ table 1 ] , ; : ! ?") == "(cooling) [table 1],;:!?"
+
+    assert quote_appears_in_text(
+        "0.15 m3 m\u20133), the cooling",
+        "At low moisture (0.15 m3 m\u20133\n), the cooling effect stabilized.",
+    )
+    assert quote_appears_in_text("0.3 \u00b0C", "Mean reduction reached 0.3 \u25e6C at noon.")
+    assert quote_appears_in_text("0.3 \u00b0C", "Mean reduction reached 0.3 \u00baC at noon.")
+    assert quote_appears_in_text("0.3 \u00b0C", "Mean reduction reached 0.3 \u02daC at noon.")
+    assert quote_appears_in_text(
+        "(cooling effect)",
+        "The measured (\ncooling effect\n) remained consistent.",
+    )
+    assert quote_appears_in_text(
+        "[panel A]",
+        "Results for [ panel A ] were stable.",
+    )
+
+    assert not quote_appears_in_text(
+        "0.15 m3 m\u20133), the heating",
+        "At low moisture (0.15 m3 m\u20133\n), the cooling effect stabilized.",
+    )
+    assert not quote_appears_in_text(
+        "the cooling effect stabilized",
+        "The cooling effect did not stabilize.",
+    )
+    assert not quote_appears_in_text(
+        "the cooling effect stabilized.",
+        "Did the cooling effect stabilize ?",
+    )
+    assert not quote_appears_in_text(
+        "0.4 \u00b0C",
+        "Mean reduction reached 0.3 \u25e6C at noon.",
+    )
