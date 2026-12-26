@@ -49,7 +49,7 @@ LIGATURE_SOFT_HYPHEN_TRANS: Final[dict[int, str | None]] = {
 LATIN_TRANSLIT_TABLE: Final[dict[int, str]] = str.maketrans(
     {
         **dict(zip("ØøŁłĐđÐðİıĦħŦŧ", "OoLlDdDdIiHhTt", strict=True)),
-        **{"Þ": "Th", "þ": "th", "ß": "ss", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe"},
+        **{"Þ": "TH", "þ": "th", "ß": "ss", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe"},
     }
 )
 
