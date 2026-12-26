@@ -49,6 +49,25 @@ _W_SDT_CONTENT: Final[str] = f"{{{_W_NS}}}sdtContent"
 _W_FOOTNOTE: Final[str] = f"{{{_W_NS}}}footnote"
 _W_ENDNOTE: Final[str] = f"{{{_W_NS}}}endnote"
 _W_TYPE: Final[str] = f"{{{_W_NS}}}type"
+_W_PPR: Final[str] = f"{{{_W_NS}}}pPr"
+_W_PB_BEFORE: Final[str] = f"{{{_W_NS}}}pageBreakBefore"
+_W_VAL: Final[str] = f"{{{_W_NS}}}val"
+_W_BR: Final[str] = f"{{{_W_NS}}}br"
+_W_T: Final[str] = f"{{{_W_NS}}}t"
+_W_NBH: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
+SKIP_REVISION_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        f"{{{_W_NS}}}del",
+        f"{{{_W_NS}}}moveFrom",
+        _W_PPR,
+        f"{{{_W_NS}}}rPr",
+        f"{{{_W_NS}}}delText",
+        f"{{{_W_NS}}}instrText",
+        f"{{{_W_NS}}}fldData",
+        f"{{{_W_NS}}}rt",
+        "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
+    }
+)
 MAX_SDT_DEPTH: Final[int] = 16
 _NOTE_SEPARATOR_TYPES: Final[frozenset[str]] = frozenset({"separator", "continuationSeparator"})
 NOTE_PART_SPECS: Final[tuple[tuple[str, str], ...]] = (
@@ -338,6 +357,55 @@ def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str,
                 yield from _walk_block_container(sdt_content, depth + 1)
 
 
+def _iter_sdt_children(container: Any, target_tag: str, depth: int = 0) -> Iterator[Any]:
+    if depth > MAX_SDT_DEPTH:
+        return
+    for child in container:
+        tag = getattr(child, "tag", None)
+        if tag == target_tag:
+            yield child
+        elif tag == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                yield from _iter_sdt_children(sdt_content, target_tag, depth + 1)
+
+
+def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
+    """Return ``(break_before, break_after)`` for inline ``w:br w:type='page'`` or ``pageBreakBefore``."""
+    break_before = False
+    break_after = False
+    seen_text = False
+    p_pr = p_el.find(_W_PPR)
+    if p_pr is not None:
+        pb_el = p_pr.find(_W_PB_BEFORE)
+        if pb_el is not None:
+            pb_val = str(pb_el.get(_W_VAL) or "").strip().casefold()
+            if pb_val not in {"0", "false", "off"}:
+                break_before = True
+
+    def _walk(node: Any, depth: int = 0) -> None:
+        nonlocal break_before, break_after, seen_text
+        if depth > 64:
+            return
+        for child in node:
+            tag = getattr(child, "tag", None)
+            if tag in SKIP_REVISION_TAGS or (tag == _W_P and child is not p_el):
+                continue
+            if tag == _W_BR and child.get(_W_TYPE) == "page":
+                if not seen_text:
+                    break_before = True
+                else:
+                    break_after = True
+            elif (tag == _W_T and child.text and child.text.strip()) or tag == _W_NBH:
+                seen_text = True
+                break_after = False
+            else:
+                _walk(child, depth + 1)
+
+    _walk(p_el)
+    return break_before, break_after
+
+
 def iter_body_blocks(document: Any) -> Iterator[tuple[str, Any]]:
     """Yield ``("p", <w:p>)`` and ``("tbl", <w:tbl>)`` children of a document body in order."""
     doc_el = getattr(document, "element", None)
@@ -372,9 +440,9 @@ def iter_table_row_paragraphs(
         nonlocal emitted
         if depth > MAX_SDT_DEPTH:
             return
-        for tr in node.findall(_W_TR):
+        for tr in _iter_sdt_children(node, _W_TR, depth):
             row_cells: list[tuple[Any, ...]] = []
-            for tc in tr.findall(_W_TC):
+            for tc in _iter_sdt_children(tr, _W_TC, depth):
                 if tc in seen:
                     continue
                 seen.add(tc)
@@ -422,8 +490,7 @@ def extract_docx_note_paragraphs_from_bytes(raw_bytes: bytes) -> tuple[Any, ...]
                     note_type = str(note_el.get(_W_TYPE) or "").strip()
                     if note_type in _NOTE_SEPARATOR_TYPES:
                         continue
-                    for p_el in note_el.findall(_W_P):
-                        paragraphs.append(p_el)
+                    paragraphs.extend(note_el.findall(_W_P))
     except (zipfile.BadZipFile, KeyError, OSError):
         return ()
     return tuple(paragraphs)

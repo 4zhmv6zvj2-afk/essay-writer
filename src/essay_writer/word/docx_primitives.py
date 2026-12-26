@@ -31,11 +31,13 @@ from essay_writer.word.docx_ooxml import (
     MAX_DOCX_MEMBER_BYTES,
     MAX_DOCX_RELS_ENTRIES,
     MAX_DOCX_TABLE_CELLS,
+    SKIP_REVISION_TAGS,
     extract_docx_note_paragraphs_from_bytes,
     find_zip_member,
     iter_body_blocks,
     iter_note_part_roots,
     iter_table_row_paragraphs,
+    paragraph_page_break_flags,
     parse_xml_safe,
     read_zip_member_bounded,
     strip_control_and_bidi,
@@ -84,6 +86,7 @@ _REEXPORTED_OOXML = (
     extract_docx_note_paragraphs_from_bytes,
     iter_body_blocks,
     iter_table_row_paragraphs,
+    paragraph_page_break_flags,
 )
 _find_zip_member = find_zip_member
 
@@ -193,12 +196,6 @@ def paragraph_style_name(
     return style_names[sid] if style_names is not None and sid in style_names else sid
 
 
-def tc_text(tc: Any) -> str:
-    """Extract revision-aware paragraph text from one <w:tc> element without calling row.cells."""
-    paragraphs = [paragraph_text(p_el) for p_el in tc.findall(qn("w:p"))]
-    return "\n".join(paragraphs)
-
-
 def extract_docx_text(path: Path) -> str:
     """Read a Word document in body order, emitting each table row as a pipe-delimited line."""
     document = open_docx_safe(path)
@@ -212,31 +209,22 @@ def extract_docx_text(path: Path) -> str:
             if total_chars >= MAX_DOCX_TEXT_CHARS:
                 return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
         elif kind == "tbl":
-            # Strong references to <w:tc> elements prevent CPython lxml proxy id reuse.
-            seen_cells: set[Any] = set()
-            emitted_cells = 0
-            for tr in getattr(block, "tr_lst", ()):
-                row_cells: list[str] = []
-                for tc in getattr(tr, "tc_lst", ()):
-                    if tc in seen_cells:
-                        continue
-                    seen_cells.add(tc)
-                    emitted_cells += 1
-                    if emitted_cells > MAX_DOCX_TABLE_CELLS:
-                        break
-                    raw_cell = tc_text(tc)
-                    cell_clean = " ".join(
-                        part.strip() for part in raw_cell.splitlines() if part.strip()
+            for row_cells_ps in iter_table_row_paragraphs(block):
+                row_cells = [
+                    " ".join(
+                        part.strip()
+                        for p_el in cell_ps
+                        for part in paragraph_text(p_el).splitlines()
+                        if part.strip()
                     )
-                    row_cells.append(cell_clean)
-                if row_cells and any(row_cells):
+                    for cell_ps in row_cells_ps
+                ]
+                if any(row_cells):
                     line = " | ".join(row_cells)
                     chunks.append(line)
                     total_chars += len(line) + 1
                     if total_chars >= MAX_DOCX_TEXT_CHARS:
                         return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-                if emitted_cells >= MAX_DOCX_TABLE_CELLS:
-                    break
     return "\n".join(chunks)
 
 
@@ -483,19 +471,10 @@ _W_FLD_SIMPLE = qn("w:fldSimple")
 _W_INSTR_ATTR = qn("w:instr")
 _W_INSTR_TEXT = qn("w:instrText")
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-SKIP_REVISION_TAGS = frozenset(
-    {
-        qn("w:del"),
-        qn("w:moveFrom"),
-        qn("w:pPr"),
-        qn("w:rPr"),
-        qn("w:delText"),
-        _W_INSTR_TEXT,
-        qn("w:fldData"),
-        "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
-    }
-)
-_SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT}
+_W_DEL = qn("w:del")
+_W_MOVE_FROM = qn("w:moveFrom")
+_DELETED_CONTAINER_TAGS = frozenset({_W_DEL, _W_MOVE_FROM})
+_SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT, _W_DEL, _W_MOVE_FROM}
 COVER_WORD_COUNT_RE = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 
 
@@ -531,21 +510,16 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
     instr_parts: list[str] = []
     result_parts: list[str] = []
 
-    def _walk(node: Any, xml_depth: int = 0) -> None:
+    def _walk(node: Any, xml_depth: int = 0, *, in_deleted: bool = False) -> None:
         nonlocal depth, in_result
         if xml_depth > _MAX_XML_WALK_DEPTH:
             return
         tag = getattr(node, "tag", None)
         if tag in _SKIP_REVISION_TAGS_KEEP_INSTR or (tag == _W_P and node is not p_el):
             return
-        if tag == _W_FLD_SIMPLE:
-            instr = str(node.get(_W_INSTR_ATTR) or "")
-            if "CITATION" in instr.upper():
-                if depth == 0:
-                    chunks.append(" ")
-                return
+        if tag in _DELETED_CONTAINER_TAGS:
             for child in node:
-                _walk(child, xml_depth + 1)
+                _walk(child, xml_depth + 1, in_deleted=True)
             return
         if tag == _W_FLD_CHAR:
             kind = node.get(_W_FLD_CHAR_TYPE)
@@ -568,25 +542,28 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
                     result_parts.clear()
                     in_result = False
             return
-        if tag == _W_INSTR_TEXT:
+        if in_deleted:
+            if tag != _W_FLD_SIMPLE:
+                for child in node:
+                    _walk(child, xml_depth + 1, in_deleted=True)
+            return
+        if tag == _W_FLD_SIMPLE:
+            if "CITATION" in str(node.get(_W_INSTR_ATTR) or "").upper():
+                if depth == 0:
+                    chunks.append(" ")
+                return
+        elif tag == _W_INSTR_TEXT:
             if depth == 1 and not in_result and node.text:
                 instr_parts.append(node.text)
             return
-        if tag == _W_T:
-            if node.text:
-                if depth > 0:
-                    if in_result:
-                        result_parts.append(node.text)
-                else:
-                    chunks.append(node.text)
-            return
-        if tag in (_W_TAB, _W_BR, _W_CR, _W_NO_BREAK_HYPHEN):
-            piece = "-" if tag == _W_NO_BREAK_HYPHEN else ("\t" if tag == _W_TAB else "\n")
-            if depth > 0:
-                if in_result:
-                    result_parts.append(piece)
-            else:
-                chunks.append(piece)
+        elif tag == _W_T or tag in (_W_TAB, _W_BR, _W_CR, _W_NO_BREAK_HYPHEN):
+            piece = (
+                node.text
+                if tag == _W_T
+                else ("-" if tag == _W_NO_BREAK_HYPHEN else ("\t" if tag == _W_TAB else "\n"))
+            )
+            if piece and (depth == 0 or in_result):
+                (chunks if depth == 0 else result_parts).append(piece)
             return
         for child in node:
             _walk(child, xml_depth + 1)
@@ -615,20 +592,7 @@ def paragraph_text(paragraph: Any, *, exclude_citation_fields: bool = False) -> 
 
 def is_page_break_paragraph(p_el: Any) -> bool:
     """True when a paragraph is an empty cover page break (w:br w:type='page')."""
-    if paragraph_text(p_el).strip():
-        return False
-    w_type = qn("w:type")
-    stack = [p_el]
-    while stack:
-        node = stack.pop()
-        for child in node:
-            tag = getattr(child, "tag", None)
-            if tag in SKIP_REVISION_TAGS:
-                continue
-            if tag == _W_BR and child.get(w_type) == "page":
-                return True
-            stack.append(child)
-    return False
+    return not paragraph_text(p_el).strip() and paragraph_page_break_flags(p_el)[0]
 
 
 @dataclass(frozen=True)
@@ -647,34 +611,41 @@ def extract_docx_body(
 ) -> DocxBodyExtract:
     """Extract body prose and sections omitting cover, headings, deletions, and References."""
     style_names = docx_style_names(document)
-    paras = list(document.paragraphs)
+    p_els = [node for kind, node in iter_body_blocks(document) if kind == "p"]
 
     def _norm_key(value: str) -> str:
         return " ".join(value.split()).casefold()
 
     start = 0
     non_empty_seen = 0
-    for idx, para in enumerate(paras):
-        if is_page_break_paragraph(para._p):
-            start = idx + 1
-            break
-        visible = paragraph_text(para._p).strip()
+    for idx, p_el in enumerate(p_els):
+        break_before, break_after = paragraph_page_break_flags(p_el)
+        visible = paragraph_text(p_el).strip()
         if not visible:
+            if break_before:
+                start = idx + 1
+                break
             continue
-        style_name = paragraph_style_name(para, style_names)
+        if break_before and non_empty_seen > 0:
+            start = idx
+            break
+        style_name = paragraph_style_name(p_el, style_names)
         if (
             style_name.casefold().startswith("heading")
             or is_reference_heading(visible)
             or (known_headings and _norm_key(visible) in known_headings)
         ):
             break
+        if break_after:
+            start = idx + 1
+            break
         non_empty_seen += 1
         if non_empty_seen >= 25:
             break
     if start == 0:
         non_empty_idx = 0
-        for idx, para in enumerate(paras):
-            visible = paragraph_text(para._p).strip()
+        for idx, p_el in enumerate(p_els):
+            visible = paragraph_text(p_el).strip()
             if not visible:
                 continue
             if COVER_WORD_COUNT_RE.match(visible):
@@ -701,13 +672,13 @@ def extract_docx_body(
                 }
             )
 
-    for para in paras[start:]:
-        visible = paragraph_text(para._p).strip()
+    for p_el in p_els[start:]:
+        visible = paragraph_text(p_el).strip()
         if not visible:
             continue
         if is_reference_heading(visible):
             break
-        style_name = paragraph_style_name(para, style_names)
+        style_name = paragraph_style_name(p_el, style_names)
         is_heading = style_name.casefold().startswith("heading") or (
             bool(known_headings) and _norm_key(visible) in known_headings
         )
@@ -721,7 +692,7 @@ def extract_docx_body(
             continue
         with_cites.append(visible)
         sec_chunks.append(visible)
-        no_cite = paragraph_text(para._p, exclude_citation_fields=True).strip()
+        no_cite = paragraph_text(p_el, exclude_citation_fields=True).strip()
         if no_cite:
             without_cites.append(no_cite)
             sec_chunks_no_cite.append(no_cite)
