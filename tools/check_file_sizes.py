@@ -66,7 +66,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/domain/claim_audit.py": 1354,
     "src/essay_writer/domain/consistency.py": 1433,
     "src/essay_writer/domain/ir.py": 1538,
-    "src/essay_writer/domain/manuscript_codec.py": 1820,
     "src/essay_writer/domain/stylometry.py": 1483,
     "src/essay_writer/domain/stylometry_cleaning.py": 514,
     "src/essay_writer/engine/add_pdf.py": 821,
