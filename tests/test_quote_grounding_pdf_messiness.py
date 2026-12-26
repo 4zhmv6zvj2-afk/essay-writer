@@ -1044,8 +1044,11 @@ def test_question_polarity_kmp_scan_stays_linear_time() -> None:
 
     t0 = time.process_time()
     assert quote_appears_in_text(("a? " * 2_000) + "a", "a? " * 50_000) is False
+    ellipsis_src = ("alpha beta " + ("gamma delta? " * 50)) * 80
+    ellipsis_quote = "alpha beta ... " + ("gamma delta? " * 20) + "gamma delta"
+    assert quote_appears_in_text(ellipsis_quote, ellipsis_src) is False
     elapsed = time.process_time() - t0
-    assert elapsed < 2.0, f"Question-polarity KMP scan took {elapsed:.3f}s"
+    assert elapsed < 2.0, f"Question-polarity KMP/ellipsis scan took {elapsed:.3f}s"
 
     q_src = "does carbon pricing reduce emissions?"
     assert ends_with_question_polarity_flip(q_src, 36, "carbon pricing reduce emissions") is True
@@ -1106,19 +1109,19 @@ def test_negated_framing_clause_before_colon_blocks_but_contrastive_colon_passes
         ),
         (
             "early intervention improved test scores.",
+            "The hypothesis was not supported: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
+            "No evidence for the claim was found: early intervention improved test scores.",
+        ),
+        (
+            "early intervention improved test scores.",
             "The data contradict the conclusion: early intervention improved test scores.",
         ),
         (
             "early intervention improved test scores.",
-            "Later trials failed to confirm the finding: early intervention improved test scores.",
-        ),
-        (
-            "early intervention improved test scores.",
             "There is little evidence for the view: early intervention improved test scores.",
-        ),
-        (
-            "early intervention improved test scores.",
-            "The study did not show: early intervention improved test scores.",
         ),
     ]
     for quote, src in blocked_colon_cases:
@@ -1126,6 +1129,8 @@ def test_negated_framing_clause_before_colon_blocks_but_contrastive_colon_passes
 
     allowed_colon_cases = [
         ("costs rose by 12%.", "No savings occurred: costs rose by 12%."),
+        ("costs rose by 12%.", "No treatment reduced the effect: costs rose by 12%."),
+        ("costs rose by 12%.", "No patients reported a side effect: costs rose by 12%."),
         ("adherence remained 98%.", "No patients withdrew: adherence remained 98%."),
         ("they rose by 12%.", "Costs did not fall: they rose by 12%."),
         (

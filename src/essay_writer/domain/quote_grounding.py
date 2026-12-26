@@ -74,82 +74,11 @@ _HANGING_NEGATION_BEFORE_COLON_RE: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:{_CLAUSE_NEGATION_BODY})(?:\s+(?:of|for|that))?\s*$",
     re.IGNORECASE,
 )
-_NEGATED_COLON_FRAMING_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "claim",
-        "claims",
-        "hypothesis",
-        "hypotheses",
-        "finding",
-        "findings",
-        "conclusion",
-        "conclusions",
-        "view",
-        "views",
-        "argument",
-        "arguments",
-        "assumption",
-        "assumptions",
-        "model",
-        "models",
-        "theory",
-        "theories",
-        "prediction",
-        "predictions",
-        "proposal",
-        "proposals",
-        "statement",
-        "statements",
-        "result",
-        "results",
-        "effect",
-        "effects",
-        "notion",
-        "notions",
-        "idea",
-        "ideas",
-        "assertion",
-        "assertions",
-        "premise",
-        "premises",
-        "proposition",
-        "propositions",
-        "thesis",
-        "theses",
-        "belief",
-        "beliefs",
-        "expectation",
-        "expectations",
-        "explanation",
-        "explanations",
-        "interpretation",
-        "interpretations",
-        "contention",
-        "contentions",
-        "conjecture",
-        "conjectures",
-        "following",
-        "evidence",
-        "proof",
-        "support",
-        "basis",
-        "show",
-        "find",
-        "confirm",
-        "demonstrate",
-        "prove",
-        "establish",
-        "indicate",
-        "suggest",
-        "conclude",
-        "verify",
-        "validate",
-        "replicate",
-        "reproduce",
-    }
-)
-_NEGATED_COLON_TAIL_MODIFIERS: Final[frozenset[str]] = frozenset(
-    {"below", "above", "here", "that", "of", "for"}
+_PROPOSITIONAL_COLON_NOUN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:claims?|hypothes(?:is|es)|thes(?:is|es)|assertions?|arguments?|"
+    r"assumptions?|premises?|propositions?|predictions?|contentions?|"
+    r"conclusions?|beliefs?|views?|notions?|ideas?)\b",
+    re.IGNORECASE,
 )
 _ELLIPSIS_NEGATION_CUES: Final[tuple[str, ...]] = (
     *_CLAUSE_NEGATION_CUES,
@@ -297,15 +226,10 @@ def contains_negation_cue(text: str) -> bool:
 def _preserves_negation_across_colon(pre_colon: str) -> bool:
     if not _has_real_negation(_CLAUSE_NEGATION_RE, pre_colon):
         return False
-    if _HANGING_NEGATION_BEFORE_COLON_RE.search(pre_colon) is not None:
-        return True
-    parts = pre_colon.rstrip(_QUOTE_TRAILING_CLOSERS).rsplit(None, 2)
-    if not parts:
-        return False
-    tail = parts[-1].casefold().strip(",;\"'\u201c\u2018([{")
-    if tail in _NEGATED_COLON_TAIL_MODIFIERS and len(parts) >= 2:
-        tail = parts[-2].casefold().strip(",;\"'\u201c\u2018([{")
-    return tail in _NEGATED_COLON_FRAMING_WORDS
+    return (
+        _HANGING_NEGATION_BEFORE_COLON_RE.search(pre_colon) is not None
+        or _PROPOSITIONAL_COLON_NOUN_RE.search(pre_colon) is not None
+    )
 
 
 def has_preceding_negation_cue(norm_source: str, match_pos: int, norm_quote: str) -> bool:
