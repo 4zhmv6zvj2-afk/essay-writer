@@ -27,6 +27,7 @@ from essay_writer.word.docx_primitives import (
     strip_control_and_bidi,
     style_document,
 )
+from essay_writer.workspace.paths import is_allowed_os_link, is_link
 
 MAX_SECTIONS: Final[int] = 200
 MAX_PARAGRAPHS_PER_SECTION: Final[int] = 500
@@ -41,7 +42,6 @@ _XML_SPACE: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\w+(?:[-'\u2019]\w+)*|[^\w\s]|\s+")
 _WORD_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"\w")
 _DEL_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(\n|\t)")
-_OS_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 
 @dataclass(frozen=True)
@@ -94,12 +94,11 @@ def _clean_date(date_utc: str | None) -> str:
 
 def _refuse_symlink_destination(path: Path) -> None:
     target = Path(path)
-    if target.is_symlink():
+    if is_link(target):
         raise OSError(f"Track Changes target cannot be a symlink: {target.name}")
     cur = target.parent
     while True:
-        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _OS_ROOT_SYMLINKS
-        if cur.is_symlink() and not is_os_root_link:
+        if is_link(cur) and not is_allowed_os_link(cur):
             raise OSError(f"Track Changes destination cannot live under a symlink: {cur.name}")
         if cur.parent == cur:
             break

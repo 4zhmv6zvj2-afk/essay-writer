@@ -47,7 +47,7 @@ from essay_writer.workspace.delete_ledger import (
 from essay_writer.workspace.delete_ledger import (
     verify_and_consume_delete_preview_ledger as _verify_and_consume_delete_preview_ledger,
 )
-from essay_writer.workspace.durable import replace_bytes, replace_text, repo_save_refused
+from essay_writer.workspace.durable import is_link, replace_bytes, replace_text, repo_save_refused
 from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
 from essay_writer.workspace.paths import (
     ESSAY_ID,
@@ -217,7 +217,7 @@ def rewrite_sequence_tree(root: Path, replacements: list[tuple[str, str]]) -> No
     if not root.is_dir() or not replacements:
         return
     text_suffixes = {".md", ".txt", ".csv", ".html", ".htm"}
-    files = [path for path in root.rglob("*") if not path.is_symlink() and path.is_file()]
+    files = [path for path in root.rglob("*") if not is_link(path) and path.is_file()]
     for path in files:
         suffix = path.suffix.lower()
         if suffix == ".json":
@@ -287,7 +287,7 @@ def archive_module_direct(module: str) -> dict[str, Any]:
             next="Give a valid module code, then ask to archive it again.",
         )
     mod_dir = essay_dir(module)
-    if mod_dir.is_symlink():
+    if is_link(mod_dir):
         raise OSError("Module folder cannot be a symlink.")
     blocked = guard_write_door(mod_dir)
     if blocked:
@@ -305,7 +305,7 @@ def archive_module_direct(module: str) -> dict[str, Any]:
             next="No change is needed; unarchive the module if you want to work on it again.",
         )
     path = archived_path(module)
-    if path.is_symlink():
+    if is_link(path):
         raise OSError("Archive marker cannot be a symlink.")
     snapshot = _snapshot(module)
     marker = {
@@ -334,7 +334,7 @@ def unarchive_module_direct(module: str) -> dict[str, Any]:
             next="Give a valid module code, then ask to unarchive it again.",
         )
     mod_dir = essay_dir(module)
-    if mod_dir.is_symlink():
+    if is_link(mod_dir):
         raise OSError("Module folder cannot be a symlink.")
     blocked = guard_write_door(mod_dir)
     if blocked:
@@ -346,7 +346,7 @@ def unarchive_module_direct(module: str) -> dict[str, Any]:
             next="No change is needed; this module is already active.",
         )
     path = archived_path(module)
-    if path.is_symlink():
+    if is_link(path):
         raise OSError("Archive marker cannot be a symlink.")
     snapshot = _snapshot(module)
     path.unlink()
@@ -435,7 +435,7 @@ def _validate_local_file(
     cur = path
     while True:
         is_os_root_link = cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
-        if cur.is_symlink() and not is_os_root_link:
+        if is_link(cur) and not is_os_root_link:
             return None, "Symbolic links cannot be removed."
         if cur.parent == cur:
             break
@@ -679,7 +679,7 @@ def vnext_project_delete(
                 is_os_root_link = (
                     cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
                 )
-                if cur.is_symlink() and not is_os_root_link:
+                if is_link(cur) and not is_os_root_link:
                     return _decline(
                         "local-paths",
                         "Symbolic links cannot be removed.",
@@ -781,7 +781,7 @@ def vnext_upload_unassigned(
         source = confine(src_root, cleaned_name)
     except ValueError:
         return _decline("intake", "That file path is not valid.", next="Check the filename.")
-    if source.is_symlink() or not source.is_file():
+    if is_link(source) or not source.is_file():
         return _decline(
             "intake",
             say(f"Could not find {cleaned_name} in your unassigned uploads folder."),

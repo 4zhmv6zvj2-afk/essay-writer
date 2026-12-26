@@ -46,6 +46,7 @@ from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.paths import (
     confine,
+    is_link,
     local_pack_names,
     locator_target,
     sequence_write_error,
@@ -908,7 +909,7 @@ def _draft_for_preview_fingerprint(
     if not folder.is_dir():
         return None
     for path in sorted(folder.glob("*.json")):
-        if path.is_symlink() or not path.is_file() or path.name.endswith(".tmp"):
+        if is_link(path) or not path.is_file() or path.name.endswith(".tmp"):
             continue
         record = load_draft_by_digest(essay_id, tool, path.stem)
         if record is None or record.get("consumed") is True:
@@ -931,14 +932,13 @@ def _current_files_hashes(essay_id: str, expected_files: dict[str, Any]) -> dict
             continue
         path = None
         try:
-            _kind, resolved = locator_target(essay_id, locator)
-            path = resolved
+            _kind, path = locator_target(essay_id, locator)
         except ValueError:
             try:
                 path = confine(root, locator)
             except ValueError:
                 path = None
-        if path is None or path.is_symlink() or not path.is_file():
+        if path is None or is_link(path) or not path.is_file():
             current[locator] = "<missing>"
             continue
         try:

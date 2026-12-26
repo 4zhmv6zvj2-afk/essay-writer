@@ -771,13 +771,13 @@ def roll_forward_sequence(
 
     if versions_dir.is_dir():
         for entry in versions_dir.iterdir():
-            if entry.is_symlink():
+            if is_link(entry):
                 raise ValueError(
                     "Cannot roll forward through a symbolic link in the essay workspace."
                 )
 
     src_db = src_dir / SEQUENCE_DB_NAME
-    if src_db.is_symlink():
+    if is_link(src_db):
         raise OSError(f"{SEQUENCE_DB_NAME} cannot be a symlink.")
     if not src_db.is_file():
         raise FileNotFoundError(src_db)
@@ -808,7 +808,7 @@ def roll_forward_sequence(
             raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
         if versions_dir.is_dir():
             for entry in versions_dir.iterdir():
-                if entry.is_symlink():
+                if is_link(entry):
                     raise ValueError(
                         "Cannot roll forward through a symbolic link in the essay workspace."
                     )
@@ -888,7 +888,7 @@ def roll_forward_sequence(
             )
 
             staging_lock = staging / ".sequence.db.lock"
-            if staging_lock.is_file() and not staging_lock.is_symlink():
+            if staging_lock.is_file() and not is_link(staging_lock):
                 staging_lock.unlink()
 
             os.replace(staging, dst_dir)
@@ -1188,10 +1188,10 @@ def prepare_roll_forward_plan(
     versions_dir = mod_dir / "versions"
     src_dir = sequence_dir(module, parent_num)
     if (
-        mod_dir.is_symlink()
-        or versions_dir.is_symlink()
-        or src_dir.is_symlink()
-        or ws_root.is_symlink()
+        is_link(mod_dir)
+        or is_link(versions_dir)
+        or is_link(src_dir)
+        or is_link(ws_root)
         or has_symlink_ancestor(src_dir)
     ):
         raise OSError("Cannot roll forward through a symbolic link in the essay workspace.")
@@ -1279,7 +1279,7 @@ def execute_roll_forward_payload(
     saved_archived_bytes: bytes | None = None
     marker_path = archived_path(module)
     if kind == "reopen_module_roll_forward" and is_archived(module):
-        if marker_path.is_symlink() or has_symlink_ancestor(marker_path):
+        if is_link(marker_path) or has_symlink_ancestor(marker_path):
             raise OSError("Archive marker cannot be a symlink.")
         saved_archived_bytes = marker_path.read_bytes()
         unarch = unarchive_module_direct(module)

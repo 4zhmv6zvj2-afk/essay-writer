@@ -82,7 +82,7 @@ from essay_writer.workspace.known_paths import (
     allow_research_path,
     research_file,
 )
-from essay_writer.workspace.paths import relative, work_dir, workspace_root
+from essay_writer.workspace.paths import is_link, relative, work_dir, workspace_root
 from essay_writer.workspace.roll_forward import without_keepers
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -410,7 +410,7 @@ def write_download_deliverables(
 def _write_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     target = Path(path)
     refuse_repo_write(target)
-    if target.is_symlink():
+    if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")
     target.parent.mkdir(parents=True, exist_ok=True)
     buffer = io.BytesIO()
@@ -798,7 +798,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
 def open_critical_markdown(path: Path, essay_id: str | None = None) -> str:
     """Read the critical review markdown from disk. The note is not kept from memory alone."""
-    if path.is_symlink():
+    if is_link(path):
         return ""
     if essay_id:
         if research_file(essay_id, str(path)) is None:
@@ -847,7 +847,7 @@ def ship_4b(
     reviews_root = folder.resolve()
 
     def _in_reviews(candidate: Path | None, *, suffix: str) -> Path | None:
-        if candidate is None or candidate.is_symlink():
+        if candidate is None or is_link(candidate):
             return None
         if candidate.suffix.casefold() != suffix:
             return None

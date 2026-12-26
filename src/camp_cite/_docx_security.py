@@ -387,7 +387,7 @@ def _fsync_dir(directory: Path) -> None:
 
 
 def _target_file_mode(dest: Path, *, overwrite: bool) -> int:
-    if overwrite and not dest.is_symlink():
+    if overwrite and not _is_link(dest):
         try:
             if dest.is_file():
                 return stat.S_IMODE(dest.stat().st_mode)

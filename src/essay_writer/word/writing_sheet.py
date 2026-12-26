@@ -65,12 +65,7 @@ from essay_writer.workspace.durable import (
     refuse_repo_write,
     replace_bytes,
 )
-from essay_writer.workspace.paths import (
-    relative,
-    uploads_dir,
-    work_dir,
-    workspace_root,
-)
+from essay_writer.workspace.paths import is_link, relative, uploads_dir, work_dir, workspace_root
 from essay_writer.workspace.voice_profile import (
     PRESETS,
     load_voice_profile,
@@ -435,7 +430,7 @@ def _build_writing_sheet_document(
 
 def _existing_sheet_with_prose(path: Path | None) -> tuple[bytes, int] | None:
     """Return ``(raw_bytes, total_words)`` when ``path`` is a regular writing sheet with student prose."""
-    if path is None or path.is_symlink() or not path.is_file():
+    if path is None or is_link(path) or not path.is_file():
         return None
     try:
         raw = read_docx_bytes_bounded(path)
@@ -451,7 +446,7 @@ def _existing_sheet_with_prose(path: Path | None) -> tuple[bytes, int] | None:
 def _unique_backup_path(folder: Path, stem: str) -> Path:
     candidate = folder / f"{stem}.docx"
     counter = 1
-    while candidate.exists() or candidate.is_symlink():
+    while candidate.exists() or is_link(candidate):
         candidate = folder / f"{stem}-{counter}.docx"
         counter += 1
     return candidate
@@ -504,7 +499,7 @@ def write_writing_sheet(
     """Write ``writing-sheet.docx`` atomically under ``work_dir(essay_id)``."""
     destination = work_dir(essay_id) / WRITING_SHEET_NAME
     refuse_repo_write(destination)
-    if destination.is_symlink():
+    if is_link(destination):
         raise ValueError("Word document destination must not be a symlink.")
     if backup_existing:
         _backup_existing_writing_sheets(essay_id, include_mac=False)
@@ -558,13 +553,13 @@ def _resolve_import_source(
     if source_path is None or (isinstance(source_path, str) and not source_path.strip()):
         work_copy = seq_dir / WRITING_SHEET_NAME
         mac_copy = (mac_dir / WRITING_SHEET_NAME) if mac_dir is not None else None
-        if work_copy.is_symlink():
+        if is_link(work_copy):
             return None, refuse(
                 "writing-sheet",
                 "The saved writing sheet is a symbolic link and cannot be imported.",
                 next="Save a regular writing-sheet.docx file, then try importing again.",
             )
-        if mac_copy is not None and mac_copy.is_symlink():
+        if mac_copy is not None and is_link(mac_copy):
             return None, refuse(
                 "writing-sheet",
                 "The Documents writing sheet copy is a symbolic link and cannot be imported.",
@@ -620,7 +615,7 @@ def _resolve_import_source(
 
     chosen: Path | None = None
     for item in candidates:
-        if item.is_symlink() or item.exists():
+        if is_link(item) or item.exists():
             chosen = item
             break
     if chosen is None:
@@ -629,7 +624,7 @@ def _resolve_import_source(
             "That writing sheet file could not be found.",
             next="Check that your writing-sheet.docx is saved, then try importing again.",
         )
-    if chosen.is_symlink():
+    if is_link(chosen):
         return None, refuse(
             "writing-sheet",
             "Writing sheet files cannot be symbolic links.",
@@ -689,10 +684,10 @@ def create_writing_sheet_docx(
         raise ValueError("Send voice_hint as plain text.")
     normalized_sections = _normalize_sections(sections)
     folder = Path(dest_dir) if dest_dir is not None else work_dir(essay_id)
-    if folder.is_symlink():
+    if is_link(folder):
         raise OSError("The essay folder cannot be a symlink.")
     destination = folder / WRITING_SHEET_NAME
-    if destination.is_symlink():
+    if is_link(destination):
         raise OSError("The writing sheet destination cannot be a symlink.")
     refuse_repo_write(destination)
     clean_title = document_title(_clean_text(title), fallback="Writing sheet")
@@ -753,7 +748,7 @@ def read_writing_sheet_docx(
     chosen: Path | None = None
     if base_dir is not None and source_path is None:
         candidate = Path(base_dir) / WRITING_SHEET_NAME
-        if candidate.is_symlink():
+        if is_link(candidate):
             raise OSError("The writing sheet file cannot be a symlink.")
         if not candidate.is_file():
             raise FileNotFoundError(candidate)

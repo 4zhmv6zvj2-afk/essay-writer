@@ -19,7 +19,7 @@ from essay_writer.research.sources import (
 )
 from essay_writer.student_voice import say
 from essay_writer.workspace.durable import file_lock, replace_text
-from essay_writer.workspace.paths import uploads_dir, work_dir
+from essay_writer.workspace.paths import is_link, uploads_dir, work_dir
 
 STATE_NAME = "download-run.json"
 _STATE_LOCK = "download-run.json.lock"
@@ -211,10 +211,10 @@ def load_download_state(
 def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
     """Persist open-copy download state to the sequence folder under repo write guards."""
     path = download_state_path(essay_id)
-    if path.is_symlink():
+    if is_link(path):
         return
     with download_state_lock(essay_id):
-        if path.is_symlink():
+        if is_link(path):
             return
         replace_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n", mkdir=True)
 
