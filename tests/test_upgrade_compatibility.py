@@ -1,4 +1,4 @@
-"""Upgrade compatibility checks against frozen v0.20.5 essay fixtures."""
+"""Upgrade compatibility checks against frozen compatibility essay fixtures."""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def test_frozen_v0205_fixture_invariants() -> None:
         assert {"manifest.json", "sequence/sequence.db", "sequence/sources/smith-2024.pdf"} <= names
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
         assert manifest["format"] == "essay-writer-sequence-handoff"
-        assert manifest["package_version"] == "0.20.5"
+        assert manifest["package_version"] == FIXTURE_DIR.name.removeprefix("v").replace("_", ".")
         assert manifest["essay_id"] == ESSAY_ID
         assert manifest["module"] == MODULE
         for entry in manifest["files"]:
