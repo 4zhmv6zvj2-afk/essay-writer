@@ -14,6 +14,9 @@ from typing import Any, Final, Literal
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.identifiers import canonical_doi
 from camp_cite.model import (
+    BibliographyLayout,
+    CitationCluster,
+    CitationItem,
     Contributor,
     DocumentCitationPlan,
     FieldProvenance,
@@ -24,7 +27,7 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
-from camp_cite.styles._shared_helpers import _clean_str
+from camp_cite.styles._shared_helpers import clean_str as _clean_str
 
 _CLOSING_QUOTES: Final[str] = "\"'\u201d\u2019"
 _DOI_STRIP_URL: Final[re.Pattern[str]] = re.compile(
@@ -110,6 +113,10 @@ class BaseRunBuilder:
         if len(t) >= 2 and t[-1] in _CLOSING_QUOTES and t[-2] in ".?!":
             return True
         return False
+
+    def space_if_needed(self) -> None:
+        if self._runs and not self.text.endswith(" "):
+            self.append(" ")
 
     def build(self) -> StyledText:
         return StyledText(merge_runs(self._runs))
@@ -280,3 +287,128 @@ def render_bibliography_entries(
             )
         )
     return tuple(entries)
+
+
+def collect_cited_cards(
+    cards: Sequence[SourceCard],
+    clusters: Sequence[CitationCluster],
+    *,
+    on_item: Callable[[CitationCluster, CitationItem, SourceCard], None] | None = None,
+) -> tuple[dict[str, SourceCard], list[str]]:
+    """Index unique ``cards`` by ``source_id`` and return ``(card_map, cited_ids)``."""
+    card_map: dict[str, SourceCard] = {}
+    for card in cards:
+        if not card.source_id or card.source_id in card_map:
+            continue
+        card_map[card.source_id] = card
+
+    if not clusters:
+        return (card_map, list(card_map.keys()))
+
+    cited_ids: list[str] = []
+    seen: set[str] = set()
+    for cluster in sorted(clusters, key=lambda c: c.position_index):
+        for item in cluster.items:
+            if item.source_id not in card_map:
+                raise ValueError(f"{item.source_id} is not in the list.")
+            if item.source_id not in seen:
+                seen.add(item.source_id)
+                cited_ids.append(item.source_id)
+            if on_item is not None:
+                on_item(cluster, item, card_map[item.source_id])
+    return (card_map, cited_ids)
+
+
+def assign_year_suffixes(
+    ordered_cards: Sequence[SourceCard],
+    *,
+    collision_key_fn: Callable[[SourceCard], tuple[str, str]],
+) -> dict[str, str]:
+    """Assign ``a``/``b``/... suffixes in bibliography order when in-text citations collide."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for card in ordered_cards:
+        groups.setdefault(collision_key_fn(card), []).append(card.source_id)
+
+    suffixes: dict[str, str] = {}
+    for sids in groups.values():
+        if len(sids) < 2:
+            continue
+        for idx, sid in enumerate(sids):
+            suffixes[sid] = year_suffix_letter(idx)
+    return suffixes
+
+
+def build_bibliography_layout(
+    style: Mapping[str, Any],
+    *,
+    default_heading_centered: bool,
+    default_line_spacing: float,
+    default_page_break_before: bool,
+    default_space_after_pt: float,
+) -> tuple[str, BibliographyLayout]:
+    """Build ``(default_heading, BibliographyLayout)`` from style JSON configuration."""
+    layout_cfg = style.get("bibliography_layout")
+    layout = layout_cfg if isinstance(layout_cfg, Mapping) else {}
+    heading_alignment: Literal["left", "center", "right"] = (
+        "center" if layout.get("heading_centered", default_heading_centered) else "left"
+    )
+    return (
+        str(layout.get("heading", "References")),
+        BibliographyLayout(
+            heading_alignment=heading_alignment,
+            heading_bold=bool(layout.get("heading_bold", True)),
+            line_spacing=float(layout.get("line_spacing", default_line_spacing)),
+            page_break_before=bool(layout.get("page_break_before", default_page_break_before)),
+            hanging_indent_inches=float(layout.get("hanging_indent_inches", 0.5)),
+            space_after_pt=float(layout.get("space_after_pt", default_space_after_pt)),
+        ),
+    )
+
+
+def compute_card_year_suffixes(
+    ordered_cards: Sequence[SourceCard],
+    *,
+    missing_year: str,
+    primary_creators_fn: Callable[[SourceCard], tuple[tuple[Contributor, ...], str]],
+    verified_group_abbreviation_fn: Callable[[Contributor], str],
+    group_in_text_name_fn: Callable[[Contributor], str],
+    render_creators_fn: Callable[[SourceCard, tuple[Contributor, ...]], str],
+    is_legal_source_fn: Callable[[SourceCard], bool],
+    format_legal_runs_fn: Callable[[SourceCard], tuple[tuple[TextRun, ...], str]],
+    format_anonymous_title_fn: Callable[[SourceCard], tuple[tuple[TextRun, ...], bool]],
+    format_in_text_date_fn: Callable[..., str],
+    separate_sole_org_key: bool = False,
+) -> dict[str, str]:
+    """Assign ``a``/``b``/... suffixes in bibliography order when rendered in-text citations collide."""
+
+    def _collision_key(card: SourceCard) -> tuple[str, str]:
+        org_info = sole_group_org_key(
+            card,
+            primary_creators_fn=primary_creators_fn,
+            verified_group_abbreviation_fn=verified_group_abbreviation_fn,
+            group_in_text_name_fn=group_in_text_name_fn,
+        )
+        if org_info is not None:
+            creator_key = f"org:{org_info[0]}"
+        else:
+            creators, _role = primary_creators_fn(card)
+            if (
+                separate_sole_org_key
+                and len(creators) == 1
+                and not card.has_et_al
+                and creators[0].is_organisation
+            ):
+                creator_key = f"org:{fold_sort_text(group_in_text_name_fn(creators[0]))}"
+            elif creators:
+                creator_key = f"a:{fold_sort_text(render_creators_fn(card, creators))}"
+            elif is_legal_source_fn(card):
+                _runs, legal_key = format_legal_runs_fn(card)
+                creator_key = f"l:{fold_sort_text(legal_key)}"
+            else:
+                runs, is_quoted = format_anonymous_title_fn(card)
+                title_txt = fold_sort_text("".join(r.text for r in runs))
+                creator_key = ("q:" if is_quoted else "i:") + title_txt
+        date_key = format_in_text_date_fn(card, year_suffix="", missing_year=missing_year)
+        return (creator_key, date_key)
+
+    return assign_year_suffixes(ordered_cards, collision_key_fn=_collision_key)

@@ -9,8 +9,23 @@ from camp_cite._audit_helpers import is_colon_branded_publisher_imprint
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import CheckIssue, SourceCard, SourceType
 from camp_cite.names import fold_sort_text, is_organisation_name
+from camp_cite.styles._audit_common import (
+    ACCESSED_RE,
+    AUTHOR_AMP_RE,
+    AUTHOR_AND_RE,
+    AVAILABLE_AT_RE,
+    BARE_DOI_RE,
+    REF_DATE_PAREN_RE,
+    RETRIEVED_FROM_RE,
+    UNSW_VOL_LABEL_RE,
+    check_four_author_et_al_cutoff,
+    has_any_body_signal,
+    has_forbidden_ref_author_conj,
+    inspect_in_text_citation,
+    issue,
+    parse_sort_author_slot,
+)
 from camp_cite.styles._parse_common import (
-    count_listed_authors,
     looks_like_legal_reference_line,
     parse_reference_author_slot,
     strip_sort_prefix,
@@ -29,17 +44,6 @@ from camp_cite.styles.harvard_ctr._authors import (
     is_ctr_film_or_tv_title_led,
 )
 
-_AUTHOR_AND_RE: Final[re.Pattern[str]] = re.compile(r"\band\b")
-_AUTHOR_AMP_RE: Final[re.Pattern[str]] = re.compile(r"&")
-_AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(r"\bAvailable\s++at\s*+:", re.IGNORECASE)
-_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+Accessed\s*+:[^()]{1,60}\)",
-    re.IGNORECASE,
-)
-_RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++[^.\n]{0,40}\bfrom\s++https?://",
-    re.IGNORECASE,
-)
 _HARVARD_REF_DATE_NO_DOT_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|no\s++date|in\s++press)[a-z]?\s*+\)\s++(?!\.)",
     re.IGNORECASE,
@@ -47,26 +51,13 @@ _HARVARD_REF_DATE_NO_DOT_RE: Final[re.Pattern[str]] = re.compile(
 _SINGLE_QUOTED_REF_TITLE_RE: Final[re.Pattern[str]] = re.compile(
     r"\)\s++['\u2018][^'\u2018\u2019]{2,200}['\u2019]",
 )
-_CTR_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\d{4}[a-z]?\)\s++['\u2018]",
-)
-_CTR_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2019]\s++\[[^\]\n]{1,60}\]",
-)
+_CTR_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"\(\d{4}[a-z]?\)\s++['\u2018]")
+_CTR_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]\s++\[[^\]\n]{1,60}\]")
 _CASE_V_HEAD_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
-_REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s*+[a-z])?|forthcoming(?:\s++[a-z])?)(?:,\s*+[^()]{1,40})?\s*+\)",
-    re.IGNORECASE,
-)
 _BARE_HTTP_URL_RE: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s<>()\"']{4,260}",
     re.IGNORECASE,
 )
-_UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+vol\.\s*+\d{1,5}\b",
-    re.IGNORECASE,
-)
-_BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
 _URL_TRAILING_PERIOD_RE: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s()]{4,220}\.(?:\s*+$)",
     re.IGNORECASE,
@@ -111,9 +102,7 @@ def _is_ctr_social_ref_line(text: str) -> bool:
     if tail_m is None:
         return False
     bracket_low = tail_m.group(0).casefold()
-    if any(tok in bracket_low for tok in ("preprint", "thesis", "dissertation")):
-        return False
-    return True
+    return not any(tok in bracket_low for tok in ("preprint", "thesis", "dissertation"))
 
 
 def _is_ctr_roman_case_line(text: str) -> bool:
@@ -179,13 +168,7 @@ def check_ctr_missing_fields(
 
 def ctr_reference_sort_author_key(author_slot: str) -> tuple[Any, ...]:
     """Compute a CTR alphabetical author sort key: ``((lead_main, lead_particle, lead_initials), count, rest)``."""
-    cleaned_slot = strip_trailing_bracket_qual(author_slot).strip()
-    is_handle_or_quoted = cleaned_slot.startswith(
-        ("@", "'", "\u2018")
-    ) or cleaned_slot.casefold().startswith(("u/", "r/"))
-    contribs, _is_ed, has_et_al, _warns = (
-        ((), False, False, ()) if is_handle_or_quoted else parse_reference_author_slot(cleaned_slot)
-    )
+    cleaned_slot, contribs, has_et_al = parse_sort_author_slot(author_slot)
     if contribs:
         tuples: list[tuple[str, str, str]] = []
         for c in contribs:
@@ -219,87 +202,65 @@ def check_ctr_in_text_citation(
 ) -> tuple[CheckIssue, ...]:
     """Run UK Cite Them Right Harvard in-text citation lint rules."""
     issues: list[CheckIssue] = []
-    safe_raw = strip_control_and_bidi(cit.raw)
-    is_org = is_organisation_name(cit.author_text) or (
-        bool(cit.lead_key) and cit.lead_key in context.org_ref_keys
-    )
-    listed_count = 1 if is_org else count_listed_authors(cit.author_text)
-    has_amp = _AUTHOR_AMP_RE.search(cit.author_text) is not None
+    safe_raw, is_org, listed_count, has_amp, _has_and = inspect_in_text_citation(cit, context)
 
     if not cit.is_collapsed_continuation:
         if has_amp and not is_org:
             issues.append(
-                CheckIssue(
-                    code="intext-ampersand-in-harvard",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses '&' instead of 'and'.",
-                    location=cit.location,
-                    suggestion="Use 'and' between authors in Harvard (Cite Them Right, UK).",
+                issue(
+                    "intext-ampersand-in-harvard",
+                    f"Citation {safe_raw} uses '&' instead of 'and'.",
+                    cit.location,
+                    "Use 'and' between authors in Harvard (Cite Them Right, UK).",
                 )
             )
-        if listed_count >= 4:
-            issues.append(
-                CheckIssue(
-                    code="intext-et-al-cutoff-harvard",
-                    severity="error",
-                    message=f"Citation {safe_raw} lists {listed_count} authors in text.",
-                    location=cit.location,
-                    suggestion="Harvard (Cite Them Right, UK) shortens 4 or more authors to 'FirstAuthor et al.'.",
-                )
+        issues.extend(
+            check_four_author_et_al_cutoff(
+                cit,
+                safe_raw=safe_raw,
+                is_org=is_org,
+                listed_count=listed_count,
+                context=context,
+                code="intext-et-al-cutoff-harvard",
+                style_name="Harvard (Cite Them Right, UK)",
+                roman_et_al=False,
             )
-        elif (
-            not is_org
-            and re.search(r"\bet\s++al\.?", cit.author_text, re.IGNORECASE) is not None
-            and (ref_count := context.ref_author_counts.get((cit.lead_key, cit.year_norm), 0))
-            and 1 < ref_count < 4
-        ):
-            issues.append(
-                CheckIssue(
-                    code="intext-et-al-cutoff-harvard",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'et al.' for a {ref_count}-author work.",
-                    location=cit.location,
-                    suggestion="Harvard (Cite Them Right, UK) lists all authors for works with up to 3 authors; use 'et al.' only for 4 or more.",
-                )
-            )
+        )
         if cit.etal_italic is False:
             issues.append(
-                CheckIssue(
-                    code="intext-etal-not-italic-harvard",
+                issue(
+                    "intext-etal-not-italic-harvard",
+                    f"Citation {safe_raw} does not italicise 'et al.'.",
+                    cit.location,
+                    "Italicise 'et al.' in Cite Them Right (13th ed.).",
                     severity="warning",
-                    message=f"Citation {safe_raw} does not italicise 'et al.'.",
-                    location=cit.location,
-                    suggestion="Italicise 'et al.' in Cite Them Right (13th ed.).",
                 )
             )
         if cit.is_secondary and cit.secondary_connector == "as cited in":
             issues.append(
-                CheckIssue(
-                    code="intext-secondary-connector-harvard",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'as cited in'.",
-                    location=cit.location,
-                    suggestion="Use 'cited in' (without 'as') in Harvard (Cite Them Right, UK).",
+                issue(
+                    "intext-secondary-connector-harvard",
+                    f"Citation {safe_raw} uses 'as cited in'.",
+                    cit.location,
+                    "Use 'cited in' (without 'as') in Harvard (Cite Them Right, UK).",
                 )
             )
     if cit.year_raw.strip().casefold().startswith("n.d"):
         issues.append(
-            CheckIssue(
-                code="intext-nodate-format-harvard",
-                severity="error",
-                message=f"Citation {safe_raw} uses 'n.d.' instead of 'no date'.",
-                location=cit.location,
-                suggestion="Use 'no date' in Harvard (Cite Them Right, UK).",
+            issue(
+                "intext-nodate-format-harvard",
+                f"Citation {safe_raw} uses 'n.d.' instead of 'no date'.",
+                cit.location,
+                "Use 'no date' in Harvard (Cite Them Right, UK).",
             )
         )
     if cit.locator_raw and _HYPHEN_LOCATOR_RANGE_RE.search(cit.locator_raw):
         issues.append(
-            CheckIssue(
-                code="intext-hyphen-page-range-harvard",
-                severity="error",
-                message=f"Citation {safe_raw} uses an ASCII hyphen in a locator range.",
-                location=cit.location,
-                suggestion="Use an en-dash ('\u2013') in locator ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
+            issue(
+                "intext-hyphen-page-range-harvard",
+                f"Citation {safe_raw} uses an ASCII hyphen in a locator range.",
+                cit.location,
+                "Use an en-dash ('\u2013') in locator ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
             )
         )
     return tuple(issues)
@@ -318,22 +279,22 @@ def is_ctr_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
 def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
     """Run UK Cite Them Right Harvard reference-list formatting lint rules."""
     issues: list[CheckIssue] = []
+    loc = ref.location
     is_legal = looks_like_legal_reference_line(ref.raw) or _is_ctr_roman_case_line(ref.raw)
     if not is_legal:
         if ref.has_unparen_year and not ref.has_paren_year:
             issues.append(
-                CheckIssue(
-                    code="ref-unparenthesized-year-in-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses an unparenthesized publication year.",
-                    location=ref.location,
-                    suggestion="Enclose the publication year in parentheses in Harvard (Cite Them Right, UK), e.g. 'Smith, A. (2023)'.",
+                issue(
+                    "ref-unparenthesized-year-in-harvard",
+                    f"{loc} uses an unparenthesized publication year.",
+                    loc,
+                    "Enclose the publication year in parentheses in Harvard (Cite Them Right, UK), e.g. 'Smith, A. (2023)'.",
                 )
             )
         if ref.has_paren_year:
-            date_pos_m = _REF_DATE_PAREN_RE.search(
+            date_pos_m = REF_DATE_PAREN_RE.search(
                 ref.raw, max(0, len(ref.author_slot))
-            ) or _REF_DATE_PAREN_RE.search(ref.raw)
+            ) or REF_DATE_PAREN_RE.search(ref.raw)
             if date_pos_m is not None and ref.raw[date_pos_m.end() :].startswith("."):
                 author_trimmed = ref.author_slot.rstrip()
                 has_personal_author = bool(
@@ -343,48 +304,43 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 )
                 if author_trimmed.endswith(".") or has_personal_author:
                     issues.append(
-                        CheckIssue(
-                            code="ref-period-after-year-in-harvard",
-                            severity="error",
-                            message=f"{ref.location} places a period after '({strip_control_and_bidi(ref.year_raw)})' (APA style).",
-                            location=ref.location,
-                            suggestion="Remove the period after '(Year)' in Harvard (Cite Them Right, UK).",
+                        issue(
+                            "ref-period-after-year-in-harvard",
+                            f"{loc} places a period after '({strip_control_and_bidi(ref.year_raw)})' (APA style).",
+                            loc,
+                            "Remove the period after '(Year)' in Harvard (Cite Them Right, UK).",
                         )
                     )
-        if _UNSW_VOL_LABEL_RE.search(ref.after_date):
+        if UNSW_VOL_LABEL_RE.search(ref.after_date):
             issues.append(
-                CheckIssue(
-                    code="ref-vol-label-in-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses 'vol.' label before volume number (UNSW Harvard style).",
-                    location=ref.location,
-                    suggestion="Format volume and issue as 'volume(issue)' in Harvard (Cite Them Right, UK).",
+                issue(
+                    "ref-vol-label-in-harvard",
+                    f"{loc} uses 'vol.' label before volume number (UNSW Harvard style).",
+                    loc,
+                    "Format volume and issue as 'volume(issue)' in Harvard (Cite Them Right, UK).",
                 )
             )
         if _ARTICLE_NUMBER_PHRASE_RE.search(ref.after_date):
             issues.append(
-                CheckIssue(
-                    code="ref-article-number-phrase-harvard",
-                    severity="error",
-                    message=f"{ref.location} writes 'article number' instead of 'article'.",
-                    location=ref.location,
-                    suggestion="Use ', article <number>' instead of ', article number <number>' in Cite Them Right (13th ed.).",
+                issue(
+                    "ref-article-number-phrase-harvard",
+                    f"{loc} writes 'article number' instead of 'article'.",
+                    loc,
+                    "Use ', article <number>' instead of ', article number <number>' in Cite Them Right (13th ed.).",
                 )
             )
         if _HYPHEN_PAGE_RANGE_RE.search(ref.after_date):
             issues.append(
-                CheckIssue(
-                    code="ref-hyphen-page-range-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses an ASCII hyphen in a page range.",
-                    location=ref.location,
-                    suggestion="Use an en-dash ('\u2013') in page ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
+                issue(
+                    "ref-hyphen-page-range-harvard",
+                    f"{loc} uses an ASCII hyphen in a page range.",
+                    loc,
+                    "Use an en-dash ('\u2013') in page ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
                 )
             )
-        # Check publisher city in the final publisher segment (after title, before pp./Available at)
         after_work = ref.after_date.lstrip(". ")
-        after_work = _AVAILABLE_AT_RE.split(after_work, maxsplit=1)[0]
-        after_work = _ACCESSED_RE.sub("", after_work)
+        after_work = AVAILABLE_AT_RE.split(after_work, maxsplit=1)[0]
+        after_work = ACCESSED_RE.sub("", after_work)
         after_work = re.sub(r"https?://\S+", "", after_work)
         after_work = re.sub(
             r",\s*+pp?\.\s*+[^\n]{1,60}$", "", after_work, flags=re.IGNORECASE
@@ -399,101 +355,83 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 if (
                     city_m is not None
                     and city_m.group(1).strip().casefold()
-                    not in {
-                        "available at",
-                        "accessed",
-                        "doi",
-                        "in",
-                        "note",
-                        "series",
-                    }
+                    not in {"available at", "accessed", "doi", "in", "note", "series"}
                     and not is_colon_branded_publisher_imprint(city_m.group(1), city_m.group(2))
                 ):
                     issues.append(
-                        CheckIssue(
-                            code="ref-publisher-city-in-harvard",
-                            severity="error",
-                            message=f"{ref.location} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
-                            location=ref.location,
-                            suggestion="Omit publisher city/place of publication in Cite Them Right (13th ed.).",
+                        issue(
+                            "ref-publisher-city-in-harvard",
+                            f"{loc} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
+                            loc,
+                            "Omit publisher city/place of publication in Cite Them Right (13th ed.).",
                         )
                     )
-    if _BARE_DOI_RE.search(ref.raw):
+    if BARE_DOI_RE.search(ref.raw):
         issues.append(
-            CheckIssue(
-                code="ref-bare-doi-in-harvard",
-                severity="error",
-                message=f"{ref.location} uses legacy 'doi:' prefix instead of 'https://doi.org/'.",
-                location=ref.location,
-                suggestion="Use 'Available at: https://doi.org/...' (without a trailing full stop) in Cite Them Right (13th ed.).",
+            issue(
+                "ref-bare-doi-in-harvard",
+                f"{loc} uses legacy 'doi:' prefix instead of 'https://doi.org/'.",
+                loc,
+                "Use 'Available at: https://doi.org/...' (without a trailing full stop) in Cite Them Right (13th ed.).",
             )
         )
     if _URL_TRAILING_PERIOD_RE.search(ref.raw):
         issues.append(
-            CheckIssue(
-                code="ref-url-trailing-period-harvard",
-                severity="error",
-                message=f"{ref.location} ends a DOI or URL with a trailing full stop.",
-                location=ref.location,
-                suggestion="Remove the trailing full stop after a DOI or URL in Cite Them Right (13th ed.).",
+            issue(
+                "ref-url-trailing-period-harvard",
+                f"{loc} ends a DOI or URL with a trailing full stop.",
+                loc,
+                "Remove the trailing full stop after a DOI or URL in Cite Them Right (13th ed.).",
             )
         )
     if (
         _BARE_HTTP_URL_RE.search(ref.raw) is not None
-        and _AVAILABLE_AT_RE.search(ref.raw) is None
-        and _RETRIEVED_FROM_RE.search(ref.raw) is None
+        and AVAILABLE_AT_RE.search(ref.raw) is None
+        and RETRIEVED_FROM_RE.search(ref.raw) is None
     ):
         issues.append(
-            CheckIssue(
-                code="ref-bare-url-without-available-at-harvard",
-                severity="error",
-                message=f"{ref.location} includes a bare URL/DOI link without 'Available at:'.",
-                location=ref.location,
-                suggestion="Prefix URLs and DOIs with 'Available at:' in Harvard (Cite Them Right, UK).",
+            issue(
+                "ref-bare-url-without-available-at-harvard",
+                f"{loc} includes a bare URL/DOI link without 'Available at:'.",
+                loc,
+                "Prefix URLs and DOIs with 'Available at:' in Harvard (Cite Them Right, UK).",
             )
         )
     if ref.year_raw.strip().casefold().startswith("n.d"):
         issues.append(
-            CheckIssue(
-                code="ref-nodate-format-harvard",
-                severity="error",
-                message=f"{ref.location} uses '(n.d.)' instead of '(no date)'.",
-                location=ref.location,
-                suggestion="Use '(no date)' in Harvard (Cite Them Right, UK).",
+            issue(
+                "ref-nodate-format-harvard",
+                f"{loc} uses '(n.d.)' instead of '(no date)'.",
+                loc,
+                "Use '(no date)' in Harvard (Cite Them Right, UK).",
             )
         )
-    if (
-        _AUTHOR_AMP_RE.search(ref.author_slot)
-        and "," in ref.author_slot
-        and not is_organisation_name(ref.author_slot)
-    ):
+    if has_forbidden_ref_author_conj(ref, AUTHOR_AMP_RE):
         issues.append(
-            CheckIssue(
-                code="ref-ampersand-in-harvard",
-                severity="error",
-                message=f"{ref.location} uses '&' between authors.",
-                location=ref.location,
-                suggestion="Use 'and' instead of '&' in Harvard (Cite Them Right, UK).",
+            issue(
+                "ref-ampersand-in-harvard",
+                f"{loc} uses '&' between authors.",
+                loc,
+                "Use 'and' instead of '&' in Harvard (Cite Them Right, UK).",
             )
         )
-    if _RETRIEVED_FROM_RE.search(ref.raw):
+    if RETRIEVED_FROM_RE.search(ref.raw):
         issues.append(
-            CheckIssue(
-                code="ref-retrieved-from-in-harvard",
-                severity="error",
-                message=f"{ref.location} uses APA-style 'Retrieved ... from'.",
-                location=ref.location,
-                suggestion="Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
+            issue(
+                "ref-retrieved-from-in-harvard",
+                f"{loc} uses APA-style 'Retrieved ... from'.",
+                loc,
+                "Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
             )
         )
     if ref.raw and ref.raw[-1] not in ".?!" and _ENDS_WITH_URL_RE.search(ref.raw) is None:
         issues.append(
-            CheckIssue(
-                code="ref-missing-terminal-period-harvard",
+            issue(
+                "ref-missing-terminal-period-harvard",
+                f"{loc} is missing a closing full stop.",
+                loc,
+                "End each Harvard (Cite Them Right, UK) reference entry with a full stop.",
                 severity="warning",
-                message=f"{ref.location} is missing a closing full stop.",
-                location=ref.location,
-                suggestion="End each Harvard (Cite Them Right, UK) reference entry with a full stop.",
             )
         )
     return tuple(issues)
@@ -513,19 +451,6 @@ def score_ctr_style_detection(signals: StyleDetectionSignals) -> StyleDetectionS
         + signals.cit_no_date * 3
         + signals.cit_with_comma
     )
-    has_body_signal = any(
-        (
-            signals.cit_amp,
-            signals.cit_and,
-            signals.cit_as_cited_in,
-            signals.cit_cited_in,
-            signals.cit_no_date,
-            signals.cit_nd,
-            signals.cit_no_comma,
-            signals.cit_with_comma,
-        )
-    )
-
     ref_strong = 0
     ref_soft = 0
     for line in signals.parsed_ref_lines:
@@ -534,14 +459,14 @@ def score_ctr_style_detection(signals: StyleDetectionSignals) -> StyleDetectionS
             continue
         author_slot_is_org = is_organisation_name(line.author_slot)
         if (
-            _AVAILABLE_AT_RE.search(raw) is not None
-            or _ACCESSED_RE.search(raw) is not None
+            AVAILABLE_AT_RE.search(raw) is not None
+            or ACCESSED_RE.search(raw) is not None
             or (line.has_paren_date and _SINGLE_QUOTED_REF_TITLE_RE.search(raw) is not None)
             or (line.has_paren_date and line.paren_date_token.casefold().startswith("no date"))
             or (
                 line.has_paren_date
                 and "," in line.author_slot
-                and _AUTHOR_AND_RE.search(line.author_slot) is not None
+                and AUTHOR_AND_RE.search(line.author_slot) is not None
                 and not author_slot_is_org
             )
         ):
@@ -556,7 +481,7 @@ def score_ctr_style_detection(signals: StyleDetectionSignals) -> StyleDetectionS
     return StyleDetectionScore(
         body_compatible=body_compatible,
         body_score=body_score,
-        has_body_signal=has_body_signal,
+        has_body_signal=has_any_body_signal(signals),
         exclusive_body=False,
         ref_strong=ref_strong,
         ref_soft=ref_soft,

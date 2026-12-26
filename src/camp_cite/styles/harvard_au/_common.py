@@ -11,10 +11,7 @@ import re
 from typing import Final
 
 from camp_cite.casing import format_title
-from camp_cite.coerce import (
-    normalize_source_type,
-    sanitize_text_field,
-)
+from camp_cite.coerce import normalize_source_type
 from camp_cite.identifiers import canonical_url, normalize_arxiv_id
 from camp_cite.model import (
     FieldProvenance,
@@ -22,10 +19,41 @@ from camp_cite.model import (
     PartialDate,
     SourceCard,
     SourceType,
+    StyledText,
     TextRun,
 )
-from camp_cite.names import fold_sort_text
 from camp_cite.pages import clean_issue_value, page_prefix
+from camp_cite.styles._field_common import (
+    ARTICLE_PREFIX_RE as _ARTICLE_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    MONTH_NAMES as MONTH_NAMES,
+)
+from camp_cite.styles._field_common import (
+    PAGE_LABEL_PREFIX_RE as _PAGE_LABEL_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    VOLUME_PREFIX_RE as _VOLUME_PREFIX,
+)
+from camp_cite.styles._field_common import (
+    append_translated_title_common,
+    base_year_label_common,
+    effective_bib_date_obj_common,
+    extract_legal_sort_year,
+    extract_raw_sort_year,
+    format_accessed_date_common,
+    format_day_month_span,
+    format_edition_value,
+    format_locator_common,
+    format_version_value,
+    normalize_page_ranges,
+)
+from camp_cite.styles._field_common import (
+    same_entity as same_entity,
+)
+from camp_cite.styles._field_common import (
+    text_contains_year as text_contains_year,
+)
 from camp_cite.styles._shared_helpers import (
     clean_genre_key as clean_genre_key,
 )
@@ -67,68 +95,20 @@ from camp_cite.styles._style_common import (
 )
 from camp_cite.styles.harvard_au._authors import (
     clean_str,
+    format_reference_authors,
     group_display_name,
     primary_creators,
 )
 
-MONTH_NAMES: Final[tuple[str, ...]] = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
 _NUMERIC_YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:ca\.\s++)?\d{1,4}(?:-\d{1,4})?$")
-_RAW_FOUR_DIGIT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.ASCII)
-_RAW_SHORT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{1,3})(?!\d)", re.ASCII)
-_PAGE_LABEL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
-_PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
-    re.ASCII,
-)
-_HAS_RANGE_DASH: Final[re.Pattern[str]] = re.compile(r"[-\u2010\u2011\u2012\u2013\u2014]")
-_ORDINAL_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,4})(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE | re.ASCII,
-)
-_NUMERIC_EDITION: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE | re.ASCII,
-)
-_VOLUME_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"^(?:volumes?|vols?)(?:\.\s*+|\s++)", re.IGNORECASE
-)
-_ARTICLE_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"^article\s*+(?:no\.?|number)?\s*+[:.]?\s*+", re.IGNORECASE
-)
-_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
-    re.IGNORECASE,
-)
-_LOWER_V_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^v(\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?)$",
-    re.ASCII,
-)
-_UPPER_V_OR_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^V?\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?$",
-    re.ASCII,
-)
-_LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
-_STATUTE_LOCATOR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
-    re.IGNORECASE,
-)
-_TIMESTAMP_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(\d{1,2}:\d{2}(?::\d{2})?)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+(\d{1,2}:\d{2}(?::\d{2})?)"
-)
+_UNSW_LOCATOR_LABELS: Final[dict[str, tuple[str, str]]] = {
+    "paragraph": ("para.", "paras."),
+    "chapter": ("ch.", "chs."),
+    "section": ("sec.", "secs."),
+    "table": ("table", "tables"),
+    "figure": ("fig.", "figs."),
+    "line": ("l.", "ll."),
+}
 
 
 class RunBuilder(BaseRunBuilder):
@@ -162,37 +142,26 @@ class RunBuilder(BaseRunBuilder):
         else:
             self.append(", ")
 
-    def space_if_needed(self) -> None:
-        if self._runs and not self.text.endswith(" "):
-            self.append(" ")
+    def add_comma(self, text: str, *, italic: bool = False) -> None:
+        if text:
+            self.comma_if_needed()
+            self.append(text, italic=italic)
 
 
 def format_edition_unsw(value: str) -> str:
     """Format an edition string in UNSW Harvard style (``2nd edn``, no period; omit 1st)."""
-    text = clean_str(value)
-    if not text:
-        return ""
-    ordinal = _ORDINAL_EDITION.fullmatch(text)
-    if ordinal is not None:
-        num = int(ordinal.group(1))
-        if num == 1:
-            return ""
-        return f"{num}{ordinal.group(2).lower()} edn"
-    numeric = _NUMERIC_EDITION.fullmatch(text)
-    if numeric is not None:
-        num = int(numeric.group(1))
-        if num <= 1:
-            return ""
-        return f"{num}{ordinal_suffix(num)} edn"
-    low = text.casefold().rstrip(".")
-    if low in {"1st", "first", "1st ed", "1st edn", "first edition"}:
-        return ""
-    return text.rstrip(".")
+    return format_edition_value(
+        value,
+        suffix="edn",
+        omit_first=True,
+        strip_trailing_dot=True,
+        clean_fn=clean_str,
+    )
 
 
 def normalize_hyphens_unsw(value: str) -> str:
     """Normalize hyphens/en-dashes in numeric or Roman spans to ASCII hyphens (UNSW guide)."""
-    return _PAGE_RANGE_SEP.sub(r"\1-\2", value)
+    return normalize_page_ranges(value, dash="-", expand=False)
 
 
 def format_pages_unsw(value: str) -> str:
@@ -207,109 +176,30 @@ def format_pages_unsw(value: str) -> str:
 
 def format_locator_unsw(locator: Locator | None) -> str:
     """Format an in-text locator per UNSW Harvard (hyphen ranges, ``p.``/``pp.``, ``s.``/``ss.``)."""
-    if locator is None:
-        return ""
-    val = clean_str(locator.value)
-    end = clean_str(locator.end_value) if locator.end_value is not None else ""
-    raw = clean_str(locator.raw)
-
-    if locator.kind == "page":
-        if end:
-            return f"pp. {val}-{end}" if val else ""
-        if not val:
-            return ""
-        norm = normalize_hyphens_unsw(_PAGE_LABEL_PREFIX.sub("", val).strip())
-        is_plural = ("," in norm) or ("-" in norm)
-        return f"{'pp.' if is_plural else 'p.'} {norm}"
-
-    if locator.kind == "page_range":
-        if end:
-            return f"pp. {val}-{end}" if val else ""
-        if raw:
-            body = normalize_hyphens_unsw(_PAGE_LABEL_PREFIX.sub("", raw).strip())
-            return f"pp. {body}" if body else ""
-        return f"pp. {normalize_hyphens_unsw(val)}" if val else ""
-
-    if locator.kind == "timestamp":
-        if end:
-            return f"{val}-{end}"
-        return _TIMESTAMP_RANGE_SEP.sub(r"\1-\2", val)
-
-    if locator.kind == "other":
-        return raw or val
-
-    if locator.kind == "statute_section":
-        raw_match = _STATUTE_LOCATOR_PREFIX_RE.match(raw) if raw else None
-        if raw_match is not None:
-            prefix_lbl = raw_match.group(1)
-            body_raw = raw_match.group(2).strip()
-            body = f"{val}-{end}" if end else normalize_hyphens_unsw(body_raw)
-            return f"{prefix_lbl} {body}".strip() if body else ""
-        val_match = _STATUTE_LOCATOR_PREFIX_RE.match(val) if val else None
-        if val_match is not None:
-            prefix_lbl = val_match.group(1)
-            body_raw = val_match.group(2).strip()
-            body = f"{body_raw}-{end}" if end else normalize_hyphens_unsw(body_raw)
-            return f"{prefix_lbl} {body}".strip() if body else ""
-        is_plural = bool(end) or ("," in val) or bool(_HAS_RANGE_DASH.search(val))
-        label = "ss." if is_plural else "s."
-        body = f"{val}-{end}" if end else normalize_hyphens_unsw(val)
-        return f"{label} {body}".strip() if body else ""
-
-    labels: dict[str, tuple[str, str]] = {
-        "paragraph": ("para.", "paras."),
-        "chapter": ("ch.", "chs."),
-        "section": ("sec.", "secs."),
-        "table": ("table", "tables"),
-        "figure": ("fig.", "figs."),
-        "line": ("l.", "ll."),
-    }
-    single_lbl, plural_lbl = labels.get(locator.kind, ("", ""))
-    is_plural = bool(end) or ("," in val) or bool(_HAS_RANGE_DASH.search(val))
-    label = plural_lbl if is_plural else single_lbl
-    body = f"{val}-{end}" if end else normalize_hyphens_unsw(val)
-    if not body:
-        return ""
-    return f"{label} {body}".strip()
+    return format_locator_common(
+        locator,
+        dash="-",
+        expand_pages=False,
+        default_statute_labels=("s.", "ss."),
+        kind_labels=_UNSW_LOCATOR_LABELS,
+        strip_page_prefix=False,
+        clean_fn=clean_str,
+    )
 
 
 def format_version_unsw(value: str) -> str:
     """Format a version string in UNSW lowercase form (``version 4.3.1``)."""
-    cleaned = sanitize_text_field(clean_str(value), max_len=120)
-    if not cleaned:
-        return ""
-    if _LEADING_VERSION_WORD_RE.match(cleaned):
-        return cleaned[0].lower() + cleaned[1:]
-    low_v = _LOWER_V_SEMVER_RE.fullmatch(cleaned)
-    if low_v is not None:
-        return f"version {low_v.group(1)}"
-    if _UPPER_V_OR_NUMERIC_VERSION_RE.fullmatch(cleaned):
-        return f"version {cleaned}"
-    return cleaned
+    return format_version_value(
+        value,
+        prefix_word="version",
+        strip_upper_v=False,
+        clean_fn=clean_str,
+    )
 
 
 def base_year_label(date: PartialDate | None, missing_year: str = "n.d.") -> str:
     """Return base year/status text without disambiguation suffix."""
-    if date is None or date.status == "no_date":
-        return missing_year
-    if date.status == "in_press":
-        return "in press"
-    if date.status == "forthcoming":
-        return "forthcoming"
-    if date.year is not None:
-        prefix = "ca. " if date.circa else ""
-        if date.end_year is not None and date.end_year != date.year:
-            return f"{prefix}{date.year}-{date.end_year}"
-        ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(clean_str(date.raw))
-        if ongoing is not None:
-            return f"{prefix}{date.year}-{ongoing.group(2).lower()}"
-        return f"{prefix}{date.year}"
-    raw = clean_str(date.raw)
-    ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(raw)
-    if ongoing is not None:
-        prefix = "ca. " if date.circa or raw.casefold().startswith("ca.") else ""
-        return f"{prefix}{int(ongoing.group(1))}-{ongoing.group(2).lower()}"
-    return raw or missing_year
+    return base_year_label_common(date, missing_year, range_dash="-", clean_fn=clean_str)
 
 
 def attach_year_suffix(base: str, suffix: str) -> str:
@@ -323,102 +213,44 @@ def attach_year_suffix(base: str, suffix: str) -> str:
 
 def effective_bib_date_obj(card: SourceCard) -> PartialDate | None:
     """Choose the best date object for rendering (falling back to ``conference_date``)."""
-    date = card.published_date
-    if (
-        normalize_source_type(card.source_type) == SourceType.CONFERENCE_PAPER
-        and card.conference_date is not None
-    ):
-        if date is None:
-            return card.conference_date
-        if (
-            is_unpublished_conference(card)
-            and date.month is None
-            and card.conference_date.month is not None
-            and (card.conference_date.year is not None or date.year is None)
-        ):
-            return card.conference_date
-    return date
+    return effective_bib_date_obj_common(
+        card,
+        require_conf_year_or_no_pub_year=True,
+        clean_fn=clean_str,
+    )
 
 
 def format_day_month_au(date: PartialDate | None) -> str:
     """Format ``Day Month`` or ``Day-Day Month`` (UNSW news, social media, conference, AV dates)."""
-    if date is None or date.month is None or not (1 <= date.month <= 12):
+    if date is None:
         return ""
-    month_name = MONTH_NAMES[date.month - 1]
-    if date.day is not None and 1 <= date.day <= 31:
-        if (
-            date.end_month is not None
-            and 1 <= date.end_month <= 12
-            and date.end_month != date.month
-        ):
-            end_m = MONTH_NAMES[date.end_month - 1]
-            if date.end_day is not None and 1 <= date.end_day <= 31:
-                return f"{date.day} {month_name}-{date.end_day} {end_m}"
-            return f"{date.day} {month_name}-{end_m}"
-        if date.end_day is not None and 1 <= date.end_day <= 31 and date.end_day != date.day:
-            return f"{date.day}-{date.end_day} {month_name}"
-        return f"{date.day} {month_name}"
-    if date.end_month is not None and 1 <= date.end_month <= 12 and date.end_month != date.month:
-        return f"{month_name}-{MONTH_NAMES[date.end_month - 1]}"
-    return month_name
+    return format_day_month_span(date.month, date.day, date.end_month, date.end_day, dash="-")
 
 
 def format_accessed_date_au(date: PartialDate | None) -> str:
     """Format an accessed date in Australian/UNSW form (``15 April 2016``)."""
-    if date is None:
-        return ""
-    if date.year is not None:
-        if date.month is not None and 1 <= date.month <= 12:
-            month_name = MONTH_NAMES[date.month - 1]
-            if date.day is not None and 1 <= date.day <= 31:
-                return f"{date.day} {month_name} {date.year}"
-            return f"{month_name} {date.year}"
-        return str(date.year)
-    return clean_str(date.raw)
+    return format_accessed_date_common(date, us_style=False, clean_fn=clean_str)
 
 
 def format_accessed_date_us(date: PartialDate | None) -> str:
     """Format a retrieval date in US form for the UNSW Feb 2025 AI template (``February 27, 2025``)."""
-    if date is None:
-        return ""
-    if date.year is not None:
-        if date.month is not None and 1 <= date.month <= 12:
-            month_name = MONTH_NAMES[date.month - 1]
-            if date.day is not None and 1 <= date.day <= 31:
-                return f"{month_name} {date.day}, {date.year}"
-            return f"{month_name} {date.year}"
-        return str(date.year)
-    return clean_str(date.raw)
-
-
-def text_contains_year(text: str, year_str: str) -> bool:
-    """True when ``year_str``'s 4-digit core already appears in ``text``."""
-    yr = extract_embedded_year(year_str)
-    if not yr or not text:
-        return False
-    return re.search(rf"(?<!\d){re.escape(yr)}(?!\d)", text) is not None
+    return format_accessed_date_common(date, us_style=True, clean_fn=clean_str)
 
 
 def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, int, str]:
     """UNSW Harvard date sort key: chronological dated (0, year) < undated/in press (1)."""
     date = effective_bib_date_obj(card)
     if date is None or date.status == "no_date":
-        stype = normalize_source_type(card.source_type)
-        if stype in {SourceType.CASE_LAW, SourceType.LEGISLATION}:
-            embedded = extract_embedded_year(
-                clean_str(card.legal_citation)
-            ) or extract_embedded_year(clean_str(card.title))
-            if embedded:
-                return (0, int(embedded), "")
-        return (1, 0, missing_year.casefold())
+        legal_year = extract_legal_sort_year(card, clean_fn=clean_str)
+        return (0, legal_year, "") if legal_year is not None else (1, 0, missing_year.casefold())
     if date.status in {"in_press", "forthcoming"}:
         return (1, 1, base_year_label(date, missing_year).casefold())
     if date.year is not None:
         return (0, date.year, "")
     raw_date = clean_str(date.raw)
-    raw_m = _RAW_FOUR_DIGIT_YEAR_RE.search(raw_date) or _RAW_SHORT_YEAR_RE.search(raw_date)
-    if raw_m is not None:
-        return (0, int(raw_m.group(1)), "")
+    raw_year = extract_raw_sort_year(raw_date)
+    if raw_year is not None:
+        return (0, raw_year, "")
     return (1, 0, raw_date.casefold())
 
 
@@ -529,15 +361,7 @@ def append_unsw_online_tail(builder: RunBuilder, card: SourceCard) -> None:
 
 def append_translated_title(builder: RunBuilder, card: SourceCard) -> None:
     """Append user-supplied roman ``[Translated Title]`` immediately after title."""
-    trans = strip_stray_trailing_period(clean_str(card.translated_title))
-    if trans:
-        builder.append(f" [{trans}]")
-
-
-def same_entity(a: str, b: str) -> bool:
-    if not a or not b:
-        return False
-    return fold_sort_text(a.rstrip(".")) == fold_sort_text(b.rstrip("."))
+    append_translated_title_common(builder, card, sanitize=False, clean_fn=clean_str)
 
 
 def sole_org_author_name(card: SourceCard) -> str:
@@ -560,3 +384,56 @@ def clean_issue_num(raw: str) -> str:
 
 def clean_article_num(raw: str) -> str:
     return _ARTICLE_PREFIX.sub("", clean_str(raw)).strip()
+
+
+def append_unsw_author_year(
+    builder: RunBuilder,
+    card: SourceCard,
+    *,
+    year_display: str,
+) -> bool:
+    """Append UNSW author + unparenthesized ``Year,`` (returns True if creators were present)."""
+    creators, role_label = primary_creators(card)
+    if not creators:
+        return False
+    author_text = format_reference_authors(creators, has_et_al=card.has_et_al)
+    if not author_text:
+        return False
+    if role_label:
+        builder.append(f"{author_text} ({role_label}) {year_display},")
+    else:
+        builder.append(f"{author_text} {year_display},")
+    return True
+
+
+def append_unsw_title_and_year(
+    builder: RunBuilder,
+    card: SourceCard,
+    title: str,
+    year_display: str,
+    *,
+    has_creators: bool,
+    italic: bool = False,
+    quoted: bool = False,
+) -> None:
+    """Append title (+ optional translated title) and fallback year when no creators exist."""
+    if title:
+        builder.space_if_needed()
+        builder.append(f"'{title}'" if quoted else title, italic=italic)
+        append_translated_title(builder, card)
+    if not has_creators:
+        builder.space_if_needed()
+        builder.append(year_display)
+
+
+def append_publisher_place(builder: RunBuilder, publisher: str, place: str) -> None:
+    """Append comma-separated publisher and place of publication."""
+    builder.add_comma(strip_stray_trailing_period(clean_str(publisher)))
+    builder.add_comma(strip_stray_trailing_period(clean_str(place)))
+
+
+def finish_unsw_entry(builder: RunBuilder, card: SourceCard) -> StyledText:
+    """Append UNSW online tail + terminal period and build ``StyledText``."""
+    append_unsw_online_tail(builder, card)
+    builder.ensure_period()
+    return builder.build()

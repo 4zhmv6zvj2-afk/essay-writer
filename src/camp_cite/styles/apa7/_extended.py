@@ -27,9 +27,21 @@ from camp_cite.coerce import (
     sanitize_text_field,
 )
 from camp_cite.model import Contributor, SourceCard, SourceType, StyledText, TextRun
+from camp_cite.styles._author_common import join_contributors
+from camp_cite.styles._field_common import (
+    EXTENDED_SOURCE_TYPES as EXTENDED_SOURCE_TYPES,
+)
+from camp_cite.styles._field_common import (
+    US_CODE_RE as _US_CODE_RE,
+)
 from camp_cite.styles._shared_helpers import (
     append_case_law_court_year_paren,
+    format_legal_in_text_date_common,
     jurisdiction_is_obvious,
+    resolve_legislation_year,
+)
+from camp_cite.styles._shared_helpers import (
+    is_legal_source as is_legal_source,
 )
 from camp_cite.styles.apa7._authors import (
     audiovisual_primary_contributors,
@@ -38,24 +50,23 @@ from camp_cite.styles.apa7._authors import (
     format_reference_authors,
     format_reference_contributor,
     normalize_role,
-    primary_creators,
     single_author_sort_key,
 )
 from camp_cite.styles.apa7._common import (
     RunBuilder,
     append_book_chapter_source,
+    append_doi_or_url_apa,
     append_journal_source,
     append_publisher,
     append_stacked_brackets,
+    append_standard_author_and_date,
     append_translated_title,
     attach_year_suffix,
     base_year_label,
     clean_genre_key,
     combined_title,
-    extract_embedded_year,
     format_bib_date,
     format_container_title,
-    format_doi_or_url_apa,
     format_edition_apa,
     format_version_apa,
     format_work_title_sentence,
@@ -65,19 +76,6 @@ from camp_cite.styles.apa7._common import (
     sole_org_author_name,
     strip_stray_trailing_period,
     text_contains_year,
-)
-
-EXTENDED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
-    {
-        SourceType.SOFTWARE,
-        SourceType.SOCIAL_MEDIA,
-        SourceType.AUDIOVISUAL,
-        SourceType.LEGISLATION,
-        SourceType.CASE_LAW,
-        SourceType.CONFERENCE_PAPER,
-        SourceType.DATASET,
-        SourceType.STANDARD,
-    }
 )
 
 # Linear-time emoji / pictograph run matcher (kept non-italic in social media posts).
@@ -221,9 +219,6 @@ _COURT_ENCODED_TOKENS: Final[tuple[str, ...]] = (
     "case c-",
     "case t-",
 )
-_US_CODE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:U\.S\.C\.|Stat\.|C\.F\.R\.|Pub\.\s*+L\.)", re.IGNORECASE
-)
 
 
 def _append_italic_preserving_emojis(builder: RunBuilder, text: str) -> None:
@@ -238,40 +233,6 @@ def _append_italic_preserving_emojis(builder: RunBuilder, text: str) -> None:
         pos = match.end()
     if pos < len(text):
         builder.append(text[pos:], italic=True)
-
-
-def _append_doi_or_url(builder: RunBuilder, card: SourceCard) -> None:
-    doi_or_url = format_doi_or_url_apa(card)
-    if doi_or_url:
-        builder.space_if_needed()
-        builder.append(doi_or_url)
-
-
-def _format_standard_author_and_date(
-    builder: RunBuilder,
-    card: SourceCard,
-    *,
-    date_display: str,
-    style: Mapping[str, Any],
-) -> bool:
-    """Emit standard APA creators + (Date). Returns True if authors were present."""
-    creators, role_label = primary_creators(card)
-    if not creators:
-        return False
-    author_text = format_reference_authors(
-        creators,
-        max_authors=int(style.get("max_reference_authors", 20)),
-        use_first=int(style.get("reference_ellipsis_use_first", 19)),
-        ellipsis=str(style.get("reference_ellipsis", ", ... ")),
-        has_et_al=card.has_et_al,
-    )
-    if role_label:
-        builder.append(f"{author_text} ({role_label}).")
-    else:
-        builder.append(author_text)
-        builder.ensure_period()
-    builder.append(f" ({date_display}).")
-    return True
 
 
 def _role_display(role: str, count: int) -> str:
@@ -292,19 +253,16 @@ def _join_formatted_entries(
     style: Mapping[str, Any],
     has_et_al: bool = False,
 ) -> str:
-    items = [e for e in entries if e]
-    if not items:
-        return ""
-    max_authors = int(style.get("max_reference_authors", 20))
-    use_first = int(style.get("reference_ellipsis_use_first", 19))
-    ellipsis = str(style.get("reference_ellipsis", ", ... "))
-    if len(items) == 1:
-        return f"{items[0]}, et al." if has_et_al else items[0]
-    if len(items) <= max_authors:
-        if has_et_al:
-            return ", ".join(items) + ", et al."
-        return ", ".join(items[:-1]) + ", & " + items[-1]
-    return f"{', '.join(items[:use_first])}{ellipsis}{items[-1]}"
+    return join_contributors(
+        entries,
+        two_author_comma=True,
+        oxford_comma=True,
+        et_al_comma=True,
+        has_et_al=has_et_al,
+        max_authors=int(style.get("max_reference_authors", 20)),
+        use_first=int(style.get("reference_ellipsis_use_first", 19)),
+        ellipsis=str(style.get("reference_ellipsis", ", ... ")),
+    )
 
 
 def _format_av_creators_apa(
@@ -423,56 +381,11 @@ def _format_software_apa(
     builder = RunBuilder()
     ai_chat = is_ai_chat_software(card)
     general_ai = is_general_ai_tool(card)
-    has_creators = _format_standard_author_and_date(
+    has_creators = append_standard_author_and_date(
         builder, card, date_display=date_display, style=style
     )
 
-    if ai_chat:
-        title = format_work_title_sentence(card)
-        if title:
-            builder.space_if_needed()
-            builder.append(title, italic=True)
-            append_translated_title(builder, card)
-        ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
-        if ver:
-            builder.append(f" ({ver})")
-        append_stacked_brackets(builder, card, default_genre="Generative AI chat")
-        if not has_creators:
-            builder.ensure_period()
-            builder.append(f" ({date_display}).")
-        else:
-            builder.ensure_period()
-        model_name = strip_stray_trailing_period(
-            sanitize_text_field(clean_str(card.container_title), max_len=240)
-        )
-        if model_name and not same_entity(sole_org_author_name(card), model_name):
-            builder.space_if_needed()
-            builder.append(model_name)
-            builder.ensure_period()
-        _append_doi_or_url(builder, card)
-        return builder.build()
-
-    if general_ai:
-        title = combined_title(card)
-        if title:
-            builder.space_if_needed()
-            builder.append(title, italic=True)
-            append_translated_title(builder, card)
-        ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
-        if ver:
-            builder.append(f" ({ver})")
-        append_stacked_brackets(builder, card, default_genre="Large language model")
-        if not has_creators:
-            builder.ensure_period()
-            builder.append(f" ({date_display}).")
-        else:
-            builder.ensure_period()
-        # Sept 2025 APA rule: general AI tool omits publisher
-        _append_doi_or_url(builder, card)
-        return builder.build()
-
-    # Standard statistical/coding software & mobile apps (APA §10.10)
-    title = combined_title(card)
+    title = format_work_title_sentence(card) if ai_chat else combined_title(card)
     if title:
         builder.space_if_needed()
         builder.append(title, italic=True)
@@ -480,19 +393,35 @@ def _format_software_apa(
     ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
     if ver:
         builder.append(f" ({ver})")
-    raw_sw = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
-    default_sw_genre = "Mobile app" if raw_sw == "mobile_app" else "Computer software"
-    append_stacked_brackets(builder, card, default_genre=default_sw_genre)
-    if not has_creators:
-        builder.ensure_period()
-        builder.append(f" ({date_display}).")
+
+    if ai_chat:
+        default_genre = "Generative AI chat"
+    elif general_ai:
+        default_genre = "Large language model"
     else:
-        builder.ensure_period()
-    pub = (
-        clean_str(card.publisher) or clean_str(card.container_title) or clean_str(card.institution)
-    )
-    append_publisher(builder, card, pub)
-    _append_doi_or_url(builder, card)
+        raw_sw = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        default_genre = "Mobile app" if raw_sw == "mobile_app" else "Computer software"
+
+    append_stacked_brackets(builder, card, default_genre=default_genre)
+    builder.finish_title_with_date(date_display, has_creators=has_creators)
+
+    if ai_chat:
+        model_name = strip_stray_trailing_period(
+            sanitize_text_field(clean_str(card.container_title), max_len=240)
+        )
+        if model_name and not same_entity(sole_org_author_name(card), model_name):
+            builder.space_if_needed()
+            builder.append(model_name)
+            builder.ensure_period()
+    elif not general_ai:
+        pub = (
+            clean_str(card.publisher)
+            or clean_str(card.container_title)
+            or clean_str(card.institution)
+        )
+        append_publisher(builder, card, pub)
+
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -533,7 +462,7 @@ def _format_social_media_apa(
             builder.append(f" ({date_display}).")
             platform = clean_str(card.container_title) or clean_str(card.publisher)
             append_publisher(builder, card, platform)
-            _append_doi_or_url(builder, card)
+            append_doi_or_url_apa(builder, card)
             return builder.build()
         builder.append(f"({date_display}).")
 
@@ -550,7 +479,7 @@ def _format_social_media_apa(
 
     platform = clean_str(card.container_title) or clean_str(card.publisher)
     append_publisher(builder, card, platform)
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -613,11 +542,7 @@ def _format_audiovisual_apa(
         if part_lbl:
             builder.append(f" ({part_lbl})")
         append_stacked_brackets(builder, card, default_genre=default_bracket)
-        if not has_creators:
-            builder.ensure_period()
-            builder.append(f" ({date_display}).")
-        else:
-            builder.ensure_period()
+        builder.finish_title_with_date(date_display, has_creators=has_creators)
 
         series_title = strip_stray_trailing_period(
             format_container_title(card, target_casing="sentence")
@@ -639,10 +564,9 @@ def _format_audiovisual_apa(
             builder.append(series_title, italic=True)
             builder.ensure_period()
         append_publisher(builder, card, card.publisher or card.institution)
-        _append_doi_or_url(builder, card)
+        append_doi_or_url_apa(builder, card)
         return builder.build()
 
-    # Standalone Film / YouTube Video / Standalone Podcast / Webinar
     inferred_default = ""
     if not card.descriptors and not clean_genre_key(card.genre):
         raw_av = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
@@ -661,11 +585,7 @@ def _format_audiovisual_apa(
         builder.append(title, italic=True)
         append_translated_title(builder, card)
     append_stacked_brackets(builder, card, default_genre=inferred_default)
-    if not has_creators:
-        builder.ensure_period()
-        builder.append(f" ({date_display}).")
-    else:
-        builder.ensure_period()
+    builder.finish_title_with_date(date_display, has_creators=has_creators)
 
     pub = clean_str(card.publisher)
     platform = clean_str(card.container_title)
@@ -674,7 +594,7 @@ def _format_audiovisual_apa(
         append_publisher(builder, card, platform, include_parent_org=False)
     else:
         append_publisher(builder, card, pub or platform)
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -697,19 +617,17 @@ def _format_legislation_apa(card: SourceCard, *, year_suffix: str) -> StyledText
         else:
             builder.append(legal_cit)
 
-    # Smart year deduplication & consolidated-statute n.d. omission
     combined_legal = f"{title} {legal_cit}".strip()
     is_us_code = bool(_US_CODE_RE.search(legal_cit))
-    year_str = ""
-    if card.published_date is not None and card.published_date.status != "no_date":
-        year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    else:
-        embedded = extract_embedded_year(title) or extract_embedded_year(legal_cit)
-        if embedded:
-            if year_suffix or is_us_code:
-                year_str = attach_year_suffix(embedded, year_suffix)
-        elif not legal_cit or year_suffix:
-            year_str = attach_year_suffix("n.d.", year_suffix)
+    year_str = resolve_legislation_year(
+        card,
+        title=title,
+        legal_cit=legal_cit,
+        year_suffix=year_suffix,
+        is_us_code=is_us_code,
+        base_year_label_fn=base_year_label,
+        attach_year_suffix_fn=attach_year_suffix,
+    )
 
     if (
         year_str
@@ -731,7 +649,7 @@ def _format_legislation_apa(card: SourceCard, *, year_suffix: str) -> StyledText
         builder.append(f" ({' '.join(paren_parts)})")
 
     builder.ensure_period()
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -746,10 +664,7 @@ def _format_case_law_apa(card: SourceCard, *, year_suffix: str) -> StyledText:
         builder.append(case_name, italic=False)
         append_translated_title(builder, card)
     if legal_cit:
-        if case_name:
-            builder.append(f", {legal_cit}")
-        else:
-            builder.append(legal_cit)
+        builder.append(f", {legal_cit}" if case_name else legal_cit)
 
     append_case_law_court_year_paren(
         builder,
@@ -763,7 +678,7 @@ def _format_case_law_apa(card: SourceCard, *, year_suffix: str) -> StyledText:
     )
 
     builder.ensure_period()
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -771,24 +686,19 @@ def _format_conference_paper_apa(
     card: SourceCard, *, date_display: str, style: Mapping[str, Any]
 ) -> StyledText:
     builder = RunBuilder()
-    has_creators = _format_standard_author_and_date(
+    has_creators = append_standard_author_and_date(
         builder, card, date_display=date_display, style=style
     )
     title = format_work_title_sentence(card)
     container = clean_str(card.container_title)
 
     if container:
-        # Published in conference proceedings (APA §10.5)
         if title:
             builder.space_if_needed()
             builder.append(title, italic=False)
             append_translated_title(builder, card)
             append_stacked_brackets(builder, card)
-            if not has_creators:
-                builder.ensure_period()
-                builder.append(f" ({date_display}).")
-            else:
-                builder.ensure_period()
+            builder.finish_title_with_date(date_display, has_creators=has_creators)
         elif not has_creators:
             builder.append(f"({date_display}).")
 
@@ -797,10 +707,9 @@ def _format_conference_paper_apa(
         else:
             append_book_chapter_source(builder, card)
             append_publisher(builder, card, card.publisher or card.institution)
-        _append_doi_or_url(builder, card)
+        append_doi_or_url_apa(builder, card)
         return builder.build()
 
-    # Unpublished presentation / poster / keynote (APA §10.5)
     if title:
         builder.space_if_needed()
         builder.append(title, italic=True)
@@ -808,23 +717,20 @@ def _format_conference_paper_apa(
     raw_cp = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
     default_cp_genre = "Poster presentation" if raw_cp == "poster" else "Conference presentation"
     append_stacked_brackets(builder, card, default_genre=default_cp_genre)
-    if not has_creators:
-        builder.ensure_period()
-        builder.append(f" ({date_display}).")
-    else:
-        builder.ensure_period()
+    builder.finish_title_with_date(date_display, has_creators=has_creators)
 
-    conf_parts: list[str] = []
-    conf_name = strip_stray_trailing_period(
-        sanitize_text_field(clean_str(card.conference_name), max_len=300)
-    )
-    conf_loc = strip_stray_trailing_period(
-        sanitize_text_field(clean_str(card.conference_location), max_len=240)
-    )
-    if conf_name:
-        conf_parts.append(conf_name)
-    if conf_loc:
-        conf_parts.append(conf_loc)
+    conf_parts = [
+        p
+        for p in (
+            strip_stray_trailing_period(
+                sanitize_text_field(clean_str(card.conference_name), max_len=300)
+            ),
+            strip_stray_trailing_period(
+                sanitize_text_field(clean_str(card.conference_location), max_len=240)
+            ),
+        )
+        if p
+    ]
     if conf_parts:
         builder.space_if_needed()
         builder.append(", ".join(conf_parts))
@@ -832,7 +738,7 @@ def _format_conference_paper_apa(
     else:
         append_publisher(builder, card, card.publisher or card.institution or card.archive)
 
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -840,7 +746,7 @@ def _format_dataset_apa(
     card: SourceCard, *, date_display: str, style: Mapping[str, Any]
 ) -> StyledText:
     builder = RunBuilder()
-    has_creators = _format_standard_author_and_date(
+    has_creators = append_standard_author_and_date(
         builder, card, date_display=date_display, style=style
     )
     title = format_work_title_sentence(card)
@@ -849,28 +755,25 @@ def _format_dataset_apa(
         builder.append(title, italic=True)
         append_translated_title(builder, card)
 
-    id_parts: list[str] = []
-    ident = sanitize_text_field(
-        clean_str(card.archive_id) or clean_str(card.report_number), max_len=120
-    )
-    if ident:
-        id_parts.append(ident)
-    ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
-    if ver:
-        id_parts.append(ver)
+    id_parts = [
+        p
+        for p in (
+            sanitize_text_field(
+                clean_str(card.archive_id) or clean_str(card.report_number), max_len=120
+            ),
+            format_version_apa(card.version, allow_verbatim_non_numeric=True),
+        )
+        if p
+    ]
     if id_parts:
         builder.append(f" ({'; '.join(id_parts)})")
 
     append_stacked_brackets(builder, card, default_genre="Data set")
-    if not has_creators:
-        builder.ensure_period()
-        builder.append(f" ({date_display}).")
-    else:
-        builder.ensure_period()
+    builder.finish_title_with_date(date_display, has_creators=has_creators)
 
     repo = clean_str(card.publisher) or clean_str(card.archive) or clean_str(card.institution)
     append_publisher(builder, card, repo)
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -878,7 +781,7 @@ def _format_standard_apa(
     card: SourceCard, *, date_display: str, style: Mapping[str, Any]
 ) -> StyledText:
     builder = RunBuilder()
-    has_creators = _format_standard_author_and_date(
+    has_creators = append_standard_author_and_date(
         builder, card, date_display=date_display, style=style
     )
     title = format_work_title_sentence(card)
@@ -887,32 +790,27 @@ def _format_standard_apa(
         builder.append(title, italic=True)
         append_translated_title(builder, card)
 
-    # Verbatim standard code: NEVER pass through _format_report_identifier()!
-    std_code = sanitize_text_field(
-        clean_str(card.part_label) or clean_str(card.report_number) or clean_str(card.archive_id),
-        max_len=160,
-    )
-    std_paren_parts: list[str] = []
-    if std_code:
-        std_paren_parts.append(std_code)
-    std_ed = format_edition_apa(card.edition)
-    if std_ed:
-        std_paren_parts.append(std_ed)
-    std_ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
-    if std_ver:
-        std_paren_parts.append(std_ver)
+    std_paren_parts = [
+        p
+        for p in (
+            sanitize_text_field(
+                clean_str(card.part_label)
+                or clean_str(card.report_number)
+                or clean_str(card.archive_id),
+                max_len=160,
+            ),
+            format_edition_apa(card.edition),
+            format_version_apa(card.version, allow_verbatim_non_numeric=True),
+        )
+        if p
+    ]
     if std_paren_parts:
         builder.append(f" ({', '.join(std_paren_parts)})")
-    # No default [Standard] bracket unless explicitly supplied
     append_stacked_brackets(builder, card)
-    if not has_creators:
-        builder.ensure_period()
-        builder.append(f" ({date_display}).")
-    else:
-        builder.ensure_period()
+    builder.finish_title_with_date(date_display, has_creators=has_creators)
 
     append_publisher(builder, card, card.publisher or card.institution)
-    _append_doi_or_url(builder, card)
+    append_doi_or_url_apa(builder, card)
     return builder.build()
 
 
@@ -948,11 +846,6 @@ def format_extended_reference_apa(
     return None
 
 
-def is_legal_source(card: SourceCard) -> bool:
-    """True when ``card`` is ``legislation`` or ``case_law``."""
-    return normalize_source_type(card.source_type) in {SourceType.LEGISLATION, SourceType.CASE_LAW}
-
-
 def format_legal_in_text_runs(card: SourceCard) -> tuple[tuple[TextRun, ...], str]:
     """Return ``(runs, collapse_key)`` for an APA 7th legal in-text citation.
 
@@ -983,21 +876,16 @@ def format_legal_in_text_date(
     label = sanitize_text_field(
         clean_str(card.short_title) or clean_str(card.title) or clean_str(card.legal_citation)
     )
-    year_str = ""
-    if card.published_date is not None and card.published_date.status != "no_date":
-        year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    else:
-        embedded = extract_embedded_year(clean_str(card.legal_citation)) or extract_embedded_year(
-            clean_str(card.title)
-        )
-        if embedded:
-            year_str = attach_year_suffix(embedded, year_suffix)
-        elif clean_str(card.legal_citation):
-            # Consolidated statute (e.g. HK Cap. 486) with no year: omit n.d. unless disambiguating
-            return attach_year_suffix(missing_year, year_suffix) if year_suffix else ""
-        else:
-            year_str = attach_year_suffix(missing_year, year_suffix)
-
+    year_str, consolidated = format_legal_in_text_date_common(
+        card,
+        year_suffix=year_suffix,
+        missing_year=missing_year,
+        base_year_label_fn=base_year_label,
+        attach_year_suffix_fn=attach_year_suffix,
+        clean_fn=clean_str,
+    )
+    if consolidated:
+        return year_str
     if (
         stype == SourceType.LEGISLATION
         and year_str

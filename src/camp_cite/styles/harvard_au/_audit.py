@@ -6,16 +6,24 @@ import re
 from typing import Any, Final
 
 from camp_cite._legal_detect import is_statute_chapter_ref
-from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
+from camp_cite.coerce import normalize_source_type
 from camp_cite.model import CheckIssue, SourceCard, SourceType
-from camp_cite.names import fold_sort_text, is_organisation_name
+from camp_cite.names import fold_sort_text
+from camp_cite.styles._audit_common import (
+    ACCESSED_RE,
+    AUTHOR_AND_RE,
+    AVAILABLE_AT_RE,
+    check_four_author_et_al_cutoff,
+    check_parenthetical_amp_narrative_and,
+    has_any_body_signal,
+    has_forbidden_ref_author_conj,
+    inspect_in_text_citation,
+    issue,
+    parse_sort_author_slot,
+)
 from camp_cite.styles._parse_common import (
-    count_listed_authors,
-    looks_like_legal_in_text_title,
     looks_like_legal_reference_line,
-    parse_reference_author_slot,
     strip_sort_prefix,
-    strip_trailing_bracket_qual,
 )
 from camp_cite.styles.base import (
     ExtractedCitationInfo,
@@ -33,13 +41,6 @@ from camp_cite.styles.harvard_au._authors import (
 from camp_cite.styles.harvard_au._extended import _resolve_au_jurisdiction_label
 from camp_cite.styles.harvard_au._parse import split_unsw_author_year
 
-_AUTHOR_AND_RE: Final[re.Pattern[str]] = re.compile(r"\band\b")
-_AUTHOR_AMP_RE: Final[re.Pattern[str]] = re.compile(r"&")
-_AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(r"\bAvailable\s++at\s*+:", re.IGNORECASE)
-_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+Accessed\s*+:[^()]{1,60}\)",
-    re.IGNORECASE,
-)
 _UNSW_AI_RETRIEVED_END_RE: Final[re.Pattern[str]] = re.compile(
     r"\bRetrieved\s++[^.\n]{1,40},\s*+from\s++https?://[^\s<>\"']{4,300}$",
     re.IGNORECASE,
@@ -192,13 +193,7 @@ def split_unsw_reference_author_year(raw: str) -> ReferenceAuthorYearSplit | Non
 
 def unsw_reference_sort_author_key(author_slot: str) -> tuple[Any, ...]:
     """Compute a UNSW Harvard alphabetical author sort key for a raw reference author slot."""
-    cleaned_slot = strip_trailing_bracket_qual(author_slot).strip()
-    is_handle_or_quoted = cleaned_slot.startswith(
-        ("@", "'", "\u2018")
-    ) or cleaned_slot.casefold().startswith(("u/", "r/"))
-    contribs, _is_ed, _has_et_al, _warns = (
-        ((), False, False, ()) if is_handle_or_quoted else parse_reference_author_slot(cleaned_slot)
-    )
+    cleaned_slot, contribs, _has_et_al = parse_sort_author_slot(author_slot)
     if contribs:
         return tuple(
             (strip_leading_article(fold_sort_text(strip_sort_prefix(c.literal or c.family))), "")
@@ -231,96 +226,60 @@ def check_unsw_in_text_citation(
 ) -> tuple[CheckIssue, ...]:
     """Run Australian Harvard (UNSW) in-text citation lint rules."""
     issues: list[CheckIssue] = []
-    safe_raw = strip_control_and_bidi(cit.raw)
-    is_org = is_organisation_name(cit.author_text) or (
-        bool(cit.lead_key) and cit.lead_key in context.org_ref_keys
-    )
-    listed_count = 1 if is_org else count_listed_authors(cit.author_text)
-    has_amp = _AUTHOR_AMP_RE.search(cit.author_text) is not None
-    has_and = _AUTHOR_AND_RE.search(cit.author_text) is not None
+    safe_raw, is_org, listed_count, has_amp, has_and = inspect_in_text_citation(cit, context)
     is_title_led_film = bool(cit.lead_key) and cit.lead_key in context.title_led_film_keys
-    is_legal_t = looks_like_legal_in_text_title(cit.author_text)
 
     if not cit.is_collapsed_continuation:
         if cit.form == "parenthetical" and cit.has_author_year_comma and not is_title_led_film:
             issues.append(
-                CheckIssue(
-                    code="intext-comma-in-harvard-au",
-                    severity="error",
-                    message=f"Citation {safe_raw} places a comma between author and year.",
-                    location=cit.location,
-                    suggestion="Omit the comma between author and year in Harvard (Australian / UNSW), e.g. '(Smith 2020)'.",
+                issue(
+                    "intext-comma-in-harvard-au",
+                    f"Citation {safe_raw} places a comma between author and year.",
+                    cit.location,
+                    "Omit the comma between author and year in Harvard (Australian / UNSW), e.g. '(Smith 2020)'.",
                 )
             )
-        if (
-            cit.form == "parenthetical"
-            and has_and
-            and not is_org
-            and not is_title_led_film
-            and not is_legal_t
-        ):
-            issues.append(
-                CheckIssue(
-                    code="intext-and-in-harvard-au-parenthetical",
-                    severity="error",
-                    message=f"Parenthetical citation {safe_raw} uses 'and' instead of '&'.",
-                    location=cit.location,
-                    suggestion="Use '&' inside Harvard (Australian / UNSW) parenthetical citations.",
-                )
+        issues.extend(
+            check_parenthetical_amp_narrative_and(
+                cit,
+                safe_raw=safe_raw,
+                is_org=is_org,
+                has_amp=has_amp,
+                has_and=has_and,
+                style_name="Harvard (Australian / UNSW)",
+                and_code="intext-and-in-harvard-au-parenthetical",
+                amp_code="intext-ampersand-in-harvard-au-narrative",
+                skip_parenthetical_and=is_title_led_film,
             )
-        if cit.form == "narrative" and has_amp and not is_org:
-            issues.append(
-                CheckIssue(
-                    code="intext-ampersand-in-harvard-au-narrative",
-                    severity="error",
-                    message=f"Narrative citation {safe_raw} uses '&' instead of 'and'.",
-                    location=cit.location,
-                    suggestion="Spell out 'and' in Harvard (Australian / UNSW) narrative citations.",
-                )
+        )
+        issues.extend(
+            check_four_author_et_al_cutoff(
+                cit,
+                safe_raw=safe_raw,
+                is_org=is_org,
+                listed_count=listed_count,
+                context=context,
+                code="intext-et-al-cutoff-harvard-au",
+                style_name="Harvard (Australian / UNSW)",
+                roman_et_al=True,
             )
-        if listed_count >= 4:
-            issues.append(
-                CheckIssue(
-                    code="intext-et-al-cutoff-harvard-au",
-                    severity="error",
-                    message=f"Citation {safe_raw} lists {listed_count} authors in text.",
-                    location=cit.location,
-                    suggestion="Harvard (Australian / UNSW) shortens 4 or more authors to roman 'FirstAuthor et al.'.",
-                )
-            )
-        elif (
-            not is_org
-            and re.search(r"\bet\s++al\.?", cit.author_text, re.IGNORECASE) is not None
-            and (ref_count := context.ref_author_counts.get((cit.lead_key, cit.year_norm), 0))
-            and 1 < ref_count < 4
-        ):
-            issues.append(
-                CheckIssue(
-                    code="intext-et-al-cutoff-harvard-au",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'et al.' for a {ref_count}-author work.",
-                    location=cit.location,
-                    suggestion="Harvard (Australian / UNSW) lists all authors for works with up to 3 authors; use roman 'et al.' only for 4 or more.",
-                )
-            )
+        )
         if cit.is_secondary and cit.secondary_connector == "as cited in":
             issues.append(
-                CheckIssue(
-                    code="intext-secondary-connector-harvard-au",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'as cited in'.",
-                    location=cit.location,
-                    suggestion="Use 'cited in' (without 'as') in Harvard (Australian / UNSW).",
+                issue(
+                    "intext-secondary-connector-harvard-au",
+                    f"Citation {safe_raw} uses 'as cited in'.",
+                    cit.location,
+                    "Use 'cited in' (without 'as') in Harvard (Australian / UNSW).",
                 )
             )
     if cit.year_raw.strip().casefold().startswith("no date"):
         issues.append(
-            CheckIssue(
-                code="intext-nodate-format-harvard-au",
-                severity="error",
-                message=f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
-                location=cit.location,
-                suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
+            issue(
+                "intext-nodate-format-harvard-au",
+                f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
+                cit.location,
+                "Use roman 'n.d.' in Harvard (Australian / UNSW).",
             )
         )
     return tuple(issues)
@@ -341,71 +300,62 @@ def is_unsw_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
 def check_unsw_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
     """Single-owner Australian Harvard (UNSW) reference-list formatting lint rules."""
     issues: list[CheckIssue] = []
+    loc = ref.location
     is_legal_reporter = looks_like_legal_reference_line(ref.raw) or bool(
         _CASE_V_RE.search(ref.author_slot)
     )
     if ref.has_paren_year and not ref.has_unparen_year and not is_legal_reporter:
         issues.append(
-            CheckIssue(
-                code="ref-parenthesized-year-harvard-au",
-                severity="error",
-                message=f"{ref.location} encloses the publication year in parentheses.",
-                location=ref.location,
-                suggestion="Use an unparenthesized year followed by a comma in Harvard (Australian / UNSW), e.g. 'Smith, A 2020,'.",
+            issue(
+                "ref-parenthesized-year-harvard-au",
+                f"{loc} encloses the publication year in parentheses.",
+                loc,
+                "Use an unparenthesized year followed by a comma in Harvard (Australian / UNSW), e.g. 'Smith, A 2020,'.",
             )
         )
     if ref.year_raw.strip().casefold().startswith("no date"):
         issues.append(
-            CheckIssue(
-                code="ref-nodate-format-harvard-au",
-                severity="error",
-                message=f"{ref.location} uses 'no date' instead of 'n.d.'.",
-                location=ref.location,
-                suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
+            issue(
+                "ref-nodate-format-harvard-au",
+                f"{loc} uses 'no date' instead of 'n.d.'.",
+                loc,
+                "Use roman 'n.d.' in Harvard (Australian / UNSW).",
             )
         )
-    if (
-        _AUTHOR_AND_RE.search(ref.author_slot)
-        and "," in ref.author_slot
-        and not is_organisation_name(ref.author_slot)
-    ):
+    if has_forbidden_ref_author_conj(ref, AUTHOR_AND_RE):
         issues.append(
-            CheckIssue(
-                code="ref-and-in-harvard-au",
-                severity="error",
-                message=f"{ref.location} joins authors with 'and' instead of '&'.",
-                location=ref.location,
-                suggestion="Use '&' before the final author in Harvard (Australian / UNSW) references.",
+            issue(
+                "ref-and-in-harvard-au",
+                f"{loc} joins authors with 'and' instead of '&'.",
+                loc,
+                "Use '&' before the final author in Harvard (Australian / UNSW) references.",
             )
         )
     if not is_legal_reporter and _CTR_VOL_ISSUE_RE.search(ref.after_date):
         issues.append(
-            CheckIssue(
-                code="ref-vol-format-harvard-au",
-                severity="error",
-                message=f"{ref.location} uses 'volume(issue)' format instead of 'vol. X, no. Y'.",
-                location=ref.location,
-                suggestion="Format journal volume and issue as 'vol. X, no. Y' in Harvard (Australian / UNSW).",
+            issue(
+                "ref-vol-format-harvard-au",
+                f"{loc} uses 'volume(issue)' format instead of 'vol. X, no. Y'.",
+                loc,
+                "Format journal volume and issue as 'vol. X, no. Y' in Harvard (Australian / UNSW).",
             )
         )
-    if _AVAILABLE_AT_RE.search(ref.raw):
+    if AVAILABLE_AT_RE.search(ref.raw):
         issues.append(
-            CheckIssue(
-                code="ref-available-at-in-harvard-au",
-                severity="error",
-                message=f"{ref.location} includes 'Available at:' (UK CTR style).",
-                location=ref.location,
-                suggestion="Use ', accessed Day Month Year, <URL>.' or ', DOI:10.xxxx.' in Harvard (Australian / UNSW).",
+            issue(
+                "ref-available-at-in-harvard-au",
+                f"{loc} includes 'Available at:' (UK CTR style).",
+                loc,
+                "Use ', accessed Day Month Year, <URL>.' or ', DOI:10.xxxx.' in Harvard (Australian / UNSW).",
             )
         )
-    if _ACCESSED_RE.search(ref.raw):
+    if ACCESSED_RE.search(ref.raw):
         issues.append(
-            CheckIssue(
-                code="ref-paren-accessed-in-harvard-au",
-                severity="error",
-                message=f"{ref.location} uses parenthesized '(Accessed: ...)' (UK CTR style).",
-                location=ref.location,
-                suggestion="Use unparenthesized ', accessed Day Month Year, <URL>.' in Harvard (Australian / UNSW).",
+            issue(
+                "ref-paren-accessed-in-harvard-au",
+                f"{loc} uses parenthesized '(Accessed: ...)' (UK CTR style).",
+                loc,
+                "Use unparenthesized ', accessed Day Month Year, <URL>.' in Harvard (Australian / UNSW).",
             )
         )
     if (
@@ -415,12 +365,12 @@ def check_unsw_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ..
         and _UNSW_AI_BARE_URL_END_RE.search(ref.raw) is None
     ):
         issues.append(
-            CheckIssue(
-                code="ref-missing-terminal-period-harvard-au",
+            issue(
+                "ref-missing-terminal-period-harvard-au",
+                f"{loc} is missing a closing full stop.",
+                loc,
+                "End each Harvard (Australian / UNSW) reference entry with a full stop.",
                 severity="warning",
-                message=f"{ref.location} is missing a closing full stop.",
-                location=ref.location,
-                suggestion="End each Harvard (Australian / UNSW) reference entry with a full stop.",
             )
         )
     return tuple(issues)
@@ -445,20 +395,6 @@ def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetection
         + signals.cit_no_comma * 3
         + cit_au_legal * 3
     )
-    has_body_signal = any(
-        (
-            signals.cit_amp,
-            signals.cit_and,
-            signals.cit_as_cited_in,
-            signals.cit_cited_in,
-            signals.cit_no_date,
-            signals.cit_nd,
-            signals.cit_no_comma,
-            signals.cit_with_comma,
-            cit_au_legal,
-        )
-    )
-
     ref_strong = 0
     ref_soft = 0
     for line in signals.parsed_ref_lines:
@@ -479,7 +415,7 @@ def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetection
                 _UNSW_ACCESSED_RE.search(raw) is not None
                 or _UNSW_ANGLE_URL_RE.search(raw) is not None
                 or _UNSW_VOL_NO_RE.search(raw) is not None
-                or (_AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
+                or (AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
             )
         ):
             ref_strong += 1
@@ -489,7 +425,7 @@ def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetection
     return StyleDetectionScore(
         body_compatible=body_compatible,
         body_score=body_score,
-        has_body_signal=has_body_signal,
+        has_body_signal=has_any_body_signal(signals, extra=cit_au_legal),
         exclusive_body=(cit_au_legal > 0),
         ref_strong=ref_strong,
         ref_soft=ref_soft,

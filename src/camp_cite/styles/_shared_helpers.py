@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final, Protocol
 
 from camp_cite.coerce import normalize_source_type, sanitize_text_field
@@ -41,7 +41,7 @@ class _RunAppender(Protocol):
     def append(self, text: str, *, italic: bool = False) -> None: ...
 
 
-def _clean_str(value: object) -> str:
+def clean_str(value: object) -> str:
     if isinstance(value, str):
         return sanitize_text_field(value, max_len=1000)
     return ""
@@ -57,7 +57,7 @@ def extract_embedded_year(text: str) -> str:
 
 def group_in_text_name(contributor: Contributor) -> str:
     """In-text full name of a group/organisation contributor."""
-    return _clean_str(contributor.literal) or _clean_str(contributor.family)
+    return clean_str(contributor.literal) or clean_str(contributor.family)
 
 
 def surname_block(contributor: Contributor) -> str:
@@ -65,26 +65,26 @@ def surname_block(contributor: Contributor) -> str:
     if contributor.is_organisation:
         return group_in_text_name(contributor)
     if contributor.is_mononym:
-        return _clean_str(contributor.literal) or _clean_str(contributor.family)
+        return clean_str(contributor.literal) or clean_str(contributor.family)
     if contributor.static_ordering:
         return (
-            _clean_str(contributor.literal)
-            or f"{_clean_str(contributor.family)} {_clean_str(contributor.given)}".strip()
+            clean_str(contributor.literal)
+            or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
         )
-    family = normalize_surname_case(_clean_str(contributor.family))
-    ndp = _clean_str(contributor.non_dropping_particle)
+    family = normalize_surname_case(clean_str(contributor.family))
+    ndp = clean_str(contributor.non_dropping_particle)
     if ndp:
         if family and not fold_sort_text(family).startswith(fold_sort_text(ndp) + " "):
             return f"{ndp} {family}"
         return family or ndp
     if family:
         return family
-    return _clean_str(contributor.literal)
+    return clean_str(contributor.literal)
 
 
 def clean_genre_key(value: str) -> str:
     """Sanitize a genre/descriptor string before branch comparisons."""
-    return sanitize_text_field(_clean_str(value), max_len=120).strip("[]").strip().casefold()
+    return sanitize_text_field(clean_str(value), max_len=120).strip("[]").strip().casefold()
 
 
 def is_ai_chat_software(card: SourceCard) -> bool:
@@ -94,7 +94,7 @@ def is_ai_chat_software(card: SourceCard) -> bool:
     candidates = [
         clean_genre_key(card.genre),
         *(clean_genre_key(d) for d in card.descriptors),
-        _clean_str(card.raw_source_type).casefold().replace("-", " ").replace("_", " "),
+        clean_str(card.raw_source_type).casefold().replace("-", " ").replace("_", " "),
     ]
     for text in candidates:
         if text and _CHAT_WORD_RE.search(text) and _AI_WORD_RE.search(text):
@@ -118,7 +118,7 @@ def is_general_ai_tool(card: SourceCard) -> bool:
         if any(hint in d_low for hint in _AI_GENRE_HINTS):
             return True
     if not card.descriptors:
-        raw_norm = _clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        raw_norm = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
         if raw_norm in _AI_RAW_TYPE_ALIASES:
             return True
     return False
@@ -224,3 +224,92 @@ def append_case_law_court_year_paren(
     paren_parts = [part for part in (court if show_court else "", year_str) if part]
     if paren_parts:
         builder.append(f" ({' '.join(paren_parts)})")
+
+
+def is_legal_source(card: SourceCard) -> bool:
+    """True when ``card`` is ``legislation`` or ``case_law``."""
+    return normalize_source_type(card.source_type) in {SourceType.LEGISLATION, SourceType.CASE_LAW}
+
+
+def collect_bracket_labels(
+    descriptors: Sequence[str],
+    genre: object,
+    *,
+    default_label: str = "",
+    normalize_map: Mapping[str, str] | None = None,
+    clean_fn: Callable[[object], str] = clean_str,
+    descriptors_cleaned: bool = False,
+) -> list[str]:
+    """Return deduplicated, capitalized bracket labels from ``descriptors`` and ``genre``."""
+    labels: list[str] = []
+    seen: set[str] = set()
+    for desc in descriptors:
+        cleaned = (
+            desc
+            if descriptors_cleaned
+            else sanitize_text_field(clean_fn(desc), max_len=120).strip("[]").strip()
+        )
+        if normalize_map and cleaned:
+            cleaned = normalize_map.get(cleaned.casefold(), cleaned)
+        if cleaned and cleaned.casefold() not in seen:
+            seen.add(cleaned.casefold())
+            labels.append(cleaned)
+    genre_cleaned = sanitize_text_field(clean_fn(genre), max_len=120).strip("[]").strip()
+    if normalize_map and genre_cleaned:
+        genre_cleaned = normalize_map.get(genre_cleaned.casefold(), genre_cleaned)
+    if genre_cleaned and genre_cleaned.casefold() not in seen:
+        seen.add(genre_cleaned.casefold())
+        labels.append(genre_cleaned)
+    if not labels and default_label:
+        fallback = default_label.strip("[]").strip()
+        if fallback:
+            labels.append(fallback)
+    return [lbl[0].upper() + lbl[1:] if lbl[0].islower() else lbl for lbl in labels if lbl]
+
+
+def resolve_legislation_year(
+    card: SourceCard,
+    *,
+    title: str,
+    legal_cit: str,
+    year_suffix: str,
+    is_us_code: bool,
+    base_year_label_fn: Callable[[PartialDate | None, str], str],
+    attach_year_suffix_fn: Callable[[str, str], str],
+) -> str:
+    """Resolve raw legislation year (before style-specific deduplication)."""
+    if card.published_date is not None and card.published_date.status != "no_date":
+        return attach_year_suffix_fn(base_year_label_fn(card.published_date, ""), year_suffix)
+    embedded = extract_embedded_year(title) or extract_embedded_year(legal_cit)
+    if embedded:
+        if year_suffix or is_us_code:
+            return attach_year_suffix_fn(embedded, year_suffix)
+        return ""
+    if not legal_cit or year_suffix:
+        return attach_year_suffix_fn("n.d.", year_suffix)
+    return ""
+
+
+def format_legal_in_text_date_common(
+    card: SourceCard,
+    *,
+    year_suffix: str = "",
+    missing_year: str = "n.d.",
+    base_year_label_fn: Callable[[PartialDate | None, str], str],
+    attach_year_suffix_fn: Callable[[str, str], str],
+    clean_fn: Callable[[object], str] = clean_str,
+) -> tuple[str, bool]:
+    """Return ``(year_str, is_consolidated_omitted)`` for legal in-text citations."""
+    if card.published_date is not None and card.published_date.status != "no_date":
+        return (
+            attach_year_suffix_fn(base_year_label_fn(card.published_date, ""), year_suffix),
+            False,
+        )
+    embedded = extract_embedded_year(clean_fn(card.legal_citation)) or extract_embedded_year(
+        clean_fn(card.title)
+    )
+    if embedded:
+        return (attach_year_suffix_fn(embedded, year_suffix), False)
+    if clean_fn(card.legal_citation):
+        return (attach_year_suffix_fn(missing_year, year_suffix) if year_suffix else "", True)
+    return (attach_year_suffix_fn(missing_year, year_suffix), False)
