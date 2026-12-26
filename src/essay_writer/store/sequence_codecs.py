@@ -44,6 +44,16 @@ FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
     WRITING_SHEET_STATUS_META_KEY,
 )
 
+IR_BOUND_PENDING_ACTIONS: Final[tuple[str, ...]] = (
+    "commit_section",
+    "writing_sheet_import",
+    "writing_sheet_skip",
+    "approve_plan",
+    "approve_draft",
+    "delete_project",
+    "restore_backup",
+)
+
 
 class ManuscriptHashMismatchError(ValueError):
     """Raised when a conditional manuscript write observes a stale revision hash."""
