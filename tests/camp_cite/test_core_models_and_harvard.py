@@ -57,6 +57,7 @@ from camp_cite.pages import (
     parse_locator,
     validate_locator,
 )
+from camp_cite.proper_nouns import geographic_phrase_word_indices
 from camp_cite.registry import get_style, list_styles, register_style, resolve_style_alias
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin, mapping_to_source_card
 from essay_writer.citations import textutil
@@ -440,6 +441,45 @@ def test_sentence_case_preserves_geographic_proper_nouns_and_phrases() -> None:
     assert (
         to_sentence_case("Economic Reform in Guinea-Bissau and Equatorial Guinea")
         == "Economic reform in Guinea-Bissau and Equatorial Guinea"
+    )
+    assert (
+        to_sentence_case("Health Policy in Democratic Republic of the Congo")
+        == "Health policy in Democratic Republic of the Congo"
+    )
+    assert (
+        to_sentence_case("Health Policy In Democratic Republic Of The Congo")
+        == "Health policy in Democratic Republic of the Congo"
+    )
+    assert (
+        to_sentence_case("Health Policy in Democratic Republic of the Congo's Capital")
+        == "Health policy in Democratic Republic of the Congo's capital"
+    )
+    assert to_sentence_case("Policy in Saint Kitts and Nevis") == "Policy in Saint Kitts and Nevis"
+    assert to_sentence_case("Policy in Saint Kitts And Nevis") == "Policy in Saint Kitts and Nevis"
+    assert to_sentence_case("Policy in Republic of Ireland") == "Policy in Republic of Ireland"
+    assert to_sentence_case("Policy in Republic Of Ireland") == "Policy in Republic of Ireland"
+    assert to_sentence_case("Policy in São Tomé and Príncipe") == "Policy in São Tomé and Príncipe"
+    assert to_sentence_case("Policy in São Tomé And Príncipe") == "Policy in São Tomé and Príncipe"
+    assert to_sentence_case("Trade in Côte d'Ivoire") == "Trade in Côte d'Ivoire"
+    assert to_sentence_case("Trade in Côte d\u2019Ivoire") == "Trade in Côte d\u2019Ivoire"
+    assert (
+        to_sentence_case("Policy in Democratic People\u2019s Republic of Korea")
+        == "Policy in Democratic People\u2019s Republic of Korea"
+    )
+
+    def _no_affixes(token: str) -> tuple[str, str, str]:
+        return ("", token, "")
+
+    assert geographic_phrase_word_indices("Trade in Côte d'ivoire".split(), _no_affixes) == set()
+    assert geographic_phrase_word_indices("Trade in Côte d'Ivoire".split(), _no_affixes) == {2, 3}
+    assert geographic_phrase_word_indices("Trade in Côte d\u2019Ivoire".split(), _no_affixes) == {
+        2,
+        3,
+    }
+    assert to_sentence_case("The Republic of Letters") == "The republic of letters"
+    assert (
+        to_sentence_case("a democratic republic of the congo")
+        == "A democratic republic of the congo"
     )
     parsed = "Urban Housing Affordability In Canada"
     assert to_sentence_case(parsed, provenance=FieldProvenance.PARSED_REFERENCE) == parsed
