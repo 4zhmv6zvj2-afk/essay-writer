@@ -855,6 +855,14 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.brief_io", "citations.cite_open"),
         ("citations.cite_open", "word.docx_primitives"),
+        ("engine", "engine.compiler"),
+        ("engine", "engine.evidence_verify"),
+        ("engine", "engine.fsm"),
+        ("engine", "engine.gates"),
+        ("engine", "engine.research_ops"),
+        ("engine", "engine.reviewer"),
+        ("engine", "engine.roll_forward"),
+        ("engine", "engine.sequence_eval"),
         ("install.first_run_install", "diagnostics.vnext_health"),
         ("install.python_bootstrap", "install.first_run"),
         ("server", "brief.vision"),
@@ -1913,3 +1921,20 @@ def test_ctypes_and_winreg_ownership_boundaries() -> None:
             f"{pkg_name}: ctypes importers {sorted(ctypes_importers)} != {sorted(allowed)}"
         )
         assert winreg_importers == [], f"{pkg_name}: unexpected winreg importers {winreg_importers}"
+
+
+@pytest.mark.contract
+def test_engine_package_uses_lazy_facade() -> None:
+    """essay_writer.engine exposes its public API lazily with no eager load edges."""
+    import essay_writer.engine as eng
+    import essay_writer.engine.fsm as fsm
+    import essay_writer.engine.sequence_eval as se
+
+    graph = import_graph()
+    engine_load_targets = {target for source, target in graph.load_edges if source == "engine"}
+    assert engine_load_targets == set()
+    assert set(eng.__all__) == set(eng._EXPORT_SUBMODULES)
+    assert eng.Phase is fsm.Phase
+    assert eng.derive_phase is se.derive_phase
+    with pytest.raises(AttributeError, match="has no attribute 'does_not_exist_attr'"):
+        _ = eng.does_not_exist_attr
