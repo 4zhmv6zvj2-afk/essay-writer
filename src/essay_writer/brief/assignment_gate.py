@@ -78,12 +78,7 @@ from essay_writer.citations.textutil import (
     word_band_from_brief_text,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.workspace.paths import (
-    SCHEME_NAMES,
-    essay_dir,
-    work_dir,
-    workspace_root,
-)
+from essay_writer.workspace.paths import SCHEME_NAMES, essay_dir, is_link, work_dir, workspace_root
 from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
@@ -373,7 +368,7 @@ def _brief_text(essay_id: str) -> str:
 
 def _scheme_file(essay_id: str) -> str:
     for folder in candidate_brief_folders(essay_id):
-        if folder.is_symlink() or not folder.is_dir():
+        if is_link(folder) or not folder.is_dir():
             continue
         chunks: list[str] = []
         for name in _SCHEME_NAMES:
@@ -1029,7 +1024,7 @@ def _allowed_format(value: object) -> str | None:
 
 def _linked_answer_path(path) -> bool:
     """The side file, or the folder that holds it, is a symlink."""
-    return path.is_symlink() or path.parent.is_symlink()
+    return is_link(path) or is_link(path.parent)
 
 
 def _regular_file(path) -> bool:
@@ -1190,7 +1185,7 @@ _BRIEF_CJK_TOKENS: tuple[str, ...] = (
 def _brief_text_in_work_folder(essay_id: str) -> str:
     """Read brief/rubric text files uploaded directly into a vNext essay folder."""
     folder = work_dir(essay_id)
-    if folder.is_symlink() or not folder.is_dir():
+    if is_link(folder) or not folder.is_dir():
         return ""
     try:
         ws_root = workspace_root().resolve()
@@ -1201,7 +1196,7 @@ def _brief_text_in_work_folder(essay_id: str) -> str:
         return ""
     chunks: list[str] = []
     for path in sorted(folder.iterdir(), key=lambda p: p.name):
-        if path.is_symlink() or not path.is_file():
+        if is_link(path) or not path.is_file():
             continue
         name_low = path.name.casefold()
         if name_low.startswith(".") or path.suffix.casefold() not in {

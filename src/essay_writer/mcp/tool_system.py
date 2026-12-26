@@ -54,7 +54,7 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
 )
-from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.durable import is_link, refuse_repo_write
 from essay_writer.workspace.lexical_guards import (
     is_blocked_handoff_filename,
     validate_lexical_path_text,
@@ -448,7 +448,7 @@ def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
             refuse_absolute_symlink_chain(raw_dest)
             dest = raw_dest
         else:
-            if ws_root.is_symlink():
+            if is_link(ws_root):
                 raise OSError("Workspace folder cannot be a symlink.")
             refuse_symlink_chain(ws_root / dest_raw, ws_root)
             dest = confine(ws_root, dest_raw)
@@ -472,7 +472,7 @@ def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
         cur_ancestor = dest_resolved.parent
         while True:
             ancestor_db = cur_ancestor / SEQUENCE_DB_NAME
-            if ancestor_db.is_file() and not ancestor_db.is_symlink():
+            if ancestor_db.is_file() and not is_link(ancestor_db):
                 try:
                     ro_parent = SequenceStore.open_readonly(
                         cur_ancestor.name or "check", db_path=ancestor_db
@@ -559,13 +559,13 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
         if cand.is_absolute():
             refuse_absolute_symlink_chain(cand)
         else:
-            if ws_root.is_symlink():
+            if is_link(ws_root):
                 raise OSError("Workspace folder cannot be a symlink.")
             refuse_symlink_chain(ws_root / source_raw, ws_root)
             cand = confine(ws_root, source_raw)
         if refuse_internal_volume(cand):
             raise ValueError("Files on protected volumes cannot be copied.")
-        if cand.is_symlink() or not cand.is_file():
+        if is_link(cand) or not cand.is_file():
             raise ValueError("Provide a regular compiled deliverable file inside your workspace.")
         cand_resolved = cand.resolve()
         if is_blocked_handoff_filename(cand_resolved.name) or (

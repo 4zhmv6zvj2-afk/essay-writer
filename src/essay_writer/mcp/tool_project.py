@@ -27,7 +27,7 @@ from essay_writer.mcp.confirm_mw import (
 from essay_writer.mcp.elicitation import build_confirmation_prompt
 from essay_writer.mcp.project_discovery import discover_projects as _discover_projects
 from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
-from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.durable import is_link, refuse_repo_write
 from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
 from essay_writer.workspace.paths import (
     essay_dir,
@@ -127,7 +127,7 @@ def _action_create(ctx: _ProjectContext) -> types.CallToolResult:
     if archived_refused is not None:
         return archived_refused
     mod_dir = essay_dir(module_arg)
-    if mod_dir.is_symlink() or folder.parent.is_symlink() or folder.is_symlink():
+    if is_link(mod_dir) or is_link(folder.parent) or is_link(folder):
         raise OSError("Essay project folders cannot be symlinks.")
     refuse_repo_write(folder)
     folder.mkdir(parents=True, exist_ok=True)

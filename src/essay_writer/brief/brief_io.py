@@ -9,6 +9,7 @@ from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     essay_dir,
+    is_link,
     refuse_absolute_symlink_chain,
     refuse_internal_volume,
     work_dir,
@@ -95,7 +96,7 @@ def candidate_brief_folders(essay_id: str) -> list[Path]:
 
 def safe_folder_and_file(folder: Path, path: Path) -> bool:
     """True when ``folder`` and ``path`` have no symlinks and stay confined to the workspace."""
-    if folder.is_symlink() or path.is_symlink():
+    if is_link(folder) or is_link(path):
         return False
     try:
         refuse_absolute_symlink_chain(path)
@@ -110,7 +111,7 @@ def safe_folder_and_file(folder: Path, path: Path) -> bool:
 def _decode_brief_fallback(path: Path) -> str:
     if path.suffix.lower() not in {".md", ".txt"}:
         return ""
-    if path.is_symlink() or not path.is_file():
+    if is_link(path) or not path.is_file():
         return ""
     try:
         if path.stat().st_size > _MAX_BRIEF_TEXT_BYTES:
@@ -139,7 +140,7 @@ def _read_module_brief(essay_id: str) -> str:
     from essay_writer.citations.cite_open import read_gathered_text
 
     for folder in candidate_brief_folders(essay_id):
-        if folder.is_symlink() or not folder.is_dir():
+        if is_link(folder) or not folder.is_dir():
             continue
         chunks: list[str] = []
         for name in _BRIEF_READ_ORDER:

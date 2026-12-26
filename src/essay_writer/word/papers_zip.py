@@ -11,12 +11,13 @@ from essay_writer.citations.pdf_gaps import pdf_magic
 from essay_writer.workspace.durable import (
     atomic_replace,
     harden_private_fd,
+    is_link,
     refuse_repo_write,
 )
 
 
 def is_pdf_file(path: Path) -> bool:
-    if path.suffix.lower() != ".pdf" or path.is_symlink() or not path.is_file():
+    if path.suffix.lower() != ".pdf" or is_link(path) or not path.is_file():
         return False
     try:
         with path.open("rb") as handle:
@@ -43,7 +44,7 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
         members.append((name, candidate))
     target = Path(path)
     refuse_repo_write(target)
-    if target.is_symlink():
+    if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(

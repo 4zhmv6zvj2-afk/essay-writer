@@ -28,7 +28,7 @@ from essay_writer.research.sources import (
     parse_calendar_year,
 )
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.paths import module_code, uploads_dir
+from essay_writer.workspace.paths import is_link, module_code, uploads_dir
 
 MAX_ABSTRACT_CHARS: Final[int] = 20_000
 MAX_SAVED_ABSTRACTS: Final[int] = 20
@@ -289,7 +289,7 @@ def save_lookup_abstracts(
     module = module_code(essay_id)
     saved: list[dict[str, Any]] = []
     existing_on_disk: set[str] = {
-        item.name for item in folder.iterdir() if item.is_file() or item.is_symlink()
+        item.name for item in folder.iterdir() if item.is_file() or is_link(item)
     }
     used_doi: set[str] = set()
     used_no_doi: set[str] = set(existing_on_disk)

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
-from essay_writer.workspace.paths import has_symlink_ancestor
+from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 from essay_writer.workspace.setup_store import (
     beside_mirror_record_path,
     canonical_record_path,
@@ -360,7 +360,7 @@ def _read_regular_json_dict(path: Path) -> dict[str, Any]:
 
 def _refuse_symlink_record(record_path: Path) -> None:
     abs_path = Path(os.path.abspath(record_path))
-    if abs_path.is_symlink() or has_symlink_ancestor(abs_path):
+    if is_link(abs_path) or has_symlink_ancestor(abs_path):
         raise OSError("Setup record path cannot be or sit inside a symbolic link.")
 
 

@@ -178,7 +178,7 @@ def _refuse_archived_before_write(store: SequenceStore, seq_dir: Path) -> None:
         archive_dirs.append(seq_dir.parent.parent)
     for candidate_dir in archive_dirs:
         marker = candidate_dir / ARCHIVED_NAME
-        if marker.is_symlink() or marker.exists():
+        if is_link(marker) or marker.exists():
             raise ArchivedSequenceError(
                 "This module is archived and read-only.",
                 code="module-archived",

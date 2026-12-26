@@ -10,7 +10,7 @@ from typing import Any, Final
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.ir import SCHEMA_VERSION
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
-from essay_writer.workspace.paths import SETUP_DIRNAME, workspace_root
+from essay_writer.workspace.paths import SETUP_DIRNAME, is_link, workspace_root
 
 SENSITIVE_KEY_TOKENS: Final[frozenset[str]] = frozenset(
     {
@@ -55,16 +55,16 @@ def scrub_json_value(value: Any) -> Any:
 def discover_sequence_dbs() -> list[tuple[str, Path]]:
     """Find non-symlink sequence.db files under Essay-writer/ for automatic support bundles."""
     essay_root = workspace_root() / SETUP_DIRNAME
-    if essay_root.is_symlink() or not essay_root.is_dir():
+    if is_link(essay_root) or not essay_root.is_dir():
         return []
     found: list[tuple[str, Path]] = []
     for db_file in sorted(essay_root.rglob(SEQUENCE_DB_NAME)):
-        if db_file.is_symlink() or not db_file.is_file():
+        if is_link(db_file) or not db_file.is_file():
             continue
         cur = db_file.parent
         symlinked = False
         while cur != essay_root and cur.parent != cur:
-            if cur.is_symlink():
+            if is_link(cur):
                 symlinked = True
                 break
             cur = cur.parent

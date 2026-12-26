@@ -9,7 +9,7 @@ from pathlib import Path
 
 from essay_writer.workspace.confirm import now
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.paths import is_link, workspace_root
 
 DELETE_PREVIEW_DIRNAME = ".pending-delete"
 
@@ -41,7 +41,7 @@ def save_delete_preview_ledger(
     local_paths: list[Path],
 ) -> None:
     ledger = delete_ledger_path(fp)
-    if ledger.parent.is_symlink() or ledger.is_symlink():
+    if is_link(ledger.parent) or is_link(ledger):
         raise OSError("Delete preview ledger cannot be a symlink.")
     ledger.parent.mkdir(parents=True, exist_ok=True)
     record = {
@@ -66,7 +66,7 @@ def verify_and_consume_delete_preview_ledger(
     if supplied_fp is not None and supplied_fp.strip() != expected_fp:
         return False
     ledger = delete_ledger_path(expected_fp)
-    if ledger.is_symlink() or not ledger.is_file():
+    if is_link(ledger) or not ledger.is_file():
         return False
     try:
         data = json.loads(ledger.read_text(encoding="utf-8"))
@@ -92,7 +92,7 @@ def verify_and_consume_delete_preview_ledger(
 
 def chain_has_symlink(path: Path, root: Path) -> bool:
     """True when root, any component from root to path, or path itself is a symlink or escapes root."""
-    if root.is_symlink() or path.is_symlink():
+    if is_link(root) or is_link(path):
         return True
     try:
         rel = path.relative_to(root)
@@ -103,7 +103,7 @@ def chain_has_symlink(path: Path, root: Path) -> bool:
     current = root
     for part in rel.parts:
         current = current / part
-        if current.is_symlink():
+        if is_link(current):
             return True
     return False
 

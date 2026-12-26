@@ -22,7 +22,7 @@ from essay_writer.citations.pdf_gaps import (
 from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_text
 from essay_writer.workspace.fingerprint import file_stat_stamp
 from essay_writer.workspace.known_paths import research_file
-from essay_writer.workspace.paths import relative, uploads_dir, work_dir
+from essay_writer.workspace.paths import is_link, relative, uploads_dir, work_dir
 
 MAX_PDF_CACHE_BYTES = pdf_extract.MAX_DOC_TEXT_CHARS * 4 + 65_536
 _PAGE_MARKER = re.compile(r"^--- Page (\d+) ---$")
@@ -39,7 +39,7 @@ class LoadedPdfPages:
 def _pdf_gaps_sig(pdf_path: Path) -> list[int]:
     gaps_path = pdf_path.parent / GAPS_NAME
     try:
-        if gaps_path.is_file() and not gaps_path.is_symlink():
+        if gaps_path.is_file() and not is_link(gaps_path):
             mtime_ns, size = file_stat_stamp(gaps_path)
             return [mtime_ns, size]
     except OSError:
@@ -145,7 +145,7 @@ def _resolve_cache_target(
         write_cache
         and bool(essay_id)
         and target.suffix.lower() == ".pdf"
-        and not target.is_symlink()
+        and not is_link(target)
         and target.is_file()
     )
     if not can_cache or essay_id is None:
@@ -155,7 +155,7 @@ def _resolve_cache_target(
     except OSError:
         return False, None, None, None
     cache_path, meta_path = _pdf_cache_paths(essay_id, target)
-    if cache_path.parent.is_symlink():
+    if is_link(cache_path.parent):
         return False, stamp, None, None
     return True, stamp, cache_path, meta_path
 
@@ -169,9 +169,9 @@ def _try_load_cached_pdf_pages(
 ) -> LoadedPdfPages | None:
     if not (
         cache_path.is_file()
-        and not cache_path.is_symlink()
+        and not is_link(cache_path)
         and meta_path.is_file()
-        and not meta_path.is_symlink()
+        and not is_link(meta_path)
     ):
         return None
     expected_key = {
@@ -184,9 +184,9 @@ def _try_load_cached_pdf_pages(
         with file_lock(meta_path.with_name(f"{meta_path.name}.lock")):
             if not (
                 cache_path.is_file()
-                and not cache_path.is_symlink()
+                and not is_link(cache_path)
                 and meta_path.is_file()
-                and not meta_path.is_symlink()
+                and not is_link(meta_path)
                 and meta_path.stat().st_size <= MAX_GAPS_FILE_BYTES
                 and cache_path.stat().st_size <= MAX_PDF_CACHE_BYTES
             ):
@@ -258,7 +258,7 @@ def _write_pdf_cache(
     meta_path: Path,
     page_texts: list[str],
 ) -> Path | None:
-    if cache_path.parent.is_symlink() or cache_path.is_symlink() or meta_path.is_symlink():
+    if is_link(cache_path.parent) or is_link(cache_path) or is_link(meta_path):
         return None
     formatted = _format_pdf_pages(page_texts)
     lock_path = meta_path.with_name(f"{meta_path.name}.lock")
@@ -282,9 +282,9 @@ def _write_pdf_cache(
     try:
         with file_lock(lock_path):
             if (
-                not cache_path.parent.is_symlink()
-                and not cache_path.is_symlink()
-                and not meta_path.is_symlink()
+                not is_link(cache_path.parent)
+                and not is_link(cache_path)
+                and not is_link(meta_path)
             ):
                 refuse_repo_write(cache_path)
                 refuse_repo_write(meta_path)
@@ -345,7 +345,7 @@ def cached_pdf_text_path(essay_id: str, pdf_path: Path | str) -> Path | None:
     if not isinstance(essay_id, str) or not essay_id.strip():
         return None
     allowed = research_file(essay_id, str(pdf_path))
-    if allowed is None or allowed.is_symlink() or not allowed.is_file():
+    if allowed is None or is_link(allowed) or not allowed.is_file():
         return None
     if allowed.suffix.lower() != ".pdf":
         return None

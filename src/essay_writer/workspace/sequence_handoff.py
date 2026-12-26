@@ -968,7 +968,7 @@ def _sanitize_imported_state(
 ) -> None:
     """Strip any imported EQR verdicts/approvals/triggers and remap essay identifiers when required."""
     for child in sorted(staging.iterdir()):
-        if child.is_file() and not child.is_symlink() and child.name.casefold() == SEQUENCE_DB_NAME:
+        if child.is_file() and not is_link(child) and child.name.casefold() == SEQUENCE_DB_NAME:
             sanitize_imported_sequence_db(child, target_essay_id, remapped=remapped)
     state_path = staging / "state.json"
     if not state_path.is_file():
@@ -1043,8 +1043,8 @@ def _write_shared_import_files(
     try:
         for target_root, dest, data in resolved_shared:
             refuse_symlink_chain(dest, target_root)
-            if dest.is_symlink() or dest.exists():
-                if not dest.is_symlink() and dest.is_file():
+            if is_link(dest) or dest.exists():
+                if not is_link(dest) and dest.is_file():
                     try:
                         if dest.read_bytes() == data:
                             continue
@@ -1222,7 +1222,7 @@ def _import_sequence(
         staged_rels = sorted(
             path.relative_to(staging).as_posix()
             for path in staging.rglob("*")
-            if not path.is_symlink() and path.is_file()
+            if not is_link(path) and path.is_file()
         )
         os.replace(staging, final_seq_dir)
     except DamagedState:

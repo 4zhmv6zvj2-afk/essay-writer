@@ -86,7 +86,7 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.word.render import render_word
 from essay_writer.word.track_changes import TrackChangesSection, write_track_changes_docx
-from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
+from essay_writer.workspace.durable import is_link, refuse_repo_write, replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.lexical_guards import validate_lexical_path_text
 from essay_writer.workspace.paths import (
@@ -988,7 +988,7 @@ def compile_deliverables(
         if (
             versions_dir.is_dir()
             and not has_symlink_ancestor(versions_dir)
-            and not versions_dir.is_symlink()
+            and not is_link(versions_dir)
         ):
             try:
                 prev_snap = _load_version_snapshot_readonly(versions_dir, prefix, prev_version)
@@ -1211,7 +1211,7 @@ def _load_version_snapshot_readonly(
     ver_num: int,
 ) -> _VersionSnapshot | None:
     ver_dir = versions_dir / str(ver_num)
-    if ver_dir.is_symlink():
+    if is_link(ver_dir):
         raise CompileError(
             "symlink-refused",
             f"Version {ver_num} of {mod} cannot be read through a symbolic link.",
@@ -1231,7 +1231,7 @@ def _load_version_snapshot_readonly(
         ) from exc
 
     db_file = ver_dir / SEQUENCE_DB_NAME
-    if db_file.is_symlink():
+    if is_link(db_file):
         raise CompileError(
             "symlink-refused",
             f"Version {ver_num} record cannot be read through a symbolic link.",
@@ -1247,7 +1247,7 @@ def _load_version_snapshot_readonly(
                 title = manuscript.title
 
     docx_file = ver_dir / f"{mod}-final.docx"
-    if docx_file.is_symlink():
+    if is_link(docx_file):
         raise CompileError(
             "symlink-refused",
             f"Version {ver_num} Word file cannot be read through a symbolic link.",
@@ -1265,7 +1265,7 @@ def _load_version_snapshot_readonly(
 
 
 def _available_saved_versions(versions_dir: Path, mod: str) -> list[int]:
-    if not versions_dir.is_dir() or versions_dir.is_symlink():
+    if not versions_dir.is_dir() or is_link(versions_dir):
         return []
     found: list[int] = []
     try:
@@ -1273,7 +1273,7 @@ def _available_saved_versions(versions_dir: Path, mod: str) -> list[int]:
     except OSError:
         return []
     for child in children:
-        if child.is_symlink() or not child.is_dir():
+        if is_link(child) or not child.is_dir():
             continue
         ver_num = canonical_version_number(child.name)
         if ver_num is None or child.name != str(ver_num):
@@ -1414,7 +1414,7 @@ def generate_version_track_changes(
 
     out_path = dest_dir / f"{mod}-track-changes-v{from_num}-to-v{to_num}.docx"
     refuse_repo_write(out_path)
-    if out_path.is_symlink():
+    if is_link(out_path):
         raise CompileError(
             "symlink-refused",
             "Comparison files cannot overwrite a symbolic link.",
