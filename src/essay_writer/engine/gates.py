@@ -658,8 +658,7 @@ def _audit_unit_quotes(
 ) -> list[GateFinding]:
     if not anchors or not grounding_index:
         return []
-    spans = find_quote_spans(text)
-    if not spans:
+    if not (spans := find_quote_spans(text)):
         return []
     cited_anchors = [a for a in anchors if grounding_index.has_source(a.source_id)]
     if not cited_anchors:
@@ -669,8 +668,7 @@ def _audit_unit_quotes(
         quoted = text[start:end].strip()
         if len(_WORD_RE.findall(quoted)) < 4:
             continue
-        norm_quote = normalize_quote_text(quoted)
-        if not norm_quote:
+        if not (norm_quote := normalize_quote_text(quoted)):
             continue
         matched = False
         saw_page_mismatch = False
@@ -718,6 +716,7 @@ def _run_gate1_citations(
     gathered_texts: Sequence[str] | None,
     source_texts_by_id: Mapping[str, str] | None = None,
     edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
     para_entries: Sequence[tuple[str, Sequence[Any], str]] | None = None,
 ) -> tuple[list[GateFinding], tuple[str, ...]]:
@@ -780,6 +779,7 @@ def _run_gate1_citations(
     grounding_index = SourceGroundingIndex(
         source_texts_by_id,
         edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
     )
     ineligible_grounding_ids: set[str] = set(rejected_ids)
     if evidence is not None and source_texts_by_id:
@@ -978,6 +978,7 @@ def run_gate1_citations(
     gathered_texts: Sequence[str] | None = None,
     source_texts_by_id: Mapping[str, str] | None = None,
     edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
 ) -> tuple[list[GateFinding], tuple[str, ...]]:
     """Run deterministic Gate 1 citation & source integrity checks on ``manuscript``."""
@@ -989,6 +990,7 @@ def run_gate1_citations(
         gathered_texts=gathered_texts,
         source_texts_by_id=source_texts_by_id,
         edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
         disk_blockers=disk_blockers,
         para_entries=_collect_para_entries(manuscript),
     )
@@ -1126,7 +1128,6 @@ def _run_gate2_contract(
                         )
                     )
 
-        # Minimum verified active sources floor
         if word_count > 0:
             active_count = len(evidence.active_records()) if evidence is not None else 0
             if active_count < contract.gather_floor:
@@ -1140,22 +1141,20 @@ def _run_gate2_contract(
                     )
                 )
 
-        # Genre structural sanity
         if manuscript.sections and word_count > 0:
             headings = [s.heading.strip() for s in manuscript.sections if s.heading.strip()]
             lowered_headings = {_normalize_heading_key(h) for h in headings}
-            if contract.genre == "report":
-                if not headings or (
-                    len(headings) == 2 and lowered_headings <= _ESSAY_ONLY_HEADINGS
-                ):
-                    findings.append(
-                        _contract_finding(
-                            "contract-genre-structure",
-                            "Report genre requires structured analytical report headings rather "
-                            "than essay-only Introduction/Conclusion headings.",
-                            "Add analytical report section headings matching the assignment brief.",
-                        )
+            if contract.genre == "report" and (
+                not headings or (len(headings) == 2 and lowered_headings <= _ESSAY_ONLY_HEADINGS)
+            ):
+                findings.append(
+                    _contract_finding(
+                        "contract-genre-structure",
+                        "Report genre requires structured analytical report headings rather "
+                        "than essay-only Introduction/Conclusion headings.",
+                        "Add analytical report section headings matching the assignment brief.",
                     )
+                )
             elif contract.genre == "reflective_diary":
                 body_text = " ".join(
                     unit.text
@@ -1177,7 +1176,6 @@ def _run_gate2_contract(
                         )
                     )
 
-        # Cover-page required fields & anonymous marking
         cover = contract.cover_spec
         if cover.required_fields:
             provided_map = {
@@ -1256,6 +1254,7 @@ def run_unified_gates(
     disk_blockers: Sequence[GateFinding] = (),
     word_count_acknowledged: bool = False,
     use_default_stylometry_profile: bool = True,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
 ) -> GateReport:
     """Run all 4 deterministic gate groups in a single pass on ``manuscript``."""
     exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
@@ -1276,6 +1275,7 @@ def run_unified_gates(
         gathered_texts=gathered_texts,
         source_texts_by_id=source_texts_by_id,
         edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
         disk_blockers=disk_blockers,
         para_entries=para_entries,
     )

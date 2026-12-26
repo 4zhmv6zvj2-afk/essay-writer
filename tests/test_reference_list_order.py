@@ -106,7 +106,7 @@ def test_okavango_king_and_no_author_title_pass_citation_report(tmp_path: Path) 
     refs = _reference_texts(data)
     assert refs == [
         "A strategic environmental water rights market for Delta reallocation (no date).",
-        "King, B.H., Shinn, J.E., Crews, K.A. and Young, K.R. (no date) Fluid waters and rigid livelihoods in the okavango delta of botswana.",
+        "King, B.H., Shinn, J.E., Crews, K.A. and Young, K.R. (no date) Fluid waters and rigid livelihoods in the okavango delta of Botswana.",
         f"{PASTORAL_TITLE} (no date).",
     ]
     assert in_text([{"source_id": "king"}], sources) == "(King et al., no date)"

@@ -355,7 +355,16 @@ def _action_check_pdfs(ctx: _ResearchContext) -> types.CallToolResult:
 
 
 def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
-    locator = require_str(
+    raw_locator = ctx.args.get("locator")
+    resolved = (
+        optional_str(ctx.args, "locator")
+        or optional_str(ctx.args, "source_path")
+        or optional_str(ctx.args, "doi")
+        or optional_str(ctx.args, "source_id")
+        if raw_locator is None or isinstance(raw_locator, str)
+        else None
+    )
+    locator = resolved or require_str(
         ctx.args, "locator", "a downloaded file path, saved source ID (e.g. S1), or DOI"
     )
     raw_offset = ctx.args.get("offset", 0)
@@ -365,21 +374,11 @@ def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
     if isinstance(raw_max_chars, bool) or not isinstance(raw_max_chars, int) or raw_max_chars <= 0:
         raise ValueError("max_chars must be a positive integer.")
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    opened_res = open_sequence_source(
-        ro_store,
-        locator,
-        offset=raw_offset,
-        max_chars=raw_max_chars,
-    )
+    opened_res = open_sequence_source(ro_store, locator, offset=raw_offset, max_chars=raw_max_chars)
     opened = opened_res.data
     pages = opened["printed_pages"]
-    page_info = (
-        f" ({len(pages)} printed page(s): {', '.join(pages[:6])}"
-        + ("..." if len(pages) > 6 else "")
-        + ")"
-        if pages
-        else ""
-    )
+    suffix = "..." if len(pages) > 6 else ""
+    page_info = f" ({len(pages)} printed page(s): {', '.join(pages[:6])}{suffix})" if pages else ""
     trunc_note = (
         " (showing a slice; pass a higher offset to read further)" if opened["truncated"] else ""
     )

@@ -381,6 +381,39 @@ def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_r
     assert cited.inline_text == "(The A to Z, 2022)"
 
 
+def test_sentence_case_preserves_geographic_proper_nouns_and_phrases() -> None:
+    assert (
+        to_sentence_case("Urban Housing Affordability in Canada and Malaysia")
+        == "Urban housing affordability in Canada and Malaysia"
+    )
+    assert (
+        to_sentence_case("Solar Adoption Across Australia and the Mediterranean Basin")
+        == "Solar adoption across Australia and the Mediterranean basin"
+    )
+    assert (
+        to_sentence_case("Transit Reform in Hong Kong, New Zealand, and the United Kingdom")
+        == "Transit reform in Hong Kong, New Zealand, and the United Kingdom"
+    )
+    assert (
+        to_sentence_case("A New Framework for South Facing Green Mitigation in Türkiye")
+        == "A new framework for south facing green mitigation in Türkiye"
+    )
+    assert (
+        to_sentence_case("Climate Policy in New Zealand's Cities and South Africa")
+        == "Climate policy in New Zealand's cities and South Africa"
+    )
+    assert (
+        to_sentence_case("Australian and Canadian Policy Responses to Flooding")
+        == "Australian and Canadian policy responses to flooding"
+    )
+    assert (
+        to_sentence_case("CLIMATE CHANGE IN CANADA AND NEW ZEALAND")
+        == "Climate change in canada and new zealand"
+    )
+    parsed = "Urban Housing Affordability In Canada"
+    assert to_sentence_case(parsed, provenance=FieldProvenance.PARSED_REFERENCE) == parsed
+
+
 def test_registry_default_and_aliases() -> None:
     assert resolve_style_alias("harvard") == "harvard_ctr"
     assert resolve_style_alias("HARVARD_CTR") == "harvard_ctr"

@@ -1081,3 +1081,104 @@ def test_compile_provenance_includes_decision_ai_audit_only_when_present(
     findings_text = _docx_all_text(compiled_ai.findings_path)
     assert "jev-1.16.0" not in findings_text
     assert "gemini-decision-2" not in findings_text
+
+
+def test_body_first_drafting_orders_by_required_headings_and_heals_existing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder = _make_sequence(root, module="URB7042", number=1)
+    store = SequenceStore(seq_id)
+    contract = _sample_contract(
+        min_words=10,
+        required_headings=("Introduction", "Thermal Performance", "Design Limits", "Conclusion"),
+    )
+    store.save_contract(contract)
+    store.save_evidence(_sample_evidence())
+    claim_graph = ClaimGraph(
+        thesis_or_purpose="Urban road pricing cuts peak demand within clear equity limits.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="thermal-performance",
+                claim_text="Peak traffic dropped by 18 percent across the inner cordon.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+            ClaimNode(
+                claim_id="c2",
+                section_id="design-limits",
+                claim_text="Rural shift workers lacked viable early-morning bus alternatives.",
+                rhetorical_move="counter_evidence",
+                evidence_refs=(EvidenceSpanRef(source_id="S2", page="5"),),
+            ),
+        ),
+    )
+    store.save_claim_graph(claim_graph)
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store, actor="student")
+
+    commit_section(
+        store,
+        "thermal-performance",
+        "Thermal Performance",
+        "Peak traffic dropped by 18 percent across the inner cordon [@S1, p. 12].",
+        title="Heading Order Test",
+    )
+    commit_section(
+        store,
+        "design-limits",
+        "Design Limits",
+        "Rural shift workers lacked viable early-morning bus alternatives [@S2, p. 5].",
+    )
+    commit_section(
+        store,
+        "introduction",
+        "Introduction",
+        "This essay evaluates peak traffic and rural transit limits.",
+    )
+    res_last = commit_section(
+        store,
+        "conclusion",
+        "Conclusion",
+        "Policy design should pair pricing with targeted bus support.",
+    )
+    expected_order = ["Introduction", "Thermal Performance", "Design Limits", "Conclusion"]
+    assert [sec.heading for sec in res_last.manuscript.sections] == expected_order
+
+    store.save_manuscript(
+        replace(
+            res_last.manuscript,
+            revision=res_last.manuscript.revision + 1,
+            sections=tuple(reversed(res_last.manuscript.sections)),
+            ir_sha256="",
+        ),
+        actor="student",
+        summary="Simulate out-of-order manuscript",
+    )
+    healed = commit_section(
+        store,
+        "design-limits",
+        "Design Limits",
+        "Rural shift workers lacked viable early-morning bus alternatives across outer districts [@S2, p. 5].",
+    )
+    assert [sec.heading for sec in healed.manuscript.sections] == expected_order
+
+    record_review_verdict(
+        seq_id,
+        build_review_verdict(
+            inspect_for_review(seq_id, word_count_acknowledged=True),
+            passed=True,
+        ),
+    )
+    store.approve_draft_for_compile(actor="student")
+    compiled = compile_deliverables(seq_id, word_count_acknowledged=True)
+    doc = open_docx_safe(compiled.docx_path)
+    headings = [
+        paragraph_text(p).strip()
+        for p in doc.paragraphs
+        if getattr(p.style, "name", "").startswith("Heading")
+    ]
+    assert [h for h in headings if h in expected_order] == expected_order

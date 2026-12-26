@@ -254,3 +254,90 @@ def extract_numeric_facts_v2(
         return ()
     hits.sort(key=lambda item: item[0])
     return tuple(dict.fromkeys(label for _pos, label in hits))
+
+
+_PASSAGE_NUM_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9])\d+(?:\.\d+)?(?![A-Za-z0-9])"
+)
+
+
+def extract_passage_raw_nums(text: str) -> frozenset[str]:
+    """Return non-year numeric tokens from ``text`` for passage-window centering."""
+    return frozenset(
+        tok
+        for tok in _PASSAGE_NUM_RE.findall(text)
+        if not (len(tok) == 4 and tok.isdigit() and 1900 <= int(tok) <= 2099)
+    )
+
+
+def select_best_weighted_span(
+    segments: Sequence[str],
+    seg_matched_terms: Sequence[frozenset[str]],
+    seg_matched_bigrams: Sequence[frozenset[tuple[str, str]]],
+    q_weights: dict[str, float],
+    max_chars: int,
+) -> tuple[float, tuple[int, int], tuple[str, ...]]:
+    """Select the highest-scoring segment window up to ``max_chars`` in linear O(N) time."""
+    term_counts: dict[str, int] = {}
+    bigram_counts: dict[tuple[str, str], int] = {}
+    unique_term_weight = 0.0
+    unique_bigram_count = 0
+    total_term_hits = 0
+    best_score = -1.0
+    best_span = (0, 0)
+    best_terms: tuple[str, ...] = ()
+    left = 0
+    window_chars = 0
+
+    def _shift_seg(idx: int, delta: int) -> None:
+        nonlocal unique_term_weight, unique_bigram_count, total_term_hits
+        for tok in seg_matched_terms[idx]:
+            prev = term_counts.get(tok, 0)
+            nxt = prev + delta
+            if prev == 0 and nxt > 0:
+                unique_term_weight += q_weights[tok]
+            elif prev > 0 and nxt <= 0:
+                unique_term_weight -= q_weights[tok]
+            if nxt > 0:
+                term_counts[tok] = nxt
+            else:
+                term_counts.pop(tok, None)
+            total_term_hits += delta
+        for bg in seg_matched_bigrams[idx]:
+            prev_b = bigram_counts.get(bg, 0)
+            nxt_b = prev_b + delta
+            if prev_b == 0 and nxt_b > 0:
+                unique_bigram_count += 1
+            elif prev_b > 0 and nxt_b <= 0:
+                unique_bigram_count -= 1
+            if nxt_b > 0:
+                bigram_counts[bg] = nxt_b
+            else:
+                bigram_counts.pop(bg, None)
+
+    for right, seg in enumerate(segments):
+        seg_len = len(seg)
+        window_chars += seg_len if right == left else (seg_len + 1)
+        _shift_seg(right, 1)
+
+        while left < right and window_chars > max_chars:
+            window_chars -= len(segments[left]) + 1
+            _shift_seg(left, -1)
+            left += 1
+
+        if unique_term_weight > 0.0:
+            window_score = (
+                unique_term_weight + (0.6 * unique_bigram_count) + (0.05 * total_term_hits)
+            )
+            if window_score > best_score:
+                best_score = window_score
+                best_span = (left, right)
+                best_terms = tuple(
+                    dict.fromkeys(
+                        tok[3:] if tok.startswith(("\0f:", "\0r:")) else tok
+                        for tok in q_weights
+                        if tok in term_counts
+                    )
+                )
+
+    return best_score, best_span, best_terms

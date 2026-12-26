@@ -905,3 +905,41 @@ def test_pdf_io_single_fd_reader_and_opened_paper_single_pass_projections(
     monkeypatch.setattr(cite_open, "load_pdf_pages", real_load)
     assert dict(opened.page_index_map) == extract_printed_page_index_map_and_total(pdf_path)[0]
     assert dict(opened.cleaned_page_map) == extract_printed_page_map(pdf_path)
+
+
+def test_unicode_author_initials_in_running_headers_extract_folios_linear_time() -> None:
+    from essay_writer.citations.pdf_folio_extract import (
+        edge_folio_tokens,
+        extract_raw_page_folios,
+    )
+    from essay_writer.citations.pdf_folio_verify import printed_numbers_by_page
+
+    pages = [
+        "Title page\nSarul, M., Bal Koçyiğit, F., & Yılmaz, Ç.\nAbstract text.",
+        *[f"Sarul, M., Bal Koçyiğit, F., & Yılmaz, Ç. {num}\nBody text." for num in range(60, 75)],
+    ]
+    assert len(pages) == 16
+
+    for idx, num in enumerate(range(60, 75), start=1):
+        raw = extract_raw_page_folios(pages[idx], page_idx=idx, total_pages=len(pages))
+        assert str(num) in raw.edge_hits
+
+    by_page = printed_numbers_by_page(pages, None)
+    assert [tokens[0] for tokens in by_page[1:]] == [str(num) for num in range(60, 75)]
+
+    assert edge_folio_tokens("60 Ç. Yılmaz") == ["60"]
+    assert edge_folio_tokens("61 Öztürk, A.") == ["61"]
+    assert edge_folio_tokens("Müller, Ü. 62") == ["62"]
+    assert edge_folio_tokens("Nowak, Ł. 63") == ["63"]
+    assert edge_folio_tokens("René, É. 64") == ["64"]
+    assert edge_folio_tokens("60 et al.") == []
+
+    adversarial_lines = [
+        ("a" * 50_000) + " 60",
+        ("Ç." * 25_000) + " 60",
+        ("a.b-" * 12_500) + " 60",
+    ]
+    for line in adversarial_lines:
+        t0 = time.process_time()
+        assert edge_folio_tokens(line) == []
+        assert time.process_time() - t0 < 2.0

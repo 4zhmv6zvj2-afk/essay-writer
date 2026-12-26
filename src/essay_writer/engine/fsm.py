@@ -51,6 +51,7 @@ from essay_writer.engine.fsm_models import (
     build_voice_targets,
     canonicalize_seed_notes,
     drafted_section_ids,
+    merge_section_ordered,
     planned_section_ids,
     section_has_prose,
 )
@@ -1015,28 +1016,6 @@ def skip_micro_writing_sheet(
     return store.set_writing_sheet_status("skipped", actor=actor, summary=summary)
 
 
-def _merge_section(
-    existing_sections: Sequence[SectionIR],
-    new_section: SectionIR,
-    *,
-    planned_ids: Sequence[str],
-) -> tuple[SectionIR, ...]:
-    by_id: dict[str, SectionIR] = {sec.section_id: sec for sec in existing_sections}
-    if new_section.section_id in by_id:
-        return tuple(
-            new_section if sec.section_id == new_section.section_id else sec
-            for sec in existing_sections
-        )
-
-    if planned_ids and new_section.section_id in planned_ids:
-        order_index = {sid: idx for idx, sid in enumerate(planned_ids)}
-        combined = [*existing_sections, new_section]
-        combined.sort(key=lambda sec: order_index.get(sec.section_id, len(planned_ids)))
-        return tuple(combined)
-
-    return (*existing_sections, new_section)
-
-
 def commit_section(
     store: SequenceStore,
     section_id: str,
@@ -1073,7 +1052,12 @@ def commit_section(
 
     planned_ids = planned_section_ids(claim_graph)
     existing_sections = latest.sections if latest is not None else ()
-    updated_sections = _merge_section(existing_sections, parsed_section, planned_ids=planned_ids)
+    updated_sections = merge_section_ordered(
+        existing_sections,
+        parsed_section,
+        required_headings=contract.required_headings if contract is not None else (),
+        planned_ids=planned_ids,
+    )
 
     next_rev = (latest.revision + 1) if latest is not None else 1
     contract_sha = (

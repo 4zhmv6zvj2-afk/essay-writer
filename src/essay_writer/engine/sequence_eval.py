@@ -363,6 +363,7 @@ def evaluate_snapshot(snapshot: SequenceSnapshot) -> SequenceEvaluation:
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,
         edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
+        page_maps_by_source_id=loaded_evidence.page_maps_by_source_id,
         disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=snapshot.word_count_acknowledged,
         use_default_stylometry_profile=snapshot.use_default_stylometry_profile,

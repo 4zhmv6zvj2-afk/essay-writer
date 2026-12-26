@@ -195,9 +195,9 @@ _EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—�
 _EDGE_TRAILING_DELIM = re.compile(
     r"(?P<before>\S[^\n]{0,200}?)(?P<delim>\s{2,}+|\t|\s*+[|·•—–]\s*+)(?P<num>[1-9]\d{0,3})$"
 )
-_EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z](?:\.|[A-Za-z'’\-]+))")
+_EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([^\W\d_](?:\.|(?:[^\W\d_]|['’\-])++))")
 _EDGE_TRAILING_SPACE = re.compile(
-    r"(?<![A-Za-z'’.\-])(?P<prev>[A-Za-z][A-Za-z'’.\-]{0,80})\s++(?P<num>[1-9]\d{0,3})$"
+    r"(?<![^\W\d_])(?<![.'’\-])(?P<prev>[^\W\d_](?:[^\W\d_]|[.'’\-]){0,80})\s++(?P<num>[1-9]\d{0,3})$"
 )
 _TRAILING_DIGIT_PREV = re.compile(r"^(?:\d{1,4}|\(\d{4}\)|\d{1,4}\(\d{1,3}\))$")
 _TABLE_ROW_HEAD_STOP = frozenset({"table", "figure", "fig", "chart", "box", "exhibit"})
@@ -800,41 +800,41 @@ def edge_folio_tokens(
     """Extract folio candidates from a page's top/bottom header or footer edge line."""
     if len(line) > _MAX_EDGE_LINE_CHARS:
         return []
-    tokens: list[str] = []
     page_of = extract_page_of(line, is_edge=True, total_pages=total_pages)
     if page_of is not None:
-        tokens.append(page_of)
-        return tokens
+        return [page_of]
     acm_page = extract_acm_edge_folio(line, total_pages=total_pages)
     if acm_page is not None:
-        tokens.append(acm_page)
-        return tokens
+        return [acm_page]
     labeled = _EDGE_PAGE_LABEL.fullmatch(line)
     if labeled is not None:
         label_tok = labeled.group(1)
         if label_tok.isdigit() or (label_tok.islower() and parse_roman_page(label_tok) is not None):
-            tokens.append(label_tok)
-            return tokens
+            return [label_tok]
     bracketed = _EDGE_BRACKET_FOLIO.fullmatch(line)
     if bracketed is not None:
         bracket_tok = bracketed.group(1)
-        tokens.append(bracket_tok)
         if soft_out is not None:
             soft_out.add(bracket_tok)
-        return tokens
+        return [bracket_tok]
     inst = _extract_institutional_page_header(line)
     if inst is not None:
         folio_tok, is_strong = inst
-        tokens.append(folio_tok)
         if not is_strong and soft_out is not None:
             soft_out.add(folio_tok)
-        return tokens
+        return [folio_tok]
+    tokens: list[str] = []
     lead_delim = _EDGE_LEADING_DELIM.match(line)
     if lead_delim is not None:
         tokens.append(lead_delim.group(1))
     else:
         lead_space = _EDGE_LEADING_SPACE.match(line)
-        if lead_space is not None and lead_space.group(2).casefold() not in _NON_FOLIO_AFTER:
+        lead_word = lead_space.group(2) if lead_space is not None else ""
+        if (
+            lead_space is not None
+            and lead_word[0].isupper()
+            and lead_word.casefold() not in _NON_FOLIO_AFTER
+        ):
             tokens.append(lead_space.group(1))
     trail_delim = _EDGE_TRAILING_DELIM.fullmatch(line)
     if trail_delim is not None:
