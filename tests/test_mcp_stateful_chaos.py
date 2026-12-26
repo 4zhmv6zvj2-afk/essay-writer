@@ -948,13 +948,17 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             assert after == before, f"open_readonly altered sequence.db for {seq_id}"
 
 
-def test_mcp_stateful_chaos_invariants(tmp_path: Path) -> None:
-    _MCPChaosMachine._base_tmp = tmp_path
-    _MCPChaosMachine._run_counter = 0
+@pytest.mark.parametrize("shard", (0, 1, 2, 3))
+def test_mcp_stateful_chaos_invariants(tmp_path: Path, shard: int) -> None:
+    shard_machine = type(
+        f"_MCPChaosMachineShard{shard}",
+        (_MCPChaosMachine,),
+        {"_base_tmp": tmp_path, "_run_counter": 0},
+    )
     run_state_machine_as_test(
-        _MCPChaosMachine,
+        shard_machine,
         settings=settings(
-            max_examples=20,
+            max_examples=5,
             stateful_step_count=15,
             deadline=None,
             database=None,
