@@ -172,9 +172,30 @@ _SPACING_TO_COMBINING = {
 }
 
 
+_GRAVE_VOWELS = frozenset("AaEeIiOoUu")
+_ACUTE_VOWELS = frozenset("AaEeIiOoUuYy")
+
+
 def _combine_spacing_diacritic(match: re.Match[str]) -> str:
-    combining = _SPACING_TO_COMBINING[match.group("mark")]
-    composed = unicodedata.normalize("NFC", match.group("base") + combining)
+    mark = match.group("mark")
+    base = match.group("base")
+    if mark == "\u00b4" and base not in _ACUTE_VOWELS:
+        return match.group(0)
+    if mark == "\u0060":
+        if base not in _GRAVE_VOWELS:
+            return match.group(0)
+        text = match.string
+        start = match.start()
+        end = match.end()
+        prev_ch = text[start - 1] if start > 0 else ""
+        if prev_ch == "\u0060":
+            return match.group(0)
+        if not prev_ch.isalpha():
+            next_ch = text[end] if end < len(text) else ""
+            if next_ch.isalpha() or next_ch in ("'", "\u2019", "\u0060"):
+                return match.group(0)
+    combining = _SPACING_TO_COMBINING[mark]
+    composed = unicodedata.normalize("NFC", base + combining)
     return composed if len(composed) == 1 else match.group(0)
 
 

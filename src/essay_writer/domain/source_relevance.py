@@ -56,14 +56,15 @@ from essay_writer.domain.relevance_lexicon import SHORT_ACADEMIC_TOKENS as _SHOR
 from essay_writer.domain.relevance_lexicon import STOPWORDS as _STOPWORDS
 from essay_writer.domain.relevance_lexicon import UK_US_EXACT_MAP as _UK_US_EXACT_MAP
 from essay_writer.domain.source_identity import (
-    BIDI_AND_CONTROL_TRANS as _BIDI_AND_CONTROL_TRANS,
-)
-from essay_writer.domain.source_identity import (
+    ACADEMIC_TERM_RE,
     collect_retracted_candidate_index,
     dedupe_candidate_entries,
     find_matching_dedup_slot,
     is_retracted_or_twin_candidate,
     sanitize_remote_text,
+)
+from essay_writer.domain.source_identity import (
+    BIDI_AND_CONTROL_TRANS as _BIDI_AND_CONTROL_TRANS,
 )
 from essay_writer.domain.source_identity import (
     is_placeholder_abstract as _identity_is_placeholder_abstract,
@@ -151,7 +152,6 @@ _MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
 
 # Strictly linear O(N) regexes (no nested quantifiers, disjoint character classes).
 _POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
-_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)?")
 _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", re.UNICODE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 
@@ -401,19 +401,18 @@ def tokenize_academic_terms(text: str) -> list[str]:
     """Extract normalized academic content terms from ``text`` in linear O(N) time."""
     if not isinstance(text, str) or not text:
         return []
-    cleaned = _POSSESSIVE_RE.sub("", _sanitize_remote_text(text))
+    unwrapped = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text).replace("\u00ad", "")
+    cleaned = transliterate_unicode(_POSSESSIVE_RE.sub("", _sanitize_remote_text(unwrapped)))
     tokens: list[str] = []
-    for raw in _TOKEN_RE.findall(cleaned):
+    for raw in ACADEMIC_TERM_RE.findall(cleaned):
+        if not raw.isascii():
+            tokens.extend(raw[i : i + 2] for i in range(len(raw) - 1))
+            continue
         term = normalize_term(raw)
-        if not term:
+        if not term or term.isdigit() or term in _STOPWORDS:
             continue
-        if term.isdigit():
-            continue
-        if len(term) < 3 and term not in _SHORT_ACADEMIC_TOKENS:
-            continue
-        if term in _STOPWORDS:
-            continue
-        tokens.append(term)
+        if len(term) >= 3 or term in _SHORT_ACADEMIC_TOKENS:
+            tokens.append(term)
     return tokens
 
 
@@ -1892,6 +1891,7 @@ class SourceGroundingIndex:
         if seam_stripped != src_text:
             _add(normalize_quote_text(seam_stripped))
             _add(normalize_quote_text_with_hyphen_wraps(seam_stripped))
+            _add_with_footnotes(seam_stripped)
         _add_with_footnotes(src_text)
         if norm_margin is not None:
             stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)

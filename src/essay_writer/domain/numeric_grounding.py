@@ -13,13 +13,30 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
 HYPHEN_LINEWRAP_EXT_RE: Final[re.Pattern[str]] = re.compile(
-    r"([A-Za-z])[-\u2010\u2011]\r?\n[ \t]*+([a-z])"
+    r"([A-Za-z])[-\u2010\u2011\u00ad][ \t]*+\r?\n[ \t]*+([a-z])"
+)
+_LIGATURE_SOFT_HYPHEN_TRANS: Final[dict[int, str | None]] = str.maketrans(
+    {
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "\ufb05": "st",
+        "\ufb06": "st",
+        "\u00ad": None,
+    }
+)
+_RANGE_LHS_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:%|percent|per\s+cent|\d(?:[ \t]*+"
+    r"(?:k|thousand|mm|m|mn|million|b|bn|billion|t|tn|trillion|usd|gbp|eur|aud|hkd))?)\Z",
+    re.IGNORECASE,
 )
 _NUM_CORE = r"(?:\d++(?:[,\u00a0\u2009\u202f]\d{3})*+(?:\.\d++)?|\.\d++)"
 _SCALE_CORE = r"(k|thousand|mm|m|mn|million|b|bn|billion|t|tn|trillion)"
 
 PERCENT_RANGE_FACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![A-Za-z0-9.,])([-+\u2212])?({_NUM_CORE})\s*+[\u2013\u2014-]\s*+"
+    rf"(?<![A-Za-z0-9.,])([-+\u2212])?({_NUM_CORE})(?:\s*+[\u2013\u2014]\s*+|\s++-\s++|-)"
     rf"([-+\u2212])?({_NUM_CORE})\s*+(?:%|percent\b|per\s++cent\b)",
     re.IGNORECASE,
 )
@@ -112,10 +129,12 @@ def round_half_up_signed_int(raw_num: str, sign: str = "") -> str | None:
 def _unary_sign(cleaned: str, sign_pos: int, sign_char: str, *, gap: str) -> str:
     if not sign_char:
         return ""
-    if gap and sign_char in ("-", "\u2212"):
-        prev = cleaned[:sign_pos].rstrip(" \t")
-        if prev and (prev[-1].isdigit() or prev[-1] == "%"):
-            return ""
+    if sign_char in ("-", "\u2212"):
+        tight_left = sign_pos > 0 and cleaned[sign_pos - 1] not in (" ", "\t")
+        if gap or tight_left:
+            prev = cleaned[:sign_pos].rstrip(" \t")
+            if prev and _RANGE_LHS_RE.search(prev) is not None:
+                return ""
     return sign_char
 
 
@@ -164,7 +183,7 @@ def extract_numeric_facts_v2(
     """Extract signed, scaled, half-up-rounded numeric facts in linear O(N) time."""
     if not isinstance(text, str) or not text:
         return ()
-    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)
+    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text).translate(_LIGATURE_SOFT_HYPHEN_TRANS)
     dehyphenated = _THIN_THOUSANDS_RE.sub("", dehyphenated)
     cleaned = clean_text_fn(dehyphenated) if clean_text_fn is not None else dehyphenated
     cleaned = unicodedata.normalize("NFC", cleaned)
@@ -199,7 +218,25 @@ def extract_numeric_facts_v2(
         if val is not None:
             hits.append((m.start(), f"n={val}"))
 
+    suffix_spans: list[tuple[int, int]] = []
+    for m in CURRENCY_SUFFIX_EXT_RE.finditer(cleaned):
+        sign = _unary_sign(cleaned, m.start(1), m.group(1) or "", gap=m.group(2) or "")
+        val = round_half_up_signed_int(m.group(3), sign)
+        scale = canonical_scale(m.group(4))
+        unit = CURRENCY_CANONICAL.get(m.group(5).casefold())
+        if unit is not None and val is not None:
+            suffix_spans.append((m.start(), m.end()))
+            neg = "-" if val.startswith("-") else ""
+            mag = val[1:] if neg else val
+            hits.append((m.start(), f"{neg}{unit}{mag}{scale}"))
+
+    suffix_idx = 0
     for m in CURRENCY_PREFIX_EXT_RE.finditer(cleaned):
+        start, end = m.start(), m.end()
+        while suffix_idx < len(suffix_spans) and suffix_spans[suffix_idx][1] <= start:
+            suffix_idx += 1
+        if suffix_idx < len(suffix_spans) and suffix_spans[suffix_idx][0] < end:
+            continue
         pre_sign = m.group(1) or ""
         post_sign = m.group(4) or ""
         sign = (
@@ -213,17 +250,7 @@ def extract_numeric_facts_v2(
         if unit is not None and val is not None:
             neg = "-" if val.startswith("-") else ""
             mag = val[1:] if neg else val
-            hits.append((m.start(), f"{neg}{unit}{mag}{scale}"))
-
-    for m in CURRENCY_SUFFIX_EXT_RE.finditer(cleaned):
-        sign = _unary_sign(cleaned, m.start(1), m.group(1) or "", gap=m.group(2) or "")
-        val = round_half_up_signed_int(m.group(3), sign)
-        scale = canonical_scale(m.group(4))
-        unit = CURRENCY_CANONICAL.get(m.group(5).casefold())
-        if unit is not None and val is not None:
-            neg = "-" if val.startswith("-") else ""
-            mag = val[1:] if neg else val
-            hits.append((m.start(), f"{neg}{unit}{mag}{scale}"))
+            hits.append((start, f"{neg}{unit}{mag}{scale}"))
 
     if not hits:
         return ()

@@ -1570,3 +1570,113 @@ def test_normalize_term_non_str_guard_and_bounded_cache() -> None:
     after = sr._normalize_term_str.cache_info()
     assert after.hits >= 4
     assert after.currsize <= 4096
+
+
+def test_candidate_dedupe_is_linear_on_large_batches() -> None:
+    """DOI/title candidate deduplication stays linear-time and preserves twin metadata merging."""
+    ctx = RelevanceContext(question="urban congestion pricing")
+    candidates = [
+        {
+            "title": f"Paper {i} congestion pricing",
+            "abstract": "Urban congestion pricing study across municipal bus corridors.",
+            "doi": f"10.1000/paper-{i}",
+            "cited_by_count": i % 10,
+        }
+        for i in range(4_000)
+    ]
+    candidates.append(
+        {
+            "title": "Paper 5 congestion pricing",
+            "abstract": "",
+            "doi": "10.1000/paper-5",
+            "pdf_url": "https://publisher.example.org/paper-5.pdf",
+            "cited_by_count": 42,
+        }
+    )
+    t0 = time.process_time()
+    ranked = rank_and_filter_candidates(candidates, ctx, dedupe_by_doi=True)
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0, f"Candidate dedupe took {elapsed:.3f}s"
+    assert len(ranked) == 4_000
+    paper5 = next(c for c in ranked if c.get("doi") == "10.1000/paper-5")
+    assert paper5["pdf_url"] == "https://publisher.example.org/paper-5.pdf"
+    assert paper5["cited_by_count"] == 42
+    assert "municipal bus corridors" in paper5["abstract"]
+
+
+def test_ligatures_soft_hyphens_diacritics_and_cjk_tokenization_and_grounding() -> None:
+    """Ligatures, soft hyphens, Latin diacritics, and CJK scripts tokenize and ground cleanly."""
+    from essay_writer.domain.source_relevance import (
+        assess_claim_grounding,
+        extract_best_passage,
+        extract_key_numeric_facts,
+    )
+
+    src_lig = "The \ufb01ndings re\ufb02ect e\ufb03cient o\ufb03ce \ufb02ow."
+    passage = extract_best_passage(src_lig, "findings reflect efficient office flow")
+    assert set(passage.matched_terms) >= {"finding", "reflect", "efficient", "office", "flow"}
+    assert (
+        assess_claim_grounding("Findings reflect efficient office flow.", src_lig).support_signal
+        == "grounded"
+    )
+    assert extract_key_numeric_facts("Read latency dropped by 24 per\u00ad\ncent.") == ("24%",)
+    assert (
+        assess_claim_grounding(
+            "Read latency dropped by 24%.",
+            "Read latency dropped by 24 per\u00ad\ncent.",
+        ).support_signal
+        == "grounded"
+    )
+
+    toks_lat = tokenize_academic_terms(
+        "M\u00fcller's na\u00efve r\u00e9sum\u00e9 on S\u00e3o Paulo"
+    )
+    assert {"muller", "naive", "resume", "sao", "paulo"}.issubset(set(toks_lat))
+
+    toks_cjk = tokenize_academic_terms("人工智能教育评估研究")
+    assert "人工" in toks_cjk and "智能" in toks_cjk and "评估" in toks_cjk
+    assert (
+        assess_claim_grounding(
+            "人工智能显著提高了学习效率。",
+            "研究表明人工智能显著提高了学习效率。",
+        ).support_signal
+        == "grounded"
+    )
+    assert (
+        assess_claim_grounding(
+            "人工智能显著提高了学习效率。",
+            "海洋气候变化影响了渔业产量。",
+        ).support_signal
+        == "no_overlap"
+    )
+
+
+def test_numeric_ranges_preserve_positive_upper_bounds_and_keep_unary_negatives() -> None:
+    """Range hyphens never invert upper bounds while true unary minus signs remain negative."""
+    from essay_writer.domain.source_relevance import (
+        assess_claim_grounding,
+        extract_key_numeric_facts,
+    )
+
+    assert extract_key_numeric_facts("Rates ranged from 10%-20%.") == ("10%", "20%")
+    assert extract_key_numeric_facts("Rates ranged from 10% - 20%.") == ("10%", "20%")
+    assert extract_key_numeric_facts("Funding ranged from $1.5M - $3.0M.") == ("$2m", "$3m")
+    assert extract_key_numeric_facts("Funding ranged from $1.5M-$3.0M.") == ("$2m", "$3m")
+    assert extract_key_numeric_facts("Savings ranged from 50 USD - 100 USD.") == ("$50", "$100")
+    assert extract_key_numeric_facts("Output dropped -3.2% and -$100.") == ("-3%", "-$100")
+    assert extract_key_numeric_facts("In 2024 -3.4% was recorded.") == ("-3%",)
+    assert extract_key_numeric_facts("Losses ranged from -10% - -5%.") == ("-10%", "-5%")
+
+    assert (
+        assess_claim_grounding(
+            "Rates ranged from 10% to 20%.", "Rates ranged from 10%-20%."
+        ).support_signal
+        == "grounded"
+    )
+    assert (
+        assess_claim_grounding(
+            "Funding ranged from $1.5M to $3.0M.",
+            "Funding ranged from $1.5M - $3.0M.",
+        ).support_signal
+        == "grounded"
+    )

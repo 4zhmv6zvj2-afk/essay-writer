@@ -757,3 +757,217 @@ def test_page_seam_reexports_and_leaf_helpers() -> None:
     assert page_seam.normalize_quote_text_with_hyphen_wraps("interven- tion post- War") == (
         "intervention post- war"
     )
+
+
+def test_boundary_search_is_linear_on_repeating_periodic_haystacks() -> None:
+    """Word-boundary quote search stays linear-time on repeating non-boundary and periodic payloads."""
+    cases = [
+        ("ab" * 15_000, "ab" * 60_000),
+        (("aa " * 10_000) + "a", "aa " * 40_000),
+        ("a " + ("not a " * 4_000), "not a " * 16_000),
+    ]
+    for needle, haystack in cases:
+        t0 = time.process_time()
+        assert quote_appears_in_text(needle, haystack) is False
+        elapsed = time.process_time() - t0
+        assert elapsed < 2.0, f"Periodic boundary scan took {elapsed:.3f}s"
+
+
+def test_three_page_edge_strip_preserves_repeated_negation_and_sentence_prose() -> None:
+    """Repeated edge negation or sentence-case prose across 3 pages must not strip and allow fabrication."""
+    from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers_per_page
+
+    neg_pages = [
+        "The intervention did not\nimprove survival in cohort A.",
+        "The intervention did not\nreduce mortality in cohort B.",
+        "The intervention did not\nlower readmissions in cohort C.",
+    ]
+    cleaned_pages = strip_repeated_edge_headers_per_page(neg_pages)
+    stripped = strip_repeated_edge_headers(neg_pages)
+    assert stripped.count("The intervention did not") == 3
+    idx = SourceGroundingIndex(
+        {"S1": "\n".join(neg_pages)},
+        edge_stripped_source_texts_by_id={"S1": "\n".join(cleaned_pages)},
+    )
+    assert idx.contains_quote("S1", "improve survival in cohort A.") is False
+    assert (
+        idx.contains_quote("S1", "The intervention did not improve survival in cohort A.") is True
+    )
+
+    prose_pages = [
+        "The authors observed that\ncohort adherence rose in group A.",
+        "The authors observed that\ncohort adherence rose in group B.",
+        "The authors observed that\ncohort adherence rose in group C.",
+    ]
+    assert strip_repeated_edge_headers(prose_pages).count("The authors observed that") == 3
+
+    header_pages = [
+        "Journal of Policy, Vol. 12, No. 4\nCohort A outcomes improved.\n10",
+        "Journal of Policy, Vol. 12, No. 4\nCohort B outcomes improved.\n11",
+        "Journal of Policy, Vol. 12, No. 4\nCohort C outcomes improved.\n12",
+    ]
+    stripped_headers = strip_repeated_edge_headers(header_pages, printed_pages=("10", "11", "12"))
+    assert "Journal of Policy" not in stripped_headers
+    assert "Cohort B outcomes improved." in stripped_headers
+
+
+def test_expanded_negation_cues_and_false_positive_guards() -> None:
+    """Academic negation cues block fabrication while 'no.4' and colon-separated clauses pass."""
+    from essay_writer.domain.quote_grounding import gap_excises_negation
+
+    blocked_cases = [
+        ("improved recovery rates.", "The drug rarely improved recovery rates."),
+        ("reduced hospital readmissions.", "Older patients seldom reduced hospital readmissions."),
+        ("improved recovery rates.", "The trials haven't improved recovery rates."),
+        ("improved recovery rates.", "The clinic hasn't improved recovery rates."),
+        ("improved recovery rates.", "Prior cohorts hadn't improved recovery rates."),
+        ("improve recovery rates.", "These protocols fail to improve recovery rates."),
+        ("improve retention.", "The intervention fails to improve retention."),
+        (
+            "the policy improved retention.",
+            "There is little evidence that the policy improved retention.",
+        ),
+        (
+            "the policy improved retention.",
+            "There is no evidence that the policy improved retention.",
+        ),
+        (
+            "the policy improved retention.",
+            "The data contradicts the claim that the policy improved retention.",
+        ),
+        (
+            "the policy improved retention.",
+            "Later trials refuted the claim that the policy improved retention.",
+        ),
+        ("improve recovery.", "The treatment is unlikely to improve recovery."),
+    ]
+    for quote, src in blocked_cases:
+        assert quote_appears_in_text(quote, src) is False, (quote, src)
+
+    assert gap_excises_negation("fails to", "the protocol improves outcomes") is True
+    assert gap_excises_negation("little evidence that", "the policy improved retention") is True
+    assert gap_excises_negation("haven't consistently", "the trials improved rates") is True
+
+    assert quote_appears_in_text(
+        "lease invalidation reduced latency.",
+        "In Case no.4, lease invalidation reduced latency.",
+    )
+    assert quote_appears_in_text(
+        "lease invalidation reduced latency.",
+        "In Case No. 4, lease invalidation reduced latency.",
+    )
+    assert quote_appears_in_text(
+        "costs rose by 12%.",
+        "No savings occurred: costs rose by 12%.",
+    )
+    assert (
+        quote_appears_in_text(
+            "improved retention.",
+            "The study found no evidence of: improved retention.",
+        )
+        is False
+    )
+
+
+def test_question_polarity_flip_guards_across_trailing_context_and_omitted_punct() -> None:
+    """Quotes inside interrogative sentences must preserve '?' or interrogative framing."""
+    assert (
+        quote_appears_in_text(
+            "lease renewal cut latency.",
+            "Does lease renewal cut latency in practice?",
+        )
+        is False
+    )
+    assert (
+        quote_appears_in_text(
+            "Did carbon pricing reduce emissions.",
+            "Did carbon pricing reduce emissions ?",
+        )
+        is False
+    )
+    assert (
+        quote_appears_in_text(
+            "carbon pricing reduce emissions",
+            "Does carbon pricing reduce emissions?",
+        )
+        is False
+    )
+    assert (
+        quote_appears_in_text(
+            "Did carbon pricing reduce emissions.",
+            "Did carbon pricing reduce emissions (2024)?",
+        )
+        is False
+    )
+    assert (
+        quote_appears_in_text(
+            "carbon pricing ... reduce emissions",
+            "Does urban carbon pricing reliably reduce emissions in practice?",
+        )
+        is False
+    )
+
+    assert quote_appears_in_text(
+        "Does carbon pricing reduce emissions?",
+        "Does carbon pricing reduce emissions?",
+    )
+    assert quote_appears_in_text(
+        "Does carbon pricing reduce emissions",
+        "Does carbon pricing reduce emissions?",
+    )
+    assert quote_appears_in_text(
+        "Lease renewal cuts latency",
+        "Lease renewal cuts latency. Does it also cut costs?",
+    )
+    assert quote_appears_in_text(
+        "The question remains",
+        "The question remains: did carbon pricing reduce emissions?",
+    )
+
+
+def test_footnote_superscripts_unicode_percent_lists_and_page_seam_combos() -> None:
+    """Unicode superscripts, % footnotes, comma lists, and seam+footnote quotes match safely."""
+    from essay_writer.domain.manuscript_codec import (
+        quote_crosses_page_seam,
+        strip_punctuation_footnote_superscripts,
+    )
+
+    assert quote_appears_in_text(
+        "The trial improved retention. Next, costs fell.",
+        "The trial improved retention.\u00b2 Next, costs fell.",
+    )
+    assert quote_appears_in_text(
+        "dropped by 24% across cohorts",
+        "dropped by 24%1 across cohorts",
+    )
+    assert quote_appears_in_text(
+        "dropped by 24% across cohorts",
+        "dropped by 24%\u00b9 across cohorts",
+    )
+    assert quote_appears_in_text(
+        "The trial improved retention. Next, costs fell.",
+        "The trial improved retention.1,2 Next, costs fell.",
+    )
+    assert quote_appears_in_text(
+        "reported in 2024. Next, costs fell.",
+        "reported in 2024.\u00b9 Next, costs fell.",
+    )
+    assert strip_punctuation_footnote_superscripts("dropped by 24%1 across") == (
+        "dropped by 24% across"
+    )
+    assert strip_punctuation_footnote_superscripts("mean 3.14, 1,000, 10:30, 2\u00b2") == (
+        "mean 3.14, 1,000, 10:30, 2\u00b2"
+    )
+
+    src_seam_fn = (
+        "--- Page 1 ---\nThe trial improved retention.1\n--- Page 2 ---\nNext, costs fell."
+    )
+    assert quote_appears_in_text("The trial improved retention. Next, costs fell.", src_seam_fn)
+    assert SourceGroundingIndex({"S1": src_seam_fn}).contains_quote(
+        "S1", "The trial improved retention. Next, costs fell."
+    )
+    assert quote_crosses_page_seam(
+        "The trial improved retention. Next, costs fell.",
+        "The trial improved retention.1",
+        "Next, costs fell.",
+    )

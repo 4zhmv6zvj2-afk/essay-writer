@@ -19,6 +19,10 @@ from essay_writer.domain.manuscript_codec import ZERO_WIDTH_TRANS
 _STANDALONE_PLACEHOLDER_MAX_CHARS: Final[int] = 120
 
 _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", re.UNICODE)
+ACADEMIC_TERM_RE: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z0-9]+(?:\.[0-9]+)?|"
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff\uac00-\ud7af]+"
+)
 _JATS_BLOCK_TAG_RE: Final[re.Pattern[str]] = re.compile(
     r"</?(?:br|div|h[1-6]|li|p|td|th|tr|jats:p|jats:title|jats:sec)(?:\s[^<>]{0,600}+|/)?>",
     re.IGNORECASE,
@@ -359,6 +363,7 @@ def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
 ) -> list[EntryT]:
     """Single-owner deduplication preserving distinct non-preprint DOIs and merging twin metadata."""
     deduped: list[EntryT] = []
+    deduped_cands: list[CandidateT] = []
     doi_to_slot: dict[str, int] = {}
     title_to_slots: dict[str, list[int]] = {}
     for entry in entries:
@@ -371,11 +376,12 @@ def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
             title_key,
             doi_to_slot,
             title_to_slots,
-            [get_candidate(item) for item in deduped],
+            deduped_cands,
         )
         if existing_slot is None:
             slot = len(deduped)
             deduped.append(entry)
+            deduped_cands.append(cand)
             if doi_key:
                 doi_to_slot[doi_key] = slot
             if title_key:
@@ -386,6 +392,7 @@ def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
         )
         deduped[existing_slot] = merged_entry
         winner_cand = get_candidate(merged_entry)
+        deduped_cands[existing_slot] = winner_cand
         for key_doi in (doi_key, canonical_doi(winner_cand.get("doi"))):
             if key_doi and key_doi not in doi_to_slot:
                 doi_to_slot[key_doi] = existing_slot

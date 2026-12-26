@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Final
 
 from essay_writer.domain.ir import (
@@ -26,6 +26,7 @@ from essay_writer.domain.page_seam import (
     alpha_word_after,
     alpha_word_before,
     is_negation_word,
+    normalized_page_quote_variants,
 )
 from essay_writer.domain.page_seam import (
     ZERO_WIDTH_TRANS as ZERO_WIDTH_TRANS,
@@ -64,6 +65,8 @@ from essay_writer.domain.quote_grounding import (
     ends_with_question_polarity_flip,
     gap_excises_negation,
     has_preceding_negation_cue,
+    is_word_boundary_match,
+    iter_kmp_boundary_matches,
 )
 
 _MAX_PRINTED_PAGE_RANGE_SPAN: Final[int] = 512
@@ -234,47 +237,55 @@ _MAX_ELLIPSIS_SPAN_CHARS: Final[int] = 1200
 _MAX_ELLIPSIS_STARTS: Final[int] = 64
 _MIN_ELLIPSIS_SEG_WORDS: Final[int] = 2
 _MIN_ELLIPSIS_SEG_CHARS: Final[int] = 6
+_NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[\W_]")
+_FAST_BOUNDARY_STEPS: Final[int] = 4
 
 
-def _is_word_boundary_match(haystack: str, pos: int, length: int) -> bool:
-    if pos < 0 or pos + length > len(haystack) or length <= 0:
-        return False
-    if haystack[pos].isalnum() and pos > 0 and haystack[pos - 1].isalnum():
-        return False
-    end = pos + length
-    if haystack[end - 1].isalnum() and end < len(haystack) and haystack[end].isalnum():
-        return False
-    return True
-
-
-def _find_boundary(haystack: str, needle: str, start: int, end: int | None = None) -> int:
-    cursor = start
+def _iter_boundary_matches(
+    haystack: str, needle: str, start: int = 0, end: int | None = None
+) -> Iterator[int]:
+    n = len(needle)
+    if n <= 0:
+        return
     limit = len(haystack) if end is None else min(len(haystack), end)
+    cursor = max(0, start)
+    if limit - cursor < n:
+        return
+    starts_alnum = needle[0].isalnum()
+    steps = 0
     while cursor < limit:
         pos = haystack.find(needle, cursor, limit)
         if pos < 0:
-            return -1
-        if _is_word_boundary_match(haystack, pos, len(needle)):
-            return pos
-        cursor = pos + 1
-    return -1
+            return
+        steps += 1
+        if is_word_boundary_match(haystack, pos, n):
+            yield pos
+            cursor = pos + 1
+        elif starts_alnum:
+            non_alnum = _NON_ALNUM_RE.search(haystack, pos + 1, limit)
+            if non_alnum is None:
+                return
+            cursor = non_alnum.end()
+        else:
+            cursor = pos + 1
+        if steps >= _FAST_BOUNDARY_STEPS and limit - cursor >= n:
+            yield from iter_kmp_boundary_matches(haystack, needle, cursor, limit)
+            return
+
+
+def _find_boundary(haystack: str, needle: str, start: int, end: int | None = None) -> int:
+    return next(_iter_boundary_matches(haystack, needle, start, end), -1)
 
 
 def _find_unnegated_boundary(
     haystack: str, needle: str, norm_quote: str, *, reject_question_flip: bool = False
 ) -> int:
-    cursor = 0
-    while cursor < len(haystack):
-        pos = _find_boundary(haystack, needle, cursor)
-        if pos < 0:
-            return -1
+    for pos in _iter_boundary_matches(haystack, needle, 0, len(haystack)):
         if reject_question_flip and ends_with_question_polarity_flip(
             haystack, pos + len(needle), norm_quote
         ):
-            cursor = pos + 1
             continue
         if has_preceding_negation_cue(haystack, pos, norm_quote):
-            cursor = pos + 1
             continue
         return pos
     return -1
@@ -357,7 +368,7 @@ def _match_normalized_segments(
 
 
 def _match_quote_or_trimmed(norm_quote: str, norm_source: str) -> bool:
-    if _match_normalized_segments(norm_quote, norm_source):
+    if _match_normalized_segments(norm_quote, norm_source, reject_question_flip=True):
         return True
     trimmed_quote = norm_quote.rstrip(" .,:;!").strip()
     if trimmed_quote and trimmed_quote != norm_quote and len(trimmed_quote) >= 4:
@@ -422,21 +433,16 @@ def _find_unnegated_boundary_span(
     min_end: int | None = None,
     max_start: int | None = None,
 ) -> tuple[int, int] | None:
-    cursor = 0
     limit_start = len(haystack) if max_start is None else min(len(haystack), max_start)
-    while cursor < limit_start:
-        pos = _find_boundary(haystack, needle, cursor, None)
-        if pos < 0 or pos >= limit_start:
+    for pos in _iter_boundary_matches(haystack, needle, 0, len(haystack)):
+        if pos >= limit_start:
             return None
         end = pos + len(needle)
         if min_end is not None and end <= min_end:
-            cursor = pos + 1
             continue
         if reject_question_flip and ends_with_question_polarity_flip(haystack, end, norm_quote):
-            cursor = pos + 1
             continue
         if has_preceding_negation_cue(haystack, pos, norm_quote):
-            cursor = pos + 1
             continue
         return (pos, end)
     return None
@@ -546,14 +552,8 @@ def quote_crosses_page_seam(
     )
     if hyphen_join or trail_touches_negation:
         left_trimmed = TRAILING_HYPHEN_WRAP_RE.sub("", left_trimmed)
-    left_candidates = [normalize_quote_text(left_trimmed)]
-    left_wrapped = normalize_quote_text_with_hyphen_wraps(left_trimmed)
-    if left_wrapped != left_candidates[0]:
-        left_candidates.append(left_wrapped)
-    right_candidates = [normalize_quote_text(right_trimmed)]
-    right_wrapped = normalize_quote_text_with_hyphen_wraps(right_trimmed)
-    if right_wrapped != right_candidates[0]:
-        right_candidates.append(right_wrapped)
+    left_candidates = normalized_page_quote_variants(left_trimmed)
+    right_candidates = normalized_page_quote_variants(right_trimmed)
 
     trimmed_quote = norm_quote.rstrip(" .,:;!").strip()
     use_trimmed = bool(trimmed_quote and trimmed_quote != norm_quote and len(trimmed_quote) >= 4)
@@ -567,7 +567,9 @@ def quote_crosses_page_seam(
             combined = (norm_left + norm_right) if hyphen_join else (norm_left + " " + norm_right)
             left_end = len(norm_left)
             right_start = len(norm_left) if hyphen_join else len(norm_left) + 1
-            if _match_seam_crossing(norm_quote, combined, left_end, right_start):
+            if _match_seam_crossing(
+                norm_quote, combined, left_end, right_start, reject_question_flip=True
+            ):
                 return True
             if use_trimmed and _match_seam_crossing(
                 trimmed_quote,
@@ -589,7 +591,9 @@ def quote_crosses_page_seam(
                 c_left_end = len(c_left)
                 c_right_start = len(c_left) if hyphen_join else len(c_left) + 1
                 c_quote = _LETTER_HYPHEN_RE.sub("", norm_quote)
-                if _match_seam_crossing(c_quote, c_combined, c_left_end, c_right_start):
+                if _match_seam_crossing(
+                    c_quote, c_combined, c_left_end, c_right_start, reject_question_flip=True
+                ):
                     return True
                 if use_trimmed:
                     c_trimmed = _LETTER_HYPHEN_RE.sub("", trimmed_quote)
@@ -605,56 +609,52 @@ def quote_crosses_page_seam(
     return False
 
 
+def _matches_raw_quote_source(norm_quote: str, raw: str) -> bool:
+    norm_raw = normalize_quote_text(raw)
+    if _quote_matches_normalized(norm_quote, norm_raw):
+        return True
+    norm_wrapped = normalize_quote_text_with_hyphen_wraps(raw)
+    return norm_wrapped != norm_raw and _quote_matches_normalized(norm_quote, norm_wrapped)
+
+
 def quote_appears_in_text(quote: str, source_text: str) -> bool:
     """Return True if ``quote`` appears inside ``source_text`` after quote/whitespace normalization."""
     norm_quote = normalize_quote_text(quote)
     if not norm_quote:
         return False
-    norm_source = normalize_quote_text(source_text)
-    if _quote_matches_normalized(norm_quote, norm_source):
-        return True
-    norm_wrapped = normalize_quote_text_with_hyphen_wraps(source_text)
-    if norm_wrapped != norm_source and _quote_matches_normalized(norm_quote, norm_wrapped):
+    if _matches_raw_quote_source(norm_quote, source_text):
         return True
     seam_stripped = strip_page_seam_boilerplate(source_text)
     if seam_stripped != source_text:
-        norm_seam = normalize_quote_text(seam_stripped)
-        if _quote_matches_normalized(norm_quote, norm_seam):
+        if _matches_raw_quote_source(norm_quote, seam_stripped):
             return True
-        norm_seam_wrapped = normalize_quote_text_with_hyphen_wraps(seam_stripped)
-        if norm_seam_wrapped != norm_seam and _quote_matches_normalized(
-            norm_quote, norm_seam_wrapped
+        stripped_seam_fn = strip_punctuation_footnote_superscripts(seam_stripped)
+        if stripped_seam_fn != seam_stripped and _matches_raw_quote_source(
+            norm_quote, stripped_seam_fn
         ):
             return True
     stripped_margin = MARGIN_LINE_NUM_RE.sub("", source_text)
     if stripped_margin != source_text:
-        norm_margin = normalize_quote_text(stripped_margin)
-        if _quote_matches_normalized(norm_quote, norm_margin):
+        if _matches_raw_quote_source(norm_quote, stripped_margin):
             return True
-        norm_margin_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_margin)
-        if norm_margin_wrapped != norm_margin and _quote_matches_normalized(
-            norm_quote, norm_margin_wrapped
-        ):
-            return True
-    stripped_fn = strip_punctuation_footnote_superscripts(source_text)
-    if stripped_fn != source_text:
-        norm_fn = normalize_quote_text(stripped_fn)
-        if _quote_matches_normalized(norm_quote, norm_fn):
-            return True
-        norm_fn_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_fn)
-        if norm_fn_wrapped != norm_fn and _quote_matches_normalized(norm_quote, norm_fn_wrapped):
-            return True
-    if stripped_margin != source_text:
-        stripped_margin_fn = strip_punctuation_footnote_superscripts(stripped_margin)
-        if stripped_margin_fn != stripped_margin:
-            norm_margin_fn = normalize_quote_text(stripped_margin_fn)
-            if _quote_matches_normalized(norm_quote, norm_margin_fn):
+        margin_seam = strip_page_seam_boilerplate(stripped_margin)
+        if margin_seam != stripped_margin:
+            if _matches_raw_quote_source(norm_quote, margin_seam):
                 return True
-            norm_margin_fn_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_margin_fn)
-            if norm_margin_fn_wrapped != norm_margin_fn and _quote_matches_normalized(
-                norm_quote, norm_margin_fn_wrapped
+            margin_seam_fn = strip_punctuation_footnote_superscripts(margin_seam)
+            if margin_seam_fn != margin_seam and _matches_raw_quote_source(
+                norm_quote, margin_seam_fn
             ):
                 return True
+    stripped_fn = strip_punctuation_footnote_superscripts(source_text)
+    if stripped_fn != source_text and _matches_raw_quote_source(norm_quote, stripped_fn):
+        return True
+    if stripped_margin != source_text:
+        stripped_margin_fn = strip_punctuation_footnote_superscripts(stripped_margin)
+        if stripped_margin_fn != stripped_margin and _matches_raw_quote_source(
+            norm_quote, stripped_margin_fn
+        ):
+            return True
     return False
 
 
