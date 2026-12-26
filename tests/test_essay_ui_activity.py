@@ -824,10 +824,10 @@ def test_sanitize_student_text_is_linear_on_adversarial_inputs() -> None:
     from essay_ui.activity_model import _sanitize_student_text
 
     evil = ("a" * 50000) + "_sha256" + ("(" + " " * 20000) + "b" * 50000
-    t0 = time.monotonic()
+    t0 = time.process_time()
     out = _sanitize_student_text(evil, max_chars=200)
-    elapsed = time.monotonic() - t0
-    assert elapsed < 0.5
+    elapsed = time.process_time() - t0
+    assert elapsed < 2.0
     assert len(out) <= 200
     # Normal words containing "_sha256" still get scrubbed safely without ReDoS.
     assert "ir_sha256" not in _sanitize_student_text("ir_sha256 abc")

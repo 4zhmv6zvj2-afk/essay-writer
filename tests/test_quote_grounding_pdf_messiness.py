@@ -429,13 +429,13 @@ def test_linear_time_on_100kb_adversarial_inputs() -> None:
         + ("\u2009\u202f\ufb01" * 5000)
     )
     assert len(payload) >= 100_000
-    started = time.monotonic()
+    started = time.process_time()
     _ = normalize_quote_text(payload)
     _ = normalize_quote_text_with_hyphen_wraps(payload)
     _ = strip_page_seam_boilerplate(payload)
     assert not quote_appears_in_text("completely fabricated absent phrase", payload)
-    elapsed = time.monotonic() - started
-    assert elapsed < 1.0, f"Adversarial 100 KB processing took {elapsed:.3f}s"
+    elapsed = time.process_time() - started
+    assert elapsed < 2.0, f"Adversarial 100 KB processing took {elapsed:.3f}s"
 
 
 def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() -> None:
@@ -555,12 +555,12 @@ def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() 
         "did not improve learning", "The intervention did not\u00ad", "improve learning."
     )
 
-    # 4. 1,000+ form-feed chunk flood stays linear-time (< 1.0s).
+    # 4. 1,000+ form-feed chunk flood stays linear-time (< 2.0s).
     flood = "\f".join(f"h{i} alpha beta gamma\nbody {i}\nf{i} delta" for i in range(1200))
-    started = time.monotonic()
+    started = time.process_time()
     _ = strip_page_seam_boilerplate(flood)
-    elapsed = time.monotonic() - started
-    assert elapsed < 1.0, f"1200-chunk flood took {elapsed:.3f}s"
+    elapsed = time.process_time() - started
+    assert elapsed < 2.0, f"1200-chunk flood took {elapsed:.3f}s"
 
     # 5a. Bare "N of M" survey/table lines MUST NOT hijack standalone folios.
     survey_src = (

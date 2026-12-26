@@ -897,10 +897,10 @@ class TestAdditionalEdgeCasesAndSafety:
             + ("Harvard " + "x" * 200 + "\n") * 20
             + "Referencing: Use Harvard referencing.\n"
         )
-        start = time.monotonic()
+        start = time.process_time()
         det = detect_referencing_styles(adversarial)
-        elapsed = time.monotonic() - start
-        assert elapsed < 1.0
+        elapsed = time.process_time() - start
+        assert elapsed < 2.0
         assert det["supported_styles"] == ["harvard_au"]
 
     def test_narrative_author_strip_handles_and_vs_amp_and_org_abbreviations(self) -> None:

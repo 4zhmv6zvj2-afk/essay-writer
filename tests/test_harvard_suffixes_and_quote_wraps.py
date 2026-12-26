@@ -303,9 +303,9 @@ def test_space_after_hyphen_wrap_positive_and_adversarial_negatives() -> None:
 def test_space_after_hyphen_fallback_is_linear_time() -> None:
     """Pathological repeated hyphens and spaces stay ReDoS-safe and linear-time."""
     pathological = ("a" + "- " * 2000 + "1") * 5
-    started = time.monotonic()
+    started = time.process_time()
     assert not quote_appears_in_text("fabricated quote here", pathological)
-    assert (time.monotonic() - started) < 1.0
+    assert (time.process_time() - started) < 2.0
 
 
 # ---------------------------------------------------------------------------

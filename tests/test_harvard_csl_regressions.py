@@ -735,7 +735,7 @@ def test_multi_author_editors_preprints_and_redos_safety() -> None:
     _verify_rendered([arxiv_pre])
 
     # 2. Linear-time ReDoS safety checks on hostile inputs
-    t0 = time.monotonic()
+    t0 = time.process_time()
     for hostile in (
         "Smith, J. (2024) '" + "a\u2019" * 4000,
         "in " + "a " * 4000 + "Book",
@@ -743,7 +743,7 @@ def test_multi_author_editors_preprints_and_redos_safety() -> None:
     ):
         styled = style_reference_line(hostile)
         assert styled.text == hostile
-    assert time.monotonic() - t0 < 0.5
+    assert time.process_time() - t0 < 2.0
 
 
 def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency() -> None:

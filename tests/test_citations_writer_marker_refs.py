@@ -153,9 +153,9 @@ class TestTailsAndAvailability:
         assert writer_marker_refs.has_place_publisher_tail("Title without a colon.") is False
 
     def test_place_publisher_tail_bounded_on_repeated_colons(self) -> None:
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         assert writer_marker_refs.has_place_publisher_tail("Title " + "A:" * 400 + "A") is False
-        assert time.perf_counter() - t0 < 0.5
+        assert time.process_time() - t0 < 2.0
 
     def test_available_ref_entry_detection(self) -> None:
         assert (

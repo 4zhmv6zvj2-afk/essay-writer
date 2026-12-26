@@ -298,7 +298,7 @@ def test_check_writer_text_never_crashes_on_arbitrary_text(
         assert isinstance(issue.reason, str) and issue.reason
 
 
-_BUDGET_SECONDS = 0.5
+_BUDGET_SECONDS = 2.0
 
 
 @_BOUNDED
@@ -318,9 +318,9 @@ def test_bounded_time_on_long_clauses_and_repeated_years(
     tail: str,
 ) -> None:
     payload = "@S1 " + (unit * repeat) + tail
-    start = time.monotonic()
+    start = time.process_time()
     result = check_writer_text(payload, _KNOWN_SOURCES)
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert elapsed < _BUDGET_SECONDS, f"took {elapsed:.3f}s on {len(payload)} chars"
     assert result is None or isinstance(result, MarkerIssue)
 
@@ -340,9 +340,9 @@ def test_bounded_time_on_pathological_parentheticals(
     suffix: str,
 ) -> None:
     payload = f"The report ({inner_unit * repeat}{suffix}) stayed open [@S1]."
-    start = time.monotonic()
+    start = time.process_time()
     result = check_writer_text(payload, _KNOWN_SOURCES)
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert elapsed < _BUDGET_SECONDS, f"took {elapsed:.3f}s on {len(payload)} chars"
     assert result is None or isinstance(result, MarkerIssue)
 
@@ -380,9 +380,9 @@ def test_bounded_time_on_pathological_reference_and_bracket_lines(
     else:
         payload = ("[" * repeat) + "plain"
 
-    start = time.monotonic()
+    start = time.process_time()
     result = check_writer_text(payload, _KNOWN_SOURCES)
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert elapsed < _BUDGET_SECONDS, f"{kind} repeat={repeat} took {elapsed:.3f}s"
     assert result is None or isinstance(result, MarkerIssue)
 

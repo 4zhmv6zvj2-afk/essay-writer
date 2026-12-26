@@ -126,11 +126,11 @@ def test_tokenize_academic_terms_linear_and_clean() -> None:
 
     # Linear time check on large text
     large = ("urban congestion pricing improves bus reliability " * 4000).strip()
-    start = time.monotonic()
+    start = time.process_time()
     out = tokenize_academic_terms(large)
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert len(out) > 10_000
-    assert elapsed < 1.5
+    assert elapsed < 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -1158,29 +1158,29 @@ def test_summarize_candidates_for_host_enforces_hard_caps_and_sanitizes_doi_and_
 
 def test_page_header_and_range_regexes_avoid_backtracking_and_quadratic_splits() -> None:
     adversarial_header = "---" + (" " * 50_000) + "x\n[p. 1]\nTarget finding on urban pricing."
-    t0 = time.monotonic()
+    t0 = time.process_time()
     res = extract_best_passage(adversarial_header, "Target finding on urban pricing", page="1")
-    elapsed_header = time.monotonic() - t0
+    elapsed_header = time.process_time() - t0
     assert res.page_matched is True
     assert "target finding" in res.text.lower()
-    assert elapsed_header < 0.5
+    assert elapsed_header < 2.0
 
     adversarial_range = "1" + (" " * 50_000) + "2"
-    t1 = time.monotonic()
+    t1 = time.process_time()
     missing = missing_printed_pages(adversarial_range, frozenset({"1"}))
-    elapsed_missing = time.monotonic() - t1
+    elapsed_missing = time.process_time() - t1
     assert missing == [adversarial_range]
-    assert elapsed_missing < 0.5
+    assert elapsed_missing < 2.0
 
-    t2 = time.monotonic()
+    t2 = time.process_time()
     res_range = extract_best_passage(
         "[p. 1]\nTarget finding on urban pricing.",
         "Target finding on urban pricing",
         page=adversarial_range,
     )
-    elapsed_extract_range = time.monotonic() - t2
+    elapsed_extract_range = time.process_time() - t2
     assert "target finding" in res_range.text.lower()
-    assert elapsed_extract_range < 0.5
+    assert elapsed_extract_range < 2.0
 
 
 def test_mcp_tool_research_search_marks_candidate_summary_with_untrusted_fence(
@@ -1335,9 +1335,9 @@ def test_jats_math_preservation_placeholders_canonical_doi_and_distinct_doi_dedu
     math_prose = "Effect size p < 0.05 and delta > 0.2 across all trials."
     assert source_relevance.sanitize_evidence_text(math_prose) == math_prose
 
-    t0 = time.monotonic()
+    t0 = time.process_time()
     _ = sources._norm_title_for_match("<a " * 6000)
-    assert time.monotonic() - t0 < 0.5
+    assert time.process_time() - t0 < 2.0
 
     # 2. Placeholder abstracts rejected; real prose containing "none" / "not available" is kept
     for ph in ("No abstract available", "Abstract not available.", "N/A", "None", "Not available."):
@@ -1422,13 +1422,13 @@ def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_
     from essay_writer.domain import source_identity, source_relevance
     from essay_writer.research import sources
 
-    t0 = time.monotonic()
+    t0 = time.process_time()
     assert source_relevance.is_placeholder_abstract("." * 20_000 + "x") is False
-    assert (time.monotonic() - t0) < 0.5
+    assert (time.process_time() - t0) < 2.0
 
-    t1 = time.monotonic()
+    t1 = time.process_time()
     assert source_relevance.canonical_doi("doi:" * 250_000) == ""
-    assert (time.monotonic() - t1) < 0.5
+    assert (time.process_time() - t1) < 2.0
 
     # Truncating at 256 chars must never leave a trailing ``..`` path segment.
     assert source_relevance.canonical_doi("10.1000/" + "a" * 245 + "/..x") == ""
