@@ -30,7 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The coverage floor lives in [tool.coverage.report] (fail_under = 83); CI
-# enforces it on the ubuntu 3.12 cell.
+# enforces it on the ubuntu 3.15 cell.
 dev = [
   "pytest>=9.2.0",
   "pytest-cov>=6.0",
