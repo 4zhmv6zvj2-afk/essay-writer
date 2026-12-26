@@ -314,6 +314,14 @@ def _run_dsh_node(root: Path) -> tuple[int, str]:
 
 
 def _run_js_typecheck(root: Path) -> tuple[int, str]:
+    tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
+    tsc_bin = root / "ui" / "sources" / "node_modules" / ".bin" / tsc_name
+    if not tsc_bin.exists():
+        return (
+            127,
+            "missing ui/sources/node_modules TypeScript binary; "
+            "run `npm --prefix ui/sources ci --ignore-scripts`\n",
+        )
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     code, output = command(
         [npm_cmd, "--prefix", "ui/sources", "run", "typecheck"],
@@ -322,9 +330,7 @@ def _run_js_typecheck(root: Path) -> tuple[int, str]:
     )
     if code != 0:
         return code, output
-    tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
-    tsc_bin = root / "ui" / "sources" / "node_modules" / ".bin" / tsc_name
-    tsc_code, tsc_output = command(
+    return command(
         [
             str(tsc_bin),
             "--strict",
@@ -345,10 +351,6 @@ def _run_js_typecheck(root: Path) -> tuple[int, str]:
         cwd=root,
         env=_child_env(),
     )
-    if tsc_code == 127 and not tsc_bin.exists():
-        hint = "run `npm --prefix ui/sources ci --ignore-scripts` to install TypeScript\n"
-        return tsc_code, f"{tsc_output}{hint}"
-    return tsc_code, tsc_output
 
 
 def _run_sdist(root: Path) -> tuple[int, str]:

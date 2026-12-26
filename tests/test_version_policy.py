@@ -17,6 +17,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.utils import canonicalize_name
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -157,10 +158,6 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     assert "needs.changes.outputs.docs_only == 'true'" in test
 
 
-def _normalize_dist_name(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def _pinned_requirements(path: Path) -> list[tuple[str, str]]:
     pinned: list[tuple[str, str]] = []
     for raw in path.read_text(encoding="utf-8").splitlines():
@@ -169,14 +166,14 @@ def _pinned_requirements(path: Path) -> list[tuple[str, str]]:
             continue
         match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", line)
         if match:
-            pinned.append((_normalize_dist_name(match.group(1)), match.group(2)))
+            pinned.append((canonicalize_name(match.group(1)), match.group(2)))
     return pinned
 
 
 @pytest.mark.contract
 def test_requirements_lockfiles_match_uv_lock() -> None:
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    resolved = {_normalize_dist_name(pkg["name"]): pkg["version"] for pkg in lock["package"]}
+    resolved = {canonicalize_name(pkg["name"]): pkg["version"] for pkg in lock["package"]}
     for filename in ("requirements-runtime.txt", "requirements-ci.txt"):
         mismatches = [
             (name, version, resolved.get(name))

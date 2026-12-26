@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -336,6 +337,26 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
             return 0, " M src/essay_writer/dig.py\n" if git_box["dirty"] else ""
         return 0, "ok\n"
 
+    repo = Path(str(git_box["repo"]))
+    tsc_bin = (
+        repo
+        / "ui"
+        / "sources"
+        / "node_modules"
+        / ".bin"
+        / ("tsc.cmd" if os.name == "nt" else "tsc")
+    )
+    tsc_bin.parent.mkdir(parents=True)
+    tsc_bin.write_text("", encoding="utf-8")
+    expected_npm = [
+        "npm.cmd" if os.name == "nt" else "npm",
+        "--prefix",
+        "ui/sources",
+        "run",
+        "typecheck",
+    ]
+    expected_tsc = _expected_tsc_argv(tsc_bin)
+
     git_box["dirty"] = True
     monkeypatch.setenv("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS", "0")
     monkeypatch.setattr(run_gates, "command", fake)
@@ -343,10 +364,8 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
     assert run_gates.main(["--allow-dirty"]) == 0
     assert not any(args[:2] == ["node", "--test"] for args, _env in recorded)
-    assert not any(
-        args[1:5] == ["--prefix", "ui/sources", "run", "typecheck"] for args, _env in recorded
-    )
-    assert not any("--strict" in args and "--noEmit" in args for args, _env in recorded)
+    assert not any(args == expected_npm for args, _env in recorded)
+    assert not any(args == expected_tsc for args, _env in recorded)
 
     recorded.clear()
     assert run_gates.main(["--full", "--allow-dirty"]) == 0
@@ -375,11 +394,8 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
         cmd == ["node", "--test", "tests/dsh_bridge.test.mjs", "tests/dsh_launcher.test.mjs"]
         for cmd, _env in recorded
     )
-    assert any(cmd[1:5] == ["--prefix", "ui/sources", "run", "typecheck"] for cmd, _env in recorded)
-    assert any(
-        cmd[0].endswith(("tsc", "tsc.cmd")) and "--strict" in cmd and "--noEmit" in cmd
-        for cmd, _env in recorded
-    )
+    assert any(cmd == expected_npm for cmd, _env in recorded)
+    assert any(cmd == expected_tsc for cmd, _env in recorded)
 
     recorded.clear()
     git_box["dirty"] = False
@@ -398,6 +414,26 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     assert all(state == "pass" for state in stamp["steps"].values())
 
 
+def _expected_tsc_argv(tsc_bin: Path) -> list[str]:
+    return [
+        str(tsc_bin),
+        "--strict",
+        "--noEmit",
+        "--allowJs",
+        "--checkJs",
+        "--module",
+        "nodenext",
+        "--moduleResolution",
+        "nodenext",
+        "--target",
+        "es2022",
+        "tools/dsh-types/dsh-bridge.d.ts",
+        "src/essay_writer/install/dsh_plugin/assets/host.mjs",
+        "src/essay_writer/install/dsh_plugin/assets/client.cjs",
+        "src/essay_writer/install/dsh_plugin/assets/launcher.mjs",
+    ]
+
+
 def test_run_js_typecheck_hints_when_tsc_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -409,15 +445,76 @@ def test_run_js_typecheck_hints_when_tsc_missing(
     ) -> tuple[int, str]:
         del cwd, env
         calls.append(list(args))
-        if args[1:5] == ["--prefix", "ui/sources", "run", "typecheck"]:
-            return 0, "ok\n"
-        return 127, "tsc not found\n"
+        return 0, "ok\n"
 
     monkeypatch.setattr(run_gates, "command", fake)
     code, output = run_gates._run_js_typecheck(tmp_path)
     assert code == 127
     assert "npm --prefix ui/sources ci --ignore-scripts" in output
-    assert len(calls) == 2
+    assert calls == []
+
+
+def test_run_js_typecheck_uses_cmd_wrappers_on_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tsc_bin = tmp_path / "ui" / "sources" / "node_modules" / ".bin" / "tsc.cmd"
+    tsc_bin.parent.mkdir(parents=True)
+    tsc_bin.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def fake(
+        args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        del cwd, env
+        calls.append(list(args))
+        return 0, "ok\n"
+
+    monkeypatch.setattr(run_gates.os, "name", "nt")
+    monkeypatch.setattr(run_gates, "command", fake)
+    code, _output = run_gates._run_js_typecheck(tmp_path)
+    assert code == 0
+    assert calls == [
+        ["npm.cmd", "--prefix", "ui/sources", "run", "typecheck"],
+        _expected_tsc_argv(tsc_bin),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("npm_code", "npm_output"),
+    [(1, "type error\n"), (127, "npm not found\n")],
+)
+def test_run_js_typecheck_stops_on_npm_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    npm_code: int,
+    npm_output: str,
+) -> None:
+    tsc_bin = (
+        tmp_path
+        / "ui"
+        / "sources"
+        / "node_modules"
+        / ".bin"
+        / ("tsc.cmd" if os.name == "nt" else "tsc")
+    )
+    tsc_bin.parent.mkdir(parents=True)
+    tsc_bin.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def fake(
+        args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        del cwd, env
+        calls.append(list(args))
+        return npm_code, npm_output
+
+    monkeypatch.setattr(run_gates, "command", fake)
+    code, output = run_gates._run_js_typecheck(tmp_path)
+    assert code == npm_code
+    assert output == npm_output
+    assert "npm --prefix ui/sources ci --ignore-scripts" not in output
+    assert len(calls) == 1
 
 
 def test_run_gates_full_exits_2_without_coverage_plugin(
