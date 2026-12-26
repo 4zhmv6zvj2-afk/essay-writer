@@ -21,19 +21,20 @@ from essay_writer.store.sequence_codecs import (
     VERSION_ARCHIVED_META_KEY,
 )
 
+_IR_ACTION_PLACEHOLDERS: Final[str] = ", ".join("?" for _ in IR_BOUND_PENDING_ACTIONS)
 _SELECT_ALL_PENDING_TX_SQL: Final[str] = "SELECT tx_id FROM pending_tx"
 _DELETE_ALL_PENDING_TX_SQL: Final[str] = "DELETE FROM pending_tx"
 _SELECT_ACTION_PENDING_TX_SQL: Final[str] = "SELECT tx_id FROM pending_tx WHERE action = ?"
 _DELETE_ACTION_PENDING_TX_SQL: Final[str] = "DELETE FROM pending_tx WHERE action = ?"
 _SELECT_STALE_IR_PENDING_TX_SQL: Final[str] = (
-    "SELECT tx_id FROM pending_tx "
+    "SELECT tx_id FROM pending_tx "  # noqa: S608
     "WHERE (base_ir_sha256 != '' AND base_ir_sha256 != ?) "
-    "OR (base_ir_sha256 = '' AND action IN (?, ?, ?, ?, ?, ?, ?))"
+    f"OR (base_ir_sha256 = '' AND action IN ({_IR_ACTION_PLACEHOLDERS}))"
 )
 _DELETE_STALE_IR_PENDING_TX_SQL: Final[str] = (
-    "DELETE FROM pending_tx "
+    "DELETE FROM pending_tx "  # noqa: S608
     "WHERE (base_ir_sha256 != '' AND base_ir_sha256 != ?) "
-    "OR (base_ir_sha256 = '' AND action IN (?, ?, ?, ?, ?, ?, ?))"
+    f"OR (base_ir_sha256 = '' AND action IN ({_IR_ACTION_PLACEHOLDERS}))"
 )
 
 
@@ -66,8 +67,6 @@ def prune_pending_tx(conn: Any, *, action: str | None = None) -> list[str]:
 
 def prune_stale_ir_state(conn: Any, ir_sha256: str) -> list[str]:
     """Prune stale IR-bound ``pending_tx`` rows and outdated draft-approval/compile meta keys."""
-    if len(IR_BOUND_PENDING_ACTIONS) != 7:
-        raise ValueError("IR_BOUND_PENDING_ACTIONS placeholder count mismatch")
     pruned = _delete_and_return_tx_ids(
         conn,
         _SELECT_STALE_IR_PENDING_TX_SQL,
@@ -90,12 +89,8 @@ def prune_stale_ir_state(conn: Any, ir_sha256: str) -> list[str]:
     return pruned
 
 
-def fetch_all_provenance(conn: Any) -> list[dict[str, Any]]:
-    """Read all ``provenance_events`` rows in ascending chronological order."""
-    rows = conn.execute(
-        "SELECT id, event_type, actor, summary, details_json, created_at "
-        "FROM provenance_events ORDER BY id ASC"
-    ).fetchall()
+def map_provenance_rows(rows: Sequence[Sequence[Any]]) -> list[dict[str, Any]]:
+    """Convert raw ``provenance_events`` query tuples into structured dictionaries."""
     return [
         {
             "id": int(ev_id),
@@ -107,6 +102,22 @@ def fetch_all_provenance(conn: Any) -> list[dict[str, Any]]:
         }
         for ev_id, ev_type, actor, summary, details_json, created_at in rows
     ]
+
+
+def fetch_all_provenance(conn: Any, *, limit: int | None = None) -> list[dict[str, Any]]:
+    """Read ``provenance_events`` rows in ascending chronological order."""
+    if limit is not None:
+        rows = conn.execute(
+            "SELECT id, event_type, actor, summary, details_json, created_at "
+            "FROM provenance_events ORDER BY id ASC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, event_type, actor, summary, details_json, created_at "
+            "FROM provenance_events ORDER BY id ASC"
+        ).fetchall()
+    return map_provenance_rows(rows)
 
 
 def prepare_compiled_deliverables(

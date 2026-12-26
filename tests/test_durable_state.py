@@ -1672,7 +1672,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
         WordBand,
     )
     from essay_writer.store.sequence_db import SequenceStore
-    from essay_writer.workspace import durable
+    from essay_writer.workspace import chat_fallback
 
     seq = open_sequence(ESSAY)
     store = SequenceStore(seq)
@@ -1726,7 +1726,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
         marker.write_text(f'{{"tx_id": "{tx_id}"}}\n', encoding="utf-8")
         return marker
 
-    # F8a + F6a: Pre-draft IR-bound pending_tx rows (base_ir == "") are pruned on rev 1 save
+    # Pre-draft IR-bound pending_tx rows (base_ir == "") are pruned on rev 1 save
     # along with their fallback markers, while non-protocol unbound rows survive.
     m_commit = _stage("tx-0000000000000001", "commit_section", "")
     m_sheet = _stage("tx-0000000000000002", "writing_sheet_import", "")
@@ -1749,7 +1749,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
     store.discard_pending_tx("tx-0000000000000003")
     m_custom.unlink()
 
-    # F4 + F6a: REVISE verdict clears draft approval, compile seal, approve_draft tx, and marker.
+    # Recording a REVISE verdict clears draft approval, compile seal, approve_draft tx, and marker.
     store.save_review_verdict(
         ReviewVerdict(
             ir_sha256=ms1.ir_sha256,
@@ -1777,7 +1777,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
     assert store.load_pending_tx("tx-0000000000000004") is None
     assert not m_approve.exists() and not fallback_dir.exists()
 
-    # F8b: Re-saving unchanged contract or unchanged evidence clears compiled seal even when
+    # Re-saving unchanged contract or unchanged evidence clears compiled seal even when
     # _sync_latest_manuscript_binding is a no-op (ir_sha256 stays unchanged).
     store.approve_plan()
     store.approve_draft_for_compile(ms1.ir_sha256)
@@ -1803,7 +1803,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
     fallback_dir.mkdir(parents=True, exist_ok=True)
     sym_marker = fallback_dir / "tx-0000000000000005.json"
     sym_marker.symlink_to(outside)
-    durable.clear_chat_fallback_markers(
+    chat_fallback.clear_chat_fallback_markers(
         workspace, ["../keep-outside", "tx-0000000000000005", "bad-id"]
     )
     assert outside.is_file()
@@ -1816,7 +1816,7 @@ def test_revise_verdict_contract_resave_pre_draft_pruning_and_fallback_cleanup(
     real_marker = real_dir / "tx-0000000000000006.json"
     real_marker.write_text("{}\n", encoding="utf-8")
     fallback_dir.symlink_to(real_dir, target_is_directory=True)
-    durable.clear_chat_fallback_markers(workspace, ["tx-0000000000000006"])
+    chat_fallback.clear_chat_fallback_markers(workspace, ["tx-0000000000000006"])
     assert real_marker.is_file()
     fallback_dir.unlink()
 
@@ -1833,7 +1833,7 @@ def test_sidecar_cleanup_readonly_snapshot_retry_and_secret_dir_fsync(
     store.initialize()
     store.set_meta("marker", "ok")
 
-    # F9a: Stray 0-byte -wal/-journal and non-empty orphan -shm are removed on writable recovery.
+    # Stray 0-byte -wal/-journal and non-empty orphan -shm are removed on writable recovery.
     journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
     wal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-wal")
     shm_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-shm")
@@ -1853,7 +1853,7 @@ def test_sidecar_cleanup_readonly_snapshot_retry_and_secret_dir_fsync(
     wal_path.unlink()
     shm_path.unlink()
 
-    # F9b: Read-only snapshot retries cleanly when a concurrent sidecar vanishes.
+    # Read-only snapshot retries cleanly when a concurrent sidecar vanishes.
     journal_path.write_bytes(b"transient-journal")
     real_read_bytes = Path.read_bytes
     vanished = 0
@@ -1889,7 +1889,7 @@ def test_sidecar_cleanup_readonly_snapshot_retry_and_secret_dir_fsync(
     monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
     journal_path.unlink(missing_ok=True)
 
-    # F11: replace_secret_bytes fsyncs parent directory after atomic_replace.
+    # Secret writes fsync the parent directory after atomic_replace.
     secret_path = workspace / "setup.secrets.json"
     fsynced: list[Path] = []
     real_fsync_dir = durable._fsync_dir

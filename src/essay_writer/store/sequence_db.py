@@ -81,7 +81,8 @@ from essay_writer.store.sequence_db_schema import (
     resolve_compiled_deliverable_path,
     stream_sha256_regular_nofollow,
 )
-from essay_writer.workspace.durable import clear_chat_fallback_markers, file_lock, replace_bytes
+from essay_writer.workspace.chat_fallback import clear_chat_fallback_markers
+from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     sequence_number,
@@ -115,13 +116,6 @@ _safe_json_loads = _codecs.safe_json_loads
 _summarize_gate_blocker_rows = _codecs.summarize_gate_blocker_rows
 _normalize_tutor_comments = _codecs.normalize_tutor_comments
 _compute_plan_sha256 = _codecs.compute_plan_sha256
-_prune_pending_tx = _ops.prune_pending_tx
-_prune_stale_ir_state = _ops.prune_stale_ir_state
-_collect_pending_tx_ids = _ops.collect_pending_tx_ids
-_fetch_all_provenance = _ops.fetch_all_provenance
-_prepare_compiled_deliverables = _ops.prepare_compiled_deliverables
-_write_compiled_meta = _ops.write_compiled_meta
-_write_archive_meta_and_prune = _ops.write_archive_meta_and_prune
 
 
 def _clear_pruned_fallbacks(tx_ids: Sequence[str]) -> None:
@@ -572,7 +566,7 @@ class SequenceStore:
                         configure_readonly=_configure_readonly_pragmas,
                         configure_write=_configure_write_pragmas,
                     ) as conn:
-                        existing_tx_ids = _collect_pending_tx_ids(conn)
+                        existing_tx_ids = _ops.collect_pending_tx_ids(conn)
                 except (OSError, sqlite3.Error, ValueError):
                     existing_tx_ids = []
             install_restored_db_bytes(
@@ -634,7 +628,7 @@ class SequenceStore:
             """,
             (updated.revision, updated.ir_sha256, updated.canonical_json(), now),
         )
-        pruned = _prune_stale_ir_state(conn, updated.ir_sha256)
+        pruned = _ops.prune_stale_ir_state(conn, updated.ir_sha256)
         if pruned_tx_ids is not None:
             pruned_tx_ids.extend(pruned)
         return updated
@@ -673,7 +667,7 @@ class SequenceStore:
                     _COMPILED_DELIVERABLES_META_KEY,
                 ),
             )
-            pruned_tx_ids.extend(_prune_pending_tx(conn, action="approve_draft"))
+            pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
             self._sync_latest_manuscript_binding(
                 conn, contract_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids
             )
@@ -769,7 +763,7 @@ class SequenceStore:
                     _COMPILED_DELIVERABLES_META_KEY,
                 ),
             )
-            pruned_tx_ids.extend(_prune_pending_tx(conn, action="approve_draft"))
+            pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
             self._sync_latest_manuscript_binding(
                 conn, evidence_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids
             )
@@ -908,7 +902,7 @@ class SequenceStore:
                         _COMPILED_DELIVERABLES_META_KEY,
                     ),
                 )
-                pruned_tx_ids.extend(_prune_pending_tx(conn, action="approve_draft"))
+                pruned_tx_ids.extend(_ops.prune_pending_tx(conn, action="approve_draft"))
                 updated_ms = self._sync_latest_manuscript_binding(
                     conn,
                     evidence_sha256=digest,
@@ -980,7 +974,7 @@ class SequenceStore:
                     _COMPILED_DELIVERABLES_META_KEY,
                 ),
             )
-            pruned_tx_ids = _prune_pending_tx(conn, action="approve_draft")
+            pruned_tx_ids = _ops.prune_pending_tx(conn, action="approve_draft")
             self._insert_provenance(
                 conn,
                 event_type="claim_graph_saved",
@@ -1046,7 +1040,7 @@ class SequenceStore:
                 """,
                 (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
             )
-            pruned_tx_ids = _prune_stale_ir_state(conn, saved.ir_sha256)
+            pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
             conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
             self._insert_provenance(
                 conn,
@@ -1120,7 +1114,7 @@ class SequenceStore:
                     """,
                     (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
                 )
-                pruned_tx_ids = _prune_stale_ir_state(conn, saved.ir_sha256)
+                pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
                 conn.execute(
                     "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
                 )
@@ -1268,7 +1262,7 @@ class SequenceStore:
                     """,
                     (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
                 )
-            pruned_tx_ids = _prune_stale_ir_state(conn, saved.ir_sha256)
+            pruned_tx_ids = _ops.prune_stale_ir_state(conn, saved.ir_sha256)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_WRITING_SHEET_STATUS_META_KEY, "imported"),
@@ -1376,7 +1370,7 @@ class SequenceStore:
                     """,
                     (cleared.revision, cleared.ir_sha256, cleared.canonical_json(), now),
                 )
-            pruned_tx_ids = _prune_stale_ir_state(conn, cleared.ir_sha256)
+            pruned_tx_ids = _ops.prune_stale_ir_state(conn, cleared.ir_sha256)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_WRITING_SHEET_STATUS_META_KEY, "pending"),
@@ -1536,7 +1530,7 @@ class SequenceStore:
                         _COMPILED_DELIVERABLES_META_KEY,
                     ),
                 )
-                pruned_tx_ids = _prune_pending_tx(conn, action="approve_draft")
+                pruned_tx_ids = _ops.prune_pending_tx(conn, action="approve_draft")
             self._insert_provenance(
                 conn,
                 event_type="review_verdict_saved",
@@ -1741,42 +1735,15 @@ class SequenceStore:
             )
 
     def list_provenance(self, *, limit: int | None = None) -> list[dict[str, Any]]:
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+                raise ValueError(f"limit must be a non-negative int, got {limit!r}")
+            if limit == 0:
+                return []
         with self._read_conn() as conn:
             if conn is None:
                 return []
-            if limit is not None:
-                if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-                    raise ValueError(f"limit must be a non-negative int, got {limit!r}")
-                if limit == 0:
-                    return []
-                rows = conn.execute(
-                    """
-                    SELECT id, event_type, actor, summary, details_json, created_at
-                    FROM provenance_events
-                    ORDER BY id ASC
-                    LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT id, event_type, actor, summary, details_json, created_at
-                    FROM provenance_events
-                    ORDER BY id ASC
-                    """
-                ).fetchall()
-            return [
-                {
-                    "id": int(ev_id),
-                    "event_type": str(ev_type),
-                    "actor": str(actor),
-                    "summary": str(summary),
-                    "details": json.loads(details_json),
-                    "created_at": str(created_at),
-                }
-                for ev_id, ev_type, actor, summary, details_json, created_at in rows
-            ]
+            return _ops.fetch_all_provenance(conn, limit=limit)
 
     def list_provenance_tail(self, limit: int) -> list[dict[str, Any]]:
         """Return the last ``limit`` provenance events in ascending chronological order."""
@@ -1797,17 +1764,7 @@ class SequenceStore:
                 (limit,),
             ).fetchall()
             rows.reverse()
-            return [
-                {
-                    "id": int(ev_id),
-                    "event_type": str(ev_type),
-                    "actor": str(actor),
-                    "summary": str(summary),
-                    "details": json.loads(details_json),
-                    "created_at": str(created_at),
-                }
-                for ev_id, ev_type, actor, summary, details_json, created_at in rows
-            ]
+            return _ops.map_provenance_rows(rows)
 
     def summarize_gate_blockers(self) -> dict[str, Any]:
         """Return a read-only, code-only summary of recorded ``gate_blockers`` provenance events.
@@ -2115,9 +2072,9 @@ class SequenceStore:
         if not isinstance(ir_sha256, str) or not ir_sha256.strip():
             raise ValueError("ir_sha256 must be a non-empty string.")
         target_sha = ir_sha256.strip()
-        deliverables_clean = _prepare_compiled_deliverables(deliverables, deliverable_hashes)
+        deliverables_clean = _ops.prepare_compiled_deliverables(deliverables, deliverable_hashes)
         with self._write_tx() as conn:
-            _write_compiled_meta(conn, target_sha, deliverables_clean)
+            _ops.write_compiled_meta(conn, target_sha, deliverables_clean)
         return target_sha
 
     def is_compiled_for(self, ir_sha256: str | None = None) -> bool:
@@ -2277,7 +2234,7 @@ class SequenceStore:
         actor: str,
         compiled_provenance: tuple[str, Mapping[str, Any]] | None,
     ) -> list[str]:
-        pruned_tx_ids = _write_archive_meta_and_prune(conn, target_sha, now=now)
+        pruned_tx_ids = _ops.write_archive_meta_and_prune(conn, target_sha, now=now)
         self._insert_provenance(
             conn,
             event_type="version_archived",
@@ -2333,14 +2290,14 @@ class SequenceStore:
         if not isinstance(ir_sha256, str) or not ir_sha256.strip():
             raise ValueError("ir_sha256 must be a non-empty string.")
         target_sha = ir_sha256.strip()
-        deliverables_clean = _prepare_compiled_deliverables(deliverables, deliverable_hashes)
+        deliverables_clean = _ops.prepare_compiled_deliverables(deliverables, deliverable_hashes)
         now = _utc_now_iso()
         with self._write_tx() as conn:
-            _write_compiled_meta(conn, target_sha, deliverables_clean)
+            _ops.write_compiled_meta(conn, target_sha, deliverables_clean)
             pruned_tx_ids = self._write_archive_seal(
                 conn, target_sha, now=now, actor=actor, compiled_provenance=compiled_provenance
             )
-            events = _fetch_all_provenance(conn)
+            events = _ops.fetch_all_provenance(conn)
             if before_commit is not None:
                 before_commit(events)
         _clear_pruned_fallbacks(pruned_tx_ids)

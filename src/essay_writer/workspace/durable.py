@@ -1,4 +1,9 @@
-"""Durable atomic file persistence, JSON record helpers, and checkout-write guards."""
+"""Durable atomic file persistence, JSON record helpers, and checkout-write guards.
+
+A crash before ``os.replace`` leaves the previous file intact. Every guarded
+write refuses paths inside the code checkout before creating parent folders or
+temp files. Append-only logs and directory renames stay outside this module.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar
@@ -316,7 +321,12 @@ def harden_private_dir(path: Path, mode: int = 0o700) -> None:
 
 
 def link_or_copy_exclusive(src: Path | str, dst: Path | str, mode: int = NEW_FILE_MODE) -> None:
-    """Hard-link ``src`` to ``dst`` exclusively, falling back to exclusive copy on non-NTFS."""
+    """Hard-link ``src`` to ``dst`` without overwriting; fall back to exclusive copy on non-NTFS.
+
+    Always preserves ``FileExistsError`` no-overwrite semantics. Falls back only
+    when ``os.link`` reports an unsupported filesystem error (e.g. FAT32/exFAT
+    ``ERROR_INVALID_FUNCTION`` / ``ERROR_NOT_SUPPORTED`` or POSIX ``ENOTSUP``).
+    """
     src_path = Path(src)
     dst_path = Path(dst)
     try:
@@ -353,7 +363,13 @@ def link_or_copy_exclusive(src: Path | str, dst: Path | str, mode: int = NEW_FIL
 
 
 def atomic_replace(src: Path | str, dst: Path | str, *, retries: int = 5) -> None:
-    """Replace ``dst`` with ``src``, retrying briefly on Windows sharing violations."""
+    """Replace ``dst`` with ``src``, retrying briefly on Windows sharing violations.
+
+    On Windows, antivirus scanners, search indexers, or Word can briefly hold a
+    file handle during replacement. Retries use bounded backoff
+    (20, 40, 80, 120, 160 ms). If a ``.docx`` target remains locked after all
+    attempts, raises ``PermissionError`` advising the user to close Microsoft Word.
+    """
     dst_path = Path(dst)
     max_retries = max(0, int(retries))
     attempt = 0
@@ -416,7 +432,12 @@ def _resolved_repo_refused(resolved: Path, root: Path) -> bool:
 
 
 def repo_save_refused(path: Path) -> bool:
-    """Return True when a student save would land in the code checkout."""
+    """True when a student save would land in the code checkout.
+
+    Product folders (Essay-writer, uploads, loose, KB1) stay allowed,
+    including when the cloud computer keeps them beside the checkout.
+    A save under src, tests, docs, or any other checkout file is refused.
+    """
     root = repo_root().resolve()
     candidates: list[Path] = []
     for raw in (Path(path), Path(path).expanduser()):
@@ -501,7 +522,6 @@ def is_lock_held(lock_path: Path | str) -> bool:
 _OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
 _WIN32_ALLOWED_HOME_JUNCTION_NAMES = frozenset({"documents", "desktop", "downloads", "appdata"})
 _ONEDRIVE_ENV_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
-_TX_ID_HEX_CHARS = frozenset("0123456789abcdef")
 
 
 def is_link(path: Path | os.PathLike[str] | str) -> bool:
@@ -584,44 +604,12 @@ def _refuse_symlink_chain(
             current = current.parent
 
 
-def clear_chat_fallback_markers(
-    ws_root: Path,
-    tx_ids: Iterable[str],
-    *,
-    dirname: str = ".pending-chat-fallback",
-) -> None:
-    """Safely remove pruned chat-fallback markers without following symlinks or junctions."""
-    cleaned = [
-        s
-        for raw in tx_ids
-        if isinstance(raw, str)
-        and len(s := raw.strip()) == 19
-        and s.startswith("tx-")
-        and all(ch in _TX_ID_HEX_CHARS for ch in s[3:])
-    ]
-    fallback_dir = Path(ws_root) / dirname
-    if not cleaned or repo_save_refused(fallback_dir):
-        return
-    try:
-        _refuse_symlink_chain(
-            fallback_dir,
-            leaf_message=f"{dirname} cannot be a symlink.",
-            ancestor_message=f"{dirname} cannot live under a symlink.",
-        )
-    except OSError:
-        return
-    if not fallback_dir.is_dir():
-        return
-    for tx_id in cleaned:
-        target = fallback_dir / f"{tx_id}.json"
-        if is_link(target):
-            continue
-        with contextlib.suppress(OSError):
-            if stat.S_ISREG(target.lstat().st_mode):
-                target.unlink(missing_ok=True)
-    with contextlib.suppress(OSError):
-        if not is_link(fallback_dir) and fallback_dir.is_dir() and not any(fallback_dir.iterdir()):
-            fallback_dir.rmdir()
+def _refuse_symlink_lock(target: Path) -> None:
+    _refuse_symlink_chain(
+        target,
+        leaf_message=f"{target.name} cannot be a symlink.",
+        ancestor_message=f"{target.name} cannot live under a symlink.",
+    )
 
 
 @contextmanager
@@ -632,13 +620,16 @@ def file_lock(
     dir_mode: int | None = None,
     file_mode: int | None = None,
 ) -> Iterator[None]:
-    """Exclusive, thread-reentrant cross-process lock on ``lock_path``."""
+    """Exclusive, thread-reentrant cross-process lock on ``lock_path``.
+
+    Uses POSIX ``fcntl.flock`` on macOS/Linux and Win32 ``LockFileEx`` on
+    Windows. Enforces checkout-write refusal before any ``mkdir``, symlink
+    rejection on ``lock_path`` and its parent chain plus ``O_NOFOLLOW``,
+    private handle/dir hardening when requested, and thread-local re-entrancy
+    keyed on the ``os.path.normcase``-normalized resolved lockfile path.
+    """
     target = Path(lock_path)
-    _refuse_symlink_chain(
-        target,
-        leaf_message=f"{target.name} cannot be a symlink.",
-        ancestor_message=f"{target.name} cannot live under a symlink.",
-    )
+    _refuse_symlink_lock(target)
     held = _held_locks()
     key = _lock_key(target)
     if key in held:
@@ -751,7 +742,13 @@ def _publish_bytes(target: Path, data: bytes) -> None:
 
 
 def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None:
-    """Publish ``data`` as ``path`` atomically, preserving existing file mode or 0644."""
+    """Publish ``data`` as ``path``. The previous file stays until replace.
+
+    A path inside the code checkout is refused. ``host_config`` is the
+    exception for Grok attach files written into the install.
+    The published mode is the previous file's mode, or 0644 when the file
+    is new. Secret files do not use this function.
+    """
     target = Path(path)
     if not host_config:
         refuse_repo_write(target)
@@ -759,7 +756,14 @@ def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None
 
 
 def replace_secret_bytes(path: Path, data: bytes) -> None:
-    """Create or replace a secret file atomically with mode 0600 / private ACL."""
+    """Create or replace a secret file atomically with mode 0600 / private ACL before any content exists.
+
+    Refuses checkout paths, symlinked targets, and symlinked parent/ancestor
+    directories (preserving OS ancestor links such as ``/var`` and ``/tmp``).
+    On Windows NTFS, creates the temp file atomically via ``CreateFileW`` with a
+    protected ``SECURITY_ATTRIBUTES`` DACL (current user + ``SYSTEM``) before
+    writing any bytes, falling back cleanly on FAT32/exFAT.
+    """
     target = Path(path)
     refuse_repo_write(target)
     _refuse_symlink_chain(
@@ -775,11 +779,7 @@ def replace_secret_bytes(path: Path, data: bytes) -> None:
             target.parent, prefix, suffix
         )
     else:
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=prefix,
-            suffix=suffix,
-            dir=target.parent,
-        )
+        fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=target.parent)
         tmp_path = Path(tmp_name)
     replaced = False
     try:
