@@ -1554,8 +1554,8 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Decision Model:",
         "goes further than the paper supports",
         "with Decision Model",
-        "AI review passed",
-        "AI review notes",
+        "Saved version",
+        "Submitted",
         "Ready to export",
         "Supported",
         "aria-expanded",
@@ -1579,10 +1579,10 @@ def test_sources_html_bundle_static_invariants() -> None:
         "独立审阅",
         "匯出 Word 檔",
         "导出 Word 文件",
-        "AI 審閱通過",
-        "AI 审阅通过",
-        "AI 審閱備註",
-        "AI 审阅备注",
+        "目前版本",
+        "当前版本",
+        "已傳送到對話",
+        "已发送到对话",
     ):
         assert token in html_decoded, f"Missing required token in sources.html: {token}"
     assert re.search(

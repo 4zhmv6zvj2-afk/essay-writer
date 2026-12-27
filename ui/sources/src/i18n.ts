@@ -81,7 +81,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "version.compareRun": ["Compare", "開始比較", "开始比较"],
   "version.compareFrom": ["From version", "來源版本", "来源版本"],
   "version.compareTo": ["To version", "目標版本", "目标版本"],
-  "version.readOnlyLower": ["read-only", "唯讀", "只读"],
   "version.today": ["today", "今天", "今天"],
 
   "project.archiveInstead": ["Archive instead", "改為封存", "改为归档"],
@@ -90,7 +89,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "backup.backupFirst": ["Back up the current state first", "先備份目前狀態", "先备份当前状态"],
   "chat.sent": ["Sent to chat", "已傳送到對話", "已发送到对话"],
   "draft.flagged": ["Flagged", "已標記", "已标记"],
-  "stepper.factCheck": ["Fact check", "資料查核", "资料核查"],
   "stepper.decisionModel": ["Decision model", "決策模型", "决策模型"],
   "stepper.sentBackToWriter": ["sent back to Writer", "已退回撰寫", "已退回撰写"],
   "stepper.more": ["More", "展開", "展开"],
@@ -115,17 +113,12 @@ const UI_STRINGS: Record<string, LangTuple> = {
 
   "badge.readOnly": ["Read-only", "唯讀", "只读"],
   "badge.reviewOutdated": ["Review outdated", "審閱已過時", "审阅已过期"],
-  "badge.reviewPassed": ["AI review passed", "AI 審閱通過", "AI 审阅通过"],
-  "badge.reviewNotes": ["AI review notes", "AI 審閱備註", "AI 审阅备注"],
   "badge.retracted": ["Retracted", "已撤稿", "已撤稿"],
   "badge.pdfMissing": ["PDF missing", "缺少 PDF", "缺少 PDF"],
   "badge.noAi": ["No AI", "非 AI", "非 AI"],
-  "badge.secondCheck": ["Decision Model", "決策模型", "决策模型"],
-  "badge.separateReadOnly": ["Separate · Read-only", "獨立 · 唯讀", "独立 · 只读"],
   "badge.localBackupUsed": ["Local backup used", "已使用本地備援", "已使用本地备用"],
   "badge.outdatedReview": ["Outdated review", "審閱已過時", "审阅已过期"],
   "badge.needsFixing": ["Needs fixing", "需要修改", "需要修改"],
-  "badge.needsUpdating": ["Needs updating", "需要更新", "需要更新"],
   "badge.needsRevision": ["Needs revision", "需要修訂", "需要修订"],
   "badge.advisory": ["Advisory", "建議參考", "参考建议"],
   "badge.suggestion": ["Suggestion", "建議", "建议"],
@@ -258,7 +251,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "flow.node.writer": ["Writer", "撰寫", "撰写"],
   "flow.node.fact_check": ["Fact check", "資料查核", "资料核查"],
   "flow.node.reviewer": ["Reviewer", "審閱", "审阅"],
-  "flow.node.reviewerFull": ["Independent Reviewer", "獨立審閱", "独立审阅"],
   "flow.node.final": ["Final Word", "匯出 Word 檔", "导出 Word 文件"],
   "flow.desc.you": ["Your notes & approvals", "你的筆記與確認", "你的笔记与批准"],
   "flow.desc.writer": ["Researches & drafts your essay", "檢索資料並撰寫論文草稿", "检索资料并撰写论文草稿"],
@@ -282,14 +274,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "score.sourceRanking": ["Source ranking", "文獻排序", "文献排序"],
   "score.papersRankedFallback": ["Papers ranked", "已排序文獻", "已排序文献"],
 
-  "detail.changesHeading": [
-    "Changes the Reviewer asked the Writer to make",
-    "審閱要求撰寫修改的項目",
-    "审阅要求撰写修改的项目",
-  ],
-  "detail.claimByClaim": ["Claim-by-claim check", "逐項論點查核", "逐项论点核查"],
-  "detail.why": ["Why: ", "原因：", "原因："],
-  "detail.suggestedUpdate": ["Suggested update: ", "建議更新：", "建议更新："],
   "detail.openWordFile": ["Open Word file", "開啟 Word 檔", "打开 Word 文件"],
   "detail.reviewRounds": ["Review rounds", "審閱輪次", "审阅轮次"],
   "detail.steps": ["Steps", "步驟", "步骤"],
@@ -472,19 +456,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
 export function t(lang: UiLang, key: string): string {
   const entry = hasKey(UI_STRINGS, key) ? UI_STRINGS[key] : undefined;
   return entry ? pick(lang, entry) : key;
-}
-
-const PHASE_LABELS: Record<string, LangTuple> = {
-  INGEST_CONTRACT: ["Essay brief", "題目要求", "题目要求"],
-  EVIDENCE_GRAPH: ["Research & plan", "檢索與大綱", "检索与大纲"],
-  MICRO_SHEET_AND_DRAFTING: ["Drafting", "撰寫中", "撰写中"],
-  VERIFY_AND_REVISE: ["Review & revise", "審閱與修改", "审阅与修改"],
-  COMPILE: ["Ready to export", "準備匯出", "准备导出"],
-  COMPLETE: ["Complete", "已完成", "已完成"],
-};
-
-export function localizePhase(lang: UiLang, phase: string): string {
-  return hasKey(PHASE_LABELS, phase) ? pick(lang, PHASE_LABELS[phase]) : phase;
 }
 
 const REFERENCING_STYLE_LABELS: Record<string, LangTuple> = {
@@ -1119,26 +1090,6 @@ export function localizeKnownText(lang: UiLang, text: string): string {
   return text;
 }
 
-export function fmtVersionCurrent(lang: UiLang, versionLabel: string): string {
-  if (lang === "zh-HK") {
-    return `${versionLabel} · 目前`;
-  }
-  if (lang === "zh-CN") {
-    return `${versionLabel} · 当前`;
-  }
-  return `${versionLabel} · Current`;
-}
-
-export function fmtVersionReadOnly(lang: UiLang, versionLabel: string): string {
-  if (lang === "zh-HK") {
-    return `${versionLabel}（唯讀）`;
-  }
-  if (lang === "zh-CN") {
-    return `${versionLabel}（只读）`;
-  }
-  return `${versionLabel} (read-only)`;
-}
-
 export function fmtWordingIssues(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
     return `獨立審閱（AI）：下方有 ${n} 項用字問題需要檢查`;
@@ -1434,19 +1385,6 @@ export function fmtRoundPillLabel(
     : lang === "zh-CN"
       ? `${localRound}（需要修改）`
       : `${roundLabel} (Changes needed)`;
-}
-
-export function fmtEdgeAriaLabel(
-  lang: UiLang,
-  fromLabel: string,
-  toLabel: string,
-  edgeLabel: string,
-): string {
-  const localEdge = localizeKnownText(lang, edgeLabel);
-  if (lang === "en") {
-    return `${fromLabel} to ${toLabel}: ${localEdge}`;
-  }
-  return `${fromLabel} → ${toLabel}：${localEdge}`;
 }
 
 export function fmtOpenWordAria(lang: UiLang, filename: string): string {

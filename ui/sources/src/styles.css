@@ -717,10 +717,6 @@ body {
   color: var(--ui-text-secondary);
 }
 
-.btn-text-danger {
-  color: var(--ui-text-danger);
-}
-
 .pill {
   display: inline-flex;
   align-items: center;
@@ -923,11 +919,6 @@ body {
   font-size: 12px;
   line-height: 1.35;
   color: var(--ui-text-tertiary);
-}
-
-.essay-meta-sep {
-  opacity: 0.6;
-  user-select: none;
 }
 
 .btn-trash-archived {
@@ -1607,13 +1598,6 @@ body {
   font-weight: 500;
   line-height: 1.38;
   color: var(--ui-text-secondary);
-}
-
-.detail-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 .card-list {
