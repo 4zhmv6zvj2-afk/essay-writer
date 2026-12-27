@@ -1,7 +1,7 @@
 # How Essay Writer Checks Your Work (Verification Methodology)
 
-**Companion Report:** [Decision AI Calibration & Threshold Report](decision-calibration-report.md) (5-model-family benchmark results, margin-gate ablation, and dataset notes)  
-**Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)  
+**Companion Reports:** [Decision AI Calibration & Threshold Report](decision-calibration-report.md) (5-model-family benchmark results, margin-gate ablation, and dataset notes) · [Writing Clarity & Readability Calibration Report](writing-clarity-calibration-report.md) (25-passage offline gate calibration, cross-discipline readability & rhythm benchmark, and rejected prompt ablation)
+**Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)
 
 > [!NOTE]
 > **In plain English:** Essay Writer never relies on a single AI guess to approve or block your essay. Always-on local checks verify opened PDFs, page numbers, direct quotes, and figures first. If you turn on optional fast checking (**Stage 1**), it spotlights possible mismatches so you and the independent reviewer look closely at the right sentences first. Finally, a separate read-only reviewer (**Stage 2**) opens the actual source passage itself to confirm or dismiss each flag before your final Word file is created.
@@ -140,3 +140,5 @@ We evaluated and follow TypeSafe's *When to act on confidence* guidance: we thre
 | **Claim Reducer** | Distribution sum & OR rule | $\sum p_i \in [0.98, 1.02]$; `contradicted` if $p_{\text{rev}} \ge 0.70 \lor (p_{\text{con}} \ge 0.55 \land p_{\text{rev}} \ge 0.35) \lor p_{\text{con}} \ge 0.70$; else strict winner $\ge 0.45$ with $p_{\text{con}} < 0.40 \land p_{\text{rev}} < 0.50$; else `"uncertain"` |
 | **Advisory & Sentinel** | Thresholds & cache caps | `ADVISORY_FLAG_THRESHOLD=0.75`, `PATCHWRITE_MIN_PROSE_WORDS=12`, `SENTINEL_THRESHOLD=0.75` (`sentinel_v2`), cache `64/512/128/256` (`256 KiB`, `schema_version: 2`, float-free) |
 | **Stage 2 Reviewer** | Opened excerpt window | Default `max_excerpt_chars=600` per citation in `claim_audit_items` |
+| **Clarity Preset (`standard`)** | Target rhythm & density | `mean = 17.5w`, `std = 7.0` (`10–24w` band), `clause_depth = 1.50`, `nominalization = 4.2%`, `passive = 16%`, `long_words = 7.5%` (mode-scoped; never overrides uploaded student voice) |
+| **Clarity Advisory Gates** | Non-blocking floors | `MAX_AI_SENTENCE_WORDS = 40` (profile-scaled `max(40, round(mean * 1.8))`), `MAX_AI_PARAGRAPH_WORDS = 225`, `MIN_PASSIVE_CLUSTER_LEN = 4`, nominalization floor `7.5%`, `stylometry-clause-overload` (`TRUE_CLAUSE_SUBORDINATORS`), `stylometry-dense-prose-drift` |
