@@ -316,7 +316,12 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert "coverage312" not in run_gates.FULL_STEPS
-    assert run_gates.FULL_STEPS == run_gates.FAST_STEPS + ("dsh_node", "js_typecheck", "sdist")
+    assert run_gates.FULL_STEPS == run_gates.FAST_STEPS + (
+        "dsh_node",
+        "js_typecheck",
+        "ui_browser",
+        "sdist",
+    )
 
     recorded: list[tuple[list[str], dict[str, str] | None]] = []
 
@@ -396,6 +401,14 @@ def test_run_gates_full_runs_single_pass_coverage_and_sdist(
     )
     assert any(cmd == expected_npm for cmd, _env in recorded)
     assert any(cmd == expected_tsc for cmd, _env in recorded)
+    ui_browser_calls = [
+        (cmd, call_env)
+        for cmd, call_env in recorded
+        if cmd == ["node", "ui/sources/browser_test.mjs"]
+    ]
+    assert len(ui_browser_calls) == 1
+    assert ui_browser_calls[0][1] is not None
+    assert ui_browser_calls[0][1].get("ESSAY_WRITER_REQUIRE_UI_BROWSER") == "1"
 
     recorded.clear()
     git_box["dirty"] = False
@@ -612,3 +625,294 @@ def _tagged(git_box: dict[str, object]) -> bool:
 
 def _pushed(git_box: dict[str, object]) -> bool:
     return any(args[:2] == ["git", "push"] for args in _recorded(git_box))
+
+
+def test_run_gates_e2e_runs_contract_and_all_buckets_without_touching_stamp(
+    git_box: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run_gates.E2E_BUCKETS == (
+        "lifecycle",
+        "elicitation",
+        "ui_app",
+        "archive_recovery",
+        "student_files",
+    )
+    _write_stamp(Path(str(git_box["git_dir"])))
+    stamp_before = _stamp_path(git_box).read_text(encoding="utf-8")
+    git_box["dirty"] = True
+    git_box["fail_unknown"] = False
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
+
+    assert run_gates.main(["--e2e", "--allow-dirty", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["mode"] == "e2e"
+    assert list(payload["steps"]) == ["contract", "e2e"]
+
+    pytest_cmds = [args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"]]
+    assert len(pytest_cmds) == 2
+    assert pytest_cmds[0][1:] == [
+        "-m",
+        "pytest",
+        "-m",
+        "contract",
+        "-q",
+        "-n",
+        "auto",
+        "--dist=worksteal",
+    ]
+    assert pytest_cmds[1][1:] == [
+        "-m",
+        "pytest",
+        "-q",
+        "-n",
+        "auto",
+        "--dist=worksteal",
+        run_gates.E2E_TARGET,
+    ]
+    assert _stamp_path(git_box).read_text(encoding="utf-8") == stamp_before
+
+
+def test_run_gates_e2e_only_filters_buckets_and_rejects_invalid_combinations(
+    git_box: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git_box["dirty"] = True
+    git_box["fail_unknown"] = False
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: None)
+
+    assert run_gates.main(["--e2e", "--only=elicitation,ui_app", "--allow-dirty"]) == 0
+    pytest_cmds = [args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"]]
+    assert len(pytest_cmds) == 2
+    assert pytest_cmds[1][1:] == [
+        "-m",
+        "pytest",
+        "-q",
+        run_gates.E2E_TARGET,
+        "-k",
+        "test_e2e_bucket_elicitation or test_e2e_bucket_ui_app",
+    ]
+    capsys.readouterr()
+
+    assert run_gates.main(["--e2e", "--only=unknown_bucket", "--allow-dirty"]) == 2
+    err_out = capsys.readouterr().out
+    assert "unknown_bucket" in err_out
+    for bucket in run_gates.E2E_BUCKETS:
+        assert bucket in err_out
+
+    assert run_gates.main(["--only=elicitation", "--allow-dirty"]) == 2
+    assert "--only" in capsys.readouterr().out
+
+    assert run_gates.main(["--full", "--e2e", "--allow-dirty"]) == 2
+    assert "--full" in capsys.readouterr().out
+
+
+def test_run_gates_verify_stamp_accepts_fresh_full_stamp_and_rejects_mismatch(
+    git_box: dict[str, object],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run_gates.main(["--verify-stamp", HEAD]) == 1
+    assert "no gate stamp" in capsys.readouterr().out
+
+    _write_stamp(Path(str(git_box["git_dir"])))
+    assert run_gates.main(["--verify-stamp", HEAD]) == 0
+    assert "valid" in capsys.readouterr().out
+
+    assert run_gates.main(["--verify-stamp", OTHER]) == 1
+    assert "different commit" in capsys.readouterr().out
+
+
+def _setup_pre_push_repo(
+    tmp_path: Path,
+    *,
+    verify_stamp_rc: int = 0,
+    version_rc: int = 0,
+) -> tuple[Path, Path]:
+    import shutil
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    log_path = tmp_path / "invocations.jsonl"
+
+    def _git(*args: str) -> str:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    _git("init", "-b", "main")
+    _git("config", "user.name", "Test User")
+    _git("config", "user.email", "test@example.invalid")
+
+    hook_dst = repo / ".githooks" / "pre-push"
+    hook_dst.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / ".githooks" / "pre-push", hook_dst)
+    hook_dst.chmod(0o755)
+
+    tools_dir = repo / "tools"
+    tools_dir.mkdir(parents=True)
+    (tools_dir / "run_gates.py").write_text(
+        (
+            "import json, pathlib, sys\n"
+            f"log = pathlib.Path({str(log_path)!r})\n"
+            "with log.open('a', encoding='utf-8') as fh:\n"
+            "    fh.write(json.dumps(['run_gates.py', *sys.argv[1:]]) + '\\n')\n"
+            f"if '--verify-stamp' in sys.argv[1:]:\n"
+            f"    sys.exit({verify_stamp_rc})\n"
+            "sys.exit(0)\n"
+        ),
+        encoding="utf-8",
+    )
+    (tools_dir / "check_release_version.py").write_text(
+        (
+            "import json, pathlib, sys\n"
+            f"log = pathlib.Path({str(log_path)!r})\n"
+            "with log.open('a', encoding='utf-8') as fh:\n"
+            "    fh.write(json.dumps(['check_release_version.py', *sys.argv[1:]]) + '\\n')\n"
+            f"sys.exit({version_rc})\n"
+        ),
+        encoding="utf-8",
+    )
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-m", "initial")
+    return repo, log_path
+
+
+def _run_pre_push(repo: Path, stdin_lines: str) -> tuple[int, str]:
+    import subprocess
+
+    env = dict(os.environ)
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
+    proc = subprocess.run(
+        [
+            "/bin/sh",
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "https://example.invalid/repo.git",
+        ],
+        cwd=repo,
+        input=stdin_lines,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    return proc.returncode, f"{proc.stdout}\n{proc.stderr}"
+
+
+def _read_invocations(log_path: Path) -> list[list[str]]:
+    if not log_path.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell hook test")
+def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path) -> None:
+    import subprocess
+
+    zero_sha = "0" * 40
+    repo, log_path = _setup_pre_push_repo(tmp_path / "case1", verify_stamp_rc=0)
+
+    def _git(cwd: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    base_sha = _git(repo, "rev-parse", "HEAD")
+
+    rc, out = _run_pre_push(repo, f"(delete) {zero_sha} refs/heads/old-branch {base_sha}\n")
+    assert rc == 0, out
+    assert _read_invocations(log_path) == []
+
+    _git(repo, "checkout", "-b", "feat-docs")
+    (repo / "docs" / "guide with spaces.md").write_text("# Updated guide\n", encoding="utf-8")
+    _git(repo, "add", "docs/guide with spaces.md")
+    _git(repo, "commit", "-m", "docs update")
+    docs_sha = _git(repo, "rev-parse", "HEAD")
+    rc, out = _run_pre_push(
+        repo, f"refs/heads/feat-docs {docs_sha} refs/heads/feat-docs {base_sha}\n"
+    )
+    assert rc == 0, out
+    assert "skip" in out.casefold()
+    assert _read_invocations(log_path) == []
+
+    prev_sha = docs_sha
+    for rel_path, content in (
+        ("src/app.py", "x = 2\n"),
+        ("MANIFEST.in", "include README.md\n"),
+        ("ui/sources/app.ts", "export const v = 1;\n"),
+        ("contracts/policy.json", "{}\n"),
+    ):
+        target = repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        _git(repo, "add", rel_path)
+        _git(repo, "commit", "-m", f"update {rel_path}")
+        next_sha = _git(repo, "rev-parse", "HEAD")
+        rc, out = _run_pre_push(
+            repo, f"refs/heads/feat-docs {next_sha} refs/heads/feat-docs {prev_sha}\n"
+        )
+        assert rc == 0, (rel_path, out)
+        assert _read_invocations(log_path) == [["run_gates.py", "--e2e", "--allow-dirty"]], rel_path
+        log_path.unlink()
+        prev_sha = next_sha
+    code_sha = prev_sha
+
+    rc, out = _run_pre_push(repo, f"refs/heads/main {code_sha} refs/heads/main {docs_sha}\n")
+    assert rc == 0, out
+    assert _read_invocations(log_path) == [["run_gates.py"]]
+    log_path.unlink()
+
+    _git(repo, "tag", "-a", "v1.2.3", "-m", "release v1.2.3")
+    tag_obj_sha = _git(repo, "rev-parse", "refs/tags/v1.2.3")
+    rc, out = _run_pre_push(repo, f"refs/tags/v1.2.3 {tag_obj_sha} refs/tags/v1.2.3 {zero_sha}\n")
+    assert rc == 0, out
+    assert _read_invocations(log_path) == [
+        ["check_release_version.py", "--tag", "v1.2.3"],
+        ["run_gates.py", "--e2e", "--allow-dirty"],
+        ["run_gates.py", "--verify-stamp", code_sha],
+    ]
+
+    repo2, log2 = _setup_pre_push_repo(tmp_path / "case2", verify_stamp_rc=1)
+    head2 = _git(repo2, "rev-parse", "HEAD")
+    _git(repo2, "tag", "-a", "v1.2.3", "-m", "release")
+    tag2 = _git(repo2, "rev-parse", "refs/tags/v1.2.3")
+    rc2, out2 = _run_pre_push(repo2, f"refs/tags/v1.2.3 {tag2} refs/tags/v1.2.3 {zero_sha}\n")
+    assert rc2 == 0, out2
+    assert _read_invocations(log2) == [
+        ["check_release_version.py", "--tag", "v1.2.3"],
+        ["run_gates.py", "--e2e", "--allow-dirty"],
+        ["run_gates.py", "--verify-stamp", head2],
+        ["run_gates.py", "--full"],
+    ]
+
+    (repo2 / "src" / "app.py").write_text("x = 99\n", encoding="utf-8")
+    _git(repo2, "add", "src/app.py")
+    _git(repo2, "commit", "-m", "advance head")
+    log2.unlink()
+    rc3, out3 = _run_pre_push(repo2, f"refs/tags/v1.2.3 {tag2} refs/tags/v1.2.3 {zero_sha}\n")
+    assert rc3 != 0, out3
+    assert ["run_gates.py", "--full"] not in _read_invocations(log2)
+
+    repo3, log3 = _setup_pre_push_repo(tmp_path / "case3", verify_stamp_rc=0, version_rc=1)
+    _git(repo3, "tag", "v1.2.3")
+    tag3 = _git(repo3, "rev-parse", "refs/tags/v1.2.3")
+    rc4, out4 = _run_pre_push(repo3, f"refs/tags/v1.2.3 {tag3} refs/tags/v1.2.3 {zero_sha}\n")
+    assert rc4 != 0, out4
+    assert _read_invocations(log3) == [["check_release_version.py", "--tag", "v1.2.3"]]
