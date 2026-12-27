@@ -135,7 +135,7 @@ The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/*
 - sinks: writing `debug.log`, `incident.jsonl`, `debug.zip`, `support.zip`.
 
 ### S8 CI, Reproducible Build & Release Pipeline
-- paths: `.github/workflows/*.yml`, `tools/reproducible_build.py`, `tools/normalize_sdist.py`, `tools/check_repo_hygiene.py`, `tools/check_release_version.py`, `MANIFEST.in`, `requirements-*.txt`
+- paths: `.github/workflows/*.yml`, `tools/reproducible_build.py`, `tools/normalize_sdist.py`, `tools/check_repo_hygiene.py`, `tools/check_release_version.py`, `tools/release_acceptance.py`, `ui/sources/browser_test.mjs`, `MANIFEST.in`, `requirements-*.txt`
 - reached by: P1, P5
 - input: pull-request diffs, git tags, lockfiles, build inputs.
 - invariants:

@@ -94,6 +94,7 @@ jobs:
           }
           fetch_from_default requirements-build.txt
           fetch_from_default requirements-ci.txt
+          fetch_from_default requirements-runtime.txt
           fetch_from_default MANIFEST.in
           fetch_from_default tools/normalize_sdist.py
           fetch_from_default tools/reproducible_build.py
@@ -243,6 +244,26 @@ jobs:
             exit 1
           fi
           echo "the sdist->wheel build is byte-identical to the release wheel"
+
+      - name: Run release acceptance on built wheel, sdist, and desktop-compat.json
+        env:
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"
+
+      - name: Run Companion UI browser checks
+        env:
+          ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          node --version
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            echo "::error::No Chrome/Chromium binary found on runner PATH"
+            exit 1
+          fi
+          node ui/sources/browser_test.mjs
 
       - name: Verify the GitHub release exists
         run: |
