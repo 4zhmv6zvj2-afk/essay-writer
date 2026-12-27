@@ -10,6 +10,7 @@ from docx import Document
 from helpers import open_sequence
 
 from essay_writer.install.antigravity_plugin import render_plugin_rules
+from essay_writer.mcp.schemas import vnext_instructions, vnext_reviewer_instructions
 from essay_writer.prompt_loader import raw as prompt_text
 from essay_writer.word.writing_sheet import (
     DRAFT_PLACEHOLDER,
@@ -230,10 +231,59 @@ def test_prompts_carry_voice_rules_and_no_banned_tools() -> None:
             review_rules,
             vnext_antigravity_rules,
             prompt_text("vnext/instructions.md"),
+            vnext_reviewer_instructions(),
+            (repo_root() / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8"),
+            (repo_root() / "docs" / "verification-methodology.md").read_text(encoding="utf-8"),
         ]
     ).casefold()
     for banned in BANNED_TOOLS:
         assert banned not in all_text, banned
+
+
+def test_plain_first_clarity_prompts_reviewer_and_docs_alignment() -> None:
+    instructions = vnext_instructions()
+    assert len(instructions.encode("utf-8")) < 5_950
+    inst_low = instructions.casefold()
+    assert "plain takeaway" in inst_low or "plain-first" in inst_low
+    assert "sentence" in inst_low and "vary" in inst_low
+
+    skill = render_plugin_rules()
+    skill_low = skill.casefold()
+    assert "plain takeaway" in skill_low
+    assert "technical depth" in skill_low
+    assert "student-authored" in skill_low
+    assert "non-blocking" in skill_low
+
+    reviewer = vnext_reviewer_instructions()
+    reviewer_low = reviewer.casefold()
+    assert "craft_findings" in reviewer
+    assert "revision_tickets" in reviewer
+    assert "passed=false" in reviewer_low
+    assert "assistant" in reviewer_low
+    assert "second-language" in reviewer_low
+    assert "non-blocking advisory" in reviewer_low
+
+    review_md = prompt_text("reviewer/review.md").casefold()
+    assert "second-language" in review_md
+    assert "assistant" in review_md
+    assert "non-blocking advisory" in review_md
+
+    helpers_doc = (
+        (repo_root() / "docs" / "academic-writing-helpers.md")
+        .read_text(encoding="utf-8")
+        .casefold()
+    )
+    assert "plain takeaway" in helpers_doc
+    assert "student-authored" in helpers_doc
+
+    verification_doc = (
+        (repo_root() / "docs" / "verification-methodology.md")
+        .read_text(encoding="utf-8")
+        .casefold()
+    )
+    assert "voice & clarity precedence" in verification_doc
+    assert "micro writing sheet" in verification_doc
+    assert "advisory" in verification_doc
 
 
 def test_multi_sentence_seed_attribution_and_student_expanded_gate4_guards() -> None:

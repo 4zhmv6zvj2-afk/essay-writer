@@ -58,9 +58,19 @@ Why separate fast triage from the final check? In a real essay, genuine contradi
 
 | Check Layer | What It Catches | What It Leaves to You (or Stage 2) |
 | --- | --- | --- |
-| **Local Rules (Always On)** | Missing PDFs, invented or out-of-range page numbers, retracted papers, altered direct quotes, mismatched numbers, zero keyword overlap, word count, referencing format | Whether a paraphrase captures the author's nuance or argument strength |
+| **Local Rules (Always On)** | Missing PDFs, invented or out-of-range page numbers, retracted papers, altered direct quotes, mismatched numbers, zero keyword overlap, word count, referencing format, plus always-on advisory readability and voice-preservation checks | Whether a paraphrase captures the author's nuance or argument strength, and whether to accept any advisory clarity polish |
 | **Stage 1 Fast Triage (Opt-In)** | Wrong-field papers sharing keywords, potential counter-evidence papers, likely plan/claim contradictions, overclaiming, off-topic/wrong-page citations, possible secondary citations or close paraphrasing, suspicious injected text | Deciding whether a flagged sentence is genuinely wrong after reading the opened passage |
-| **Stage 2 Independent Reviewer** | Contradictions, fabrications, or clear off-argument mismatches visibly confirmed in the opened excerpt; qualitative rubric gaps (weakest area & what to fix first) | Your judgement, final argument choices, personal review, and university submission (never predicts marks or grades) |
+| **Stage 2 Independent Reviewer** | Contradictions, fabrications, or clear off-argument mismatches visibly confirmed in the opened excerpt; qualitative rubric gaps (weakest area & what to fix first); optional non-blocking clarity suggestions on overly dense assistant-drafted prose | Your judgement, final argument choices, plain or second-language student prose (kept intact), personal review, and university submission (never predicts marks or grades) |
+
+### 4. Voice & Clarity Precedence (5 Tiers)
+
+When drafting or suggesting edits, Essay Writer applies clarity and voice rules in a strict five-tier order so higher priorities always win:
+
+1. **Assignment brief, rubric, and genre:** Required headings, person, tone, referencing style, and discipline conventions always come first (for example, a reflective diary keeps personal reflection rather than being forced into third-person essay prose).
+2. **Student-written sentences:** Readable lines you write in your Micro Writing Sheet or edit in your draft stay intact; clarity checks never rewrite your own sentences into heavier or uniform wording.
+3. **Uploaded voice samples and Micro Writing Sheet:** Vocabulary ceiling, sentence rhythm, and register anchor to any past essay samples you uploaded and the notes you provided.
+4. **Selected preset:** When no personal samples are uploaded, your chosen preset (such as Plain & Direct or standard academic) sets the target readability and vocabulary level.
+5. **Shared plain-first AI explanation order (advisory-only):** For assistant-drafted passages, sections and complex concepts open with a plain takeaway before moving into formal theory or technical detail, with varied sentence lengths and concrete actors/verbs. Clarity suggestions here are always non-blocking advisories — they never fail a review or override Tiers 1–4.
 
 ---
 
