@@ -1860,6 +1860,51 @@ def _json_kind(value: Any) -> str:
 
 
 _FREE_KEY_MAP_PATHS = frozenset({"pdf_page_index_map"})
+_OPTIONAL_NULLABLE_LEAVES = frozenset(
+    {
+        "ai_use_declaration",
+        "backing_page",
+        "claim_check",
+        "decision_ai_audit",
+        "decision_verdicts",
+        "doi",
+        "empty_reason",
+        "file_uri",
+        "journal",
+        "latest_draft_number",
+        "manuscript_revision",
+        "page",
+        "papers_ranked",
+        "pdf_file_uri",
+        "pdf_page_check",
+        "pdf_page_index",
+        "pdf_total_pages",
+        "plan_check",
+        "recommended_points",
+        "review_passed",
+        "review_round",
+        "selected_section_id",
+        "sentence_id",
+        "source_id",
+        "target_words",
+    }
+)
+_OPTIONAL_EMPTY_LIST_LEAVES = frozenset(
+    {
+        "advisories",
+        "claim_checks",
+        "deliverables",
+        "draft_citations",
+        "draft_sections",
+        "event_ids",
+        "fact_check_items",
+        "notes",
+        "requested_changes",
+        "review_notes",
+        "sources",
+        "updated_sections",
+    }
+)
 
 
 def _assert_fixture_shape_matches_live(
@@ -1868,13 +1913,18 @@ def _assert_fixture_shape_matches_live(
     *,
     path: str,
 ) -> None:
+    leaf = path.rsplit(".", 1)[-1].split("[", 1)[0]
+    if fixture is None and live is None:
+        return
     if fixture is None or live is None:
+        assert leaf in _OPTIONAL_NULLABLE_LEAVES, (
+            f"{path}: unexpected null/type drift ({_json_kind(fixture)!r} vs {_json_kind(live)!r})"
+        )
         return
     f_kind = _json_kind(fixture)
     l_kind = _json_kind(live)
     assert f_kind == l_kind, f"{path}: fixture type {f_kind!r} != live type {l_kind!r}"
     if isinstance(fixture, dict) and isinstance(live, dict):
-        leaf = path.rsplit(".", 1)[-1].split("[", 1)[0]
         if leaf in _FREE_KEY_MAP_PATHS:
             for k, v in fixture.items():
                 assert isinstance(k, str), f"{path}[{k!r}]: key must be str"
@@ -1893,6 +1943,13 @@ def _assert_fixture_shape_matches_live(
             _assert_fixture_shape_matches_live(fixture[key], live[key], path=f"{path}.{key}")
         return
     if isinstance(fixture, list) and isinstance(live, list):
+        if bool(fixture) != bool(live):
+            allow_empty = leaf in _OPTIONAL_EMPTY_LIST_LEAVES and not (
+                path == "sourcesState.sources"
+            )
+            assert allow_empty, (
+                f"{path}: empty-list drift (fixture len={len(fixture)}, live len={len(live)})"
+            )
         if fixture and live:
             for idx, item in enumerate(fixture):
                 _assert_fixture_shape_matches_live(item, live[0], path=f"{path}[{idx}]")
@@ -1912,6 +1969,7 @@ def test_browser_harness_fixtures_match_live_ui_payloads_and_schemas(
         DecisionCheckStageSummary,
     )
     from essay_ui.sources_model import SourceDecisionVerdicts
+    from essay_writer.workspace.fingerprint import file_sha256
 
     node = shutil.which("node")
     if not node:
@@ -1946,14 +2004,72 @@ def test_browser_harness_fixtures_match_live_ui_payloads_and_schemas(
     live_empty_sources = empty_sources_res.structured_content["data"]
 
     ws = setup_workspace(tmp_path / "active", monkeypatch, isolate_home=True)
+
+    def _seed_cited_drift_essay(target_id: str, *, archive_version: bool = False) -> None:
+        _seq_folder, pdf_s1, _ir_sha = _seed_rich_essay(
+            ws, target_id, referencing_style="harvard_ctr", with_verdict=True
+        )
+        store = SequenceStore(target_id)
+        ev = store.load_evidence()
+        assert ev is not None
+        updated_records = tuple(
+            EvidenceRecord(
+                **{
+                    **rec.to_dict(),
+                    "file_sha256": (
+                        file_sha256(pdf_s1) if rec.source_id == "S1" else rec.file_sha256
+                    ),
+                }
+            )
+            for rec in ev.records
+        )
+        e_sha = store.save_evidence(EvidenceCatalog(records=updated_records))
+        contract = store.load_contract()
+        assert contract is not None
+        sec1 = parse_section_markdown(
+            section_id="sec-1",
+            heading="Introduction",
+            body_markdown="Congestion pricing reduces peak traffic delays [@S1, p. 14].",
+        )
+        ms = store.save_manuscript(
+            ManuscriptIR(
+                sequence_id=target_id,
+                revision=2,
+                contract_sha256=contract.content_sha256(),
+                evidence_sha256=e_sha,
+                title="Urban Transit Pricing Review",
+                sections=(sec1,),
+            )
+        )
+        store.save_review_verdict(
+            ReviewVerdict(
+                ir_sha256=ms.ir_sha256,
+                passed=True,
+                rubric_rows=(),
+                craft_findings=(),
+                revision_tickets=(),
+                examiner_summary="Grounded in verified excerpts.",
+                claim_support_notes=(
+                    ClaimSupportNote(
+                        section_id="sec-1",
+                        sentence_id="sec-1-s1",
+                        source_id="S1",
+                        essay_claim="Pricing reduces peak traffic delays.",
+                        source_says="Transit pricing reduced peak congestion by twelve percent.",
+                        suggested_fix="Specify the twelve percent magnitude.",
+                        severity="advisory",
+                    ),
+                ),
+            )
+        )
+        store.approve_plan(actor="student")
+        if archive_version:
+            store.mark_version_archived(ms.ir_sha256)
+
     essay_id = "DRIFT7010-1"
-    _seed_rich_essay(ws, essay_id, referencing_style="harvard_ctr", with_verdict=True)
     archived_id = "ARC7020-1"
-    _seed_rich_essay(
-        ws, archived_id, referencing_style="harvard_ctr", with_verdict=True, archive_version=True
-    )
-    store = SequenceStore(essay_id)
-    store.approve_plan(actor="student")
+    _seed_cited_drift_essay(essay_id)
+    _seed_cited_drift_essay(archived_id, archive_version=True)
 
     sources_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
     archived_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": archived_id})
@@ -2041,7 +2157,17 @@ def test_browser_harness_fixtures_match_live_ui_payloads_and_schemas(
         path="sourcesState.activity.decision_checks.claim_check",
     )
 
-    mutated = dict(fixtures["sourcesState"])
-    mutated["renamed_phase_field"] = mutated.pop("phase")
+    mutated_rename = dict(fixtures["sourcesState"])
+    mutated_rename["renamed_phase_field"] = mutated_rename.pop("phase")
     with pytest.raises(AssertionError, match="key drift"):
-        _assert_fixture_shape_matches_live(mutated, live_sources, path="sourcesState")
+        _assert_fixture_shape_matches_live(mutated_rename, live_sources, path="sourcesState")
+
+    mutated_null = dict(fixtures["sourcesState"])
+    mutated_null["counts"] = None
+    with pytest.raises(AssertionError, match="null/type drift"):
+        _assert_fixture_shape_matches_live(mutated_null, live_sources, path="sourcesState")
+
+    mutated_empty = dict(fixtures["sourcesState"])
+    mutated_empty["sources"] = []
+    with pytest.raises(AssertionError, match="empty-list drift"):
+        _assert_fixture_shape_matches_live(mutated_empty, live_sources, path="sourcesState")

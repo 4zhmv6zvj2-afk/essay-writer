@@ -2,8 +2,8 @@
 
 The fast gate is the checkout half of CI. ``--full`` runs the pytest step once
 with branch coverage (matching CI's Python 3.15 ``sys.monitoring`` cell), runs
-the DSH Node tests and JS/TS strict typecheck (leaving UI browser checks
-CI-only), and adds the sdist job from ``.github/workflows/ci.yml``: it calls
+the DSH Node tests, JS/TS strict typecheck, and real-browser Companion UI
+checks, and adds the sdist job from ``.github/workflows/ci.yml``: it calls
 ``tools/reproducible_build.py`` (which normalizes the tarball through
 ``tools/normalize_sdist.py``), then extracts that sdist and runs pytest there.
 
@@ -258,9 +258,10 @@ def _verify_stamp_mode(root: Path, target_sha: str, *, as_json: bool, started: f
 
 
 def _run_e2e_step(name: str, root: Path, *, buckets: tuple[str, ...] | None) -> tuple[int, str]:
+    parallel = _pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None)
     if name == "contract":
         return command(
-            [sys.executable, "-m", "pytest", "-m", "contract", "-q"],
+            [sys.executable, "-m", "pytest", "-m", "contract", "-q", *parallel],
             cwd=root,
             env=_child_env(skip_subprocess_lint=True),
         )
@@ -269,7 +270,7 @@ def _run_e2e_step(name: str, root: Path, *, buckets: tuple[str, ...] | None) -> 
         "-m",
         "pytest",
         "-q",
-        *_pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None),
+        *parallel,
         E2E_TARGET,
     ]
     if buckets:
@@ -330,8 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         "--full",
         action="store_true",
         help=(
-            "add coverage, DSH Node tests, JS/TS strict typecheck, and the sdist job "
-            "(UI browser checks stay CI-only)"
+            "add coverage, DSH Node tests, JS/TS strict typecheck, real-browser UI checks, "
+            "and the sdist job"
         ),
     )
     parser.add_argument(

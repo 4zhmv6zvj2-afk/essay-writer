@@ -653,7 +653,16 @@ def test_run_gates_e2e_runs_contract_and_all_buckets_without_touching_stamp(
 
     pytest_cmds = [args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"]]
     assert len(pytest_cmds) == 2
-    assert pytest_cmds[0][1:] == ["-m", "pytest", "-m", "contract", "-q"]
+    assert pytest_cmds[0][1:] == [
+        "-m",
+        "pytest",
+        "-m",
+        "contract",
+        "-q",
+        "-n",
+        "auto",
+        "--dist=worksteal",
+    ]
     assert pytest_cmds[1][1:] == [
         "-m",
         "pytest",
@@ -832,8 +841,8 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     assert _read_invocations(log_path) == []
 
     _git(repo, "checkout", "-b", "feat-docs")
-    (repo / "docs" / "guide.md").write_text("# Updated guide\n", encoding="utf-8")
-    _git(repo, "add", "docs/guide.md")
+    (repo / "docs" / "guide with spaces.md").write_text("# Updated guide\n", encoding="utf-8")
+    _git(repo, "add", "docs/guide with spaces.md")
     _git(repo, "commit", "-m", "docs update")
     docs_sha = _git(repo, "rev-parse", "HEAD")
     rc, out = _run_pre_push(
@@ -843,42 +852,51 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     assert "skip" in out.casefold()
     assert _read_invocations(log_path) == []
 
-    (repo / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
-    _git(repo, "add", "src/app.py")
-    _git(repo, "commit", "-m", "code update")
-    code_sha = _git(repo, "rev-parse", "HEAD")
-    rc, out = _run_pre_push(
-        repo, f"refs/heads/feat-docs {code_sha} refs/heads/feat-docs {docs_sha}\n"
-    )
-    assert rc == 0, out
-    assert _read_invocations(log_path) == [["run_gates.py", "--e2e", "--allow-dirty"]]
-    log_path.unlink()
+    prev_sha = docs_sha
+    for rel_path, content in (
+        ("src/app.py", "x = 2\n"),
+        ("MANIFEST.in", "include README.md\n"),
+        ("ui/sources/app.ts", "export const v = 1;\n"),
+        ("contracts/policy.json", "{}\n"),
+    ):
+        target = repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        _git(repo, "add", rel_path)
+        _git(repo, "commit", "-m", f"update {rel_path}")
+        next_sha = _git(repo, "rev-parse", "HEAD")
+        rc, out = _run_pre_push(
+            repo, f"refs/heads/feat-docs {next_sha} refs/heads/feat-docs {prev_sha}\n"
+        )
+        assert rc == 0, (rel_path, out)
+        assert _read_invocations(log_path) == [["run_gates.py", "--e2e", "--allow-dirty"]], rel_path
+        log_path.unlink()
+        prev_sha = next_sha
+    code_sha = prev_sha
 
     rc, out = _run_pre_push(repo, f"refs/heads/main {code_sha} refs/heads/main {docs_sha}\n")
     assert rc == 0, out
     assert _read_invocations(log_path) == [["run_gates.py"]]
     log_path.unlink()
 
-    _git(repo, "tag", "-a", "v0.20.14", "-m", "release v0.20.14")
-    tag_obj_sha = _git(repo, "rev-parse", "refs/tags/v0.20.14")
-    rc, out = _run_pre_push(
-        repo, f"refs/tags/v0.20.14 {tag_obj_sha} refs/tags/v0.20.14 {zero_sha}\n"
-    )
+    _git(repo, "tag", "-a", "v1.2.3", "-m", "release v1.2.3")
+    tag_obj_sha = _git(repo, "rev-parse", "refs/tags/v1.2.3")
+    rc, out = _run_pre_push(repo, f"refs/tags/v1.2.3 {tag_obj_sha} refs/tags/v1.2.3 {zero_sha}\n")
     assert rc == 0, out
     assert _read_invocations(log_path) == [
-        ["check_release_version.py", "--tag", "v0.20.14"],
+        ["check_release_version.py", "--tag", "v1.2.3"],
         ["run_gates.py", "--e2e", "--allow-dirty"],
         ["run_gates.py", "--verify-stamp", code_sha],
     ]
 
     repo2, log2 = _setup_pre_push_repo(tmp_path / "case2", verify_stamp_rc=1)
     head2 = _git(repo2, "rev-parse", "HEAD")
-    _git(repo2, "tag", "-a", "v0.20.14", "-m", "release")
-    tag2 = _git(repo2, "rev-parse", "refs/tags/v0.20.14")
-    rc2, out2 = _run_pre_push(repo2, f"refs/tags/v0.20.14 {tag2} refs/tags/v0.20.14 {zero_sha}\n")
+    _git(repo2, "tag", "-a", "v1.2.3", "-m", "release")
+    tag2 = _git(repo2, "rev-parse", "refs/tags/v1.2.3")
+    rc2, out2 = _run_pre_push(repo2, f"refs/tags/v1.2.3 {tag2} refs/tags/v1.2.3 {zero_sha}\n")
     assert rc2 == 0, out2
     assert _read_invocations(log2) == [
-        ["check_release_version.py", "--tag", "v0.20.14"],
+        ["check_release_version.py", "--tag", "v1.2.3"],
         ["run_gates.py", "--e2e", "--allow-dirty"],
         ["run_gates.py", "--verify-stamp", head2],
         ["run_gates.py", "--full"],
@@ -888,13 +906,13 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     _git(repo2, "add", "src/app.py")
     _git(repo2, "commit", "-m", "advance head")
     log2.unlink()
-    rc3, out3 = _run_pre_push(repo2, f"refs/tags/v0.20.14 {tag2} refs/tags/v0.20.14 {zero_sha}\n")
+    rc3, out3 = _run_pre_push(repo2, f"refs/tags/v1.2.3 {tag2} refs/tags/v1.2.3 {zero_sha}\n")
     assert rc3 != 0, out3
     assert ["run_gates.py", "--full"] not in _read_invocations(log2)
 
     repo3, log3 = _setup_pre_push_repo(tmp_path / "case3", verify_stamp_rc=0, version_rc=1)
-    _git(repo3, "tag", "v0.20.14")
-    tag3 = _git(repo3, "rev-parse", "refs/tags/v0.20.14")
-    rc4, out4 = _run_pre_push(repo3, f"refs/tags/v0.20.14 {tag3} refs/tags/v0.20.14 {zero_sha}\n")
+    _git(repo3, "tag", "v1.2.3")
+    tag3 = _git(repo3, "rev-parse", "refs/tags/v1.2.3")
+    rc4, out4 = _run_pre_push(repo3, f"refs/tags/v1.2.3 {tag3} refs/tags/v1.2.3 {zero_sha}\n")
     assert rc4 != 0, out4
-    assert _read_invocations(log3) == [["check_release_version.py", "--tag", "v0.20.14"]]
+    assert _read_invocations(log3) == [["check_release_version.py", "--tag", "v1.2.3"]]

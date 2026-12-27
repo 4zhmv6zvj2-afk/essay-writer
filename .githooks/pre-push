@@ -1,10 +1,5 @@
 #!/bin/sh
 # Install with: git config core.hooksPath .githooks
-# Smart path-filtered pre-push gate:
-# - Docs/chore-only branch pushes skip fast.
-# - Release tags (refs/tags/v*) verify version consistency, --e2e, and a fresh --full stamp.
-# - Non-docs pushes to main run the full fast gate.
-# - Non-docs code/UI/contract/tools/tests pushes to other branches run --e2e --allow-dirty.
 
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
@@ -44,7 +39,7 @@ is_docs_only_path() {
 
 is_e2e_trigger_path() {
     case "$1" in
-        src/*|ui/*|contracts/*|tools/*|tests/*|pyproject.toml|requirements*.txt)
+        src/*|ui/*|contracts/*|tools/*|tests/*|pyproject.toml|MANIFEST.in|requirements*.txt)
             return 0
             ;;
         *)
@@ -114,10 +109,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         continue
     fi
 
-    old_ifs=$IFS
-    IFS='
-'
-    for path in $files; do
+    while IFS= read -r path; do
         [ -z "$path" ] && continue
         if ! is_docs_only_path "$path"; then
             has_non_docs=1
@@ -125,8 +117,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         if is_e2e_trigger_path "$path"; then
             needs_e2e=1
         fi
-    done
-    IFS=$old_ifs
+    done <<EOF
+$files
+EOF
 done
 
 if [ "$has_non_delete" -eq 0 ]; then
@@ -136,10 +129,7 @@ fi
 
 if [ -n "$release_tags" ]; then
     head_sha=$(git rev-parse HEAD 2>/dev/null || printf '')
-    old_ifs=$IFS
-    IFS='
-'
-    for entry in $release_tags; do
+    while IFS= read -r entry; do
         [ -z "$entry" ] && continue
         tag_name="${entry%%:*}"
         tag_commit="${entry#*:}"
@@ -154,8 +144,9 @@ if [ -n "$release_tags" ]; then
                 fail_push 1 "release gate stamp check for $tag_name"
             fi
         fi
-    done
-    IFS=$old_ifs
+    done <<EOF
+$release_tags
+EOF
 fi
 
 if [ "$has_branch_push" -eq 0 ]; then

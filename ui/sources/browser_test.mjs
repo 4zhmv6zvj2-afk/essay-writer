@@ -663,7 +663,30 @@ function makeFixtures() {
       missing_pdf: 0,
     },
     sources: [],
-    activity: null,
+    activity: {
+      schema_version: 1,
+      ui_language: "en",
+      roles: sourcesState.activity.roles.map((r) =>
+        Object.assign({}, r, { status_label: "Not started", tone: "neutral", step_count: 0 }),
+      ),
+      flow_edges: sourcesState.activity.flow_edges.map((e) =>
+        Object.assign({}, e, { tone: "neutral", active: false, event_ids: [] }),
+      ),
+      events: [],
+      readiness: {
+        is_ready: false,
+        headline: "Not ready yet",
+        detail:
+          "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.",
+        status_label: "Not started",
+        tone: "neutral",
+        deliverables: [],
+      },
+      latest_draft_number: null,
+      review_round_count: 0,
+      empty_reason: "No activity saved yet.",
+      decision_checks: null,
+    },
   };
 
   const draftStateSec2 = {
@@ -865,6 +888,18 @@ function buildHostHtml(fixtures) {
                 }),
               };
             }
+            if (safeArgs.essay_id === "ARC7020-1" && !archivedTrashed) {
+              return {
+                isError: false,
+                structuredContent: Object.assign({}, fixtures.writingSheetState, {
+                  active_essay_id: "ARC7020-1",
+                  essay_title: "Completed Coastal Mobility Review",
+                  phase: "COMPILE",
+                  read_only: true,
+                  can_edit: false,
+                }),
+              };
+            }
             if (safeArgs.action === "skip") {
               liveWritingSheet = Object.assign({}, liveWritingSheet, {
                 writing_sheet_status: "skipped",
@@ -914,6 +949,17 @@ function buildHostHtml(fixtures) {
                   decision_note_count: 0,
                   sections: [],
                   paragraphs: [],
+                }),
+              };
+            }
+            if (safeArgs.essay_id === "ARC7020-1" && !archivedTrashed) {
+              return {
+                isError: false,
+                structuredContent: Object.assign({}, fixtures.draftState, {
+                  active_essay_id: "ARC7020-1",
+                  essay_title: "Completed Coastal Mobility Review",
+                  phase: "COMPILE",
+                  read_only: true,
                 }),
               };
             }
@@ -1552,14 +1598,51 @@ async function checkArchivedTrashFlow(cdp, label) {
   );
   await waitFor(
     cdp,
-    `${label}: Archived project loads with Move to Trash button`,
+    `${label}: Archived project loads with read-only badge and Move to Trash button`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const btn = doc.querySelector(".btn-trash-archived");
-      return Boolean(btn && btn.getBoundingClientRect().width > 0);
+      const badge = doc.querySelector(".pill-warning");
+      return Boolean(
+        btn &&
+        btn.getBoundingClientRect().width > 0 &&
+        badge &&
+        badge.getBoundingClientRect().width > 0 &&
+        /read[- ]only/i.test(badge.textContent || "")
+      );
     })()`,
   );
   await assertNoHorizontalOverflow(cdp, `${label} [Archived view]`);
+
+  await assertTabRendered(cdp, "tab-writing-sheet", ".ws-card", `${label} [Archived Writing Sheet]`);
+  const wsReadOnly = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const textareas = Array.from(doc.querySelectorAll(".ws-textarea"));
+      return {
+        hasActionBar: Boolean(doc.querySelector(".ws-action-bar")),
+        textareaCount: textareas.length,
+        allDisabled: textareas.every((el) => el.disabled),
+      };
+    })()`,
+  );
+  assert.equal(wsReadOnly.hasActionBar, false, `${label}: archived Writing Sheet must hide save/skip bar`);
+  assert(wsReadOnly.textareaCount > 0 && wsReadOnly.allDisabled, `${label}: archived Writing Sheet textareas must be disabled`);
+
+  await assertTabRendered(cdp, "tab-draft", ".draft-para-card", `${label} [Archived Draft]`);
+  const draftReadOnly = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      return {
+        hasEditBtn: Boolean(doc.getElementById("draft-mode-edit")),
+        hasEditTextarea: Boolean(doc.querySelector(".draft-edit-textarea")),
+      };
+    })()`,
+  );
+  assert.equal(draftReadOnly.hasEditBtn, false, `${label}: archived Draft must not expose Edit mode`);
+  assert.equal(draftReadOnly.hasEditTextarea, false, `${label}: archived Draft must not expose edit textarea`);
 
   await clickInFrame(cdp, ".btn-trash-archived");
   await waitFor(

@@ -21,7 +21,12 @@ from typing import Any
 import anyio
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import (
+    AES128_LOCKED_USER_PASSWORD_PDF_B64,
+    build_scanned_image_only_pdf,
+    build_tounicode_pdf,
+    make_standard_pdf,
+)
 from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
@@ -55,27 +60,7 @@ _CREDENTIAL_ENV_VARS = (
     "XAI_API_KEY",
 )
 
-_AES128_LOCKED_USER_PASSWORD_PDF_B64 = (
-    "JVBERi0xLjYKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4K"
-    "ZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4K"
-    "ZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAg"
-    "MCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVu"
-    "dHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUx"
-    "IC9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nID4+CmVuZG9i"
-    "ago1IDAgb2JqCjw8IC9MZW5ndGggOTYgPj4Kc3RyZWFtCmZlZGNiYTk4NzY1NDMyMTC2nas9FwAa"
-    "KpeJSjIvSiWGKDtreyDxH4AWuqj5aYcJjo31hziEv12OqqqqB9AKedh1qu6yZz5IqJOTwqKsqnEo"
-    "XZ/8eWdloJvCaFXIwXtAsQplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwgL0ZpbHRlciAvU3Rh"
-    "bmRhcmQgL1YgNCAvUiA0IC9MZW5ndGggMTI4IC9QIC00IC9PIDw0Q0I1MzU1MjI2NzZCOTgzRkU2"
-    "MjZBQTcwNDk5RDdBRjNFRTk4OEFCNjYxOTlEMEY1MkQ3NTJCQkZBMjQ0MjZFPiAvVSA8REE4NEFD"
-    "NzZBMUY4RjBEM0JGOEFFRjEwRTBBNTdGQzQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
-    "MD4gL0NGIDw8IC9TdGRDRiA8PCAvQXV0aEV2ZW50IC9Eb2NPcGVuIC9DRk0gL0FFU1YyIC9MZW5n"
-    "dGggMTYgPj4gPj4gL1N0bUYgL1N0ZENGIC9TdHJGIC9TdGRDRiA+PgplbmRvYmoKeHJlZgowIDcK"
-    "MDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAg"
-    "biAKMDAwMDAwMDEyMSAwMDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAwMDAzNDQgMDAw"
-    "MDAgbiAKMDAwMDAwMDQ5MCAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDcgL1Jvb3QgMSAwIFIg"
-    "L0VuY3J5cHQgNiAwIFIgL0lEIFs8MzAzMTMyMzMzNDM1MzYzNzM4Mzk2MTYyNjM2NDY1NjY+IDwz"
-    "MDMxMzIzMzM0MzUzNjM3MzgzOTYxNjI2MzY0NjU2Nj5dID4+CnN0YXJ0eHJlZgo3ODkKJSVFT0YK"
-)
+_MAX_STDERR_BYTES = 65_536
 
 
 def _isolated_stdio_env(
@@ -158,16 +143,22 @@ async def _open_stdio_session(
 ) -> AsyncIterator[tuple[ClientSession, types.InitializeResult]]:
     stderr_dir.mkdir(parents=True, exist_ok=True)
     err_path = stderr_dir / f"{label}.stderr.log"
-    with err_path.open("w+", encoding="utf-8", errors="replace") as err_fh:
-        with anyio.fail_after(timeout):
-            async with stdio_client(params, errlog=err_fh) as (read_stream, write_stream):
-                async with ClientSession(
-                    read_stream,
-                    write_stream,
-                    elicitation_callback=elicitation_callback,
-                ) as session:
-                    init_res = await session.initialize()
-                    yield session, init_res
+    try:
+        with err_path.open("w+", encoding="utf-8", errors="replace") as err_fh:
+            with anyio.fail_after(timeout):
+                async with stdio_client(params, errlog=err_fh) as (read_stream, write_stream):
+                    async with ClientSession(
+                        read_stream,
+                        write_stream,
+                        elicitation_callback=elicitation_callback,
+                    ) as session:
+                        init_res = await session.initialize()
+                        yield session, init_res
+            err_fh.seek(0)
+            captured = err_fh.read(_MAX_STDERR_BYTES + 1)
+            assert len(captured) <= _MAX_STDERR_BYTES
+    finally:
+        err_path.unlink(missing_ok=True)
 
 
 async def _call_ok(
@@ -388,105 +379,6 @@ async def _seed_plan_over_stdio(
     assert cg_res["phase"] == "EVIDENCE_GRAPH"
     assert cg_res["data"]["plan_approved"] is False
     return essay_id
-
-
-def _assemble_pdf(objects: dict[int, bytes], *, root_id: int = 1) -> bytes:
-    max_id = max(objects)
-    out = bytearray(b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n")
-    offsets: dict[int, int] = {}
-    for obj_id in range(1, max_id + 1):
-        offsets[obj_id] = len(out)
-        out.extend(f"{obj_id} 0 obj\n".encode("ascii"))
-        out.extend(objects[obj_id])
-        out.extend(b"\nendobj\n")
-    xref_pos = len(out)
-    out.extend(f"xref\n0 {max_id + 1}\n".encode("ascii"))
-    out.extend(b"0000000000 65535 f \n")
-    for obj_id in range(1, max_id + 1):
-        out.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
-    out.extend(
-        (
-            f"trailer\n<< /Size {max_id + 1} /Root {root_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
-        ).encode("ascii")
-    )
-    return bytes(out)
-
-
-def _build_tounicode_cjk_pdf(lines: list[str]) -> bytes:
-    unique_chars: list[str] = []
-    char_to_code: dict[str, int] = {}
-    for line in lines:
-        for ch in line:
-            if ch not in char_to_code:
-                code = len(unique_chars) + 1
-                assert code <= 0xFE
-                char_to_code[ch] = code
-                unique_chars.append(ch)
-    bf_entries = "\n".join(f"<{code:02X}> <{ord(ch):04X}>" for ch, code in char_to_code.items())
-    cmap = (
-        "/CIDInit /ProcSet findresource begin\n"
-        "12 dict begin\n"
-        "begincmap\n"
-        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
-        "/CMapName /Adobe-Identity-UCS def\n"
-        "/CMapType 2 def\n"
-        "1 begincodespacerange\n"
-        "<01> <FF>\n"
-        "endcodespacerange\n"
-        f"{len(char_to_code)} beginbfchar\n"
-        f"{bf_entries}\n"
-        "endbfchar\n"
-        "endcmap\n"
-        "CMapName currentdict /CMap defineresource pop\n"
-        "end\n"
-        "end\n"
-    ).encode("ascii")
-    stream_ops = ["BT", "/F1 12 Tf", "72 720 Td"]
-    for idx, line in enumerate(lines):
-        if idx > 0:
-            stream_ops.append("0 -18 Td")
-        hex_codes = "".join(f"{char_to_code[ch]:02X}" for ch in line)
-        stream_ops.append(f"<{hex_codes}> Tj")
-    stream_ops.append("ET")
-    content_stream = "\n".join(stream_ops).encode("ascii")
-    widths = " ".join("500" for _ in range(len(unique_chars)))
-    return _assemble_pdf(
-        {
-            1: b"<< /Type /Catalog /Pages 2 0 R >>",
-            2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            3: (
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                b"/Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>"
-            ),
-            4: (
-                f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
-                f"/FirstChar 1 /LastChar {len(unique_chars)} /Widths [{widths}] "
-                f"/ToUnicode 5 0 R >>"
-            ).encode("ascii"),
-            5: f"<< /Length {len(cmap)} >>\nstream\n".encode("ascii") + cmap + b"\nendstream",
-            6: (
-                f"<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
-                + content_stream
-                + b"\nendstream"
-            ),
-        }
-    )
-
-
-def _build_scanned_image_only_pdf() -> bytes:
-    scanned_stream = b"q 612 0 0 792 0 0 cm /Im0 Do Q"
-    return _assemble_pdf(
-        {
-            1: b"<< /Type /Catalog /Pages 2 0 R >>",
-            2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
-            4: (
-                f"<< /Length {len(scanned_stream)} >>\nstream\n".encode("ascii")
-                + scanned_stream
-                + b"\nendstream"
-            ),
-        }
-    )
 
 
 def test_e2e_bucket_lifecycle(tmp_path: Path) -> None:
@@ -1731,7 +1623,7 @@ def test_e2e_bucket_student_files(tmp_path: Path) -> None:
 
     cjk_pdf = drop_dir / "cjk-transport-2024.pdf"
     cjk_pdf.write_bytes(
-        _build_tounicode_cjk_pdf(
+        build_tounicode_pdf(
             [
                 "Smith 2024 城市交通擁堵定價研究",
                 "峰值交通量下降了百分之十八。",
@@ -1741,10 +1633,10 @@ def test_e2e_bucket_student_files(tmp_path: Path) -> None:
     )
 
     scanned_pdf = drop_dir / "scanned-only.pdf"
-    scanned_pdf.write_bytes(_build_scanned_image_only_pdf())
+    scanned_pdf.write_bytes(build_scanned_image_only_pdf())
 
     locked_pdf = drop_dir / "password-locked.pdf"
-    locked_pdf.write_bytes(base64.b64decode(_AES128_LOCKED_USER_PASSWORD_PDF_B64))
+    locked_pdf.write_bytes(base64.b64decode(AES128_LOCKED_USER_PASSWORD_PDF_B64))
 
     corrupt_pdf = drop_dir / "corrupt-upload.pdf"
     corrupt_pdf.write_bytes(b"%PDF-1.6\ntruncated-corrupt-bytes-not-readable")
