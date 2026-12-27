@@ -70,7 +70,7 @@ When drafting or suggesting edits, Essay Writer applies clarity and voice rules 
 2. **Student-written sentences:** Readable lines you write in your Micro Writing Sheet or edit in your draft stay intact; clarity checks never rewrite your own sentences into heavier or uniform wording.
 3. **Uploaded voice samples and Micro Writing Sheet:** Vocabulary ceiling, sentence rhythm, and register anchor to any past essay samples you uploaded and the notes you provided.
 4. **Selected preset:** When no personal samples are uploaded, your chosen preset (such as Plain & Direct or standard academic) sets the target readability and vocabulary level.
-5. **Shared plain-first AI explanation order (advisory-only):** For assistant-drafted passages, sections and complex concepts open with a plain takeaway before moving into formal theory or technical detail, with varied sentence lengths and concrete actors/verbs. Clarity suggestions here are always non-blocking advisories — they never fail a review or override Tiers 1–4.
+5. **Shared plain-first AI explanation order (advisory-only):** For assistant-drafted passages, sections and complex concepts open with a plain takeaway before moving into formal theory or technical detail, with varied sentence lengths and concrete actors/verbs. Clarity suggestions here are always non-blocking advisories; they never fail a review or override Tiers 1-4.
 
 ---
 
