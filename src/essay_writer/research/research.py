@@ -667,6 +667,7 @@ def _prepare(
             next="Remove the excluded source from this request, then try again.",
             issues=excluded_issues,
         )
+
     reconciled_sources = _reconcile_verified_lookup_sources(essay_id, sources)
     kept, issues = gather_sources(essay_id, reconciled_sources)
     texts = {source["locator"]: load_text_for(source, essay_id) for source in kept}
@@ -680,6 +681,7 @@ def _prepare(
         unopenable_ids = set()
         check_sources = kept
         check_texts = texts
+
     active_style = essay_referencing_style(essay_id)
     issues.extend(check_claims(check_sources, claims, check_texts, essay_id))
     if issues:
@@ -693,6 +695,7 @@ def _prepare(
         )
         issues.extend(note_issues)
         issues.extend(gathered_set_issues(essay_id, check_sources, check_texts, notes))
+
         check_reviews = _without_dropped(reviews, dropped_ids, "paper_id")
         if isinstance(check_reviews, list) and unopenable_ids:
             check_reviews = [
@@ -713,6 +716,7 @@ def _prepare(
         )
         issues.extend(review_issues)
         return None, _batch_refuse(issues)
+
     kept, resolvers_called, _resolver_values = enrich_sources(kept, texts)
     retracted_issues = [
         {
@@ -727,6 +731,7 @@ def _prepare(
     ]
     if retracted_issues:
         return None, _batch_refuse(retracted_issues)
+
     kept, dropped_ids = collapse_same_work(kept, texts)
     claims = _without_dropped(claims, dropped_ids, "source_id")
     notes, note_issues = annotation_notes(
@@ -748,6 +753,7 @@ def _prepare(
     batch_issues: list[dict[str, Any]] = [*note_issues, *gate_issues, *review_issues]
     if batch_issues:
         return None, _batch_refuse(batch_issues)
+
     for source in kept:
         note = notes.get(source["id"])
         if isinstance(note, str) and note.strip():
@@ -763,6 +769,7 @@ def _prepare(
             if claim.get("page") is not None:
                 item["page"] = str(claim["page"]).strip()
             grounded_claims.append(item)
+
     preview = {
         "topic": topic.strip(),
         "opened": [
@@ -787,6 +794,7 @@ def _prepare(
         "field_provenance": {source["id"]: field_provenance(source) for source in kept},
         "clarify_is_not_evidence": True,
     }
+
     named, skipped = _open_named_packs(options["packs"], options["exclude_section_ids"])
     preview["packs"] = named
     preview["packs_excluded"] = skipped
@@ -802,6 +810,7 @@ def _prepare(
         files[pack["name"]] = pack["sha256"]
     opposing = find_opposing_point(kept, texts)
     preview["opposing_point"] = opposing
+
     # Student arguments and gathered-file hashes. Resolver fills stay on the
     # shown card. A second enrich that disagrees is not a confirm failure.
     fingerprint = {
@@ -809,6 +818,7 @@ def _prepare(
         "sources": sources or [],
         "files": files,
     }
+
     research_pack = {
         "topic": topic.strip(),
         "opened_files": preview["opened"],
@@ -820,6 +830,7 @@ def _prepare(
         "opposing_point": opposing,
         "not_evidence": preview["not_evidence"],
     }
+
     return {
         "preview": preview,
         "fingerprint": fingerprint,

@@ -149,6 +149,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
     allow_grok_install: bool | None = None
     grok_sha256: str | None = None
     upload_sha256: str | None = None
+
     index = 0
     while index < len(args):
         token = args[index]
@@ -211,6 +212,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         else:
             raise ValueError(token)
         index += 1
+
     if attach_antigravity and attach_dsh:
         raise ValueError("--attach-dsh cannot combine with --attach-antigravity")
     for flag, active in (
@@ -227,6 +229,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
             raise ValueError(f"{flag} does not install Grok")
         if grok_sha256 is not None:
             raise ValueError(f"{flag} does not take --grok-sha256")
+
     if dsh_profile is not None and action != "attach_dsh":
         raise ValueError("--dsh-profile requires --attach-dsh")
     if plugin_dir is not None and action not in {"attach_antigravity", "attach_dsh"}:
@@ -243,6 +246,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         raise ValueError("--grok-sha256 does not copy or remember")
     if upload_sha256 is not None and not upload:
         raise ValueError("--upload-sha256 needs --upload ZIP")
+
     return {
         "action": action,
         "reviewer": reviewer,

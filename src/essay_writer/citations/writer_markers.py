@@ -624,6 +624,7 @@ def parse_markers(text: str) -> MarkerScan:
         return MarkerScan(text="", spans=(), broken=())
     if "@S" not in text:
         return MarkerScan(text=text, spans=(), broken=())
+
     spans: list[MarkerSpan] = []
     broken: list[str] = []
     active_opens = tuple(ch for ch in _ALL_OPEN_BRACKETS if ch in text)
@@ -633,6 +634,7 @@ def parse_markers(text: str) -> MarkerScan:
         if any(ch in _CJK_BRACKET_CLOSE for ch in active_opens)
         else None
     )
+
     index, length = 0, len(text)
     at = text.find("@S", 0)
     while index < length:
@@ -643,6 +645,7 @@ def parse_markers(text: str) -> MarkerScan:
         )
         if bracket < 0 and at < 0:
             break
+
         if at >= 0 and (bracket < 0 or at < bracket):
             if at > 0 and (text[at - 1].isalnum() or text[at - 1] in NARRATIVE_CITE_PREFIX_CHARS):
                 index = at + 1
@@ -666,6 +669,7 @@ def parse_markers(text: str) -> MarkerScan:
             else:
                 index = at + 1
             continue
+
         opener = text[bracket]
         if opener == "[":
             end = text.find("]", bracket + 1)
@@ -686,6 +690,7 @@ def parse_markers(text: str) -> MarkerScan:
                 spans.append(MarkerSpan(bracket, chunk_end, "parenthetical", items, chunk))
             index = chunk_end
             continue
+
         inner_start = bracket + 1
         end = bracket_index.closers.get(bracket, -1) if bracket_index is not None else -1
         inner_end = length if end < 0 else end
@@ -697,6 +702,7 @@ def parse_markers(text: str) -> MarkerScan:
                 continue
             index = chunk_end
             continue
+
         # Only descend into outer wrapper brackets when a nested bracket actually encloses `at`.
         if bracket_index is not None and bracket_index.has_enclosing_nested(
             text, opener, inner_start, end, at, active_opens
@@ -712,6 +718,7 @@ def parse_markers(text: str) -> MarkerScan:
                 break
             index = inner_start
             continue
+
         inner = text[inner_start:inner_end]
         chunk = text[bracket:chunk_end]
         parsed_anchors = parse_cjk_bracket_citation(inner, raw_marker=chunk)
@@ -737,6 +744,7 @@ def parse_markers(text: str) -> MarkerScan:
             continue
         # Legitimate prose aside inside full-width parentheses (e.g. （如 @S1 所述）).
         index = inner_start
+
     return MarkerScan(text=text, spans=tuple(spans), broken=tuple(broken))
 
 
