@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.12 — 2026-12-27
+
+- **Runtime launcher hardening** (PR #815): hardened `src/essay_writer/install/dsh_plugin/assets/launcher.mjs` (with matching type declarations in `tools/dsh-types/dsh-bridge.d.ts` and tests in `tests/dsh_launcher.test.mjs`) with Windows 8.3 short-path and `\\?\` drive-letter normalization via `realpathSync.native` and fail-fast UNC/device-path rejection, Rosetta/32-bit/free-threaded Python probing guards plus a single bounded fallback to private `uv` `0.13.7` Python 3.12 (surfacing both errors if the fallback also fails), hardened `checkVenvReady()` checks requiring valid `pyvenv.cfg` and `essay-writer` / `essay-writer.exe` console scripts while permitting standard Linux `umask 0002` inside the `0o700` venv, orphaned `.staging-*`/`.uv-staging-*` cleanup, retention raised to 2 previous unpinned versions plus `preserveDirNames` and `.pinned` baseline protection, and host-neutral bootstrap error messages.
+- **Code-line file-size and complexity gates** (PRs #813, #814): updated `tools/check_file_sizes.py` to count non-blank code lines including comments (`450`-line cap, `160,000`-line total circuit breaker) and added downward-only cyclomatic-complexity (`<= 20`) and statement-count (`<= 80`) ratchets in `tools/check_complexity.py`, wired into `tools/run_gates.py`, CI, and docs.
+- **Readability blank-line pass** (PR #816): inserted 104 single blank lines between logical blocks across the 10 longest zero-blank functions in `src/` with zero AST or behavior changes (`update.py`, `research.py`, `transactions.py`, `harvard_ctr/_audit.py`, `apa7/_audit.py`, `mac_handoff.py`, `first_run.py`, `writer_markers.py`, `tool_compile.py`, `operator_event.py`).
+
 ## 0.20.11 — 2026-12-27
 
 - **Geographic phrase connector and apostrophe matching** (PR #810): updated `camp_cite/proper_nouns.py` so multi-word geographic proper-noun phrase matching normalizes curly apostrophes (`\u2019` to `'`) and applies per-token case rules (`first`, `internal`, `connector`), matching phrases with lowercase connectors and internal capitalization while excluding connector tokens from the protected index set, with regression tests in `tests/camp_cite/test_core_models_and_harvard.py`.
