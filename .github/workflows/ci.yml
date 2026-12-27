@@ -112,7 +112,7 @@ jobs:
         run: |
           npm --prefix ui/sources ci --ignore-scripts
           npm --prefix ui/sources run typecheck
-          ./ui/sources/node_modules/.bin/tsc --strict --noEmit --allowJs --checkJs --module nodenext --moduleResolution nodenext --target es2022 tools/dsh-types/dsh-bridge.d.ts src/essay_writer/install/dsh_plugin/assets/host.mjs src/essay_writer/install/dsh_plugin/assets/client.cjs src/essay_writer/install/dsh_plugin/assets/launcher.mjs
+          ./ui/sources/node_modules/.bin/tsc --strict --noEmit --allowJs --checkJs --noUnusedLocals --noUnusedParameters --allowUnreachableCode false --module nodenext --moduleResolution nodenext --target es2022 tools/dsh-types/dsh-bridge.d.ts src/essay_writer/install/dsh_plugin/assets/host.mjs src/essay_writer/install/dsh_plugin/assets/client.cjs src/essay_writer/install/dsh_plugin/assets/launcher.mjs
       - name: Pin audit
         run: |
           set -o pipefail
