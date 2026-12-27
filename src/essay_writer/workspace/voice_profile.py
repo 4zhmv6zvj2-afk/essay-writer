@@ -34,7 +34,6 @@ from essay_writer.workspace.voice_profile_presets import (
     load_stylometric_profile,
     load_voice_profile,
     read_bounded_bytes_no_symlink,
-    resolve_ceiling_and_excerpts,
     save_voice_profile,
     voice_profile_path,
 )
@@ -57,12 +56,9 @@ from essay_writer.workspace.voice_profile_text import (
     MAX_SOURCE_LABELS,
     MAX_TEXT_SAMPLE_BYTES,
     REF_SECTION_RE,
-    clean_excerpts,
-    clean_source_labels,
     is_header_line,
     is_reference_entry,
     scrub_voice_sample,
-    select_representative,
     strip_inline_sensitive_tokens,
 )
 
@@ -257,220 +253,19 @@ def _voice_profile_clear(step: str | None, preview_fingerprint: str | None) -> d
     )
 
 
-def _voice_profile_save(
-    *,
-    step: str | None,
-    mode: str | None,
-    preset: str | None,
-    sample_paths: list[str] | None,
-    sample_text: str | None,
-    ceiling: list[str] | None,
-    source_labels: list[str] | None,
-    preview_fingerprint: str | None,
-) -> dict[str, Any]:
-    phase = phase_refusal(step)
-    if phase is not None:
-        return phase
-    blocked = guard_write_door(workspace_root())
-    if blocked is not None:
-        return blocked
-    try:
-        voice_profile_path()
-    except (ValueError, RepoSaveRefused) as exc:
-        return refuse(
-            "voice-profile",
-            str(exc) or "The voice profile path cannot be saved.",
-            next="Check the workspace folder, then try saving the voice profile again.",
-        )
-
-    if not isinstance(mode, str) or mode.strip() not in VALID_MODES:
-        return refuse(
-            "voice-profile",
-            "Choose either preset or sample mode for the voice profile.",
-            next="Send mode as preset or sample, then show the preview again.",
-        )
-    clean_mode = mode.strip()
-
-    clean_preset: str | None = None
-    if clean_mode == "preset":
-        if not isinstance(preset, str) or preset.strip() not in PRESETS:
-            return refuse(
-                "voice-profile",
-                f"Choose a supported preset: {', '.join(sorted(PRESETS))}.",
-                next="Choose esl_plain or standard, then show the preview again.",
-            )
-        clean_preset = preset.strip()
-    elif preset is not None:
-        if not isinstance(preset, str) or preset.strip() not in PRESETS:
-            return refuse(
-                "voice-profile",
-                f"Choose a supported preset: {', '.join(sorted(PRESETS))}.",
-                next="Choose esl_plain or standard, or omit preset for sample mode.",
-            )
-        clean_preset = preset.strip()
-
-    extracted_excerpts: list[str] = []
-    file_hashes: list[list[str]] = []
-    derived_labels: list[str] = []
-    if clean_mode == "sample":
-        collected = collect_voice_sample_inputs(sample_paths, sample_text)
-        if isinstance(collected, dict):
-            return collected
-        extracted_excerpts, file_hashes, derived_labels = collected
-
-    try:
-        cleaned_excerpts = clean_excerpts(
-            select_representative(extracted_excerpts, MAX_EXCERPTS) if extracted_excerpts else []
-        )
-        cleaned_labels = clean_source_labels(
-            source_labels if source_labels is not None else derived_labels
-        )
-        cleaned_ceiling, cleaned_excerpts = resolve_ceiling_and_excerpts(
-            clean_mode, clean_preset, ceiling, cleaned_excerpts
-        )
-    except ValueError as exc:
-        return refuse(
-            "voice-profile",
-            str(exc),
-            next="Fix the voice profile inputs and show the preview again.",
-        )
-
-    if clean_mode == "preset" and not cleaned_ceiling:
-        return refuse(
-            "voice-profile",
-            "A preset voice profile needs at least one ceiling rule.",
-            next="Choose esl_plain or standard, then show the preview again.",
-        )
-    if clean_mode == "sample" and not cleaned_excerpts and not cleaned_ceiling:
-        return refuse(
-            "voice-profile",
-            "No usable body paragraphs were found in the writing sample.",
-            next="Provide a past essay with at least one full paragraph of your own writing, or choose a preset.",
-        )
-
-    payload: dict[str, Any] = {
-        "action": "save",
-        "mode": clean_mode,
-        "preset": clean_preset,
-        "ceiling": cleaned_ceiling,
-        "excerpts": cleaned_excerpts,
-        "source_labels": cleaned_labels,
-    }
-    fingerprint: dict[str, Any] = {
-        **payload,
-        "files": file_hashes,
-    }
-    shown: dict[str, Any] = {
-        "action": "save",
-        "mode": clean_mode,
-        "preset": clean_preset,
-        "ceiling": cleaned_ceiling,
-        "excerpt_count": len(cleaned_excerpts),
-        "source_labels": cleaned_labels,
-    }
-    root = workspace_root()
-    if step == PREVIEW:
-        draft_digest = save_draft(
-            _VOICE_LEDGER_ID,
-            VOICE_PROFILE_TOOL,
-            payload,
-            fingerprint,
-            root=root,
-            shown=shown,
-        )
-        preview_fp = card_digest(payload, shown)
-        return speak(
-            {
-                "ok": True,
-                "action": "save",
-                "step": PREVIEW,
-                "wrote": False,
-                "stored": False,
-                "mode": clean_mode,
-                "preset": clean_preset,
-                "ceiling": cleaned_ceiling,
-                "excerpts": cleaned_excerpts,
-                "excerpt_count": len(cleaned_excerpts),
-                "source_labels": cleaned_labels,
-                "digest": draft_digest,
-                "previewFingerprint": preview_fp,
-                "next": "Review this voice profile preview and confirm to save it for future drafts.",
-            }
-        )
-
-    ready = confirm_ready(
-        _VOICE_LEDGER_ID,
-        VOICE_PROFILE_TOOL,
-        payload,
-        fingerprint,
-        root=root,
-        card_digest=preview_fingerprint,
-        require_card=True,
-        card_shown=False,
-    )
-    if ready.get("ok") is False:
-        return ready
-    try:
-        record = save_voice_profile(
-            mode=clean_mode,
-            preset=clean_preset,
-            ceiling=cleaned_ceiling,
-            excerpts=cleaned_excerpts,
-            source_labels=cleaned_labels,
-        )
-    except (ValueError, RepoSaveRefused, OSError) as exc:
-        return refuse(
-            "voice-profile",
-            str(exc) or "Could not save the voice profile.",
-            next="Check the workspace folder permissions, then try saving again.",
-        )
-    consume_draft(_VOICE_LEDGER_ID, VOICE_PROFILE_TOOL, payload, root=root)
-    return speak(
-        {
-            "ok": True,
-            "action": "save",
-            "step": SAVE,
-            "wrote": True,
-            "stored": True,
-            "configured": True,
-            "profile": record,
-            "digest": str(ready["digest"]),
-            "previewFingerprint": str(ready["previewFingerprint"]),
-            "next": "Saved your voice profile. Future drafts and edits will stay within this level.",
-        }
-    )
-
-
 def essay_voice_profile(
     action: str = "read",
     step: str | None = None,
-    mode: str | None = None,
-    preset: str | None = None,
-    sample_paths: list[str] | None = None,
-    sample_text: str | None = None,
-    ceiling: list[str] | None = None,
-    source_labels: list[str] | None = None,
     previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Read, save (Confirm two-step), or clear (Confirm two-step) the student voice profile."""
-    if not isinstance(action, str) or action.strip() not in {"read", "save", "clear"}:
+    """Read or clear (Confirm two-step) the student voice profile."""
+    if not isinstance(action, str) or action.strip() not in {"read", "clear"}:
         return refuse(
             "voice-profile",
-            "Choose read, save, or clear for the voice profile.",
-            next="Send action as read, save, or clear, then try again.",
+            "Choose read or clear for the voice profile.",
+            next="Send action as read or clear, then try again.",
         )
     clean_action = action.strip()
     if clean_action == "read":
         return _voice_profile_read()
-    if clean_action == "clear":
-        return _voice_profile_clear(step, previewFingerprint)
-    return _voice_profile_save(
-        step=step,
-        mode=mode,
-        preset=preset,
-        sample_paths=sample_paths,
-        sample_text=sample_text,
-        ceiling=ceiling,
-        source_labels=source_labels,
-        preview_fingerprint=previewFingerprint,
-    )
+    return _voice_profile_clear(step, previewFingerprint)

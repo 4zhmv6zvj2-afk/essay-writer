@@ -11,6 +11,7 @@ from helpers import open_sequence
 
 from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.mcp.schemas import vnext_instructions, vnext_reviewer_instructions
+from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import raw as prompt_text
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_section
@@ -101,107 +102,86 @@ def test_voice_profile_tool_lifecycle_fingerprint_and_joint_state(
     workspace: Path,
     tmp_path: Path,
 ) -> None:
-    """essay_voice_profile supports read, preview+save preset/sample, clear, and survives joint state."""
-    # Initial read when unconfigured.
+    """Voice-profile lifecycle across essay_intake save and essay_voice_profile read/clear."""
     initial = essay_voice_profile(action="read")
     assert initial["ok"] is True
     assert initial["configured"] is False
     assert initial["profile"] is None
     assert initial["presets"] == ["esl_plain", "standard"]
 
-    # Preset preview writes nothing.
-    preview = essay_voice_profile(action="save", step="preview", mode="preset", preset="esl_plain")
-    assert preview["ok"] is True
-    assert preview["wrote"] is False
-    assert preview["previewFingerprint"]
-    assert not (workspace_root() / VOICE_PROFILE_NAME).exists()
-
-    # Mismatched previewFingerprint refuses without writing.
-    bad_fp = essay_voice_profile(
-        action="save",
-        step="save",
-        mode="preset",
-        preset="esl_plain",
-        previewFingerprint="0" * 64,
+    saved_preset = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "preset": "esl_plain"},
     )
-    assert bad_fp["ok"] is False
-    assert bad_fp["refused"] == "preview"
-    assert bad_fp["next"]
-    assert not (workspace_root() / VOICE_PROFILE_NAME).exists()
-
-    # Matching previewFingerprint saves atomically.
-    saved = essay_voice_profile(
-        action="save",
-        step="save",
-        mode="preset",
-        preset="esl_plain",
-        previewFingerprint=preview["previewFingerprint"],
-    )
-    assert saved["ok"] is True
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
+    assert saved_preset.is_error is False, saved_preset
+    sc_preset = saved_preset.structured_content
+    assert isinstance(sc_preset, dict) and sc_preset["ok"] is True
+    assert sc_preset["data"]["stylometric_profile"]["mode"] == "esl_plain"
+    assert sc_preset["data"]["global_voice_profile"]["preset"] == "esl_plain"
     assert (workspace_root() / VOICE_PROFILE_NAME).is_file()
 
-    # Joint-state survival alongside setup.json and sequence state.json.
     seq = open_sequence()
     setup_file = workspace_root() / "setup.json"
     setup_file.write_text(json.dumps({"app": str(workspace_root())}) + "\n", encoding="utf-8")
     assert load_state(seq)["essay_id"] == seq
 
-    # Sample .docx preview + save.
     sample_doc = _make_sample_docx(tmp_path / "past-essay.docx")
-    sample_preview = essay_voice_profile(
-        action="save",
-        step="preview",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
+    sample_saved = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_paths": [str(sample_doc)]},
     )
-    assert sample_preview["ok"] is True
-    assert sample_preview["wrote"] is False
-    assert sample_preview["excerpt_count"] >= 1
-    assert sample_preview["source_labels"] == ["past-essay.docx"]
-    assert "student@example.com" not in " ".join(sample_preview["excerpts"])
+    assert sample_saved.is_error is False, sample_saved
+    sc_sample = sample_saved.structured_content
+    assert isinstance(sc_sample, dict) and sc_sample["ok"] is True
+    global_sample = sc_sample["data"]["global_voice_profile"]
+    assert len(global_sample["excerpts"]) >= 1
+    assert global_sample["source_labels"] == ["past-essay.docx"]
+    assert "student@example.com" not in " ".join(global_sample["excerpts"])
 
-    sample_saved = essay_voice_profile(
-        action="save",
-        step="save",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
-        previewFingerprint=sample_preview["previewFingerprint"],
-    )
-    assert sample_saved["ok"] is True
-    assert sample_saved["wrote"] is True
     loaded = load_voice_profile()
     assert loaded is not None
     assert loaded["mode"] == "sample"
     assert loaded["source_labels"] == ["past-essay.docx"]
-    # setup.json and sequence state.json remain intact.
     assert json.loads(setup_file.read_text(encoding="utf-8"))["app"] == str(workspace_root())
     assert load_state(seq)["essay_id"] == seq
 
-    # Symlink and repo-path sample_paths refuse cleanly.
     link_doc = tmp_path / "link-sample.docx"
     link_doc.symlink_to(sample_doc)
-    refused_link = essay_voice_profile(
-        action="save", step="preview", mode="sample", sample_paths=[str(link_doc)]
+    refused_link = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_paths": [str(link_doc)]},
     )
-    assert refused_link["ok"] is False
-    assert refused_link["next"]
+    assert refused_link.is_error is True
+    assert refused_link.structured_content["ok"] is False  # type: ignore[index]
+    assert refused_link.structured_content["error_code"] == "voice-profile"  # type: ignore[index]
+    assert refused_link.structured_content["next_step"]  # type: ignore[index]
+    assert load_voice_profile() == loaded
 
-    refused_repo = essay_voice_profile(
-        action="save",
-        step="preview",
-        mode="sample",
-        sample_paths=[str(repo_root() / "README.md")],
+    refused_repo = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_paths": [str(repo_root() / "README.md")]},
     )
-    assert refused_repo["ok"] is False
-    assert refused_repo["next"]
+    assert refused_repo.is_error is True
+    assert refused_repo.structured_content["ok"] is False  # type: ignore[index]
+    assert refused_repo.structured_content["error_code"] == "voice-profile"  # type: ignore[index]
+    assert refused_repo.structured_content["next_step"]  # type: ignore[index]
+    assert load_voice_profile() == loaded
 
-    # Clear preview leaves file intact; clear save deletes it.
     clear_preview = essay_voice_profile(action="clear", step="preview")
     assert clear_preview["ok"] is True
     assert clear_preview["exists"] is True
     assert clear_preview["wrote"] is False
+    assert clear_preview["previewFingerprint"]
+    assert (workspace_root() / VOICE_PROFILE_NAME).is_file()
+
+    bad_fp = essay_voice_profile(
+        action="clear",
+        step="save",
+        previewFingerprint="0" * 64,
+    )
+    assert bad_fp["ok"] is False
+    assert bad_fp["refused"] == "preview"
+    assert bad_fp["next"]
     assert (workspace_root() / VOICE_PROFILE_NAME).is_file()
 
     clear_saved = essay_voice_profile(

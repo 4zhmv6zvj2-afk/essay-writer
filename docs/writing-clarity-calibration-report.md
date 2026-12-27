@@ -6,7 +6,7 @@
 - Cross-discipline spot-check: frozen 3-discipline benchmark (Business report, Law essay, STEM paper) scored locally, with LanguageTool (`en-GB`, `level=picky`), and by two blind cross-family judges (Grok 4.7 and DeepSeek V4.1 Flash)
 
 > [!NOTE]
-> Many university drafts are hard to follow because sentences bury the main point under nested clauses and undefined jargon. Essay Writer's default Plain-First University preset opens each section and complex concept with a plain takeaway before moving into formal theory or technical detail, while keeping sentence lengths varied and academic rigor intact. Every clarity check is advisory only: it never blocks compilation or fails a review, and it never overrides your assignment brief, your own written sentences, or an uploaded student voice profile. This report records our gate tests and blind evaluation. It is an internal engineering benchmark, not a peer-reviewed study.
+> Many university drafts are hard to follow because sentences bury the main point under nested clauses and undefined jargon. Essay Writer's default Standard academic (`standard`) preset uses plain-first university prose: it opens each section and complex concept with a plain takeaway before moving into formal theory or technical detail, while keeping sentence lengths varied and academic rigor intact. Every clarity check is advisory only: it never blocks compilation or fails a review, and it never overrides your assignment brief, your own written sentences, or an uploaded student voice profile. This report records our gate tests and blind evaluation. It is an internal engineering benchmark, not a peer-reviewed study.
 
 ## 1. Performance at a glance
 
