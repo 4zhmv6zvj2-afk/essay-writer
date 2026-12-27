@@ -87,6 +87,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "project.deletePermanently": ["Delete permanently", "永久刪除", "永久删除"],
   "backup.restore": ["Restore…", "還原…", "恢复…"],
   "backup.backupFirst": ["Back up the current state first", "先備份目前狀態", "先备份当前状态"],
+  "shared.save": ["Save", "儲存", "保存"],
   "chat.sent": ["Sent to chat", "已傳送到對話", "已发送到对话"],
   "draft.flagged": ["Flagged", "已標記", "已标记"],
   "stepper.decisionModel": ["Decision model", "決策模型", "决策模型"],
@@ -140,12 +141,21 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "card.plannedClaim": ["Planned claim:", "計劃論點：", "计划论点："],
   "card.paperSays": ["Paper says:", "論文原文：", "论文原文："],
   "card.suggestedEdit": ["Suggested edit:", "建議修改：", "建议修改："],
-  "card.fullCitation": ["Full citation", "完整引用格式", "完整引用格式"],
+  "card.reference": ["Reference", "參考文獻", "参考文献"],
   "card.copy": ["Copy", "複製", "复制"],
+  "card.copyList": ["Copy list", "複製清單", "复制列表"],
   "card.copied": ["Copied", "已複製", "已复制"],
   "card.copyFailed": ["Copy failed", "複製失敗", "复制失败"],
-  "card.excerpts": ["Verified PDF excerpts", "已核對的 PDF 節錄", "已核对的 PDF 摘录"],
-  "card.verifiedPages": ["Verified pages:", "已核對頁碼：", "已核对页码："],
+  "card.verifiedPages": ["Verified pages", "已核對頁碼", "已核对页码"],
+  "card.verified": ["Verified", "已核實", "已核实"],
+  "card.proofTitle": ["Verification proof", "核實依據", "核实依据"],
+  "card.proofNotFound": ["Not found in PDF", "在 PDF 中找不到", "在 PDF 中未找到"],
+  "card.proofClosest": ["Closest passage", "最接近的段落", "最接近的段落"],
+  "card.proofMatch": ["Match", "比對結果", "比对结果"],
+  "card.proofExactText": ["Exact text", "原文相符", "原文相符"],
+  "card.proofMethod": ["Method", "核實方式", "核实方式"],
+  "card.proofTextLayer": ["PDF text layer", "PDF 文字層", "PDF 文本层"],
+  "card.proofClose": ["Close proof", "關閉核實視窗", "关闭核实弹窗"],
 
   "notice.pdfOpenError": ["Could not open this PDF here.", "無法在此開啟這份 PDF。", "无法在此打开这份 PDF。"],
   "notice.pdfOpenUnsupported": [
@@ -184,6 +194,21 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "No sources match this filter.",
     "沒有符合此篩選條件的文獻。",
     "没有符合此筛选条件的文献。",
+  ],
+  "empty.noCitedSources": [
+    "No cited sources yet. Citations appear here as sections are drafted.",
+    "尚未有已引用文獻。撰寫章節後，引用紀錄會顯示在這裡。",
+    "尚未有已引用文献。撰写章节后，引用记录会显示在这里。",
+  ],
+  "empty.noPlannedSources": [
+    "No planned-only sources right now.",
+    "目前沒有僅在計劃中的文獻。",
+    "目前没有仅在计划中的文献。",
+  ],
+  "empty.noUnusedSources": [
+    "No unused sources. Everything you collected is in the plan.",
+    "沒有未使用的文獻。你收集的文獻都已納入大綱。",
+    "没有未使用的文献。你收集的文献都已纳入大纲。",
   ],
   "empty.noProgress": [
     "No progress updates have been saved for this essay yet.",
@@ -278,7 +303,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "detail.reviewRounds": ["Review rounds", "審閱輪次", "审阅轮次"],
   "detail.steps": ["Steps", "步驟", "步骤"],
   "detail.updatedSections": ["Updated sections:", "已更新章節：", "已更新章节："],
-  "detail.wordFileFallback": ["Word file (.docx)", "Word 檔 (.docx)", "Word 文件 (.docx)"],
 
   "ws.loading": ["Loading writing sheet…", "正在載入寫作表…", "正在加载写作表…"],
   "ws.waiting": ["Waiting for your writing sheet…", "正在等待寫作表…", "正在等待写作表…"],
@@ -292,24 +316,21 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "目前尚未有可用的寫作表筆記。",
     "目前尚未有可用的写作表笔记。",
   ],
-  "ws.statusAutoSaved": ["Auto-saved", "已自動儲存", "已自动保存"],
   "ws.statusSaved": ["Saved", "已儲存", "已保存"],
+  "ws.statusSavedJustNow": ["Saved just now", "剛剛已儲存", "刚刚已保存"],
   "ws.statusSaving": ["Saving…", "正在儲存…", "正在保存…"],
-  "ws.statusUnsaved": ["Unsaved", "未儲存", "未保存"],
   "ws.statusSkipped": ["Skipped", "已略過", "已跳过"],
-  "ws.statusFailed": ["Save failed", "儲存失敗", "保存失败"],
+  "ws.statusCouldntSave": ["Couldn’t save", "無法儲存", "无法保存"],
+  "ws.retry": ["Retry", "重試", "重试"],
   "ws.statusReadOnly": ["Read-only", "唯讀", "只读"],
+  "ws.sourcesPrefix": ["Sources:", "文獻：", "文献："],
+  "ws.wordMenu": ["Word", "Word", "Word"],
+  "ws.openInWord": ["Open in Word", "在 Word 中開啟", "在 Word 中打开"],
+  "ws.importFromWord": ["Import from Word…", "從 Word 匯入…", "从 Word 导入…"],
   "ws.placeholder": [
     "Write a short argument, angle, or key bullet in your own words…",
     "用自己的話寫下簡短論點、切入角度或要點…",
     "用自己的话写下简短论点、切入角度或要点…",
-  ],
-  "ws.originalQuoteLabel": ["Original quote:", "英文原文節錄：", "英文原文摘录："],
-  "ws.excerptLabel": ["Verified excerpt", "已核對節錄", "已核对摘录"],
-  "ws.noExcerpt": [
-    "No saved quote or summary for this source yet.",
-    "此文獻暫無已儲存的引文或摘要。",
-    "此文献暂无已保存的引文或摘要。",
   ],
   "ws.skip": ["Skip", "略過", "跳过"],
   "ws.skipConfirmTitle": ["Skip writing sheet?", "略過寫作表？", "跳过写作表？"],
@@ -319,8 +340,8 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "开始根据已批准的大纲撰写时，将不会使用已保存的写作表笔记。",
   ],
   "ws.skipConfirmAction": ["Confirm skip", "確認略過", "确认跳过"],
-  "ws.saveNotes": ["Save Notes", "儲存筆記", "保存笔记"],
-  "ws.saveAndDraft": ["Save & Start Drafting", "儲存並開始撰寫", "保存并开始撰写"],
+  "ws.saveNotes": ["Save notes", "儲存筆記", "保存笔记"],
+  "ws.saveAndDraft": ["Save & start drafting", "儲存並開始撰寫", "保存并开始撰写"],
   "ws.saveEmptyError": [
     "Write at least one short note before saving, or choose Skip to start drafting from your plan.",
     "請先寫下至少一則簡短筆記再儲存，或選擇略過並直接根據大綱撰寫。",
@@ -367,11 +388,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "我已跳过 {id} 的写作表，请根据已批准的大纲开始撰写论文草稿。",
   ],
   "ws.noteAria": ["Notes for {heading}", "{heading} 的筆記", "{heading} 的笔记"],
-  "ws.ApprovePlanHint": [
-    "Approve your essay plan first to unlock your guided writing sheet.",
-    "先確認論文大綱，即可解鎖引導式寫作表。",
-    "先批准论文大纲，即可解锁引导式写作表。",
-  ],
 
   "draft.loading": ["Loading draft…", "正在載入草稿…", "正在加载草稿…"],
   "draft.waiting": ["Open an essay project to view its draft.", "請先開啟論文項目以檢視草稿。", "请先打开论文项目以查看草稿。"],
@@ -380,31 +396,47 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.noMatches": ["No matching sentences found.", "找不到符合條件的句子。", "找不到符合条件的句子。"],
   "draft.truncated": ["Showing the first 120 matching sentences.", "只顯示首 120 個符合條件的句子。", "只显示前 120 个符合条件的句子。"],
   "draft.sectionLabel": ["Draft section", "草稿章節", "草稿章节"],
-  "draft.prev": ["Prev", "上一節", "上一节"],
-  "draft.next": ["Next", "下一節", "下一节"],
+  "draft.prev": ["Previous section", "上一節", "上一节"],
+  "draft.next": ["Next section", "下一節", "下一节"],
   "draft.searchPlaceholder": ["Find in draft", "在草稿中搜尋", "在草稿中搜索"],
-  "draft.flaggedOnly": ["Flagged only", "只看有備註", "仅看有备注"],
-  "draft.runReview": ["Run AI Review", "運行 AI 審閱", "运行 AI 审阅"],
-  "draft.approveExport": ["Approve & Export Word", "確認並匯出 Word", "确认并导出 Word"],
-  "draft.reviewClear": ["AI review clear", "AI 審閱無誤", "AI 审阅无误"],
-  "draft.reviewerNote": ["Reviewer (AI) note", "獨立審閱（AI）備註", "独立审阅（AI）备注"],
-  "draft.decisionModelNote": ["Decision Model note", "決策模型備註", "决策模型备注"],
-  "draft.citationKept": ["Citation kept", "已保留引用", "已保留引用"],
+  "draft.moreActions": ["More draft actions", "更多草稿操作", "更多草稿操作"],
+  "draft.fontSerif": ["Aa · Serif prose", "Aa · 襯線體正文", "Aa · 衬线体正文"],
+  "draft.fontSans": ["Aa · Sans prose", "Aa · 無襯線正文", "Aa · 无衬线正文"],
+  "draft.runReview": ["Run AI review", "運行 AI 審閱", "运行 AI 审阅"],
+  "draft.approveExport": ["Approve & export Word", "確認並匯出 Word", "确认并导出 Word"],
+  "draft.reviewerNote": ["Reviewer", "審閱", "审阅"],
+  "draft.decisionModelNote": ["Fact check", "資料查核", "资料核查"],
+  "draft.notesAgree": ["Reviewer · Fact check agree", "審閱 · 資料查核一致", "审阅 · 资料核查一致"],
   "draft.closeDrawer": ["Close sentence panel", "關閉句子面板", "关闭句子面板"],
-  "draft.modeLabel": ["Sentence action mode", "句子操作模式", "句子操作模式"],
-  "draft.askAi": ["Ask AI", "問 AI", "问 AI"],
   "draft.edit": ["Edit", "編輯", "编辑"],
-  "draft.scopeLabel": ["Edit scope", "修改範圍", "修改范围"],
-  "draft.scopeSentence": ["This sentence", "這一句", "这一句"],
-  "draft.scopeParagraph": ["This paragraph", "這一段", "这一段"],
-  "draft.scopeSection": ["Whole section", "整個章節", "整个章节"],
-  "draft.askPlaceholder": ["Tell AI how to update this...", "告訴 AI 想怎樣修改…", "告诉 AI 想怎样修改…"],
-  "draft.sendToAi": ["Send to AI", "傳送給 AI", "发送给 AI"],
-  "draft.editAria": ["Edit sentence text", "編輯句子內容", "编辑句子内容"],
-  "draft.save": ["Save", "儲存", "保存"],
+  "draft.editSection": ["Edit this section", "編輯本章節", "编辑本章节"],
+  "draft.askInChat": ["Ask in chat", "在對話中詢問", "在对话中询问"],
+  "draft.scopeLabel": ["Ask scope", "詢問範圍", "询问范围"],
+  "draft.scopeSentence": ["Sentence", "句子", "句子"],
+  "draft.scopeParagraph": ["Paragraph", "段落", "段落"],
+  "draft.scopeSection": ["Section", "章節", "章节"],
+  "draft.askPlaceholder": ["Ask or request an edit…", "詢問或提出修改要求…", "询问或提出修改要求…"],
+  "draft.send": ["Send", "傳送", "发送"],
+  "draft.saveSection": ["Save section", "儲存章節", "保存章节"],
   "draft.saving": ["Saving…", "儲存中…", "保存中…"],
+  "draft.unsavedChanges": ["Unsaved changes", "尚有未儲存修改", "尚有未保存修改"],
+  "draft.discardPrompt": ["Discard unsaved changes?", "要捨棄未儲存的修改嗎？", "要放弃未保存的修改吗？"],
+  "draft.keepEditing": ["Keep editing", "繼續編輯", "继续编辑"],
+  "draft.discard": ["Discard", "捨棄", "放弃"],
+  "draft.citeGuardRefusal": [
+    "A verified citation was removed or changed. Restore it to save.",
+    "已核實的引用遭到移除或更改，請還原後再儲存。",
+    "已核实的引用被移除或更改，请还原后再保存。",
+  ],
+  "draft.restoreCitations": ["Restore citations", "還原引用", "还原引用"],
+  "draft.annotationsOutdated": [
+    "May be outdated: re-run review",
+    "備註可能已過時：請重新審閱",
+    "备注可能已过期：请重新审阅",
+  ],
+  "draft.editorAria": ["Edit section prose", "編輯章節正文", "编辑章节正文"],
   "draft.loadError": ["Could not load draft right now.", "暫時無法載入草稿。", "暂时无法加载草稿。"],
-  "draft.saveError": ["Could not save your sentence edit.", "無法儲存你的修改。", "无法保存你的修改。"],
+  "draft.saveError": ["Could not save this section.", "無法儲存此章節。", "无法保存此章节。"],
   "draft.sendError": ["Could not send your message to chat.", "無法將訊息傳送至對話。", "无法将消息发送至对话。"],
   "draft.staleRefreshed": ["The draft changed elsewhere. Showing the latest version.", "草稿已在別處更新，已重新載入最新版本。", "草稿已在别处更新，已重新加载最新版本。"],
 
@@ -1447,19 +1479,12 @@ export function fmtDraftWordRatio(lang: UiLang, sectionWords: number, totalWords
   const sFmt = sectionWords.toLocaleString("en-US");
   const tFmt = totalWords.toLocaleString("en-US");
   if (lang === "zh-HK") {
-    return `${sFmt} / ${tFmt} 正文字數`;
+    return `${sFmt} / ${tFmt} 字詞`;
   }
   if (lang === "zh-CN") {
-    return `${sFmt} / ${tFmt} 正文字数`;
+    return `${sFmt} / ${tFmt} 字词`;
   }
-  return `${sFmt} / ${tFmt} body words`;
-}
-
-export function fmtDraftParagraphLabel(lang: UiLang, paragraphIndex: number): string {
-  if (lang === "zh-HK" || lang === "zh-CN") {
-    return `第 ${paragraphIndex} 段`;
-  }
-  return `Paragraph ${paragraphIndex}`;
+  return `${sFmt} / ${tFmt} words`;
 }
 
 export function fmtDraftLocation(
@@ -1501,14 +1526,93 @@ export function fmtDraftMatchesStatus(lang: UiLang, count: number): string {
   return `${count} matching sentence${count === 1 ? "" : "s"}`;
 }
 
-export function fmtDraftNoteCountBadge(lang: UiLang, count: number): string {
+export function fmtDraftEditingHeading(lang: UiLang, heading: string): string {
   if (lang === "zh-HK") {
-    return `${count} 項獨立審閱（AI） / 決策模型備註`;
+    return `正在編輯：${heading}`;
   }
   if (lang === "zh-CN") {
-    return `${count} 项独立审阅（AI） / 决策模型备注`;
+    return `正在编辑：${heading}`;
   }
-  return `${count} Reviewer (AI) / Decision Model note${count === 1 ? "" : "s"}`;
+  return `Editing ${heading}`;
+}
+
+export function fmtDraftCiteGuardAsk(lang: UiLang, essayId: string): string {
+  if (lang === "zh-HK") {
+    return `我在編輯論文 ${essayId} 的以下章節時更改了已核實的引用，請幫我調整內文並保留正確引用。`;
+  }
+  if (lang === "zh-CN") {
+    return `我在编辑论文 ${essayId} 的以下章节时更改了已核实的引用，请帮我调整正文并保留正确引用。`;
+  }
+  return `While editing the following section in essay ${essayId}, a verified citation was changed. Please help me update this section while keeping verified citations intact.`;
+}
+
+export function fmtSourceCitedUses(lang: UiLang, count: number): string {
+  if (count <= 0) {
+    return t(lang, "filter.cited");
+  }
+  if (lang === "zh-HK") {
+    return `已引用 · ${count} 處`;
+  }
+  if (lang === "zh-CN") {
+    return `已引用 · ${count} 处`;
+  }
+  return `Cited · ${count} use${count === 1 ? "" : "s"}`;
+}
+
+export function fmtProofVerifiedOnPage(lang: UiLang, page: string): string {
+  if (lang === "zh-HK") {
+    return `已核實（第 ${page} 頁）`;
+  }
+  if (lang === "zh-CN") {
+    return `已核实（第 ${page} 页）`;
+  }
+  return `Verified on p. ${page}`;
+}
+
+export function fmtOpenPdfAtPage(lang: UiLang, page: string): string {
+  if (lang === "zh-HK") {
+    return `開啟 PDF 第 ${page} 頁`;
+  }
+  if (lang === "zh-CN") {
+    return `打开 PDF 第 ${page} 页`;
+  }
+  return `Open PDF at p. ${page}`;
+}
+
+export function fmtWsSavedAgo(lang: UiLang, minutes: number): string {
+  if (minutes < 1) {
+    return t(lang, "ws.statusSavedJustNow");
+  }
+  if (lang === "zh-HK") {
+    return `${minutes} 分鐘前已儲存`;
+  }
+  if (lang === "zh-CN") {
+    return `${minutes} 分钟前已保存`;
+  }
+  return `Saved ${minutes} min ago`;
+}
+
+export function fmtWsWordHandoff(
+  lang: UiLang,
+  action: "open" | "import",
+  essayId: string,
+): string {
+  if (action === "open") {
+    if (lang === "zh-HK") {
+      return `請為論文 ${essayId} 匯出寫作表 Word 檔並開啟。`;
+    }
+    if (lang === "zh-CN") {
+      return `请为论文 ${essayId} 导出写作表 Word 文件并打开。`;
+    }
+    return `Export my writing sheet for ${essayId} to Word and open it.`;
+  }
+  if (lang === "zh-HK") {
+    return `請為論文 ${essayId} 從我編輯好的 Word 檔匯入寫作表筆記。`;
+  }
+  if (lang === "zh-CN") {
+    return `请为论文 ${essayId} 从我编辑好的 Word 文件导入写作表笔记。`;
+  }
+  return `Import my edited Word writing sheet for ${essayId}.`;
 }
 
 export function fmtDraftAskPrompt(

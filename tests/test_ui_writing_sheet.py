@@ -1398,9 +1398,9 @@ def test_writing_sheet_skip_confirm_save_notes_and_cjk_word_count_contract(tmp_p
     ):
         assert token in decoded, f"Missing Skip confirm token in sources.html: {token}"
 
-    # Item 4: Global view save button label ("Save Notes").
-    for label in ("Save Notes", "儲存筆記", "保存笔记"):
-        assert label in decoded, f"Missing Save Notes copy in sources.html: {label}"
+    # Item 4: Global view save button label ("Save notes").
+    for label in ("Save notes", "儲存筆記", "保存笔记"):
+        assert label in decoded, f"Missing Save notes copy in sources.html: {label}"
 
     # Item 2, 4, 6 runtime checks via Node + esbuild when available.
     node_bin = shutil.which("node")
@@ -1507,19 +1507,25 @@ const resGlobal = ws.renderWritingSheetTab({{
   lang: "en",
   payload,
   draftNotes: new Map(),
-  openExcerptByPoint: new Map(),
   saveState: "idle",
+  savedAtMs: null,
   isLoading: false,
   isBusy: false,
   canSendMessage: false,
   skipConfirmOpen: false,
+  wordMenuOpen: false,
+  createChevron: () => new FakeNode("svg"),
   onNoteInput: () => {{}},
+  onRetrySave: () => {{}},
+  onJumpToSource: () => {{}},
+  onToggleWordMenu: () => {{}},
+  onWordAction: () => {{}},
   onToggleSkipConfirm: (open) => {{ toggled = open; }},
   onConfirmSkip: () => {{ confirmed = true; }},
   onSaveAndDraft: () => {{}},
 }});
 const buttonsClosed = resGlobal.root.findAll((n) => n.tagName === "BUTTON");
-assert.ok(buttonsClosed.some((b) => b.textContent === "Save Notes"));
+assert.ok(buttonsClosed.some((b) => b.textContent === "Save notes"));
 const skipBtnClosed = buttonsClosed.find((b) => b.dataset.focusKey === "ws-skip-btn");
 assert.equal(skipBtnClosed.getAttribute("aria-expanded"), "false");
 assert.equal(resGlobal.root.findAll((n) => n.id === "ws-skip-confirm").length, 0);
@@ -1530,18 +1536,24 @@ const resOpen = ws.renderWritingSheetTab({{
   lang: "en",
   payload,
   draftNotes: new Map(),
-  openExcerptByPoint: new Map(),
   saveState: "idle",
+  savedAtMs: null,
   isLoading: false,
   isBusy: false,
   canSendMessage: true,
   skipConfirmOpen: true,
+  wordMenuOpen: false,
+  createChevron: () => new FakeNode("svg"),
   onNoteInput: () => {{}},
+  onRetrySave: () => {{}},
+  onJumpToSource: () => {{}},
+  onToggleWordMenu: () => {{}},
+  onWordAction: () => {{}},
   onToggleSkipConfirm: (open) => {{ toggled = open; }},
   onConfirmSkip: () => {{ confirmed = true; }},
   onSaveAndDraft: () => {{}},
 }});
-assert.ok(resOpen.root.findAll((n) => n.tagName === "BUTTON").some((b) => b.textContent === "Save & Start Drafting"));
+assert.ok(resOpen.root.findAll((n) => n.tagName === "BUTTON").some((b) => b.textContent === "Save & start drafting"));
 assert.equal(resOpen.root.findAll((n) => n.id === "ws-skip-confirm").length, 1);
 const confirmBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-confirm-btn")[0];
 const cancelBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-cancel-btn")[0];
@@ -1596,13 +1608,19 @@ const renderedDirty = ws.renderWritingSheetTab({{
   lang: "en",
   payload: dirtyPayload,
   draftNotes: new Map(),
-  openExcerptByPoint: new Map([["sec-1", "S1"]]),
   saveState: "idle",
+  savedAtMs: null,
   isLoading: false,
   isBusy: false,
   canSendMessage: false,
   skipConfirmOpen: false,
+  wordMenuOpen: false,
+  createChevron: () => new FakeNode("svg"),
   onNoteInput: () => {{}},
+  onRetrySave: () => {{}},
+  onJumpToSource: () => {{}},
+  onToggleWordMenu: () => {{}},
+  onWordAction: () => {{}},
   onToggleSkipConfirm: () => {{}},
   onConfirmSkip: () => {{}},
   onSaveAndDraft: () => {{}},
@@ -1704,3 +1722,375 @@ def test_writing_sheet_projection_strips_forbidden_unicode_and_paths(
     assert pt.heading == "引言 標題"
     assert pt.sources[0].summary == "摘要 內容"
     assert pt.sources[0].excerpt.endswith("Excerpt")
+
+
+def test_compiled_sources_html_tab3_writing_sheet_wave2b(tmp_path: Path) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        ".ws-point",
+        ".ws-source-prefix",
+        "margin-right:4px",
+        ".ws-source-link",
+        ".ws-word-menu",
+        ".ws-footer",
+        ".ws-status-text",
+    ):
+        assert required_css in css, f"Missing Tab 3 Wave 2B CSS: {required_css}"
+
+    for removed_css in (".ws-card{", ".ws-source-chip{", ".ws-excerpt-peek{", ".ws-status-chip{"):
+        assert removed_css not in css, f"Removed legacy Tab 3 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab3_ws_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", height: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.rows = 0;
+    this.scrollHeight = 96;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    if (t === "click" && !event.stopped && activeDoc) { activeDoc.dispatch("click", { target: this }); }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+function runScenario(canMessage) {
+  return new Promise((resolve, reject) => {
+    const byId = new Map();
+    const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+    const rootEl = new NodeBase("html"); rootEl.lang = "en";
+    const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+    const labelProject = new NodeBase("label");
+    const projectSelect = makeEl("project-select", "select");
+    const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+    const versionPickerBtn = makeEl("version-picker-btn", "button");
+    const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+    versionPickerWrap.appendChild(versionPickerBtn);
+    versionPickerWrap.appendChild(versionPopover);
+    const refreshBtn = makeEl("refresh-btn", "button");
+    const tabRow = makeEl("tab-row", "div");
+    const makeTab = (id) => {
+      const b = makeEl(id, "button");
+      const s = new NodeBase("span"); s.className = "tab-label-short";
+      const f = new NodeBase("span"); f.className = "tab-label-full";
+      b.appendChild(s); b.appendChild(f);
+      return b;
+    };
+    const tabProgress = makeTab("tab-progress");
+    const tabSources = makeTab("tab-sources");
+    const tabWritingSheet = makeTab("tab-writing-sheet");
+    const tabDraft = makeTab("tab-draft");
+    const filterRow = makeEl("filter-row", "nav");
+    const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+    const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+    const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+    const content = makeEl("content", "main");
+    const srLive = makeEl("sr-live", "div");
+    for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+    const docListeners = new Map();
+    const doc = {
+      documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+      createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+      querySelectorAll: (s) => rootEl.querySelectorAll(s),
+      addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+      removeEventListener: () => {},
+      dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+    };
+    activeDoc = doc;
+
+    const winListeners = new Map();
+    const sentMessages = [];
+    const wsCalls = [];
+    const scheduledDelays = [];
+    let failNextAction = null;
+    let delayNextSave = false;
+    let releaseDelayedSave = null;
+    const trackedSetTimeout = (fn, ms, ...rest) => {
+      scheduledDelays.push(ms);
+      return setTimeout(fn, ms, ...rest);
+    };
+    const win = {
+      document: doc, innerWidth: 440, innerHeight: 800, setTimeout: trackedSetTimeout, clearTimeout,
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
+      addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+      removeEventListener: () => {},
+      parent: null,
+      Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+    };
+    const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+    const sourcesPayload = {
+      schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+      phase: "MICRO_SHEET_AND_DRAFTING", referencing_style: "harvard_ctr", referencing_style_label: "Harvard",
+      read_only: false, projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "MICRO_SHEET_AND_DRAFTING", version_archived: false, status_label: "Current", read_only: false }],
+      counts: { total: 2, cited: 0, planned: 2, unused: 0, retracted: 0, missing_pdf: 0 },
+      sources: [
+        { source_id: "S1", status: "planned", title: "Canopy Cooling", short_citation: "Chen & Davies (2024)", formatted_reference: "Chen (2024).", key_findings: ["Cools streets."], draft_citations: [], draft_sections: [], planned_claims: [], review_notes: [] },
+        { source_id: "S2", status: "planned", title: "Transit Equity", short_citation: "Smith & Brown (2022)", formatted_reference: "Smith (2022).", key_findings: ["Rebates help."], draft_citations: [], draft_sections: [], planned_claims: [], review_notes: [] },
+      ],
+    };
+    const wsPayload = {
+      schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+      phase: "MICRO_SHEET_AND_DRAFTING", read_only: false, plan_approved: true, can_edit: true,
+      writing_sheet_status: canMessage ? "pending" : "imported", recommended_points: 2, target_words: 2000, has_draft: false,
+      saved_note_count: 0, total_note_words: 0,
+      points: [
+        {
+          section_id: "sec-1", heading: "Urban Heat Mitigation", heading_subtitle: "", target_words: 1000,
+          goal: "Focus on afternoon shade.",
+          sources: [
+            { source_id: "S1", short_citation: "Chen & Davies (2024)", title: "Canopy Cooling", page: "14", excerpt: "2.4 C.", summary: "" },
+            { source_id: "S2", short_citation: "Smith & Brown (2022)", title: "Transit Equity", page: "88", excerpt: "Rebates.", summary: "" },
+          ],
+          note_text: "", word_count: 0,
+        },
+      ],
+    };
+    const hostWin = {
+      postMessage: (msg) => {
+        if (msg && msg.method === "ui/initialize") {
+          setImmediate(() => deliverMessage({
+            jsonrpc: "2.0", id: msg.id,
+            result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: canMessage ? { message: {} } : {}, hostContext: { locale: "en", theme: "light" } },
+          }));
+        } else if (msg && msg.method === "ui/message") {
+          sentMessages.push(msg.params?.content?.[0]?.text ?? "");
+          setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg && msg.method === "tools/call") {
+          const name = msg.params.name;
+          const args = msg.params.arguments || {};
+          setImmediate(() => {
+            if (name === "essay_ui_sources_state") {
+              deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: sourcesPayload } });
+            } else if (name === "essay_ui_writing_sheet") {
+              if (args.action === "autosave" || args.action === "save" || args.action === "skip") {
+                wsCalls.push(args);
+                const finish = () => {
+                  if (failNextAction === args.action) {
+                    failNextAction = null;
+                    deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [], structuredContent: {} } });
+                    return;
+                  }
+                  const nextStatus = args.action === "skip" ? "skipped" : "imported";
+                  const noteById = new Map((args.notes || []).map((n) => [n.section_id, n.text]));
+                  const updatedPoints = wsPayload.points.map((pt) => ({
+                    ...pt,
+                    note_text: noteById.has(pt.section_id) ? noteById.get(pt.section_id) : pt.note_text,
+                  }));
+                  deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: { ...wsPayload, points: updatedPoints, writing_sheet_status: nextStatus } } });
+                };
+                if (args.action === "save" && delayNextSave) {
+                  delayNextSave = false;
+                  releaseDelayedSave = finish;
+                } else {
+                  finish();
+                }
+                return;
+              }
+              deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: wsPayload } });
+            }
+          });
+        }
+      },
+    };
+    win.parent = hostWin;
+    const sandbox = {
+      window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+      console: { log() {}, warn() {}, error() {}, debug() {} },
+      setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+      URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+      ResizeObserver: class { observe() {} disconnect() {} },
+    };
+    const waitFor = async (pred, label) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timeout waiting for ${label}`);
+    };
+
+    (async () => {
+      vm.runInNewContext(scriptSrc, sandbox);
+      await waitFor(() => projectSelect.children.length > 0, "hydrated");
+      tabWritingSheet.click();
+      await waitFor(() => content.querySelector(".ws-point") !== null, "ws-point rendered");
+      assert.equal(content.querySelector(".ws-card"), null);
+      assert.ok(content.querySelector(".ws-footer") !== null);
+
+      const wordBtn = content.querySelector('[data-focus-key="ws-word-btn"]');
+      if (canMessage) {
+        assert.ok(wordBtn !== null);
+        const taPreWord = content.querySelector(".ws-textarea");
+        taPreWord.value = "Draft note before Word handoff.";
+        taPreWord.dispatch("input");
+        wordBtn.click();
+        const wordMenu = content.querySelector("#ws-word-menu");
+        assert.ok(wordMenu !== null && !wordMenu.hidden);
+        wordMenu.querySelector('[data-action="ws-open-word"]').click();
+        await waitFor(() => sentMessages.length === 1 && !toastEl.hidden && wsCalls.length === 1, "Open in Word flushed autosave and sent");
+        assert.equal(wsCalls[0].action, "autosave");
+        assert.equal(toastEl.textContent, "Sent to chat");
+
+        wordBtn.click();
+        content.querySelector('[data-action="ws-import-word"]').click();
+        await waitFor(() => sentMessages.length === 2, "Import from Word sent");
+      } else {
+        assert.equal(wordBtn, null);
+        assert.ok(scheduledDelays.includes(3000), "initial imported load schedules 3s Saved relax timer");
+      }
+
+      const callsBeforeJump = wsCalls.length;
+      const ta = content.querySelector(".ws-textarea");
+      failNextAction = "autosave";
+      ta.value = "Afternoon shade first.";
+      ta.dispatch("input");
+      const s2Link = content.querySelector('.ws-source-link[data-source-id="S2"]');
+      assert.ok(s2Link !== null);
+      s2Link.click();
+      await waitFor(
+        () =>
+          tabSources.getAttribute("aria-selected") === "true" &&
+          content.querySelector('.source-row[data-source-id="S2"]')?.querySelector(".source-row-body") !== null,
+        "jumped to Tab 2 and expanded S2",
+      );
+      await waitFor(() => wsCalls.length === callsBeforeJump + 1, "flushed pending autosave on tab switch");
+
+      tabWritingSheet.click();
+      await waitFor(() => content.querySelector(".ws-retry-btn") !== null, "Retry link visible after failed autosave");
+      content.querySelector(".ws-retry-btn").click();
+      await waitFor(() => wsCalls.length === callsBeforeJump + 2 && content.querySelector("#ws-status-text").textContent.includes("Saved"), "Retry succeeded");
+      assert.equal(wsCalls[wsCalls.length - 1].action, "autosave");
+
+      const findSaveBtn = () => content.querySelectorAll("button").find((b) => b.textContent === "Save notes" || b.textContent === "Save & start drafting");
+      const saveBtn = findSaveBtn();
+      assert.ok(saveBtn !== null);
+      failNextAction = "save";
+      saveBtn.click();
+      await waitFor(() => content.querySelector(".ws-retry-btn") !== null, "Retry visible after failed Save");
+      assert.equal(wsCalls[wsCalls.length - 1].action, "save");
+      content.querySelector(".ws-retry-btn").click();
+      await waitFor(
+        () => wsCalls.filter((c) => c.action === "save").length === 2 && findSaveBtn() && !findSaveBtn().disabled,
+        "Retry replayed save action and finished",
+      );
+
+      delayNextSave = true;
+      findSaveBtn().click();
+      await waitFor(() => releaseDelayedSave !== null, "delayed save in flight");
+      const taDuringSave = content.querySelector(".ws-textarea");
+      taDuringSave.value = "Typed during save.";
+      taDuringSave.dispatch("input");
+      releaseDelayedSave();
+      await waitFor(
+        () => {
+          const btnAfter = findSaveBtn();
+          return btnAfter && !btnAfter.disabled && wsCalls[wsCalls.length - 1].action === "autosave";
+        },
+        "wsBusy cleared and queued autosave flushed after in-flight edit",
+      );
+
+      resolve();
+    })().catch(reject);
+  });
+}
+
+(async () => {
+  await runScenario(true);
+  await runScenario(false);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Tab 3 Writing Sheet Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
+    )

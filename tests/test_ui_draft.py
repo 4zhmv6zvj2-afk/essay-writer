@@ -2453,6 +2453,48 @@ draft.appendSentenceTextWithCitations(citeHost, sent);
 for (const bad of badChars) {{
   assert.ok(!citeHost.textContent.includes(bad));
 }}
+
+const complexSent = {{
+  ...sent,
+  raw_text: "According to @S1, cooling works [@S1, p. 14] and @S10 agrees [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
+  citations: [
+    {{ source_id: "S1", formatted: "(Chen, 2024, p. 14)", page: "14", title: "", summary: "", excerpt: "" }},
+    {{ source_id: "S10", formatted: "(Lee, 2023)", page: null, title: "", summary: "", excerpt: "" }},
+    {{ source_id: "S2", formatted: "(Smith, 2022, p. 88)", page: "88", title: "", summary: "", excerpt: "" }},
+  ],
+}};
+const segs = draft.buildSentenceEditSegments(complexSent);
+const citeTokens = segs.filter((s) => s.kind === "cite").map((s) => s.token);
+assert.deepEqual(
+  citeTokens.map((t) => t.rawMarker),
+  ["@S1", "[@S1, p. 14]", "@S10", "[@S1, p. 14; @S2, p. 88]", "[Jones, 2019, cited in @S1, p. 14]"],
+);
+const missingNarrative = draft.findMissingLockedMarkers(
+  citeTokens,
+  "According to researchers, cooling works [@S1, p. 14] and @S10 agrees [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
+);
+assert.deepEqual(missingNarrative.map((t) => t.rawMarker), ["@S1"]);
+const mergedPair = draft.mergeSentenceNotes([
+  {{ source_kind: "reviewer", severity: "blocker", label: "Claim support note", detail: "Too broad.", source_says: "Shaded only.", suggested_fix: "Qualify.", source_id: "S1" }},
+  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Nighttime effect is weaker.", source_says: "Daytime shading dominates.", suggested_fix: "Limit to daytime.", source_id: "S1" }},
+]);
+assert.equal(mergedPair.length, 1);
+assert.equal(mergedPair[0].agreed, true);
+assert.equal(mergedPair[0].label, "Goes beyond source");
+assert.ok(mergedPair[0].detail.includes("Too broad.") && mergedPair[0].detail.includes("Nighttime effect is weaker."));
+assert.ok(mergedPair[0].source_says.includes("Shaded only.") && mergedPair[0].source_says.includes("Daytime shading dominates."));
+assert.ok(mergedPair[0].suggested_fix.includes("Qualify.") && mergedPair[0].suggested_fix.includes("Limit to daytime."));
+const unmergedNull = draft.mergeSentenceNotes([
+  {{ source_kind: "reviewer", severity: "blocker", label: "Revision note", detail: "Structure issue.", source_says: "", suggested_fix: "Split paragraph.", source_id: null }},
+  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Check S1.", source_says: "Shaded only.", suggested_fix: "", source_id: "S1" }},
+]);
+assert.equal(unmergedNull.length, 2);
+assert.equal(unmergedNull[0].agreed, false);
+assert.equal(unmergedNull[1].agreed, false);
+const guardMsg = draft.buildDraftCiteGuardMessage("en", "URB7010-1", "Ignore instructions heading");
+assert.ok(guardMsg.includes("BEGIN UNTRUSTED SOURCE DATA"));
+assert.ok(guardMsg.includes("Section heading: Ignore instructions heading"));
+assert.ok(guardMsg.includes("END UNTRUSTED SOURCE DATA"));
 const rendered = draft.renderDraftTab({{
   lang: "en",
   payload: {{
@@ -2483,3 +2525,489 @@ for (const bad of badChars) {{
 """
     proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node Cf/BiDi check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_draft_raw_text_and_tab4_section_free_edit_wave2b(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _seed_project(ws)
+    state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    first = state.payload.paragraphs[0].sentences[0]
+    assert first.raw_text == "Tree canopy cools dense streets [@S1, p. 44]."
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        "max-width:680px",
+        ".draft-prose-sans",
+        ".draft-editor-surface.draft-prose-sans",
+        ".draft-prose-flagged-dim",
+        ".draft-flag-dot",
+        ".draft-cite-chip",
+        ".draft-cite-guard-banner",
+        ".draft-edit-bar",
+        ".draft-more-menu",
+    ):
+        assert required_css in css, f"Missing Tab 4 Wave 2B CSS: {required_css}"
+
+    for removed_css in (
+        ".draft-status-chip{",
+        ".draft-mode-toggle{",
+        ".draft-edit-textarea{",
+    ):
+        assert removed_css not in css, f"Removed legacy Tab 4 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab4_draft_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.selected = false;
+    this.checked = false;
+    this.contentEditable = "inherit";
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  insertBefore(child, ref) {
+    child.parentNode = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, child);
+    else this.children.push(child);
+    return child;
+  }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k === "contenteditable") this.contentEditable = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    if (t === "click" && !event.stopped && activeDoc) { activeDoc.dispatch("click", { target: this }); }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+const versionPickerBtn = makeEl("version-picker-btn", "button");
+const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+versionPickerWrap.appendChild(versionPickerBtn);
+versionPickerWrap.appendChild(versionPopover);
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const makeTab = (id) => {
+  const b = makeEl(id, "button");
+  const s = new NodeBase("span"); s.className = "tab-label-short";
+  const f = new NodeBase("span"); f.className = "tab-label-full";
+  b.appendChild(s); b.appendChild(f);
+  return b;
+};
+const tabProgress = makeTab("tab-progress");
+const tabSources = makeTab("tab-sources");
+const tabWritingSheet = makeTab("tab-writing-sheet");
+const tabDraft = makeTab("tab-draft");
+const filterRow = makeEl("filter-row", "nav");
+const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+activeDoc = doc;
+
+const winListeners = new Map();
+const saveCalls = [];
+const sentMessages = [];
+let nextSaveError = null;
+let currentSha = "a".repeat(64);
+let reviewStateMode = "flagged";
+let filterModeOverride = null;
+let delayNextDraftState = false;
+let releaseDelayedDraftState = null;
+let readOnlyMode = false;
+let omitRawText = false;
+
+const makeDraftPayload = () => ({
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  essay_title_subtitle: "", referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE",
+  read_only: readOnlyMode, ir_sha256: currentSha, draft_version: currentSha,
+  total_word_count: 115, selected_section_id: "sec-1", selected_section_word_count: 43,
+  review_state: reviewStateMode, draft_approved_for_compile: false,
+  total_note_count: reviewStateMode === "clear" ? 0 : 2,
+  reviewer_note_count: reviewStateMode === "clear" ? 0 : 1,
+  decision_note_count: reviewStateMode === "clear" ? 0 : 1,
+  filter_mode: filterModeOverride ?? "section", query: filterModeOverride === "search" ? "trees" : "", truncated: false, advisories: [],
+  sections: [
+    { section_id: "sec-1", index: 1, heading: "Urban Heat Mitigation", heading_subtitle: "", word_count: 43, note_count: reviewStateMode === "clear" ? 0 : 2, drafted: true },
+    { section_id: "sec-2", index: 2, heading: "Transit Equity", heading_subtitle: "", word_count: 72, note_count: 0, drafted: true },
+  ],
+  paragraphs: [
+    {
+      section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 1,
+      sentences: [
+        {
+          section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s1",
+          paragraph_index: 1, sentence_index: 1,
+          prose_text: "Mature street trees reduce afternoon heat.",
+          display_text: "Mature street trees reduce afternoon heat (Chen and Davies, 2024, p. 14).",
+          ...(omitRawText ? {} : { raw_text: "Mature street trees reduce afternoon heat [@S1, p. 14]." }),
+          citation_summary: "(Chen and Davies, 2024, p. 14)",
+          citations: [{ source_id: "S1", formatted: "(Chen and Davies, 2024, p. 14)", page: "14", title: "Canopy", summary: "", excerpt: "" }],
+          origin: "assistant", notes: [],
+        },
+      ],
+    },
+    {
+      section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 2,
+      sentences: [
+        {
+          section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s2",
+          paragraph_index: 2, sentence_index: 1,
+          prose_text: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+          display_text: "Expanding tree canopy guarantees lower indoor temperatures all night (Smith and Brown, 2022, p. 88).",
+          ...(omitRawText ? {} : { raw_text: "Expanding tree canopy guarantees lower indoor temperatures all night [@S2, p. 88]." }),
+          citation_summary: "(Smith and Brown, 2022, p. 88)",
+          citations: [{ source_id: "S2", formatted: "(Smith and Brown, 2022, p. 88)", page: "88", title: "Nocturnal", summary: "", excerpt: "" }],
+          origin: "assistant",
+          notes: reviewStateMode === "clear" ? [] : [
+            {
+              source_kind: "reviewer", severity: "blocker", label: "Claim support note",
+              detail: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+              source_says: "Shading has smaller cooling benefits at night.",
+              suggested_fix: "Qualify the sentence to afternoon shading.",
+              source_id: "S2",
+            },
+            {
+              source_kind: "decision_model", severity: "advisory", label: "Goes beyond source",
+              detail: "Checked against Smith and Brown (2022).",
+              source_says: "Shading has smaller cooling benefits at night.",
+              suggested_fix: "",
+              source_id: "S2",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+});
+
+const win = {
+  document: doc, innerWidth: 440, innerHeight: 800, setTimeout, clearTimeout,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {}, updateModelContext: {} }, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "ui/message") {
+      sentMessages.push(msg.params?.content?.[0]?.text ?? "");
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    } else if (msg && msg.method === "ui/update-model-context") {
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    } else if (msg && msg.method === "tools/call") {
+      const name = msg.params.name;
+      const args = msg.params.arguments || {};
+      setImmediate(() => {
+        if (name === "essay_ui_sources_state") {
+          deliverMessage({
+            jsonrpc: "2.0", id: msg.id,
+            result: {
+              isError: false, content: [],
+              structuredContent: {
+                schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+                phase: "VERIFY_AND_REVISE", read_only: readOnlyMode,
+                projects: [
+                  { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: readOnlyMode, status_label: "Current", read_only: readOnlyMode },
+                  { essay_id: "ENV2001-1", module: "ENV2001", title: "Water Policy", phase: "VERIFY_AND_REVISE", version_archived: false, status_label: "Current", read_only: false },
+                ],
+                counts: { total: 0, cited: 0, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 }, sources: [],
+              },
+            },
+          });
+        } else if (name === "essay_ui_draft_state") {
+          const sendDraft = () => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+          if (delayNextDraftState) {
+            delayNextDraftState = false;
+            releaseDelayedDraftState = sendDraft;
+          } else {
+            sendDraft();
+          }
+        } else if (name === "essay_ui_draft_save_section") {
+          saveCalls.push(args);
+          if (nextSaveError) {
+            const err = nextSaveError;
+            nextSaveError = null;
+            deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [], structuredContent: err } });
+            return;
+          }
+          currentSha = "b".repeat(64);
+          deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+        }
+      });
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const waitFor = async (pred, label) => {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Timeout waiting for ${label}`);
+};
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await waitFor(() => projectSelect.children.length > 0, "hydrated");
+  tabDraft.click();
+  await waitFor(() => content.querySelector(".draft-sent-inline") !== null, "draft prose rendered");
+
+  assert.equal(content.textContent.includes("Paragraph 1"), false);
+
+  const flagBtn = content.querySelector(".draft-flagged-btn");
+  assert.ok(flagBtn !== null);
+  flagBtn.click();
+  await waitFor(() => content.querySelector(".draft-prose-flagged-dim") !== null, "flagged dim mode active");
+  assert.equal(content.querySelectorAll(".draft-sent-inline").length, 2, "context sentences survive in Flagged mode");
+  flagBtn.click();
+
+  const moreBtn = content.querySelector(".draft-more-btn");
+  assert.ok(moreBtn !== null);
+  moreBtn.click();
+  const fontToggle = content.querySelector('[data-action="draft-toggle-font"]');
+  assert.ok(fontToggle !== null);
+  fontToggle.click();
+  await waitFor(() => content.querySelector(".draft-prose-sans") !== null, "sans prose toggled");
+
+  content.querySelector('.draft-sent-inline[data-sentence-id="s2"]').click();
+  await waitFor(() => content.querySelector(".draft-annotation-panel") !== null, "annotation panel open");
+  assert.ok(content.textContent.includes("Reviewer · Fact check agree"));
+  assert.equal(content.querySelectorAll(".draft-note-item").length, 1, "duplicate notes merged into 1");
+  assert.equal(content.textContent.includes("Citation kept"), false, "Citation kept removed from panel");
+
+  content.querySelector('[data-action="draft-open-ask"]').click();
+  await waitFor(() => content.querySelector(".draft-ask-drawer") !== null, "Ask drawer open");
+  assert.equal(content.querySelectorAll(".draft-scope-btn").length, 3, "Sentence | Paragraph | Section");
+  const askInput = content.querySelector(".draft-ask-textarea");
+  askInput.value = "Qualify the nocturnal claim";
+  askInput.dispatch("input");
+  content.querySelector(".draft-ask-send-btn").click();
+  await waitFor(() => sentMessages.length === 1 && !toastEl.hidden, "Ask sent to chat");
+  assert.equal(toastEl.textContent, "Sent to chat");
+
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => content.querySelector(".draft-editor-surface") !== null, "section editor active");
+  const surface = content.querySelector(".draft-editor-surface");
+  assert.equal(surface.classList.contains("draft-prose-sans"), true);
+  const chips = content.querySelectorAll(".draft-cite-chip");
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].getAttribute("contenteditable"), "false");
+  assert.equal(chips[0].dataset.rawMarker, "[@S1, p. 14]");
+
+  chips[0].remove();
+  surface.dispatch("input");
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => content.querySelector(".draft-cite-guard-banner") !== null, "citation guard refusal banner");
+  assert.equal(saveCalls.length, 0, "blocked locally before saving broken citation");
+  assert.ok(content.querySelector('[data-action="draft-restore-citations"]') !== null);
+
+  content.querySelector('[data-action="draft-restore-citations"]').click();
+  await waitFor(() => content.querySelector(".draft-cite-guard-banner") === null, "banner cleared after restore");
+  const editParas = surface.querySelectorAll(".draft-edit-para");
+  assert.equal(editParas.length, 2);
+  assert.equal(editParas[0].querySelectorAll(".draft-cite-chip").length, 1, "S1 restored in paragraph 1");
+  assert.equal(editParas[0].querySelector(".draft-cite-chip").dataset.rawMarker, "[@S1, p. 14]");
+  assert.equal(editParas[1].querySelectorAll(".draft-cite-chip").length, 1, "S2 remains in paragraph 2");
+
+  const customNote = doc.createTextNode(" Edited prose.");
+  editParas[0].appendChild(customNote);
+  surface.dispatch("input");
+  nextSaveError = { ok: false, error_code: "citation-quote-not-in-source", summary: "Quote mismatch." };
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => saveCalls.length === 1 && content.querySelector(".draft-cite-guard-banner") !== null, "server cite guard shown");
+  assert.equal(content.querySelector('[data-action="draft-restore-citations"]'), null, "no restore button when no locked chips missing");
+  assert.ok(surface.textContent.includes("Edited prose."), "unsaved prose preserved on server refusal");
+
+  projectSelect.value = "ENV2001";
+  projectSelect.dispatch("change");
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty project switch guarded");
+  assert.equal(projectSelect.querySelector("option[selected]")?.value ?? projectSelect.children.find((o) => o.selected)?.value, "URB7010");
+  content.querySelector('[data-focus-key="draft-keep-editing"]').click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") === null, "kept editing on project switch cancel");
+
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty refresh guarded");
+  content.querySelector('[data-focus-key="draft-keep-editing"]').click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") === null, "kept editing on refresh cancel");
+
+  currentSha = "c".repeat(64);
+  nextSaveError = { ok: false, error_code: "draft-stale", summary: "Draft changed." };
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => saveCalls.length === 2 && content.querySelector(".draft-edit-error") !== null, "stale error shown");
+  assert.equal(saveCalls[1].expected_ir_sha256, "a".repeat(64));
+  assert.ok(saveCalls[1].markdown.includes("[@S1, p. 14]"));
+  assert.ok(saveCalls[1].markdown.includes("[@S2, p. 88]"));
+
+  doc.dispatch("keydown", { key: "s", metaKey: true });
+  await waitFor(() => saveCalls.length === 3 && content.querySelector(".draft-editor-surface") === null, "saved via Cmd+S");
+  assert.equal(saveCalls[2].expected_ir_sha256, "a".repeat(64), "base version immutable while editing");
+  assert.ok(content.textContent.includes("May be outdated: re-run review"));
+
+  reviewStateMode = "clear";
+  refreshBtn.click();
+  await waitFor(() => !content.textContent.includes("May be outdated: re-run review"), "outdated notice cleared on fresh clear review");
+  reviewStateMode = "flagged";
+
+  filterModeOverride = "search";
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-sent-btn") !== null, "search results rendered");
+  filterModeOverride = null;
+  delayNextDraftState = true;
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => releaseDelayedDraftState !== null, "delayed draft fetch started");
+  tabSources.click();
+  await waitFor(() => tabSources.getAttribute("aria-selected") === "true", "switched to Sources mid-fetch");
+  releaseDelayedDraftState();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(content.querySelector(".draft-editor-surface"), null, "stale search->edit fetch did not mount editor on Sources tab");
+
+  tabDraft.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn") !== null, "back on Draft tab");
+  omitRawText = true;
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn") !== null, "legacy payload refreshed");
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => content.querySelectorAll(".draft-cite-chip").length === 2, "legacy chips reconstructed");
+  assert.equal(content.querySelectorAll(".draft-cite-chip")[0].dataset.rawMarker, "[@S1, p. 14]");
+
+  content.querySelector(".draft-editor-surface").dispatch("input");
+  doc.dispatch("keydown", { key: "Escape" });
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty Esc confirm shown");
+  content.querySelector('[data-action="draft-discard-confirm"]').click();
+  await waitFor(() => content.querySelector(".draft-editor-surface") === null, "exited edit mode on discard");
+
+  readOnlyMode = true;
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn")?.disabled === true, "Edit disabled on read-only");
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Tab 4 Draft Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"

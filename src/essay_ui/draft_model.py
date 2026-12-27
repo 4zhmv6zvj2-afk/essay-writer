@@ -111,6 +111,7 @@ class DraftSentenceView:
     citations: tuple[DraftCitationRef, ...]
     origin: str
     notes: tuple[DraftSentenceNote, ...]
+    raw_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -272,6 +273,7 @@ def _coerce_sentence(item: object) -> DraftSentenceView | None:
         citations=tuple(citations),
         origin=clean_text(m.get("origin"), max_chars=32),
         notes=tuple(notes),
+        raw_text=clean_text(m.get("raw_text"), max_chars=MAX_PROSE_CHARS),
     )
 
 
