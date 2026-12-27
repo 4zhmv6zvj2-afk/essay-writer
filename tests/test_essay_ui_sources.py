@@ -1595,7 +1595,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "second AI check",
         "Checked against your latest draft.",
         '"Checked against your latest draft"',
-        "Decision model",
         "Decision model:",
         "Decision model ran on this essay",
         "Decision model: ran on an earlier draft",
@@ -1615,7 +1614,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert old_copy not in html, (
             f"Old passive/overclaimed phrasing leaked into sources.html: {old_copy}"
         )
-    # Progress & Review tab, interactive flow graph, and bottom detail panel tokens
+    # Progress & review tab, vertical stepper, and calm reviewer detail tokens
     for token in (
         'role="tablist"',
         "tab-sources",
@@ -1626,14 +1625,13 @@ def test_sources_html_bundle_static_invariants() -> None:
         "ws-excerpt-peek",
         "Auto-saved",
         "Save & Start Drafting",
-        "Citations &amp; Sources",
-        "Progress &amp; Review",
-        "flow-canvas",
-        "flow-node-reviewer",
-        "flow-edge-pill",
+        "Citations &amp; sources",
+        "Progress &amp; review",
+        "stepper-btn",
+        "attention-item",
+        "claim-disclosure",
         "detail-panel",
-        "radial-gradient",
-        "Changes the Reviewer asked the Writer to make",
+        "Needs your attention",
         "Claim-by-claim check",
         "Open Word file",
         "reviewer_to_writer",
@@ -1990,25 +1988,25 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
         toolbar_top,
     )
 
-    version_wrap = re.search(r'<div\b[^>]*id="version-select-wrap"[^>]*>', toolbar_top)
-    assert version_wrap is not None, "Missing #version-select-wrap inside .toolbar-top"
+    version_wrap = re.search(r'<div\b[^>]*id="version-picker-wrap"[^>]*>', toolbar_top)
+    assert version_wrap is not None, "Missing #version-picker-wrap inside .toolbar-top"
     wrap_tag = version_wrap.group(0)
-    assert "select-wrap" in wrap_tag
-    assert "select-wrap-version" in wrap_tag
-    assert re.search(r"\bhidden\b", wrap_tag), "#version-select-wrap must start hidden"
+    assert "version-picker-wrap" in wrap_tag
+    assert re.search(r"\bhidden\b", wrap_tag), "#version-picker-wrap must start hidden"
 
     assert re.search(
-        r'<label\b[^>]*for="version-select"[^>]*class="sr-only"[^>]*>Essay version</label>',
+        r'<button\b[^>]*id="version-picker-btn"[^>]*aria-haspopup="menu"',
         toolbar_top,
     )
     assert re.search(
-        r'<select\b[^>]*id="version-select"[^>]*aria-label="Essay version"',
+        r'<div\b[^>]*id="version-popover"[^>]*role="menu"[^>]*aria-labelledby="version-picker-btn"',
         toolbar_top,
     )
     assert (
         toolbar_top.index('id="project-select"')
-        < toolbar_top.index('id="version-select-wrap"')
-        < toolbar_top.index('id="version-select"')
+        < toolbar_top.index('id="version-picker-wrap"')
+        < toolbar_top.index('id="version-picker-btn"')
+        < toolbar_top.index('id="version-popover"')
         < toolbar_top.index('id="refresh-btn"')
     )
 
@@ -2016,10 +2014,10 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
     assert style_match is not None
     css = style_match.group(1)
     assert ".select-wrap[hidden]{display:none}" in css
+    assert ".version-picker-wrap[hidden]{display:none}" in css
+    assert ".version-popover[hidden]{display:none}" in css
     mod_match = re.search(r"\.select-wrap-module\{([^}]*)\}", css)
     assert mod_match is not None and "min-width:0" in mod_match.group(1)
-    ver_match = re.search(r"\.select-wrap-version\{([^}]*)\}", css)
-    assert ver_match is not None and "max-width:" in ver_match.group(1)
 
     for copy in (
         "Essay module",
@@ -2029,17 +2027,21 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
         "論文版本",
         "论文版本",
         "Current",
-        "目前使用",
-        "当前使用",
+        "目前版本",
+        "当前版本",
+        "Submitted",
+        "已提交",
+        "Saved version",
+        "已儲存版本",
+        "已保存版本",
         "Archived",
         "已封存",
         "已归档",
-        " · Current",
-        " · 目前",
-        " · 当前",
-        "(read-only)",
-        "（唯讀）",
-        "（只读）",
+        "Start new version…",
+        "Compare versions…",
+        "Sent to chat",
+        "已傳送到對話",
+        "已发送到对话",
     ):
         assert copy in decoded, f"Missing expected picker copy in compiled HTML: {copy}"
 
@@ -2537,35 +2539,14 @@ def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contra
     ):
         assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
 
-    # Item 7: Container-aware narrow (<= 560px) vertical workflow stepper with progressive fallback.
-    assert "container-type:inline-size" in css
-    assert re.search(r"@container\s*\(max-width:\s*560px\)", css) is not None
-    assert re.search(r"@supports\s+not\s*\(container-type:\s*inline-size\)", css) is not None
-    assert re.search(r"@media\s*\(max-width:\s*560px\)", css) is not None
-    for attr, value, order in (
-        ("data-node-id", "you", 1),
-        ("data-edge-id", "you_to_writer", 2),
-        ("data-node-id", "writer", 3),
-        ("data-edge-id", "writer_to_fact_check", 4),
-        ("data-node-id", "fact_check", 5),
-        ("data-edge-id", "fact_check_to_reviewer", 6),
-        ("data-node-id", "reviewer", 7),
-        ("data-edge-id", "reviewer_to_writer", 8),
-        ("data-edge-id", "reviewer_to_final", 9),
-        ("data-node-id", "final", 10),
-    ):
-        assert (
-            re.search(rf"""\[{attr}=["']?{value}["']?\]\{{order:{order}\}}""", css) is not None
-        ), f"Missing vertical stepper order rule for [{attr}={value}] {{order:{order}}}"
-
-    # Item 8: Dark mode review-loop arc contrast without overriding tone strokes.
-    assert (
-        re.search(r"""\[data-theme=["']?dark["']?\]\s*\.flow-edge-path-inactive""", css) is not None
-    )
-    assert ".flow-edge-path-loop" in css
-    assert "stroke-width:2.25" in css
-    assert "opacity:.75" in css
-    assert "opacity:.88" in css
+    # Vertical progress stepper + wide two-column layout (>=900px)
+    assert ".stepper{" in css
+    assert ".step-dot{" in css
+    assert ".step-dot-warn{" in css
+    assert re.search(r"@media\s*\(min-width:\s*900px\)", css) is not None
+    assert "grid-template-columns:280px minmax(0,1fr)" in css
+    assert ".attention-item{" in css
+    assert "border-left:2px solid var(--ui-flag)" in css
 
     # Behavioral verification against the compiled <script> inside sources.html.
     node_bin = shutil.which("node")
@@ -2638,6 +2619,7 @@ class NodeBase {
   }
   focus() { doc.activeElement = this; }
   click() { this.dispatch("click"); }
+  scrollIntoView() {}
   getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
   matches(sel) {
     if (sel === ":hover") return this._hovered;
@@ -2664,27 +2646,39 @@ const byId = new Map();
 const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
 const rootEl = new NodeBase("html"); rootEl.lang = "en";
 const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
-const labelProject = new NodeBase("label"); const labelVersion = new NodeBase("label");
+const labelProject = new NodeBase("label");
 const projectSelect = makeEl("project-select", "select");
-const versionSelectWrap = makeEl("version-select-wrap", "div");
-const versionSelect = makeEl("version-select", "select");
+const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+const versionPickerBtn = makeEl("version-picker-btn", "button");
+const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+versionPickerWrap.appendChild(versionPickerBtn);
+versionPickerWrap.appendChild(versionPopover);
 const refreshBtn = makeEl("refresh-btn", "button");
 const tabRow = makeEl("tab-row", "div");
-const tabProgress = makeEl("tab-progress", "button");
-const tabSources = makeEl("tab-sources", "button");
-const tabWritingSheet = makeEl("tab-writing-sheet", "button");
-const tabDraft = makeEl("tab-draft", "button");
+const makeTab = (id) => {
+  const b = makeEl(id, "button");
+  const s = new NodeBase("span"); s.className = "tab-label-short";
+  const f = new NodeBase("span"); f.className = "tab-label-full";
+  b.appendChild(s); b.appendChild(f);
+  return b;
+};
+const tabProgress = makeTab("tab-progress");
+const tabSources = makeTab("tab-sources");
+const tabWritingSheet = makeTab("tab-writing-sheet");
+const tabDraft = makeTab("tab-draft");
 const filterRow = makeEl("filter-row", "nav");
+const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
 const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
 const content = makeEl("content", "main");
 const srLive = makeEl("sr-live", "div");
-for (const n of [labelProject, labelVersion, projectSelect, versionSelectWrap, versionSelect, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, noticeBar, content, srLive]) bodyEl.appendChild(n);
+for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
 const docListeners = new Map();
 const doc = {
   documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
   createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
   getElementById: (id) => byId.get(id) || null,
-  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : s === 'label[for="version-select"]' ? labelVersion : rootEl.querySelector(s),
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
   querySelectorAll: (s) => rootEl.querySelectorAll(s),
   addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
   removeEventListener: () => {},
@@ -2696,6 +2690,7 @@ const sandboxErrors = [];
 let toolHandler = () => ({ isError: true, content: [] });
 const win = {
   document: doc, innerWidth: 460, innerHeight: 800, setTimeout, clearTimeout,
+  matchMedia: () => ({ matches: false }),
   requestAnimationFrame: (cb) => setTimeout(cb, 0),
   cancelAnimationFrame: clearTimeout,
   scrollBy() {},
@@ -2747,21 +2742,21 @@ const waitFor = async (predicate, label, timeoutMs = 15000) => {
   // Item 6: Pre-hydration locale from ui/initialize (zh-HK).
   vm.runInNewContext(scriptSrc, sandbox);
   await waitFor(
-    () => rootEl.lang === "zh-HK" && tabProgress.textContent === "進度與審閱" && !noticeBar.hidden,
+    () => rootEl.lang === "zh-HK" && tabProgress.querySelector(".tab-label-full").textContent === "進度與審閱" && !noticeBar.hidden,
     "zh-HK pre-hydration locale and noticeBar visible after failed initial fetch",
   );
   assert.equal(rootEl.lang, "zh-HK");
-  assert.equal(tabProgress.textContent, "進度與審閱");
+  assert.equal(tabProgress.querySelector(".tab-label-full").textContent, "進度與審閱");
   assert.equal(noticeBar.hidden, false);
 
   // Item 6: Pre-hydration host-context-changed locale (zh-CN).
   deliverMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { locale: "zh-CN" } });
   await waitFor(
-    () => rootEl.lang === "zh-CN" && tabProgress.textContent === "进度与审阅",
+    () => rootEl.lang === "zh-CN" && tabProgress.querySelector(".tab-label-full").textContent === "进度与审阅",
     "zh-CN pre-hydration locale from host-context-changed",
   );
   assert.equal(rootEl.lang, "zh-CN");
-  assert.equal(tabProgress.textContent, "进度与审阅");
+  assert.equal(tabProgress.querySelector(".tab-label-full").textContent, "进度与审阅");
 
   // Item 3: switchTab clears tab-scoped notice-bar.
   tabSources.click();
@@ -3273,3 +3268,466 @@ def test_sources_empty_state_scrubs_project_options(tmp_path: Path) -> None:
     for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
         assert bad not in raw_json, f"Leaked {bad!r} in _empty_state payload"
     assert state.payload.projects[0].title.endswith("Title")
+
+
+def test_compiled_sources_html_tokens_chrome_and_stepper(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        "#f4f6f8",
+        "#161a21",
+        "#22409a",
+        "#14602f",
+        "#8a5a0b",
+        "#a8251b",
+        "#1b1f25",
+        "#e7eaef",
+        "#9fb4f2",
+        "#8cc9a0",
+        "#e0a948",
+        "--ui-font-serif:",
+        "--ui-font-mono:",
+        "--ui-accent:",
+        "--ui-accent-hover:",
+        "--ui-accent-on:",
+        "--ui-flag:",
+        "--ui-flag-bg:",
+        "--ui-cite-bg:",
+        "--ui-select-bg:",
+        "--ui-diff-del-bg:",
+        "--ui-diff-ins-bg:",
+        "--ui-shadow-pop:",
+        ":lang(zh-HK)",
+        ":lang(zh-CN)",
+    ):
+        assert required_css in css, f"Missing CSS token/value: {required_css}"
+
+    for removed_css in (
+        "radial-gradient",
+        "124,180,255",
+        "124, 180, 255",
+        ".flow-frame",
+        ".flow-canvas",
+        ".flow-svg",
+        ".flow-node-reviewer",
+        ".flow-edge-pill",
+    ):
+        assert removed_css not in css, f"Legacy noise/flow CSS still present: {removed_css}"
+
+    for required_markup in (
+        'id="version-picker-btn"',
+        'id="version-popover"',
+        'id="toast"',
+        "tab-label-short",
+        "tab-label-full",
+    ):
+        assert required_markup in html, f"Missing expected markup: {required_markup}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "sources_chrome_stepper_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.open = false;
+    this.selected = false;
+    this.checked = false;
+    this.scrollIntoViewCount = 0;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    if (t === "click" && !event.stopped && activeDoc) { activeDoc.dispatch("click", { target: this }); }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() { this.scrollIntoViewCount += 1; }
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+function runScenario(canMessage) {
+  return new Promise((resolve, reject) => {
+    const byId = new Map();
+    const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+    const rootEl = new NodeBase("html"); rootEl.lang = "en";
+    const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+    const labelProject = new NodeBase("label");
+    const projectSelect = makeEl("project-select", "select");
+    const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+    const versionPickerBtn = makeEl("version-picker-btn", "button");
+    const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+    versionPickerWrap.appendChild(versionPickerBtn);
+    versionPickerWrap.appendChild(versionPopover);
+    const refreshBtn = makeEl("refresh-btn", "button");
+    const tabRow = makeEl("tab-row", "div");
+    const makeTab = (id) => {
+      const b = makeEl(id, "button");
+      const s = new NodeBase("span"); s.className = "tab-label-short";
+      const f = new NodeBase("span"); f.className = "tab-label-full";
+      b.appendChild(s); b.appendChild(f);
+      return b;
+    };
+    const tabProgress = makeTab("tab-progress");
+    const tabSources = makeTab("tab-sources");
+    const tabWritingSheet = makeTab("tab-writing-sheet");
+    const tabDraft = makeTab("tab-draft");
+    const filterRow = makeEl("filter-row", "nav");
+    const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+    const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+    const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+    const content = makeEl("content", "main");
+    const srLive = makeEl("sr-live", "div");
+    for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+    const docListeners = new Map();
+    const doc = {
+      documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+      createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+      querySelectorAll: (s) => rootEl.querySelectorAll(s),
+      addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+      removeEventListener: () => {},
+      dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+    };
+    activeDoc = doc;
+
+    const winListeners = new Map();
+    const sentMessages = [];
+    const pendingFetches = [];
+    const multiProjects = [
+      { essay_id: "URB7010-3", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: false, version_archived_reason: null, status_label: "Current", read_only: false },
+      { essay_id: "URB7010-2", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: true, version_archived_reason: "superseded", status_label: "Archived", read_only: true },
+      { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "COMPLETE", version_archived: true, status_label: "Archived", read_only: true },
+      { essay_id: "SOLO101-1", module: "SOLO101", title: "Solo Essay", phase: "INGEST_CONTRACT", version_archived: false, status_label: "Current", read_only: false },
+    ];
+    const makeSourcesPayload = (essayId) => {
+      const proj = multiProjects.find((p) => p.essay_id === essayId) || multiProjects[0];
+      return {
+        schema_version: 1, ui_language: "en", active_essay_id: proj.essay_id, essay_title: proj.title,
+        essay_question: "Evaluate how urban tree canopy and transit pricing shape daytime and nocturnal heat.",
+        phase: proj.phase, referencing_style: "harvard_ctr", referencing_style_label: "Harvard (Cite Them Right, UK)",
+        read_only: proj.read_only, projects: multiProjects,
+        counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
+        sources: [{ source_id: "S3", status: "cited", title: "Nocturnal Heat", short_citation: "Smith & Brown (2022)", draft_citations: [], review_notes: [] }],
+        decision_ai_audit: { lanes: [{ stage: "claim_audit_text", provider: "local", model: "dm", prompt_version: "1" }], fallback_hop_count: 0, fallback_to_local_count: 0 },
+        activity: {
+          schema_version: 1, ui_language: "en", latest_draft_number: 2, review_round_count: 1,
+          roles: [
+            { role_id: "you", label: "You", status_label: "Plan approved", tone: "ok", step_count: 1 },
+            { role_id: "writer", label: "Writer", status_label: "Draft 2 saved", tone: "ok", step_count: 2 },
+            { role_id: "fact_check", label: "Fact Check", status_label: "Facts checked ✓", tone: "ok", step_count: 1 },
+            { role_id: "reviewer", label: "Reviewer", status_label: "1 change requested", tone: "warn", step_count: 1 },
+          ],
+          flow_edges: [
+            { edge_id: "reviewer_to_writer", from_node: "reviewer", to_node: "writer", label: "1 change requested", tone: "warn", active: true, event_ids: ["ev-r1"] },
+          ],
+          events: [
+            {
+              event_id: "ev-r1", kind: "review_round", sender_role: "reviewer", recipient_role: "writer",
+              title: "Round 1", round_label: "Round 1", review_round: 1, status_label: "1 change requested", tone: "warn",
+              draft_match_label: "Checked against your latest draft ✓", draft_is_current: true,
+              examiner_summary: "The essay integrates daytime cooling well.",
+              requested_changes: [{
+                section_label: "Urban Heat Mitigation",
+                reason: "Overstated night-time cooling compared with S3.",
+                excerpt: "guarantees lower indoor temperatures throughout the entire night",
+                suggested_action: "Reflect the nocturnal limitation reported by Smith and Brown (2022).",
+                severity: "blocker",
+              }],
+              claim_checks: [{
+                section_label: "Urban Heat Mitigation", source_id: "S3", status_label: "Needs revision",
+                essay_claim: "Canopy guarantees lower night temperatures.", source_says: "Shading helps in afternoon.", suggested_fix: "Qualify to daytime.", severity: "blocker",
+              }],
+              fact_check_items: [], deliverables: [],
+            },
+          ],
+          readiness: { is_ready: false, headline: "Revisions in progress", detail: "Resolve 1 change first.", status_label: "Waiting on revision", tone: "neutral", deliverables: [] },
+        },
+      };
+    };
+    const draftPayload = {
+      schema_version: 1, ui_language: "en", active_essay_id: "URB7010-3", essay_title: "Urban Heat",
+      referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE", read_only: false, draft_version: "v2",
+      total_word_count: 115, selected_section_id: "sec-1", selected_section_word_count: 43,
+      review_state: "flagged", draft_approved_for_compile: false, total_note_count: 1, reviewer_note_count: 1, decision_note_count: 0,
+      filter_mode: "section", query: "", truncated: false,
+      sections: [{ section_id: "sec-1", index: 1, heading: "Urban Heat Mitigation", heading_subtitle: "", word_count: 43, note_count: 1, drafted: true }],
+      paragraphs: [{
+        section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 1,
+        sentences: [{
+          section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s2",
+          paragraph_index: 1, sentence_index: 2,
+          prose_text: "Expanding tree canopy guarantees lower indoor temperatures throughout the entire night.",
+          display_text: "Expanding tree canopy guarantees lower indoor temperatures throughout the entire night (Smith and Brown, 2022, p. 88).",
+          citation_summary: "Smith and Brown, 2022, p. 88", citations: [], origin: "writer", notes: [],
+        }],
+      }],
+      advisories: [],
+    };
+
+    let deferSourcesFetches = false;
+    const win = {
+      document: doc, innerWidth: 440, innerHeight: 800, setTimeout, clearTimeout,
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
+      addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+      removeEventListener: () => {},
+      parent: null,
+      Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+    };
+    const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+    const hostWin = {
+      postMessage: (msg) => {
+        if (msg && msg.method === "ui/initialize") {
+          setImmediate(() => deliverMessage({
+            jsonrpc: "2.0", id: msg.id,
+            result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: canMessage ? { message: {} } : {}, hostContext: { locale: "en", theme: "light" } },
+          }));
+        } else if (msg && msg.method === "ui/message") {
+          sentMessages.push(msg.params?.content?.[0]?.text ?? "");
+          setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg && msg.method === "tools/call") {
+          const name = msg.params.name;
+          const args = msg.params.arguments || {};
+          const respond = () => {
+            if (name === "essay_ui_sources_state") {
+              deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeSourcesPayload(args.essay_id || "URB7010-3") } });
+            } else if (name === "essay_ui_draft_state") {
+              deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: draftPayload } });
+            } else {
+              deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: {} } });
+            }
+          };
+          if (deferSourcesFetches && name === "essay_ui_sources_state") {
+            pendingFetches.push({ essayId: args.essay_id, respond });
+          } else {
+            setImmediate(respond);
+          }
+        }
+      },
+    };
+    win.parent = hostWin;
+    const sandbox = {
+      window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+      console: { log() {}, warn() {}, error() {}, debug() {} },
+      setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+      URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+      ResizeObserver: class { observe() {} disconnect() {} },
+    };
+    const waitFor = async (pred, label) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timeout waiting for ${label}`);
+    };
+
+    (async () => {
+      vm.runInNewContext(scriptSrc, sandbox);
+      await waitFor(() => content.querySelector(".stepper") !== null, "vertical stepper rendered");
+
+      const steps = content.querySelectorAll(".stepper-btn");
+      assert.equal(steps.length, 5);
+      assert.ok(content.textContent.includes("Decision model"));
+      assert.ok(content.textContent.includes("Read-only · checked Draft 2"));
+      assert.ok(content.textContent.includes("sent back to Writer"));
+      assert.ok(content.querySelector(".attention-item") !== null);
+      const claimDisclosure = content.querySelector(".claim-disclosure");
+      assert.ok(claimDisclosure !== null);
+      assert.equal(claimDisclosure.open, false);
+
+      assert.ok(content.querySelector(".essay-header") !== null);
+      tabSources.click();
+      await waitFor(() => content.querySelector(".source-card") !== null, "sources tab rendered");
+      assert.equal(content.querySelector(".essay-header"), null);
+      tabProgress.click();
+      await waitFor(() => content.querySelector(".stepper") !== null, "back to progress tab");
+
+      assert.equal(versionPickerWrap.hidden, false);
+      assert.ok(versionPickerBtn.textContent.includes("V3"));
+      assert.ok(versionPickerBtn.textContent.includes("Current"));
+      versionPickerBtn.click();
+      assert.equal(versionPopover.hidden, false);
+      const popText = versionPopover.textContent;
+      assert.ok(popText.includes("Current"));
+      assert.ok(popText.includes("Saved version"));
+      assert.ok(popText.includes("Submitted"));
+
+      if (canMessage) {
+        assert.ok(popText.includes("Start new version…"));
+        assert.ok(popText.includes("Compare versions…"));
+        const startNewBtn = versionPopover.querySelector('[data-action="start-new-version"]');
+        assert.ok(startNewBtn !== null);
+        startNewBtn.click();
+        await waitFor(() => sentMessages.length === 1 && !toastEl.hidden, "start new version sent");
+        assert.ok(sentMessages[0].includes("Start a new version of URB7010 from V3."));
+        assert.equal(toastEl.textContent, "Sent to chat");
+        assert.equal(versionPopover.hidden, true);
+
+        versionPickerBtn.click();
+        versionPopover.querySelector('[data-action="compare-versions"]').click();
+        const compareSubmit = versionPopover.querySelector('[data-action="compare-submit"]');
+        assert.ok(compareSubmit !== null);
+        compareSubmit.click();
+        await waitFor(() => sentMessages.length === 2, "compare versions sent");
+        assert.match(sentMessages[1], /Create a Word Track Changes comparison of URB7010 V\d+ vs V\d+\./);
+      } else {
+        assert.equal(versionPopover.querySelector('[data-action="start-new-version"]'), null);
+        assert.equal(versionPopover.querySelector('[data-action="compare-versions"]'), null);
+        versionPickerBtn.click();
+        assert.equal(versionPopover.hidden, true);
+      }
+
+      deferSourcesFetches = true;
+      versionPickerBtn.click();
+      const v2Btn = versionPopover.querySelector('[data-version-id="URB7010-2"]');
+      assert.ok(v2Btn !== null);
+      v2Btn.click();
+      assert.equal(versionPopover.hidden, true);
+      versionPickerBtn.click();
+      const v1Btn = versionPopover.querySelector('[data-version-id="URB7010-1"]');
+      v1Btn.click();
+      assert.equal(pendingFetches.length, 2);
+      pendingFetches[1].respond();
+      await waitFor(() => !readonlyStrip.hidden && readonlyStrip.textContent.includes("Viewing V1 · Submitted · read-only"), "V1 read-only strip");
+      pendingFetches[0].respond();
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(readonlyStrip.textContent.includes("Viewing V1 · Submitted · read-only"));
+
+      if (canMessage) {
+        const contBtn = readonlyStrip.querySelector('[data-action="continue-from-version"]');
+        assert.ok(contBtn !== null && contBtn.textContent.includes("Continue from V1"));
+        contBtn.click();
+        await waitFor(() => sentMessages.length === 3, "continue from V1 sent");
+        assert.equal(sentMessages[2], "Start a new version of URB7010 from V1.");
+      } else {
+        assert.equal(readonlyStrip.querySelector('[data-action="continue-from-version"]'), null);
+      }
+
+      deferSourcesFetches = false;
+      projectSelect.value = "SOLO101";
+      projectSelect.dispatch("change");
+      await waitFor(
+        () => content.textContent.includes("Solo Essay") && !versionPickerBtn.disabled,
+        "solo module loaded",
+      );
+      assert.ok(versionPickerBtn.textContent.includes("V1 · Current"));
+      versionPickerBtn.click();
+      assert.equal(versionPopover.hidden, false);
+      assert.equal(versionPopover.querySelector('[data-action="compare-versions"]'), null);
+      if (canMessage) {
+        assert.ok(versionPopover.querySelector('[data-action="start-new-version"]') !== null);
+      }
+      doc.dispatch("keydown", { key: "Escape" });
+      assert.equal(versionPopover.hidden, true);
+
+      deferSourcesFetches = true;
+      refreshBtn.click();
+      assert.equal(refreshBtn.disabled, true);
+      assert.equal(refreshBtn.classList.contains("is-spinning"), true);
+      pendingFetches.pop().respond();
+      await waitFor(() => !refreshBtn.disabled, "refresh completed");
+
+      deferSourcesFetches = false;
+      projectSelect.value = "URB7010";
+      projectSelect.dispatch("change");
+      await waitFor(() => content.querySelector('[data-action="show-in-draft"]') !== null, "show in draft link");
+      content.querySelector('[data-action="show-in-draft"]').click();
+      await waitFor(() => content.querySelector(".draft-sent-flash") !== null, "draft sentence flashed");
+      assert.equal(tabDraft.getAttribute("aria-selected"), "true");
+
+      resolve();
+    })().catch(reject);
+  });
+}
+
+(async () => {
+  await runScenario(true);
+  await runScenario(false);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Chrome/stepper bundle check failed:\n{proc.stderr}\n{proc.stdout}"
+    )

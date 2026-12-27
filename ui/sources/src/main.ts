@@ -7,12 +7,17 @@ import { z } from "zod";
 import {
   type UiLang,
   fmtCheckSummaryAria,
+  fmtClaimCheckDisclosure,
+  fmtCompareVersionsChat,
+  fmtContinueFromLabel,
+  fmtContinueVersionChat,
   fmtDraftCitationKicker,
-  fmtEdgeAriaLabel,
+  fmtFinalWordNotReady,
   fmtFromPaperLabel,
   fmtHideCheckedItems,
   fmtMoreDraftCitations,
   fmtOpenWordAria,
+  fmtReviewerMetaLine,
   fmtRoundPillLabel,
   fmtScoreStat,
   fmtSecondCheckConflict,
@@ -22,9 +27,9 @@ import {
   fmtSecondCheckUncertain,
   fmtSectionCitationCount,
   fmtShowCheckedItems,
+  fmtStartNewVersionChat,
   fmtVerifyTooltip,
-  fmtVersionCurrent,
-  fmtVersionReadOnly,
+  fmtViewingReadOnlyStrip,
   fmtWordingIssues,
   fmtWsHandoffMessage,
   localizeCheckLabel,
@@ -32,7 +37,6 @@ import {
   localizeDeliverableLabel,
   localizeKnownText,
   localizeMove,
-  localizePhase,
   localizeReferencingStyle,
   normalizeUiLang,
   t,
@@ -215,6 +219,7 @@ interface EssayProjectOption {
   title: string;
   phase: string;
   version_archived: boolean;
+  version_archived_reason: string | null;
   status_label: string;
   read_only: boolean;
 }
@@ -446,6 +451,17 @@ let draftAskText = "";
 let draftEditText = "";
 let draftEditError: string | null = null;
 const DRAFT_SEARCH_DEBOUNCE_MS = 300;
+let pendingDraftJump: { sectionLabel: string; excerpt: string } | null = null;
+let draftFlashKey: { sectionId: string; sentenceId: string } | null = null;
+let draftFlashTimer: number | null = null;
+let versionPopoverOpen = false;
+let versionCompareOpen = false;
+let versionCompareA = "";
+let versionCompareB = "";
+let chatHandoffInFlight = false;
+let briefExpandedForEssayId: string | null = null;
+let toastTimer: number | null = null;
+let refreshSpinTimer: number | null = null;
 let trashConfirmOpenForEssayId: string | null = null;
 let trashInFlight = false;
 let trashOpSeq = 0;
@@ -456,22 +472,22 @@ let lastSrAnnouncement = "";
 const projectSelectLabel = document.querySelector(
   'label[for="project-select"]',
 ) as HTMLLabelElement | null;
-const versionSelectWrap = document.getElementById("version-select-wrap") as HTMLElement;
-const versionSelectLabel = document.querySelector(
-  'label[for="version-select"]',
-) as HTMLLabelElement | null;
+const versionPickerWrap = document.getElementById("version-picker-wrap") as HTMLElement;
+const versionPickerBtn = document.getElementById("version-picker-btn") as HTMLButtonElement;
+const versionPopover = document.getElementById("version-popover") as HTMLDivElement;
 const tabRowEl = document.getElementById("tab-row") as HTMLElement | null;
 
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
-const versionSelect = document.getElementById("version-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const tabSourcesBtn = document.getElementById("tab-sources") as HTMLButtonElement;
 const tabProgressBtn = document.getElementById("tab-progress") as HTMLButtonElement;
 const tabWritingSheetBtn = document.getElementById("tab-writing-sheet") as HTMLButtonElement;
 const tabDraftBtn = document.getElementById("tab-draft") as HTMLButtonElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
+const readonlyStrip = document.getElementById("readonly-strip") as HTMLDivElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
+const toastEl = document.getElementById("toast") as HTMLDivElement | null;
 const srLiveEl = document.getElementById("sr-live") as HTMLDivElement | null;
 
 contentEl.addEventListener("compositionstart", () => {
@@ -909,6 +925,31 @@ function parseDecisionChecks(raw: unknown): DecisionChecksSummary | null {
   };
 }
 
+function buildStatusDot(tone: ActivityTone | "current"): HTMLElement {
+  const cls =
+    tone === "current"
+      ? "status-dot status-dot-current"
+      : tone === "ok"
+        ? "status-dot status-dot-ok"
+        : tone === "warn"
+          ? "status-dot status-dot-warn"
+          : tone === "danger"
+            ? "status-dot status-dot-danger"
+            : tone === "info"
+              ? "status-dot status-dot-current"
+              : "status-dot status-dot-neutral";
+  const dot = el("span", cls);
+  dot.setAttribute("aria-hidden", "true");
+  return dot;
+}
+
+function buildInlineStatus(tone: ActivityTone, text: string): HTMLElement {
+  const span = el("span", tone === "danger" ? "check-stat check-stat-danger" : "check-stat");
+  span.appendChild(buildStatusDot(tone));
+  span.appendChild(document.createTextNode(text));
+  return span;
+}
+
 function buildCheckStageRow(
   stage: DecisionCheckStageSummary,
   options: {
@@ -926,16 +967,16 @@ function buildCheckStageRow(
   titleGroup.appendChild(
     el("span", "check-row-title", localizeCheckStageTitle(currentLang, stage.stage_id)),
   );
-  titleGroup.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
+  titleGroup.appendChild(el("span", "check-row-meta", t(currentLang, "stepper.decisionModel")));
   head.appendChild(titleGroup);
 
-  const pillsWrap = el("div", "detail-badges");
+  const statsWrap = el("div", "check-stats-inline");
   for (const p of stage.pills) {
-    pillsWrap.appendChild(
-      el("span", tonePillClass(p.tone), `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
+    statsWrap.appendChild(
+      buildInlineStatus(p.tone, `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
     );
   }
-  head.appendChild(pillsWrap);
+  head.appendChild(statsWrap);
   row.appendChild(head);
 
   if (stage.items.length > 0) {
@@ -967,12 +1008,12 @@ function buildCheckStageRow(
     const list = el("div", "check-items-list");
     for (const item of stage.items) {
       const card = el("div", "check-item-card");
-      const itemHead = el("div", "detail-badges");
+      const itemHead = el("div", "claim-row-meta");
       itemHead.appendChild(
-        el("span", tonePillClass(item.tone), localizeCheckLabel(currentLang, item.status_label)),
+        buildInlineStatus(item.tone, localizeCheckLabel(currentLang, item.status_label)),
       );
       if (item.source_label) {
-        itemHead.appendChild(el("span", "pill pill-unused", item.source_label));
+        itemHead.appendChild(el("span", "cite-key-mono", item.source_label));
       }
       if (item.section_label) {
         itemHead.appendChild(el("span", "bullet-meta", item.section_label));
@@ -1015,61 +1056,53 @@ function buildFactCheckScorecard(
   const missingPdfCount = checks ? checks.missing_pdf_count : payload.counts.missing_pdf;
   const retractedCount = checks ? checks.retracted_count : payload.counts.retracted;
 
-  // Row 1: PDF & citations (No AI)
   const pdfRow = el("div", "check-row");
   const pdfHead = el("div", "check-row-head");
   const pdfTitle = el("div", "check-row-title-group");
   pdfTitle.appendChild(el("span", "check-row-title", t(currentLang, "score.pdfAndCitations")));
-  pdfTitle.appendChild(el("span", "pill pill-unused", t(currentLang, "badge.noAi")));
+  pdfTitle.appendChild(el("span", "check-row-meta", t(currentLang, "badge.noAi")));
   pdfHead.appendChild(pdfTitle);
-  const pdfPills = el("div", "detail-badges");
-  pdfPills.appendChild(el("span", "pill pill-unused", fmtScoreStat(currentLang, "pdfs", pdfCount)));
-  pdfPills.appendChild(
-    el("span", "pill pill-unused", fmtScoreStat(currentLang, "cited", citedCount)),
-  );
-  pdfPills.appendChild(
-    el("span", "pill pill-unused", fmtScoreStat(currentLang, "quotes", quoteCount)),
-  );
+  const pdfStats = el("div", "check-stats-inline");
+  pdfStats.appendChild(el("span", undefined, fmtScoreStat(currentLang, "pdfs", pdfCount)));
+  pdfStats.appendChild(el("span", undefined, fmtScoreStat(currentLang, "cited", citedCount)));
+  pdfStats.appendChild(el("span", undefined, fmtScoreStat(currentLang, "quotes", quoteCount)));
   if (missingPdfCount > 0) {
-    pdfPills.appendChild(
-      el("span", "pill pill-warning", fmtScoreStat(currentLang, "missingPdf", missingPdfCount)),
+    pdfStats.appendChild(
+      buildInlineStatus("warn", fmtScoreStat(currentLang, "missingPdf", missingPdfCount)),
     );
   }
   if (retractedCount > 0) {
-    pdfPills.appendChild(
-      el("span", "pill pill-danger", fmtScoreStat(currentLang, "retracted", retractedCount)),
+    pdfStats.appendChild(
+      buildInlineStatus("danger", fmtScoreStat(currentLang, "retracted", retractedCount)),
     );
   }
-  pdfHead.appendChild(pdfPills);
+  pdfHead.appendChild(pdfStats);
   pdfRow.appendChild(pdfHead);
   wrap.appendChild(pdfRow);
 
-  // Row 2: Source ranking (only if ran)
   const rankedRan = (checks?.papers_ranked ?? null) !== null || decisionAi.sourceRankingRan;
   if (rankedRan) {
     const rankRow = el("div", "check-row");
     const rankHead = el("div", "check-row-head");
     const rankTitle = el("div", "check-row-title-group");
     rankTitle.appendChild(el("span", "check-row-title", t(currentLang, "score.sourceRanking")));
-    rankTitle.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
+    rankTitle.appendChild(el("span", "check-row-meta", t(currentLang, "stepper.decisionModel")));
     rankHead.appendChild(rankTitle);
-    const rankPills = el("div", "detail-badges");
+    const rankStats = el("div", "check-stats-inline");
     const count = checks?.papers_ranked ?? null;
-    rankPills.appendChild(
-      el(
-        "span",
-        "pill pill-cited",
+    rankStats.appendChild(
+      buildInlineStatus(
+        "ok",
         count !== null
           ? fmtScoreStat(currentLang, "papersRanked", count)
           : t(currentLang, "score.papersRankedFallback"),
       ),
     );
-    rankHead.appendChild(rankPills);
+    rankHead.appendChild(rankStats);
     rankRow.appendChild(rankHead);
     wrap.appendChild(rankRow);
   }
 
-  // Row 3: Plan check (only if ran)
   if (checks?.plan_check) {
     const n = checks.plan_check.items.length;
     wrap.appendChild(
@@ -1084,7 +1117,6 @@ function buildFactCheckScorecard(
     );
   }
 
-  // Row 4: Claim check (detailed stage, or legacy aggregated source verdicts)
   if (checks?.claim_check) {
     const n = checks.claim_check.items.length;
     wrap.appendChild(
@@ -1104,20 +1136,19 @@ function buildFactCheckScorecard(
     legacyTitle.appendChild(
       el("span", "check-row-title", localizeCheckStageTitle(currentLang, "claim_check")),
     );
-    legacyTitle.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
+    legacyTitle.appendChild(el("span", "check-row-meta", t(currentLang, "stepper.decisionModel")));
     legacyHead.appendChild(legacyTitle);
-    const legacyPills = el("div", "detail-badges");
+    const legacyStats = el("div", "check-stats-inline");
     for (const p of decisionAi.legacyClaimPills) {
-      legacyPills.appendChild(
-        el("span", tonePillClass(p.tone), `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
+      legacyStats.appendChild(
+        buildInlineStatus(p.tone, `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
       );
     }
-    legacyHead.appendChild(legacyPills);
+    legacyHead.appendChild(legacyStats);
     legacyRow.appendChild(legacyHead);
     wrap.appendChild(legacyRow);
   }
 
-  // Row 5: PDF page check (only if ran)
   if (checks?.pdf_page_check) {
     const n = checks.pdf_page_check.items.length;
     wrap.appendChild(
@@ -1133,8 +1164,8 @@ function buildFactCheckScorecard(
   }
 
   if (checks?.used_local_backup || decisionAi.usedLocalBackup) {
-    const backupRow = el("div", "detail-badges");
-    backupRow.appendChild(el("span", "pill pill-unused", t(currentLang, "badge.localBackupUsed")));
+    const backupRow = el("div", "check-row");
+    backupRow.appendChild(el("span", "check-row-meta", t(currentLang, "badge.localBackupUsed")));
     wrap.appendChild(backupRow);
   }
 
@@ -1194,6 +1225,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       title: cleanStr(entry.title),
       phase: cleanStr(entry.phase),
       version_archived: asBool(entry.version_archived),
+      version_archived_reason: cleanOptStr(entry.version_archived_reason),
       status_label: cleanStr(entry.status_label),
       read_only: asBool(entry.read_only),
     });
@@ -1693,10 +1725,6 @@ function setNotice(message: string | null, kind: "warn" | "error" | "ok" = "warn
   noticeBar.textContent = message;
 }
 
-function formatPhase(phase: string): string {
-  return localizePhase(currentLang, phase);
-}
-
 async function copyText(text: string): Promise<boolean> {
   const safeText = sanitizeUiText(text, { multiline: true });
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -1881,24 +1909,311 @@ function appendModuleOption(
   parent.appendChild(opt);
 }
 
-function renderProjectSelect(payload: SourcesViewPayload | null): void {
-  projectSelect.textContent = "";
-  versionSelect.textContent = "";
-  const projects = payload?.projects ?? [];
-  if (projects.length === 0) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = payload
-      ? t(currentLang, "toolbar.noEssays")
-      : t(currentLang, "toolbar.loadingEssays");
-    projectSelect.appendChild(opt);
-    projectSelect.title = "";
-    versionSelectWrap.hidden = true;
-    versionSelect.title = "";
-    syncRefreshBtnDisabled();
+function formatVersionCode(essayId: string): string {
+  const num = parseVersionNumber(essayId);
+  return num !== null ? `V${num}` : essayId;
+}
+
+type VersionStateKind = "current" | "submitted" | "saved";
+
+function classifyVersionState(project: EssayProjectOption): {
+  kind: VersionStateKind;
+  label: string;
+} {
+  if (!isArchivedProject(project)) {
+    return { kind: "current", label: t(currentLang, "version.current") };
+  }
+  if (project.version_archived_reason === "superseded") {
+    return { kind: "saved", label: t(currentLang, "version.saved") };
+  }
+  return { kind: "submitted", label: t(currentLang, "version.submitted") };
+}
+
+function clearToast(): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastEl) {
+    toastEl.hidden = true;
+    toastEl.textContent = "";
+  }
+}
+
+function showToast(message: string): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastEl) {
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    toastTimer = window.setTimeout(() => {
+      toastTimer = null;
+      if (toastEl) {
+        toastEl.hidden = true;
+        toastEl.textContent = "";
+      }
+    }, 2400);
+  }
+  announceStatus(message);
+}
+
+function triggerRefreshSpin(): void {
+  refreshBtn.classList.remove("is-spinning");
+  if (refreshSpinTimer !== null) {
+    window.clearTimeout(refreshSpinTimer);
+    refreshSpinTimer = null;
+  }
+  refreshBtn.classList.add("is-spinning");
+  refreshSpinTimer = window.setTimeout(() => {
+    refreshSpinTimer = null;
+    refreshBtn.classList.remove("is-spinning");
+  }, 420);
+}
+
+function closeVersionPopover(restoreFocus = false): void {
+  if (!versionPopoverOpen && versionPopover.hidden) {
     return;
   }
+  versionPopoverOpen = false;
+  versionCompareOpen = false;
+  versionPopover.hidden = true;
+  versionPopover.textContent = "";
+  versionPickerBtn.setAttribute("aria-expanded", "false");
+  if (restoreFocus && !versionPickerBtn.disabled) {
+    versionPickerBtn.focus();
+  }
+}
 
+async function sendChatHandoff(message: string): Promise<void> {
+  if (!canSendMessage || chatHandoffInFlight) {
+    return;
+  }
+  chatHandoffInFlight = true;
+  try {
+    await app.sendMessage({
+      role: "user",
+      content: [{ type: "text", text: message }],
+    });
+    showToast(t(currentLang, "chat.sent"));
+  } catch {
+    setNotice(t(currentLang, "draft.sendError"), "error");
+  } finally {
+    chatHandoffInFlight = false;
+  }
+}
+
+function buildReviewChangeAskMessage(
+  essayId: string,
+  sectionLabel: string,
+  reason: string,
+  excerpt: string,
+): string {
+  const safeId = sanitizeSingleLine(essayId, 64);
+  const bodyLines: string[] = [];
+  if (sectionLabel) {
+    bodyLines.push(`Section: ${sanitizeSingleLine(sectionLabel, 120)}`);
+  }
+  if (reason) {
+    bodyLines.push(`Reviewer note: ${sanitizeSingleLine(reason, 400)}`);
+  }
+  if (excerpt) {
+    bodyLines.push(`Excerpt: ${sanitizeSingleLine(excerpt, 400)}`);
+  }
+  const overhead = UNTRUSTED_FENCE_OPEN.length + UNTRUSTED_FENCE_CLOSE.length + 2;
+  const maxBodyLen = Math.max(0, MAX_ASK_TOTAL_CHARS - overhead - 160);
+  let body = bodyLines.join("\n");
+  if (body.length > maxBodyLen) {
+    body = `${body.slice(0, Math.max(0, maxBodyLen - 1))}…`;
+  }
+  const prefix =
+    currentLang === "zh-HK"
+      ? `請協助處理論文 ${safeId} 的以下審閱意見：`
+      : currentLang === "zh-CN"
+        ? `请协助处理论文 ${safeId} 的以下审阅意见：`
+        : `Please help address this review note in essay ${safeId}:`;
+  return `${prefix}\n${UNTRUSTED_FENCE_OPEN}\n${body}\n${UNTRUSTED_FENCE_CLOSE}`;
+}
+
+function renderVersionPopover(
+  activeGroup: ModuleProjectGroup,
+  activeVersion: EssayProjectOption,
+): void {
+  versionPopover.textContent = "";
+  const locked = draftSaving || trashInFlight;
+
+  for (const ver of activeGroup.versions) {
+    const state = classifyVersionState(ver);
+    const code = formatVersionCode(ver.essay_id);
+    const isSelected = ver.essay_id === activeVersion.essay_id;
+    const item = el("button", "version-menu-item");
+    item.type = "button";
+    item.setAttribute("role", "menuitemradio");
+    item.setAttribute("aria-checked", String(isSelected));
+    item.dataset.versionId = ver.essay_id;
+    item.disabled = locked;
+
+    const check = el("span", "version-menu-check", isSelected ? "✓" : "");
+    check.setAttribute("aria-hidden", "true");
+    item.appendChild(check);
+    item.appendChild(el("span", "version-menu-code", code));
+
+    const status = el("span", "version-menu-status");
+    if (state.kind === "current") {
+      status.appendChild(buildStatusDot("current"));
+    }
+    status.appendChild(document.createTextNode(state.label));
+    item.appendChild(status);
+
+    item.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeVersionPopover();
+      if (ver.essay_id !== activeVersion.essay_id) {
+        switchSelectedEssay(ver.essay_id);
+      }
+    });
+    versionPopover.appendChild(item);
+  }
+
+  if (canSendMessage) {
+    const sep = document.createElement("hr");
+    sep.className = "version-popover-sep";
+    sep.setAttribute("aria-hidden", "true");
+    versionPopover.appendChild(sep);
+
+    const safeModule = sanitizeSingleLine(activeGroup.module, 64);
+    const currentCode = formatVersionCode(activeGroup.defaultVersion.essay_id);
+
+    const startNewBtn = el("button", "version-menu-item version-menu-action");
+    startNewBtn.type = "button";
+    startNewBtn.setAttribute("role", "menuitem");
+    startNewBtn.dataset.action = "start-new-version";
+    startNewBtn.appendChild(el("span", undefined, t(currentLang, "version.startNew")));
+    const startArrow = el("span", "version-menu-arrow", "↗");
+    startArrow.setAttribute("aria-hidden", "true");
+    startNewBtn.appendChild(startArrow);
+    startNewBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeVersionPopover();
+      void sendChatHandoff(fmtStartNewVersionChat(currentLang, safeModule, currentCode));
+    });
+    versionPopover.appendChild(startNewBtn);
+
+    if (activeGroup.versions.length >= 2) {
+      const compareBtn = el("button", "version-menu-item version-menu-action");
+      compareBtn.type = "button";
+      compareBtn.setAttribute("role", "menuitem");
+      compareBtn.dataset.action = "compare-versions";
+      compareBtn.setAttribute("aria-expanded", String(versionCompareOpen));
+      compareBtn.appendChild(el("span", undefined, t(currentLang, "version.compareAction")));
+      const cmpArrow = el("span", "version-menu-arrow", "↗");
+      cmpArrow.setAttribute("aria-hidden", "true");
+      compareBtn.appendChild(cmpArrow);
+      compareBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        versionCompareOpen = !versionCompareOpen;
+        if (versionCompareOpen) {
+          const defaultB = activeGroup.defaultVersion.essay_id;
+          const defaultA =
+            activeGroup.versions.find((v) => v.essay_id !== defaultB)?.essay_id ??
+            activeGroup.versions[1].essay_id;
+          const validIds = new Set(activeGroup.versions.map((v) => v.essay_id));
+          if (!validIds.has(versionCompareB)) {
+            versionCompareB = defaultB;
+          }
+          if (!validIds.has(versionCompareA) || versionCompareA === versionCompareB) {
+            versionCompareA = defaultA;
+          }
+        }
+        renderVersionPopover(activeGroup, activeVersion);
+      });
+      versionPopover.appendChild(compareBtn);
+
+      if (versionCompareOpen) {
+        const box = el("div", "version-compare-box");
+        const row = el("div", "version-compare-selects");
+
+        const selA = el("select", "version-compare-select");
+        selA.setAttribute("aria-label", t(currentLang, "version.compareFrom"));
+        const selB = el("select", "version-compare-select");
+        selB.setAttribute("aria-label", t(currentLang, "version.compareTo"));
+
+        const populateSelect = (sel: HTMLSelectElement, selectedId: string): void => {
+          for (const ver of activeGroup.versions) {
+            const opt = document.createElement("option");
+            opt.value = ver.essay_id;
+            const st = classifyVersionState(ver);
+            opt.textContent = `${formatVersionCode(ver.essay_id)} · ${st.label}`;
+            opt.selected = ver.essay_id === selectedId;
+            sel.appendChild(opt);
+          }
+        };
+        populateSelect(selA, versionCompareA);
+        populateSelect(selB, versionCompareB);
+
+        const submitBtn = el(
+          "button",
+          "btn btn-primary btn-compact",
+          `${t(currentLang, "version.compareRun")} ↗`,
+        );
+        submitBtn.type = "button";
+        submitBtn.dataset.action = "compare-submit";
+        const syncSubmit = (): void => {
+          submitBtn.disabled = !versionCompareA || !versionCompareB || versionCompareA === versionCompareB;
+        };
+        syncSubmit();
+
+        selA.addEventListener("change", () => {
+          versionCompareA = selA.value;
+          syncSubmit();
+        });
+        selB.addEventListener("change", () => {
+          versionCompareB = selB.value;
+          syncSubmit();
+        });
+        submitBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!versionCompareA || !versionCompareB || versionCompareA === versionCompareB) {
+            return;
+          }
+          const vA = formatVersionCode(versionCompareA);
+          const vB = formatVersionCode(versionCompareB);
+          closeVersionPopover();
+          void sendChatHandoff(fmtCompareVersionsChat(currentLang, safeModule, vA, vB));
+        });
+
+        row.appendChild(selA);
+        row.appendChild(el("span", "version-compare-arrow", "→"));
+        row.appendChild(selB);
+        box.appendChild(row);
+
+        const actions = el("div", "version-compare-actions");
+        actions.appendChild(submitBtn);
+        box.appendChild(actions);
+        versionPopover.appendChild(box);
+      }
+    }
+  }
+}
+
+function resolveActiveProjectSelection(payload: SourcesViewPayload | null): {
+  groups: ModuleProjectGroup[];
+  activeModules: ModuleProjectGroup[];
+  archivedModules: ModuleProjectGroup[];
+  activeGroup: ModuleProjectGroup | null;
+  activeVersion: EssayProjectOption | null;
+} {
+  const projects = payload?.projects ?? [];
+  if (projects.length === 0) {
+    return {
+      groups: [],
+      activeModules: [],
+      archivedModules: [],
+      activeGroup: null,
+      activeVersion: null,
+    };
+  }
   const { groups, activeModules, archivedModules } = groupProjectsByModule(projects);
   const orderedGroups = [...activeModules, ...archivedModules];
   const desiredEssayId = selectedEssayId ?? payload?.active_essay_id ?? null;
@@ -1907,6 +2222,117 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
     orderedGroups[0];
   const activeVersion =
     activeGroup.versions.find((v) => v.essay_id === desiredEssayId) ?? activeGroup.defaultVersion;
+  return { groups, activeModules, archivedModules, activeGroup, activeVersion };
+}
+
+function renderReadOnlyStrip(
+  payload: SourcesViewPayload | null,
+  activeGroup: ModuleProjectGroup | null,
+  activeVersion: EssayProjectOption | null,
+): void {
+  readonlyStrip.textContent = "";
+  const isReadOnlyView = Boolean(
+    payload && (payload.read_only || (activeVersion && isArchivedProject(activeVersion))),
+  );
+  if (!payload || !isReadOnlyView) {
+    readonlyStrip.hidden = true;
+    return;
+  }
+
+  readonlyStrip.hidden = false;
+  const inner = el("div", "readonly-strip-inner");
+  const versionId = activeVersion?.essay_id ?? payload.active_essay_id ?? "";
+  const vCode = versionId ? formatVersionCode(versionId) : "";
+  const stateInfo = activeVersion
+    ? classifyVersionState(activeVersion)
+    : { kind: "submitted" as VersionStateKind, label: t(currentLang, "version.submitted") };
+
+  const labelText = vCode
+    ? fmtViewingReadOnlyStrip(currentLang, vCode, stateInfo.label)
+    : t(currentLang, "badge.readOnly");
+  inner.appendChild(el("span", "readonly-strip-text", labelText));
+
+  const actions = el("div", "readonly-strip-actions");
+  if (canSendMessage && activeGroup && vCode) {
+    const safeModule = sanitizeSingleLine(activeGroup.module, 64);
+    const contBtn = el("button", "btn-text");
+    contBtn.type = "button";
+    contBtn.dataset.action = "continue-from-version";
+    contBtn.textContent = `${fmtContinueFromLabel(currentLang, vCode)} ↗`;
+    contBtn.addEventListener("click", () => {
+      void sendChatHandoff(fmtContinueVersionChat(currentLang, safeModule, vCode));
+    });
+    actions.appendChild(contBtn);
+  }
+
+  const canShowTrash = Boolean(
+    payload.read_only &&
+      payload.active_essay_id &&
+      payload.can_trash_archived &&
+      payload.trash_scope &&
+      payload.trash_state_sha256,
+  );
+  if (canShowTrash && payload.active_essay_id) {
+    const targetId = payload.active_essay_id;
+    const isConfirmOpen = trashConfirmOpenForEssayId === targetId;
+    const trashBtn = el(
+      "button",
+      "btn btn-compact btn-trash-archived",
+      t(currentLang, "trash.button"),
+    );
+    trashBtn.type = "button";
+    trashBtn.dataset.focusKey = "trash-archived-btn";
+    trashBtn.setAttribute("aria-expanded", String(isConfirmOpen));
+    trashBtn.setAttribute("aria-controls", "trash-confirm-strip");
+    trashBtn.disabled = trashInFlight;
+    trashBtn.addEventListener("click", () => {
+      if (trashInFlight) {
+        return;
+      }
+      if (trashConfirmOpenForEssayId === targetId) {
+        trashConfirmOpenForEssayId = null;
+        pendingFocusKey = "trash-archived-btn";
+      } else {
+        trashConfirmOpenForEssayId = targetId;
+        pendingFocusKey = "trash-cancel-btn";
+      }
+      render();
+    });
+    actions.appendChild(trashBtn);
+  }
+
+  if (actions.childNodes.length > 0) {
+    inner.appendChild(actions);
+  }
+  readonlyStrip.appendChild(inner);
+
+  if (canShowTrash && payload.active_essay_id && trashConfirmOpenForEssayId === payload.active_essay_id) {
+    const confirmWrap = el("div", "readonly-strip-confirm");
+    confirmWrap.appendChild(buildTrashConfirmStrip(payload));
+    readonlyStrip.appendChild(confirmWrap);
+  }
+}
+
+function renderProjectSelect(payload: SourcesViewPayload | null): void {
+  projectSelect.textContent = "";
+  const { groups, activeModules, archivedModules, activeGroup, activeVersion } =
+    resolveActiveProjectSelection(payload);
+  if (!activeGroup || !activeVersion) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = payload
+      ? t(currentLang, "toolbar.noEssays")
+      : t(currentLang, "toolbar.loadingEssays");
+    projectSelect.appendChild(opt);
+    projectSelect.title = "";
+    versionPickerWrap.hidden = true;
+    closeVersionPopover();
+    renderReadOnlyStrip(payload, null, null);
+    syncRefreshBtnDisabled();
+    return;
+  }
+
+  const orderedGroups = [...activeModules, ...archivedModules];
   const showTitleInOption = groups.length > 1;
   const useOptGroups = activeModules.length > 0 && archivedModules.length > 0;
 
@@ -1933,42 +2359,28 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
     ? `${activeGroup.module} — ${activeGroup.displayTitle}`
     : activeGroup.module;
 
-  if (activeGroup.versions.length <= 1) {
-    versionSelectWrap.hidden = true;
-    versionSelect.title = "";
-  } else {
-    versionSelectWrap.hidden = false;
-    const hasMixed =
-      activeGroup.versions.some((v) => !isArchivedProject(v)) &&
-      activeGroup.versions.some(isArchivedProject);
-    let activeVersionTooltip = "";
-    for (const ver of activeGroup.versions) {
-      const opt = document.createElement("option");
-      opt.value = ver.essay_id;
-      const verNum = parseVersionNumber(ver.essay_id);
-      const baseLabel = verNum !== null ? `v${verNum}` : ver.essay_id;
-      const archived = isArchivedProject(ver);
-      opt.textContent = archived
-        ? fmtVersionReadOnly(currentLang, baseLabel)
-        : hasMixed
-          ? fmtVersionCurrent(currentLang, baseLabel)
-          : baseLabel;
-      if (ver.essay_id === activeVersion.essay_id) {
-        opt.selected = true;
-        const verTitle = ver.title.trim();
-        const tooltipBase = verTitle ? `${ver.essay_id} — ${verTitle}` : ver.essay_id;
-        const verBadge = archived
-          ? t(currentLang, "badge.readOnly")
-          : hasMixed
-            ? t(currentLang, "toolbar.groupCurrent")
-            : "";
-        activeVersionTooltip = verBadge ? `${tooltipBase} (${verBadge})` : tooltipBase;
-      }
-      versionSelect.appendChild(opt);
-    }
-    versionSelect.title = activeVersionTooltip;
+  const activeState = classifyVersionState(activeVersion);
+  const activeCode = formatVersionCode(activeVersion.essay_id);
+  versionPickerWrap.hidden = false;
+  versionPickerBtn.textContent = "";
+  if (activeState.kind === "current") {
+    versionPickerBtn.appendChild(buildStatusDot("current"));
+  }
+  versionPickerBtn.appendChild(
+    el("span", "version-picker-label", `${activeCode} · ${activeState.label}`),
+  );
+  versionPickerBtn.appendChild(createChevron("version-picker-chevron", 12, 1.6));
+  versionPickerBtn.setAttribute(
+    "aria-label",
+    `${t(currentLang, "toolbar.versionLabel")}: ${activeCode} ${activeState.label}`,
+  );
+  versionPickerBtn.setAttribute("aria-expanded", String(versionPopoverOpen));
+  versionPopover.hidden = !versionPopoverOpen;
+  if (versionPopoverOpen) {
+    renderVersionPopover(activeGroup, activeVersion);
   }
 
+  renderReadOnlyStrip(payload, activeGroup, activeVersion);
   syncRefreshBtnDisabled();
 }
 
@@ -2132,24 +2544,17 @@ function buildTrashConfirmStrip(payload: SourcesViewPayload): HTMLElement {
 }
 
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
-  const hidePhaseAndReview = activeTab === "progress" || activeTab === "draft";
-  const canShowTrash = Boolean(
-    payload.read_only &&
-      payload.active_essay_id &&
-      payload.can_trash_archived &&
-      payload.trash_scope &&
-      payload.trash_state_sha256,
-  );
-  const hasMeta = hidePhaseAndReview
-    ? Boolean(payload.referencing_style_label) || payload.read_only
-    : Boolean(payload.referencing_style_label) ||
-      Boolean(payload.phase) ||
-      payload.read_only ||
-      payload.review_passed !== null;
   const normalizeHeaderText = (value: string): string => value.trim().replace(/\s+/g, " ");
   const titleText = payload.essay_title.trim();
   const questionText = payload.essay_question.trim();
-  if (!titleText && !questionText && !hasMeta) {
+  const styleLabel = payload.referencing_style_label
+    ? localizeReferencingStyle(
+        currentLang,
+        payload.referencing_style,
+        payload.referencing_style_label,
+      )
+    : "";
+  if (!titleText && !questionText && !styleLabel) {
     return null;
   }
   const header = el("section", "essay-header");
@@ -2157,73 +2562,36 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     header.appendChild(el("h2", "essay-title", titleText));
   }
   if (questionText && normalizeHeaderText(questionText) !== normalizeHeaderText(titleText)) {
-    header.appendChild(el("p", "essay-question", questionText));
-  }
-  if (hasMeta) {
-    const meta = el("div", "essay-meta");
-    const textItems: string[] = [];
-    if (payload.referencing_style_label) {
-      textItems.push(
-        localizeReferencingStyle(
-          currentLang,
-          payload.referencing_style,
-          payload.referencing_style_label,
-        ),
-      );
-    }
-    if (!hidePhaseAndReview && payload.phase) {
-      textItems.push(formatPhase(payload.phase));
-    }
-    textItems.forEach((item, index) => {
-      if (index > 0) {
-        meta.appendChild(el("span", "essay-meta-sep", "·"));
-      }
-      meta.appendChild(el("span", undefined, item));
-    });
-    if (payload.read_only) {
-      meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.readOnly")));
-    }
-    if (canShowTrash && payload.active_essay_id) {
-      const targetId = payload.active_essay_id;
-      const isConfirmOpen = trashConfirmOpenForEssayId === targetId;
-      const trashBtn = el(
+    const qWrap = el("div", "essay-question-wrap");
+    const essayKey = payload.active_essay_id ?? "";
+    const isLong = questionText.length > 110;
+    const isExpanded = briefExpandedForEssayId === essayKey;
+    const qEl = el(
+      "p",
+      isLong && !isExpanded ? "essay-question essay-question-clamped" : "essay-question",
+      questionText,
+    );
+    qWrap.appendChild(qEl);
+    if (isLong) {
+      const toggleBtn = el(
         "button",
-        "btn btn-compact btn-trash-archived",
-        t(currentLang, "trash.button"),
+        "brief-toggle",
+        isExpanded ? t(currentLang, "stepper.less") : t(currentLang, "stepper.more"),
       );
-      trashBtn.type = "button";
-      trashBtn.dataset.focusKey = "trash-archived-btn";
-      trashBtn.setAttribute("aria-expanded", String(isConfirmOpen));
-      trashBtn.setAttribute("aria-controls", "trash-confirm-strip");
-      trashBtn.disabled = trashInFlight;
-      trashBtn.addEventListener("click", () => {
-        if (trashInFlight) {
-          return;
-        }
-        if (trashConfirmOpenForEssayId === targetId) {
-          trashConfirmOpenForEssayId = null;
-          pendingFocusKey = "trash-archived-btn";
-        } else {
-          trashConfirmOpenForEssayId = targetId;
-          pendingFocusKey = "trash-cancel-btn";
-        }
+      toggleBtn.type = "button";
+      toggleBtn.setAttribute("aria-expanded", String(isExpanded));
+      toggleBtn.addEventListener("click", () => {
+        briefExpandedForEssayId = isExpanded ? null : essayKey;
         render();
       });
-      meta.appendChild(trashBtn);
+      qWrap.appendChild(toggleBtn);
     }
-    if (!hidePhaseAndReview && payload.review_passed !== null) {
-      if (!payload.review_is_current) {
-        meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.reviewOutdated")));
-      } else if (payload.review_passed) {
-        meta.appendChild(el("span", "pill pill-cited", t(currentLang, "badge.reviewPassed")));
-      } else {
-        meta.appendChild(el("span", "pill pill-danger", t(currentLang, "badge.reviewNotes")));
-      }
-    }
+    header.appendChild(qWrap);
+  }
+  if (styleLabel) {
+    const meta = el("div", "essay-meta");
+    meta.appendChild(el("span", undefined, styleLabel));
     header.appendChild(meta);
-    if (canShowTrash && payload.active_essay_id && trashConfirmOpenForEssayId === payload.active_essay_id) {
-      header.appendChild(buildTrashConfirmStrip(payload));
-    }
   }
   return header;
 }
@@ -2581,22 +2949,6 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   return article;
 }
 
-function tonePillClass(tone: ActivityTone): string {
-  if (tone === "ok") {
-    return "pill pill-cited";
-  }
-  if (tone === "info") {
-    return "pill pill-planned";
-  }
-  if (tone === "warn") {
-    return "pill pill-warning";
-  }
-  if (tone === "danger") {
-    return "pill pill-danger";
-  }
-  return "pill pill-unused";
-}
-
 function defaultFlowSelection(activity: ActivityViewPayload): FlowSelection {
   if (activity.events.some((ev) => ev.kind === "review_round")) {
     return { kind: "node", id: "reviewer" };
@@ -2623,80 +2975,60 @@ function selectFlow(
   next: FlowSelection,
   eventId: string | null = null,
   focusKey: string | null = null,
+  scrollToDetail = false,
 ): void {
   flowSelection = next;
   selectedEventId = eventId;
   pendingFocusKey = focusKey;
   render();
+  if (scrollToDetail && window.innerWidth < 900) {
+    const detail = contentEl.querySelector<HTMLElement>(".detail-panel");
+    if (detail && typeof detail.scrollIntoView === "function") {
+      const reduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      detail.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+    }
+  }
 }
 
-function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "flow-svg");
-  svg.setAttribute("viewBox", "0 0 940 216");
-  svg.setAttribute("aria-hidden", "true");
-
-  const defs = document.createElementNS(ns, "defs");
-  const markerTones: Array<{ id: string; color: string }> = [
-    { id: "neutral", color: "var(--ui-border-primary)" },
-    { id: "ok", color: "var(--ui-text-success)" },
-    { id: "info", color: "var(--ui-text-info)" },
-    { id: "warn", color: "var(--ui-text-warning)" },
-    { id: "danger", color: "var(--ui-text-danger)" },
+function formatShortStepTime(rawTs: string): string {
+  const cleaned = rawTs.trim();
+  if (!cleaned) {
+    return "";
+  }
+  const parsed = new Date(cleaned);
+  if (Number.isNaN(parsed.getTime())) {
+    return cleaned.slice(0, 16);
+  }
+  const now = new Date();
+  if (
+    parsed.getUTCFullYear() === now.getUTCFullYear() &&
+    parsed.getUTCMonth() === now.getUTCMonth() &&
+    parsed.getUTCDate() === now.getUTCDate()
+  ) {
+    return t(currentLang, "version.today");
+  }
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
   ];
-  for (const mt of markerTones) {
-    const marker = document.createElementNS(ns, "marker");
-    marker.setAttribute("id", `flow-arrow-${mt.id}`);
-    marker.setAttribute("viewBox", "0 0 10 10");
-    marker.setAttribute("refX", "8");
-    marker.setAttribute("refY", "5");
-    marker.setAttribute("markerWidth", "6");
-    marker.setAttribute("markerHeight", "6");
-    marker.setAttribute("orient", "auto-start-reverse");
-    const head = document.createElementNS(ns, "path");
-    head.setAttribute("d", "M 1 1.5 L 8.5 5 L 1 8.5 z");
-    head.setAttribute("fill", mt.color);
-    marker.appendChild(head);
-    defs.appendChild(marker);
+  const day = parsed.getUTCDate();
+  const mon = months[parsed.getUTCMonth()] ?? "";
+  if (currentLang === "zh-HK" || currentLang === "zh-CN") {
+    return `${parsed.getUTCMonth() + 1}月${day}日`;
   }
-  svg.appendChild(defs);
-
-  const paths: Record<string, string> = {
-    you_to_writer: "M 168 94 L 201 94",
-    writer_to_fact_check: "M 357 94 L 390 94",
-    fact_check_to_reviewer: "M 546 94 L 579 94",
-    reviewer_to_final: "M 735 94 L 768 94",
-    reviewer_to_writer: "M 659 142 C 659 196, 281 196, 281 145",
-  };
-
-  for (const edge of edges) {
-    if (!Object.prototype.hasOwnProperty.call(paths, edge.edge_id)) {
-      continue;
-    }
-    const d = paths[edge.edge_id];
-    const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
-    const isLoop = edge.edge_id === "reviewer_to_writer";
-    const classes = ["flow-edge-path"];
-    if (isLoop) {
-      classes.push("flow-edge-path-loop");
-    }
-    if (edge.tone !== "neutral") {
-      classes.push(`flow-edge-path-${edge.tone}`);
-    }
-    if (!edge.active && !isSelected) {
-      classes.push("flow-edge-path-inactive");
-    }
-    if (isSelected) {
-      classes.push("flow-edge-path-selected");
-    }
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    path.setAttribute("class", classes.join(" "));
-    path.setAttribute("marker-end", `url(#flow-arrow-${edge.tone})`);
-    svg.appendChild(path);
-  }
-  return svg;
+  return `${day} ${mon}`;
 }
 
 interface DecisionAiSummary {
@@ -2750,201 +3082,303 @@ function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
   };
 }
 
-function buildFlowGraph(
+function latestTimestampForStep(activity: ActivityViewPayload, nodeId: FlowNodeId): string {
+  const matching =
+    nodeId === "final"
+      ? activity.events.filter((ev) => ev.kind === "final_ready")
+      : activity.events.filter((ev) => ev.sender_role === nodeId);
+  for (let i = matching.length - 1; i >= 0; i -= 1) {
+    if (matching[i].timestamp) {
+      return formatShortStepTime(matching[i].timestamp);
+    }
+  }
+  return "";
+}
+
+function buildVerticalStepper(
   payload: SourcesViewPayload,
   activity: ActivityViewPayload,
   selection: FlowSelection,
 ): HTMLElement {
   const decisionAi = summarizeDecisionAi(payload);
-  const frame = el("div", "flow-frame");
-  const scroll = el("div", "flow-scroll");
-  const canvas = el("div", "flow-canvas");
-  canvas.setAttribute("role", "group");
-  canvas.setAttribute("aria-label", t(currentLang, "flow.ariaLabel"));
-
-  canvas.appendChild(createFlowSvg(activity.flow_edges, selection));
-
-  const edgePositions: Record<string, { left: number; top: number }> = {
-    you_to_writer: { left: 186, top: 14 },
-    writer_to_fact_check: { left: 375, top: 14 },
-    fact_check_to_reviewer: { left: 564, top: 14 },
-    reviewer_to_final: { left: 753, top: 14 },
-    reviewer_to_writer: { left: 470, top: 178 },
-  };
-  for (const edge of activity.flow_edges) {
-    if (!Object.prototype.hasOwnProperty.call(edgePositions, edge.edge_id)) {
-      continue;
-    }
-    const pos = edgePositions[edge.edge_id];
-    const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
-    const classes = ["flow-edge-pill"];
-    if (edge.tone !== "neutral") {
-      classes.push(`flow-edge-pill-${edge.tone}`);
-    }
-    if (isSelected) {
-      classes.push("flow-edge-pill-selected");
-    }
-    const focusKey = `edge:${edge.edge_id}`;
-    const localEdgeLabel = localizeKnownText(currentLang, edge.label || edge.edge_id);
-    const pill = el("button", classes.join(" "), localEdgeLabel);
-    pill.type = "button";
-    pill.dataset.edgeId = edge.edge_id;
-    pill.dataset.focusKey = focusKey;
-    pill.style.left = `${pos.left}px`;
-    pill.style.top = `${pos.top}px`;
-    pill.setAttribute("aria-pressed", String(isSelected));
-    pill.setAttribute(
-      "aria-label",
-      fmtEdgeAriaLabel(
-        currentLang,
-        t(currentLang, `flow.node.${edge.from_node}`),
-        t(currentLang, `flow.node.${edge.to_node}`),
-        edge.label,
-      ),
-    );
-    pill.addEventListener("click", () => {
-      const defaultEv =
-        edge.event_ids.length > 0 ? edge.event_ids[edge.event_ids.length - 1] : null;
-      selectFlow({ kind: "edge", id: edge.edge_id }, defaultEv, focusKey);
-    });
-    canvas.appendChild(pill);
-  }
+  const list = el("ol", "stepper");
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", t(currentLang, "flow.ariaLabel"));
 
   const roleById = new Map<string, ActivityRoleSummary>();
   for (const role of activity.roles) {
     roleById.set(role.role_id, role);
   }
+  const edgeById = new Map<string, ActivityFlowEdge>();
+  for (const edge of activity.flow_edges) {
+    edgeById.set(edge.edge_id, edge);
+  }
 
+  const loopEdge = edgeById.get("reviewer_to_writer");
+  const hasLoopBack = Boolean(loopEdge?.active);
+  const reviewRounds = activity.events.filter((ev) => ev.kind === "review_round");
+  const checkedDraftNum = reviewRounds.length > 0 ? activity.latest_draft_number : null;
   const primaryDocx = activity.readiness.deliverables[0]?.filename ?? "";
-  const nodes: Array<{
+
+  const steps: Array<{
     id: FlowNodeId;
-    left: number;
     title: string;
-    ariaLabel?: string;
-    tooltip?: string;
-    subtitle?: string;
-    badge: string;
+    tooltip: string;
+    status: string;
     tone: ActivityTone;
-    tag?: string;
-    tagTooltip?: string;
+    time: string;
+    meta?: string;
+    loopNote?: string;
   }> = [
     {
       id: "you",
-      left: 16,
       title: t(currentLang, "flow.node.you"),
       tooltip: t(currentLang, "flow.desc.you"),
-      badge: localizeKnownText(currentLang, roleById.get("you")?.status_label || "Ready to approve"),
+      status: localizeKnownText(currentLang, roleById.get("you")?.status_label || "Ready to approve"),
       tone: roleById.get("you")?.tone || "neutral",
+      time: latestTimestampForStep(activity, "you"),
     },
     {
       id: "writer",
-      left: 205,
       title: t(currentLang, "flow.node.writer"),
       tooltip: t(currentLang, "flow.desc.writer"),
-      badge: localizeKnownText(
+      status: localizeKnownText(
         currentLang,
         roleById.get("writer")?.status_label || "Waiting for plan",
       ),
       tone: roleById.get("writer")?.tone || "neutral",
+      time: latestTimestampForStep(activity, "writer"),
     },
     {
       id: "fact_check",
-      left: 394,
       title: t(currentLang, "flow.node.fact_check"),
       tooltip: decisionAi.hasDecisionAi
         ? t(currentLang, "flow.desc.fact_check_ai")
         : t(currentLang, "flow.desc.fact_check_no_ai"),
-      badge: localizeKnownText(
+      status: localizeKnownText(
         currentLang,
         roleById.get("fact_check")?.status_label || "Waiting for draft",
       ),
       tone: roleById.get("fact_check")?.tone || "neutral",
-      tag: decisionAi.hasDecisionAi
-        ? t(currentLang, "badge.secondCheck")
+      time: latestTimestampForStep(activity, "fact_check"),
+      meta: decisionAi.hasDecisionAi
+        ? t(currentLang, "stepper.decisionModel")
         : t(currentLang, "badge.noAi"),
-      tagTooltip: decisionAi.hasDecisionAi
-        ? t(currentLang, "flow.desc.fact_check_ai")
-        : t(currentLang, "flow.desc.fact_check_no_ai"),
     },
     {
       id: "reviewer",
-      left: 583,
       title: t(currentLang, "flow.node.reviewer"),
-      ariaLabel: t(currentLang, "flow.node.reviewerFull"),
       tooltip: t(currentLang, "flow.desc.reviewer"),
-      badge: localizeKnownText(
+      status: localizeKnownText(
         currentLang,
         roleById.get("reviewer")?.status_label || "Waiting for checks",
       ),
       tone: roleById.get("reviewer")?.tone || "neutral",
-      tag: t(currentLang, "badge.separateReadOnly"),
-      tagTooltip: t(currentLang, "flow.desc.reviewer"),
+      time: latestTimestampForStep(activity, "reviewer"),
+      meta: fmtReviewerMetaLine(currentLang, checkedDraftNum),
+      loopNote: hasLoopBack ? `↩ ${t(currentLang, "stepper.sentBackToWriter")}` : undefined,
     },
     {
       id: "final",
-      left: 772,
       title: t(currentLang, "flow.node.final"),
-      subtitle: primaryDocx || undefined,
       tooltip: localizeKnownText(currentLang, activity.readiness.headline),
-      badge: localizeKnownText(currentLang, activity.readiness.status_label),
+      status: localizeKnownText(currentLang, activity.readiness.status_label),
       tone: activity.readiness.tone,
+      time: latestTimestampForStep(activity, "final"),
+      meta: primaryDocx || undefined,
     },
   ];
 
-  for (const node of nodes) {
-    const isSelected = selection.kind === "node" && selection.id === node.id;
-    const classes = ["flow-node"];
-    if (node.id === "reviewer") {
-      classes.push("flow-node-reviewer");
-    }
-    if (isSelected) {
-      classes.push("flow-node-selected");
-    }
-    const focusKey = `node:${node.id}`;
-    const card = el("button", classes.join(" "));
-    card.type = "button";
-    card.dataset.nodeId = node.id;
-    card.dataset.focusKey = focusKey;
-    card.style.left = `${node.left}px`;
-    card.setAttribute("aria-pressed", String(isSelected));
-    if (node.ariaLabel) {
-      card.setAttribute("aria-label", `${node.ariaLabel}: ${node.badge}`);
-    }
-    if (node.tooltip) {
-      card.title = node.tooltip;
-    }
+  for (const step of steps) {
+    const li = el("li", "stepper-item");
+    const isSelected = selection.kind === "node" && selection.id === step.id;
+    const focusKey = `node:${step.id}`;
+    const btn = el("button", isSelected ? "stepper-btn stepper-btn-selected" : "stepper-btn");
+    btn.type = "button";
+    btn.dataset.nodeId = step.id;
+    btn.dataset.focusKey = focusKey;
+    btn.setAttribute("aria-pressed", String(isSelected));
+    btn.title = step.tooltip;
 
-    const head = el("div", "flow-node-head");
-    if (node.tag) {
-      const tagEl = el("span", "flow-node-tag", node.tag);
-      if (node.tagTooltip) {
-        tagEl.title = node.tagTooltip;
+    const rail = el("span", "stepper-rail");
+    rail.setAttribute("aria-hidden", "true");
+    rail.appendChild(el("span", `step-dot step-dot-${step.tone}`));
+    btn.appendChild(rail);
+
+    const body = el("span", "stepper-body");
+    const mainRow = el("span", "stepper-main");
+    mainRow.appendChild(el("span", "stepper-title", step.title));
+    const statusCls =
+      step.tone === "danger"
+        ? "stepper-status stepper-status-danger"
+        : step.tone === "neutral"
+          ? "stepper-status stepper-status-neutral"
+          : "stepper-status";
+    mainRow.appendChild(el("span", statusCls, step.status));
+    if (step.time) {
+      mainRow.appendChild(el("span", "stepper-time", step.time));
+    }
+    body.appendChild(mainRow);
+
+    if (step.meta || step.loopNote) {
+      const metaRow = el("span", "stepper-meta");
+      if (step.meta) {
+        metaRow.appendChild(el("span", undefined, step.meta));
       }
-      head.appendChild(tagEl);
+      if (step.loopNote) {
+        metaRow.appendChild(el("span", "stepper-loop", step.loopNote));
+      }
+      body.appendChild(metaRow);
     }
-    head.appendChild(el("span", "flow-node-title", node.title));
-    if (node.subtitle) {
-      const subEl = el("p", "flow-node-sub", node.subtitle);
-      subEl.title = node.subtitle;
-      head.appendChild(subEl);
-    }
-    card.appendChild(head);
 
-    const badgeClasses = ["flow-node-badge"];
-    if (node.tone !== "neutral") {
-      badgeClasses.push(`flow-node-badge-${node.tone}`);
-    }
-    card.appendChild(el("span", badgeClasses.join(" "), node.badge));
-
-    card.addEventListener("click", () => {
-      selectFlow({ kind: "node", id: node.id }, null, focusKey);
+    btn.appendChild(body);
+    btn.addEventListener("click", () => {
+      selectFlow({ kind: "node", id: step.id }, null, focusKey, true);
     });
-    canvas.appendChild(card);
+    li.appendChild(btn);
+    list.appendChild(li);
   }
+  return list;
+}
 
-  scroll.appendChild(canvas);
-  frame.appendChild(scroll);
-  return frame;
+function clearDraftFlash(): void {
+  if (draftFlashTimer !== null) {
+    window.clearTimeout(draftFlashTimer);
+    draftFlashTimer = null;
+  }
+  draftFlashKey = null;
+}
+
+function normalizeMatchText(raw: string): string {
+  return raw
+    .replace(/[“”"']/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function findMatchingDraftSentence(
+  payload: DraftViewPayload,
+  excerpt: string,
+): DraftSentenceView | null {
+  const needle = normalizeMatchText(excerpt);
+  let firstFlagged: DraftSentenceView | null = null;
+  let firstSentence: DraftSentenceView | null = null;
+  let bestWordMatch: { sent: DraftSentenceView; score: number } | null = null;
+  const needleWords = needle
+    .split(/\s+/)
+    .filter((w) => w.length >= 4);
+
+  for (const para of payload.paragraphs) {
+    for (const sent of para.sentences) {
+      if (!firstSentence) {
+        firstSentence = sent;
+      }
+      if (!firstFlagged && sent.notes.length > 0) {
+        firstFlagged = sent;
+      }
+      if (!needle) {
+        continue;
+      }
+      const hay = normalizeMatchText(`${sent.display_text} ${sent.prose_text}`);
+      if (hay.includes(needle)) {
+        return sent;
+      }
+      if (needleWords.length > 0) {
+        let hits = 0;
+        for (const w of needleWords) {
+          if (hay.includes(w)) {
+            hits += 1;
+          }
+        }
+        if (hits > 0 && (!bestWordMatch || hits > bestWordMatch.score)) {
+          bestWordMatch = { sent, score: hits };
+        }
+      }
+    }
+  }
+  return bestWordMatch?.sent ?? firstFlagged ?? firstSentence;
+}
+
+function triggerDraftSentenceFlash(sectionId: string, sentenceId: string): void {
+  clearDraftFlash();
+  draftFlashKey = { sectionId, sentenceId };
+  draftFlashTimer = window.setTimeout(() => {
+    draftFlashTimer = null;
+    draftFlashKey = null;
+    const flashed = contentEl.querySelectorAll<HTMLElement>(".draft-sent-flash");
+    for (const node of flashed) {
+      node.classList.remove("draft-sent-flash");
+    }
+  }, 1200);
+}
+
+function scrollFlashedDraftSentence(): void {
+  if (!draftFlashKey) {
+    return;
+  }
+  const focusKey = `draft-sent:${draftFlashKey.sectionId}:${draftFlashKey.sentenceId}`;
+  for (const node of contentEl.querySelectorAll<HTMLElement>("[data-focus-key]")) {
+    if (node.dataset.focusKey === focusKey) {
+      if (typeof node.scrollIntoView === "function") {
+        const reduced =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        node.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+      }
+      break;
+    }
+  }
+}
+
+function applyPendingDraftJump(): boolean {
+  if (!pendingDraftJump || !draftPayload || activeTab !== "draft") {
+    return false;
+  }
+  const target = pendingDraftJump;
+  const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+  const secNeedle = normalizeMatchText(target.sectionLabel);
+  if (secNeedle && draftPayload.sections.length > 0) {
+    const matchedSec =
+      draftPayload.sections.find((s) => normalizeMatchText(s.heading) === secNeedle) ??
+      draftPayload.sections.find((s) => normalizeMatchText(s.heading).includes(secNeedle));
+    if (matchedSec && draftPayload.selected_section_id !== matchedSec.section_id) {
+      draftSectionId = matchedSec.section_id;
+      void fetchDraftState(targetEssay, {
+        sectionId: matchedSec.section_id,
+        flaggedOnly: false,
+        query: "",
+      });
+      return true;
+    }
+  }
+  const matchedSent = findMatchingDraftSentence(draftPayload, target.excerpt);
+  pendingDraftJump = null;
+  if (matchedSent) {
+    triggerDraftSentenceFlash(matchedSent.section_id, matchedSent.sentence_id);
+  }
+  return false;
+}
+
+function jumpToDraftTarget(sectionLabel: string, excerpt: string): void {
+  pendingDraftJump = { sectionLabel, excerpt };
+  cancelDraftSearch();
+  draftQuery = "";
+  draftFlaggedOnly = false;
+  draftSelectedKey = null;
+  activeTab = "draft";
+  if (!trashInFlight) {
+    setNotice(null);
+  }
+  const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+  if (draftStale || !draftPayload || draftEssayId !== (targetEssay ?? null)) {
+    void fetchDraftState(targetEssay, { flaggedOnly: false, query: "" });
+    return;
+  }
+  if (!applyPendingDraftJump()) {
+    render();
+    scrollFlashedDraftSentence();
+  }
 }
 
 function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement {
@@ -2998,122 +3432,170 @@ function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement
   return list;
 }
 
-function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
+function buildReviewRoundDetail(
+  payload: SourcesViewPayload,
+  activity: ActivityViewPayload,
+  ev: ActivityTimelineEvent,
+): HTMLElement {
   const wrap = el("div", "detail-section");
-  const statusRow = el("div", "detail-badges");
-  if (ev.draft_match_label) {
-    statusRow.appendChild(
-      el(
-        "span",
-        ev.draft_is_current ? "pill pill-cited" : "pill pill-warning",
-        localizeKnownText(currentLang, ev.draft_match_label),
-      ),
-    );
-  }
-  if (ev.status_label) {
-    statusRow.appendChild(
-      el("span", tonePillClass(ev.tone), localizeKnownText(currentLang, ev.status_label)),
-    );
-  }
-  const sepPill = el("span", "pill pill-planned", t(currentLang, "badge.separateReadOnly"));
-  sepPill.title = t(currentLang, "flow.desc.reviewer");
-  statusRow.appendChild(sepPill);
-  wrap.appendChild(statusRow);
-
-  if (ev.examiner_summary) {
-    wrap.appendChild(el("p", "detail-summary", localizeKnownText(currentLang, ev.examiner_summary)));
-  }
+  const essayId = payload.active_essay_id ?? "";
 
   if (ev.requested_changes.length > 0) {
     const changesBlock = el("div", "detail-section");
-    changesBlock.appendChild(el("h4", "section-label", t(currentLang, "detail.changesHeading")));
+    changesBlock.appendChild(el("h4", "section-label", t(currentLang, "stepper.needsAttention")));
+    const list = el("div", "attention-list");
     for (const ch of ev.requested_changes) {
-      const card = el(
-        "div",
-        ch.severity === "blocker" ? "change-card change-card-blocker" : "change-card",
-      );
-      const head = el("div", "detail-badges");
-      head.appendChild(
-        el(
-          "span",
-          ch.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
-          ch.severity === "blocker"
-            ? t(currentLang, "badge.needsUpdating")
-            : t(currentLang, "badge.suggestion"),
-        ),
-      );
+      const item = el("div", "attention-item");
       if (ch.section_label) {
-        head.appendChild(el("span", "bullet-meta", ch.section_label));
+        item.appendChild(el("div", "attention-section", ch.section_label));
       }
-      card.appendChild(head);
       if (ch.reason) {
-        const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", t(currentLang, "detail.why")));
-        p.appendChild(document.createTextNode(localizeKnownText(currentLang, ch.reason)));
-        card.appendChild(p);
+        item.appendChild(
+          el("p", "attention-reason", localizeKnownText(currentLang, ch.reason)),
+        );
       }
       if (ch.excerpt) {
-        card.appendChild(el("blockquote", "excerpt-quote", ch.excerpt));
+        item.appendChild(el("blockquote", "attention-quote", `“${ch.excerpt}”`));
       }
       if (ch.suggested_action) {
-        const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", t(currentLang, "detail.suggestedUpdate")));
+        const p = el("p", "attention-suggested");
+        p.appendChild(document.createTextNode(t(currentLang, "stepper.suggestedPrefix")));
         p.appendChild(document.createTextNode(ch.suggested_action));
-        card.appendChild(p);
+        item.appendChild(p);
       }
-      changesBlock.appendChild(card);
+      const actions = el("div", "attention-actions");
+      const showBtn = el("button", "btn-text", t(currentLang, "stepper.showInDraft"));
+      showBtn.type = "button";
+      showBtn.dataset.action = "show-in-draft";
+      showBtn.addEventListener("click", () => {
+        jumpToDraftTarget(ch.section_label, ch.excerpt || ch.reason);
+      });
+      actions.appendChild(showBtn);
+
+      if (canSendMessage && !payload.read_only && essayId) {
+        const askBtn = el(
+          "button",
+          "btn-text btn-text-secondary",
+          t(currentLang, "stepper.askInChat"),
+        );
+        askBtn.type = "button";
+        askBtn.dataset.action = "ask-review-change";
+        askBtn.addEventListener("click", () => {
+          void sendChatHandoff(
+            buildReviewChangeAskMessage(essayId, ch.section_label, ch.reason, ch.excerpt),
+          );
+        });
+        actions.appendChild(askBtn);
+      }
+      item.appendChild(actions);
+      list.appendChild(item);
     }
+    changesBlock.appendChild(list);
     wrap.appendChild(changesBlock);
   }
 
+  if (ev.examiner_summary) {
+    if (wrap.childNodes.length > 0) {
+      wrap.appendChild(el("hr", "detail-divider"));
+    }
+    const summaryBlock = el("div", "detail-section");
+    summaryBlock.appendChild(el("h4", "section-label", t(currentLang, "stepper.reviewerSummary")));
+    summaryBlock.appendChild(
+      el("p", "detail-summary", localizeKnownText(currentLang, ev.examiner_summary)),
+    );
+    wrap.appendChild(summaryBlock);
+  }
+
   if (ev.claim_checks.length > 0) {
-    const claimsBlock = el("div", "detail-section");
-    claimsBlock.appendChild(el("h4", "section-label", t(currentLang, "detail.claimByClaim")));
+    if (wrap.childNodes.length > 0) {
+      wrap.appendChild(el("hr", "detail-divider"));
+    }
+    const needsRevCount = ev.claim_checks.filter(
+      (cc) => cc.status_label === "Needs revision",
+    ).length;
+    const details = el("details", "disclosure claim-disclosure");
+    details.appendChild(
+      el(
+        "summary",
+        "details-summary",
+        fmtClaimCheckDisclosure(currentLang, ev.claim_checks.length, needsRevCount),
+      ),
+    );
+    const list = el("div", "claim-list");
     for (const cc of ev.claim_checks) {
-      const card = el("div", "claim-card");
-      const head = el("div", "detail-badges");
-      const statusPillClass =
+      const row = el("div", "claim-row");
+      const meta = el("div", "claim-row-meta");
+      const dotTone: ActivityTone =
         cc.status_label === "Supported"
-          ? "pill pill-cited"
+          ? "ok"
           : cc.status_label === "Advisory"
-            ? "pill pill-planned"
-            : "pill pill-warning";
-      const statusPillText =
+            ? "info"
+            : "warn";
+      const statusText =
         cc.status_label === "Supported"
           ? t(currentLang, "badge.supported")
           : cc.status_label === "Advisory"
             ? t(currentLang, "badge.advisory")
             : t(currentLang, "badge.needsRevision");
-      head.appendChild(el("span", statusPillClass, statusPillText));
+      meta.appendChild(buildInlineStatus(dotTone, statusText));
       if (cc.source_id) {
-        head.appendChild(el("span", "pill pill-mono", `@${cc.source_id}`));
+        meta.appendChild(el("span", "cite-key-mono", `@${cc.source_id}`));
       }
       if (cc.section_label) {
-        head.appendChild(el("span", "bullet-meta", cc.section_label));
+        meta.appendChild(el("span", "bullet-meta", cc.section_label));
       }
-      card.appendChild(head);
+      row.appendChild(meta);
       if (cc.essay_claim) {
-        const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", `${t(currentLang, "card.inYourDraft")} `));
-        p.appendChild(document.createTextNode(cc.essay_claim));
-        card.appendChild(p);
+        row.appendChild(el("p", undefined, cc.essay_claim));
       }
       if (cc.source_says) {
         const p = document.createElement("p");
         p.appendChild(el("strong", "review-label", `${t(currentLang, "card.paperSays")} `));
         p.appendChild(document.createTextNode(cc.source_says));
-        card.appendChild(p);
+        row.appendChild(p);
       }
       if (cc.suggested_fix) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", t(currentLang, "detail.suggestedUpdate")));
+        p.appendChild(el("strong", "review-label", t(currentLang, "stepper.suggestedPrefix")));
         p.appendChild(document.createTextNode(cc.suggested_fix));
-        card.appendChild(p);
+        row.appendChild(p);
       }
-      claimsBlock.appendChild(card);
+      list.appendChild(row);
     }
-    wrap.appendChild(claimsBlock);
+    details.appendChild(list);
+    wrap.appendChild(details);
   }
+
+  if (wrap.childNodes.length > 0) {
+    wrap.appendChild(el("hr", "detail-divider"));
+  }
+  const finalRow = el("div", "final-status-row");
+  const finalLeft = el("div", "final-status-left");
+  finalLeft.appendChild(el("span", "final-status-label", t(currentLang, "flow.node.final")));
+  finalLeft.appendChild(buildStatusDot(activity.readiness.is_ready ? "ok" : "neutral"));
+  finalLeft.appendChild(
+    el(
+      "span",
+      "final-status-text",
+      activity.readiness.is_ready
+        ? t(currentLang, "stepper.ready")
+        : fmtFinalWordNotReady(currentLang, ev.requested_changes.length),
+    ),
+  );
+  finalRow.appendChild(finalLeft);
+  if (activity.readiness.is_ready && !payload.read_only && canSendMessage && essayId) {
+    const compileBtn = el(
+      "button",
+      "btn-text",
+      `${t(currentLang, "stepper.compileInChat")} ↗`,
+    );
+    compileBtn.type = "button";
+    compileBtn.addEventListener("click", () => {
+      void sendChatHandoff(buildDraftExportMessage(currentLang, essayId));
+    });
+    finalRow.appendChild(compileBtn);
+  }
+  wrap.appendChild(finalRow);
   return wrap;
 }
 
@@ -3121,15 +3603,13 @@ function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
   const toneClass =
     ev.tone === "warn" || ev.tone === "danger"
       ? "activity-item activity-item-warn"
-      : ev.tone === "ok"
-        ? "activity-item activity-item-ok"
-        : "activity-item";
+      : "activity-item";
   const card = el("div", toneClass);
   const head = el("div", "activity-item-head");
   head.appendChild(el("span", "activity-item-title", localizeKnownText(currentLang, ev.title)));
   if (ev.status_label) {
     head.appendChild(
-      el("span", tonePillClass(ev.tone), localizeKnownText(currentLang, ev.status_label)),
+      buildInlineStatus(ev.tone, localizeKnownText(currentLang, ev.status_label)),
     );
   }
   card.appendChild(head);
@@ -3156,7 +3636,7 @@ function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
     card.appendChild(buildDeliverablesList(ev.deliverables));
   }
   if (ev.timestamp) {
-    card.appendChild(el("div", "activity-item-meta", ev.timestamp));
+    card.appendChild(el("div", "activity-item-meta", formatShortStepTime(ev.timestamp)));
   }
   return card;
 }
@@ -3219,16 +3699,22 @@ function buildSelectedDetailPanel(
     }
   }
 
-  const header = el("div", "detail-header");
-  const titleGroup = el("div", "detail-title-group");
-  titleGroup.appendChild(el("h3", "detail-title", heading));
-  header.appendChild(titleGroup);
-  if (badgeText && !isReviewView) {
-    const badges = el("div", "detail-badges");
-    badges.appendChild(el("span", tonePillClass(badgeTone), badgeText));
-    header.appendChild(badges);
+  if (!isReviewView) {
+    const header = el("div", "detail-header");
+    header.appendChild(el("h3", "detail-title", heading));
+    if (badgeText) {
+      const statusInline = el(
+        "span",
+        badgeTone === "danger"
+          ? "detail-status-inline detail-status-inline-danger"
+          : "detail-status-inline",
+      );
+      statusInline.appendChild(buildStatusDot(badgeTone));
+      statusInline.appendChild(document.createTextNode(badgeText));
+      header.appendChild(statusInline);
+    }
+    panel.appendChild(header);
   }
-  panel.appendChild(header);
 
   if (isFactCheckView) {
     const decisionAi = summarizeDecisionAi(payload);
@@ -3291,7 +3777,7 @@ function buildSelectedDetailPanel(
       }
       panel.appendChild(selector);
     }
-    panel.appendChild(buildReviewRoundDetail(activeEvent));
+    panel.appendChild(buildReviewRoundDetail(payload, activity, activeEvent));
     return panel;
   }
 
@@ -3308,7 +3794,7 @@ function buildSelectedDetailPanel(
     return panel;
   }
 
-  const list = el("div", "detail-section");
+  const list = el("div", "activity-list");
   const ordered = [...matchingEvents].reverse();
   if (ordered.length > 3) {
     const stepBar = el("div", "round-selector");
@@ -3348,8 +3834,10 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
     return wrap;
   }
   const selection = ensureFlowSelection(payload.active_essay_id, activity);
-  wrap.appendChild(buildFlowGraph(payload, activity, selection));
-  wrap.appendChild(buildSelectedDetailPanel(payload, activity, selection));
+  const layout = el("div", "progress-layout");
+  layout.appendChild(buildVerticalStepper(payload, activity, selection));
+  layout.appendChild(buildSelectedDetailPanel(payload, activity, selection));
+  wrap.appendChild(layout);
   return wrap;
 }
 
@@ -3359,24 +3847,6 @@ function announceStatus(text: string): void {
   }
   lastSrAnnouncement = text;
   srLiveEl.textContent = text;
-}
-
-function centerSelectedFlowItem(): void {
-  const scroll = contentEl.querySelector<HTMLElement>(".flow-scroll");
-  if (!scroll || scroll.scrollWidth <= scroll.clientWidth) {
-    return;
-  }
-  const selected = scroll.querySelector<HTMLElement>(
-    ".flow-node-selected, .flow-edge-pill-selected",
-  );
-  if (!selected) {
-    return;
-  }
-  const itemCenter = selected.classList.contains("flow-edge-pill")
-    ? selected.offsetLeft
-    : selected.offsetLeft + selected.offsetWidth / 2;
-  const maxScroll = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-  scroll.scrollLeft = Math.max(0, Math.min(maxScroll, Math.round(itemCenter - scroll.clientWidth / 2)));
 }
 
 function ensureSelectedDraftSentenceVisible(): void {
@@ -3562,6 +4032,17 @@ function renderChromeOnly(): void {
   syncRefreshBtnDisabled();
 }
 
+function setTabButtonLabels(btn: HTMLButtonElement, shortText: string, fullText: string): void {
+  const shortSpan = btn.querySelector<HTMLElement>(".tab-label-short");
+  const fullSpan = btn.querySelector<HTMLElement>(".tab-label-full");
+  if (shortSpan && fullSpan) {
+    shortSpan.textContent = shortText;
+    fullSpan.textContent = fullText;
+  } else {
+    btn.textContent = fullText;
+  }
+}
+
 function applyChromeI18n(): void {
   document.documentElement.lang = currentLang;
   document.title = t(currentLang, "app.title");
@@ -3569,18 +4050,32 @@ function applyChromeI18n(): void {
     projectSelectLabel.textContent = t(currentLang, "toolbar.moduleLabel");
   }
   projectSelect.setAttribute("aria-label", t(currentLang, "toolbar.moduleLabel"));
-  if (versionSelectLabel) {
-    versionSelectLabel.textContent = t(currentLang, "toolbar.versionLabel");
-  }
-  versionSelect.setAttribute("aria-label", t(currentLang, "toolbar.versionLabel"));
-  refreshBtn.textContent = t(currentLang, "toolbar.refresh");
+  const refreshLabel = t(currentLang, "toolbar.refresh");
+  refreshBtn.setAttribute("aria-label", refreshLabel);
+  refreshBtn.title = refreshLabel;
   if (tabRowEl) {
     tabRowEl.setAttribute("aria-label", t(currentLang, "toolbar.tabsLabel"));
   }
-  tabProgressBtn.textContent = t(currentLang, "toolbar.tabProgress");
-  tabSourcesBtn.textContent = t(currentLang, "toolbar.tabSources");
-  tabWritingSheetBtn.textContent = t(currentLang, "toolbar.tabWritingSheet");
-  tabDraftBtn.textContent = t(currentLang, "toolbar.tabDraft");
+  setTabButtonLabels(
+    tabProgressBtn,
+    t(currentLang, "toolbar.tabProgressShort"),
+    t(currentLang, "toolbar.tabProgress"),
+  );
+  setTabButtonLabels(
+    tabSourcesBtn,
+    t(currentLang, "toolbar.tabSourcesShort"),
+    t(currentLang, "toolbar.tabSources"),
+  );
+  setTabButtonLabels(
+    tabWritingSheetBtn,
+    t(currentLang, "toolbar.tabWritingSheetShort"),
+    t(currentLang, "toolbar.tabWritingSheet"),
+  );
+  setTabButtonLabels(
+    tabDraftBtn,
+    t(currentLang, "toolbar.tabDraftShort"),
+    t(currentLang, "toolbar.tabDraft"),
+  );
   filterRow.setAttribute("aria-label", t(currentLang, "toolbar.filterLabel"));
 }
 
@@ -3678,10 +4173,11 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
 
 function syncRefreshBtnDisabled(): void {
   const busy = isLoading || wsLoading || draftLoading || draftSaving || trashInFlight;
+  const locked = draftSaving || trashInFlight;
   const hasProjects = (currentPayload?.projects.length ?? 0) > 0;
   refreshBtn.disabled = busy;
-  projectSelect.disabled = busy || !hasProjects;
-  versionSelect.disabled = busy || !hasProjects || versionSelectWrap.hidden;
+  projectSelect.disabled = locked || !hasProjects;
+  versionPickerBtn.disabled = locked || !hasProjects || versionPickerWrap.hidden;
 }
 
 async function fetchWritingSheetState(
@@ -3978,6 +4474,8 @@ async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
 
 function resetDraftForEssaySwitch(): void {
   cancelDraftSearch();
+  pendingDraftJump = null;
+  clearDraftFlash();
   draftLoadSeq += 1;
   draftSaveSeq += 1;
   pendingDeferredRender = false;
@@ -4134,12 +4632,16 @@ async function fetchDraftState(
       draftLoading = false;
       syncRefreshBtnDisabled();
       if (activeTab === "draft") {
+        if (applyPendingDraftJump()) {
+          return;
+        }
         const sameEssayDisplayed = hadPayload && prevEssayId === draftEssayId;
         if (isImeComposing || (sameEssayDisplayed && isActivelyTypingInContent())) {
           pendingDeferredRender = true;
           renderChromeOnly();
         } else {
           render();
+          scrollFlashedDraftSentence();
         }
       }
     }
@@ -4340,16 +4842,11 @@ function render(): void {
   wsStatusChipEl = null;
 
   if (activeTab === "draft") {
-    if (currentPayload) {
-      const essayHeader = renderEssayHeader(currentPayload);
-      if (essayHeader) {
-        contentEl.appendChild(essayHeader);
-      }
-    }
     const { root, liveStatusText } = renderDraftTab({
       lang: currentLang,
       payload: draftPayload,
       selectedKey: draftSelectedKey,
+      flashKey: draftFlashKey,
       drawerMode: draftDrawerMode,
       askScope: draftAskScope,
       askText: draftAskText,
@@ -4484,12 +4981,6 @@ function render(): void {
     if (!shouldRestoreFocus) {
       pendingFocusKey = null;
     }
-    if (currentPayload) {
-      const essayHeader = renderEssayHeader(currentPayload);
-      if (essayHeader) {
-        contentEl.appendChild(essayHeader);
-      }
-    }
     const { root, statusChipEl } = renderWritingSheetTab({
       lang: currentLang,
       payload: wsPayload,
@@ -4549,15 +5040,13 @@ function render(): void {
     return;
   }
 
-  const essayHeader = renderEssayHeader(currentPayload);
-  if (essayHeader) {
-    contentEl.appendChild(essayHeader);
-  }
-
   if (activeTab === "progress") {
+    const essayHeader = renderEssayHeader(currentPayload);
+    if (essayHeader) {
+      contentEl.appendChild(essayHeader);
+    }
     contentEl.appendChild(renderProgressTab(currentPayload));
     restorePendingFocus();
-    centerSelectedFlowItem();
     return;
   }
 
@@ -4738,6 +5227,9 @@ async function fetchSourcesState(
 document.addEventListener("click", (event) => {
   const target = event.target;
   if (target instanceof Node) {
+    if (versionPopoverOpen && !versionPickerWrap.contains(target)) {
+      closeVersionPopover();
+    }
     const wraps = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
     for (const node of wraps) {
       if (node instanceof HTMLElement && !node.contains(target)) {
@@ -4756,6 +5248,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.isComposing || event.keyCode === 229 || isImeComposing) {
+    return;
+  }
+  if (versionPopoverOpen) {
+    event.preventDefault();
+    closeVersionPopover(true);
     return;
   }
   if (trashConfirmOpenForEssayId !== null && !trashInFlight) {
@@ -4814,6 +5311,72 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+function openVersionPopover(focusFirst = false): void {
+  const { activeGroup, activeVersion } = resolveActiveProjectSelection(currentPayload);
+  if (!activeGroup || !activeVersion || versionPickerBtn.disabled) {
+    return;
+  }
+  versionPopoverOpen = true;
+  versionCompareOpen = false;
+  renderVersionPopover(activeGroup, activeVersion);
+  versionPopover.hidden = false;
+  versionPickerBtn.setAttribute("aria-expanded", "true");
+  if (focusFirst) {
+    const first = versionPopover.querySelector<HTMLButtonElement>(".version-menu-item:not(:disabled)");
+    first?.focus();
+  }
+}
+
+versionPickerBtn.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (versionPopoverOpen) {
+    closeVersionPopover();
+  } else {
+    openVersionPopover(false);
+  }
+});
+
+versionPickerBtn.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    if (!versionPopoverOpen) {
+      openVersionPopover(true);
+    } else {
+      const first = versionPopover.querySelector<HTMLButtonElement>(".version-menu-item:not(:disabled)");
+      first?.focus();
+    }
+  }
+});
+
+versionPopover.addEventListener("keydown", (event) => {
+  if (event.key === "Tab") {
+    closeVersionPopover();
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+    return;
+  }
+  const items = Array.from(
+    versionPopover.querySelectorAll<HTMLButtonElement>(".version-menu-item"),
+  ).filter((item) => !item.disabled);
+  if (items.length === 0) {
+    return;
+  }
+  const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+  let nextIdx = 0;
+  if (event.key === "Home") {
+    nextIdx = 0;
+  } else if (event.key === "End") {
+    nextIdx = items.length - 1;
+  } else if (event.key === "ArrowDown") {
+    nextIdx = idx < 0 ? 0 : (idx + 1) % items.length;
+  } else {
+    nextIdx = idx <= 0 ? items.length - 1 : idx - 1;
+  }
+  event.preventDefault();
+  items[nextIdx].focus();
+});
+
 function switchSelectedEssay(targetEssayId: string): void {
   if (trashInFlight) {
     return;
@@ -4822,7 +5385,11 @@ function switchSelectedEssay(targetEssayId: string): void {
   if (!cleaned) {
     return;
   }
+  closeVersionPopover();
+  clearToast();
+  setNotice(null);
   resetTrashState();
+  briefExpandedForEssayId = null;
   selectedEssayId = cleaned;
   flowSelection = null;
   selectedEventId = null;
@@ -4849,18 +5416,14 @@ projectSelect.addEventListener("change", () => {
   }
 });
 
-versionSelect.addEventListener("change", () => {
-  const selected = versionSelect.value.trim();
-  if (selected) {
-    switchSelectedEssay(selected);
-  }
-});
-
 function switchTab(nextTab: TabKey): void {
   if (activeTab === nextTab) {
     return;
   }
+  closeVersionPopover();
   cancelDraftSearch();
+  pendingDraftJump = null;
+  clearDraftFlash();
   const prevTab = activeTab;
   activeTab = nextTab;
   if (!trashInFlight) {
@@ -4945,6 +5508,8 @@ refreshBtn.addEventListener("click", () => {
   if (trashInFlight) {
     return;
   }
+  closeVersionPopover();
+  triggerRefreshSpin();
   resetTrashState();
   wsSkipConfirmOpen = false;
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;

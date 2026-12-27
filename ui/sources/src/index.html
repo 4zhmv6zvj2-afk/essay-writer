@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sources &amp; Citations</title>
+    <title>Essay Writer</title>
     <style>/*__INLINE_STYLES__*/</style>
   </head>
   <body>
@@ -18,14 +18,40 @@
                 <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </div>
-            <div id="version-select-wrap" class="select-wrap select-wrap-version" hidden>
-              <label for="version-select" class="sr-only">Essay version</label>
-              <select id="version-select" class="project-select version-select" aria-label="Essay version"></select>
-              <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
+            <div id="version-picker-wrap" class="version-picker-wrap" hidden>
+              <button
+                id="version-picker-btn"
+                type="button"
+                class="version-picker-btn"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="version-popover"
+              ></button>
+              <div
+                id="version-popover"
+                class="version-popover"
+                role="menu"
+                aria-labelledby="version-picker-btn"
+                hidden
+              ></div>
             </div>
-            <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+            <button
+              id="refresh-btn"
+              type="button"
+              class="btn-icon refresh-btn"
+              aria-label="Refresh"
+              title="Refresh"
+            >
+              <svg class="refresh-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72M13.5 2.75v2.75h-2.75"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
           </div>
           <div id="tab-row" class="tab-row" role="tablist" aria-label="Essay companion views">
             <button
@@ -37,7 +63,8 @@
               aria-selected="true"
               aria-controls="content"
             >
-              Progress &amp; Review
+              <span class="tab-label-short">Progress</span>
+              <span class="tab-label-full">Progress &amp; review</span>
             </button>
             <button
               id="tab-sources"
@@ -48,7 +75,8 @@
               aria-selected="false"
               aria-controls="content"
             >
-              Citations &amp; Sources
+              <span class="tab-label-short">Sources</span>
+              <span class="tab-label-full">Citations &amp; sources</span>
             </button>
             <button
               id="tab-writing-sheet"
@@ -59,7 +87,8 @@
               aria-selected="false"
               aria-controls="content"
             >
-              Writing Sheet
+              <span class="tab-label-short">Sheet</span>
+              <span class="tab-label-full">Writing sheet</span>
             </button>
             <button
               id="tab-draft"
@@ -70,14 +99,17 @@
               aria-selected="false"
               aria-controls="content"
             >
-              Draft
+              <span class="tab-label-short">Draft</span>
+              <span class="tab-label-full">Draft</span>
             </button>
           </div>
           <nav id="filter-row" class="filter-row" aria-label="Filter sources by status" hidden></nav>
         </div>
       </header>
+      <div id="readonly-strip" class="readonly-strip" hidden></div>
       <div id="notice-bar" class="notice-bar" role="status" aria-live="polite" hidden></div>
       <main id="content" class="content" role="tabpanel" aria-labelledby="tab-progress"></main>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
       <div id="sr-live" class="sr-only" role="status" aria-live="polite"></div>
     </div>
     <script>/*__INLINE_SCRIPT__*/</script>
