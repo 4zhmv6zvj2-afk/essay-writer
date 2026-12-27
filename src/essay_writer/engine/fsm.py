@@ -51,6 +51,7 @@ from essay_writer.engine.fsm_models import (
     build_voice_targets,
     canonicalize_seed_notes,
     drafted_section_ids,
+    format_draft_craft_lines,
     merge_section_ordered,
     planned_section_ids,
     section_has_prose,
@@ -72,7 +73,7 @@ from essay_writer.engine.sequence_eval import (
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
-from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
+from essay_writer.workspace.voice_profile import PRESETS, load_saved_stylometric_profile
 
 
 class WorkflowGateError(ValueError):
@@ -104,6 +105,12 @@ def _resolve_profile(store: SequenceStore) -> StylometricProfile | None:
     if profile is not None:
         return profile
     return load_saved_stylometric_profile()
+
+
+def _build_slice_voice_targets(profile: StylometricProfile | None) -> Mapping[str, Any]:
+    active_mode = "standard" if profile is None else profile.mode
+    ceiling = PRESETS[active_mode]["ceiling"] if active_mode in {"standard", "esl_plain"} else ()
+    return build_voice_targets(profile, ceiling=ceiling)
 
 
 def _section_markdown(section: SectionIR) -> str:
@@ -279,24 +286,7 @@ class HostSliceExecutor:
             for ticket in section_slice.open_tickets:
                 lines.append(f"- {ticket.ticket_id}: {ticket.reason} -> {ticket.suggested_action}")
 
-        lines.append("")
-        lines.append("Writing craft & visuals:")
-        lines.append(
-            "- Say the assignment question or scope once in the introduction; avoid restating it in body sections."
-        )
-        lines.append(
-            "- Pair any cited figure or statistic with its scope or limit once, right where it is introduced."
-        )
-        lines.append(
-            "- Give each cited paper its own concrete finding or method rather than stacking generic claims."
-        )
-        lines.append(
-            "- End paragraphs and sections on earned results or synthesis, not hollow meta-signposting."
-        )
-        lines.append(
-            "- Add a table or native Word chart (`visuals`) only when it clarifies a real cited comparison "
-            "(choose `column` for discrete categories, `bar` for long labels, or `line` for ordered trends)."
-        )
+        lines.extend(format_draft_craft_lines(section_slice.voice_targets))
 
         return "\n".join(lines)
 
@@ -808,7 +798,7 @@ def next_section_slice(
         evidence=section_evidence,
         student_notes=student_notes,
         student_note_instructions=STUDENT_NOTE_INSTRUCTIONS,
-        voice_targets=build_voice_targets(profile),
+        voice_targets=_build_slice_voice_targets(profile),
         existing_section_markdown=existing_md,
         open_tickets=section_tickets,
         anchored_evidence=tuple(anchored_entries),

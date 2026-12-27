@@ -19,6 +19,7 @@ from essay_writer.domain.ir import (
     EvidenceRecord,
     StylometricProfile,
 )
+from essay_writer.domain.stylometry_clarity import refresh_legacy_standard_profile
 from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
 
 
@@ -133,7 +134,10 @@ class SequenceArtifactsMixin(_ops.StoreSessionBase):
             )
 
     def load_profile(self) -> StylometricProfile | None:
-        return self._load_singleton("stylometric_profiles", StylometricProfile.from_dict)
+        profile = self._load_singleton("stylometric_profiles", StylometricProfile.from_dict)
+        if profile is None:
+            return None
+        return refresh_legacy_standard_profile(profile)
 
     def save_evidence(
         self,

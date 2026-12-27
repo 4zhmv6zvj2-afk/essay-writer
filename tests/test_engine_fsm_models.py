@@ -34,6 +34,7 @@ from essay_writer.engine.fsm_models import (
     allocate_target_words,
     build_voice_targets,
     canonicalize_seed_notes,
+    format_draft_craft_lines,
     humanize_section_id,
     merge_section_ordered,
     normalize_slug,
@@ -273,7 +274,16 @@ def test_build_voice_targets_default_and_custom() -> None:
     default_targets = build_voice_targets(None)
     assert isinstance(default_targets, MappingProxyType)
     assert default_targets["mode"] == "standard"
+    assert default_targets["sentence_len_mean"] == 17.5
+    assert default_targets["sentence_len_std"] == 7.0
+    assert default_targets["nominalization_rate"] == 4.2
+    assert default_targets["ceiling_rules"] == ()
+    assert "10-24 words" in default_targets["guidance"]
+    assert "mean ~17.5, std ~7.0" in default_targets["guidance"]
     assert "@S#" in default_targets["guidance"]
+
+    with_ceiling = build_voice_targets(None, ceiling=("  Rule one.  ", "", "   ", "Rule two."))
+    assert with_ceiling["ceiling_rules"] == ("Rule one.", "Rule two.")
 
     profile = StylometricProfile(
         mode="writing_sheet",
@@ -291,10 +301,34 @@ def test_build_voice_targets_default_and_custom() -> None:
     targets = build_voice_targets(profile)
     assert targets["mode"] == "writing_sheet"
     assert targets["scrubbed_excerpts"] == ("Short sample sentence.",)
+    assert targets["ceiling_rules"] == ()
     assert "13-23 words" in targets["guidance"]
     assert "3.2%" in targets["guidance"]
     with pytest.raises(TypeError):
         targets["mode"] = "other"  # type: ignore[index]
+
+
+def test_format_draft_craft_lines_ceiling_and_plain_first_rules() -> None:
+    without_ceiling = "\n".join(format_draft_craft_lines(build_voice_targets(None)))
+    assert "Voice ceiling rules:" not in without_ceiling
+    assert "Writing craft & visuals:" in without_ceiling
+    assert "column" in without_ceiling and "bar" in without_ceiling and "line" in without_ceiling
+    assert "plain-English takeaway" in without_ceiling
+    assert "concrete actors" in without_ceiling
+    assert "short punchy sentences" in without_ceiling
+    assert "never alter student-authored sentences" in without_ceiling
+
+    with_ceiling = "\n".join(
+        format_draft_craft_lines(
+            build_voice_targets(None, ceiling=("Lead with plain English.", "Use direct verbs."))
+        )
+    )
+    assert "Voice ceiling rules:" in with_ceiling
+    assert "- Lead with plain English." in with_ceiling
+    assert "- Use direct verbs." in with_ceiling
+    assert with_ceiling.index("Voice ceiling rules:") < with_ceiling.index(
+        "Writing craft & visuals:"
+    )
 
 
 def test_resume_snapshot_to_dict() -> None:
@@ -356,7 +390,7 @@ def test_section_slice_and_commit_result_to_dict() -> None:
         student_note="Keep concise.",
     )
     note = StudentSeedNote(note_id="n1", section_id="sec-1", kind="bullet", raw_text="Short point")
-    voice = build_voice_targets(None)
+    voice = build_voice_targets(None, ceiling=("Keep prose clear.",))
     section_slice = SectionSlice(
         section_id="sec-1",
         heading="Introduction",
@@ -376,6 +410,7 @@ def test_section_slice_and_commit_result_to_dict() -> None:
     assert slice_dict["untrusted"] is True
     assert slice_dict["untrusted_notice"] == UNTRUSTED_FENCE
     assert isinstance(slice_dict["voice_targets"]["scrubbed_excerpts"], list)
+    assert slice_dict["voice_targets"]["ceiling_rules"] == ["Keep prose clear."]
     assert slice_dict["anchored_evidence"][0]["printed_pages"] == ["12", "13"]
     assert "\x00" not in slice_dict["claims"][0]["claim_text"]
     assert slice_dict["claims"][0]["evidence_refs"][0]["page"] == "12"
