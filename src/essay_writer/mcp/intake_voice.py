@@ -205,9 +205,12 @@ def action_voice_profile_read(
         "stylometric_profile": active_profile.to_dict(),
     }
     legacy_profile = legacy_res.get("profile") if isinstance(legacy_res, Mapping) else None
-    has_legacy_excerpts = isinstance(legacy_profile, Mapping) and bool(
-        legacy_profile.get("excerpts")
+    legacy_stylo = (
+        legacy_profile.get("stylometric_profile") if isinstance(legacy_profile, Mapping) else None
     )
+    has_legacy_excerpts = (
+        isinstance(legacy_profile, Mapping) and bool(legacy_profile.get("excerpts"))
+    ) or (isinstance(legacy_stylo, Mapping) and bool(legacy_stylo.get("scrubbed_excerpts")))
     if active_profile.scrubbed_excerpts or has_legacy_excerpts:
         data["untrusted"] = True
         data["untrusted_notice"] = UNTRUSTED_FENCE

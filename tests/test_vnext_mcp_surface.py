@@ -2376,7 +2376,7 @@ def test_voice_profile_save_sample_paths_refusals_leave_state_unchanged(
         {"sample_paths": [str(sym_txt)]},
         {"sample_paths": [str(sym_dir / "nested.txt")]},
         {"sample_paths": [r"\Users\other\secret.txt"]},
-        {"sample_paths": [r"\\server\share\secret.txt"]},
+        {"sample_paths": [r"\\example\share\secret.txt"]},
         {"sample_paths": ["C:secret.txt"]},
         {"sample_paths": [str(outside_txt)]},
         {"sample_paths": [str(repo_root() / "README.md")]},
@@ -2602,6 +2602,45 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
     assert res_oversized_hash.is_error is True
     assert load_stylometric_profile() == bounded_stylo
     assert store.load_profile() == bounded_stylo
+
+    from essay_writer.workspace.voice_profile import DEFAULT_SAMPLE_CEILING, save_voice_profile
+
+    nested_only = StylometricProfile(
+        mode="student_samples",
+        sample_hashes=(),
+        sentence_len_mean=18.5,
+        sentence_len_std=4.5,
+        clause_depth_mean=1.7,
+        nominalization_rate=4.2,
+        discourse_marker_rate=15.0,
+        passive_voice_ratio=0.14,
+        integral_citation_ratio=0.38,
+        long_word_rate=6.8,
+        scrubbed_excerpts=("Nested student excerpt inside stylometric_profile only.",),
+    )
+    save_voice_profile(
+        mode="sample",
+        ceiling=list(DEFAULT_SAMPLE_CEILING),
+        excerpts=[],
+        stylometric_profile=nested_only,
+    )
+    dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "preset": "esl_plain",
+            "save_global": False,
+        },
+    )
+    res_read_nested = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_read", "essay_id": seq_id},
+    )
+    assert res_read_nested.is_error is False
+    assert res_read_nested.structured_content is not None
+    assert res_read_nested.structured_content["data"]["untrusted"] is True
+    assert res_read_nested.structured_content["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
     clear_voice_profile()
     symlink_target = tmp_path / "sym-target.json"

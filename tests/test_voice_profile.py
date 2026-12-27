@@ -1024,26 +1024,45 @@ def test_validate_sample_path_rejects_backslash_unc_and_drive_relative_lexically
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import os
+
+    from essay_writer.workspace import voice_profile_samples
     from essay_writer.workspace.voice_profile_samples import validate_sample_path_raw
 
     def _forbid_fs(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("unsafe lexical path must fail before filesystem I/O")
 
-    monkeypatch.setattr(Path, "lstat", _forbid_fs)
-    monkeypatch.setattr(Path, "resolve", _forbid_fs)
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "expanduser", _forbid_fs)
+        mp.setattr(voice_profile_samples, "is_link", _forbid_fs)
+        mp.setattr(Path, "is_symlink", _forbid_fs)
+        mp.setattr(os, "lstat", _forbid_fs)
+        mp.setattr(Path, "lstat", _forbid_fs)
+        mp.setattr(Path, "stat", _forbid_fs)
+        mp.setattr(Path, "exists", _forbid_fs)
+        mp.setattr(Path, "resolve", _forbid_fs)
 
-    for bad_raw in (
-        r"\Users\other\secret.txt",
-        r"\\server\share\secret.txt",
-        "//server/share/secret.txt",
-        r"\\?\UNC\server\share\secret.txt",
-        "C:secret.txt",
-        "c:folder/secret.docx",
-    ):
-        validated, err = validate_sample_path_raw(bad_raw, workspace_root_fn=_forbid_fs)  # type: ignore[arg-type]
-        assert validated is None, bad_raw
-        assert err is not None, bad_raw
-        assert "location" in err[0].casefold(), (bad_raw, err)
+        for bad_raw in (
+            r"\Users\other\secret.txt",
+            r"\\example\share\secret.txt",
+            "//example/share/secret.txt",
+            r"\\?\UNC\example\share\secret.txt",
+            "C:secret.txt",
+            "c:folder/secret.docx",
+        ):
+            validated, err = validate_sample_path_raw(bad_raw, workspace_root_fn=_forbid_fs)  # type: ignore[arg-type]
+            assert validated is None, bad_raw
+            assert err is not None, bad_raw
+            assert "location" in err[0].casefold(), (bad_raw, err)
+
+        mp.setattr(Path, "is_absolute", lambda _self: False)
+        validated_slash, err_slash = validate_sample_path_raw(
+            "/example/secret.txt",
+            workspace_root_fn=_forbid_fs,  # type: ignore[arg-type]
+        )
+        assert validated_slash is None
+        assert err_slash is not None
+        assert "location" in err_slash[0].casefold()
 
 
 def test_save_voice_profile_refuses_payload_exceeding_max_profile_bytes(
