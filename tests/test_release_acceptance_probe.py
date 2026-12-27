@@ -5,6 +5,8 @@ import importlib.util
 import json
 import os
 import re
+import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "release_acceptance.py"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+THREAT_MODEL = ROOT / "THREAT-MODEL.md"
 
 
 def _load_release_acceptance() -> Any:
@@ -26,20 +29,30 @@ def _load_release_acceptance() -> Any:
     return module
 
 
+def _workflow_section(text: str, pattern: str, boundary: str, label: str) -> str:
+    match = re.search(pattern, text)
+    assert match, f"missing {label}"
+    following = re.search(boundary, text[match.end() :])
+    end = match.end() + following.start() if following else len(text)
+    return text[match.start() : end]
+
+
 def _job_block(workflow: str, name: str) -> str:
-    match = re.search(rf"(?m)^  {re.escape(name)}:\s*$", workflow)
-    assert match, f"missing job {name}"
-    following = re.compile(r"(?m)^  [A-Za-z0-9_-]+:\s*$").search(workflow, match.end())
-    return workflow[match.start() : following.start() if following else len(workflow)]
+    return _workflow_section(
+        workflow,
+        rf"(?m)^  {re.escape(name)}:\s*$",
+        r"(?m)^  [A-Za-z0-9_-]+:\s*$",
+        f"job {name}",
+    )
 
 
 def _step_block(job: str, name: str) -> str:
-    starts = list(re.finditer(r"(?m)^      - name: (.+)$", job))
-    for index, match in enumerate(starts):
-        if match.group(1).strip() == name:
-            end = starts[index + 1].start() if index + 1 < len(starts) else len(job)
-            return job[match.start() : end]
-    raise AssertionError(f"missing step {name!r}")
+    return _workflow_section(
+        job,
+        rf"(?m)^      - name: {re.escape(name)}\s*$",
+        r"(?m)^      - name: .+$",
+        f"step {name!r}",
+    )
 
 
 def _step_index(job: str, name: str) -> int:
@@ -85,6 +98,35 @@ def _write_compat_fixture(
     return wheel, hashes
 
 
+def _stage_console_wrapper(tmp_path: Path) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    src_dir = str(ROOT / "src")
+    py_exe = sys.executable
+    py_body = (
+        "import sys\n"
+        f"sys.path.insert(0, {src_dir!r})\n"
+        "from essay_writer.server import main\n"
+        "raise SystemExit(main())\n"
+    )
+    if os.name == "nt":
+        entry_py = tmp_path / "essay_writer_entry.py"
+        entry_py.write_text(py_body, encoding="utf-8")
+        wrapper = tmp_path / "essay-writer.cmd"
+        wrapper.write_text(
+            f'@echo off\r\n"{py_exe}" "{entry_py}" %*\r\n',
+            encoding="utf-8",
+        )
+        return wrapper
+    wrapper = tmp_path / "essay-writer"
+    quoted_py = "'" + py_exe.replace("'", "'\"'\"'") + "'"
+    wrapper.write_text(
+        f"#!/bin/sh\n'''exec' {quoted_py} \"$0\" \"$@\"\n' '''\n{py_body}",
+        encoding="utf-8",
+    )
+    wrapper.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+    return wrapper
+
+
 def test_stripped_stdio_env_excludes_dev_paths_and_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -118,6 +160,12 @@ def test_stripped_stdio_env_excludes_dev_paths_and_secrets(
         "CLOUDSDK_CONFIG",
         "ESSAY_WRITER_DECISION_MODEL",
         "ESSAY_WRITER_DECISION_PROVIDER",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ACTIONS_RUNTIME_TOKEN",
+        "ACTIONS_RUNTIME_URL",
     )
     for key in secret_vars:
         monkeypatch.setenv(key, "sentinel-value")
@@ -149,6 +197,112 @@ def test_stripped_stdio_env_excludes_dev_paths_and_secrets(
     assert "PYTHONPATH" not in win_env
     assert "VIRTUAL_ENV" not in win_env
     assert "OPENROUTER_API_KEY" not in win_env
+    assert "GH_TOKEN" not in win_env
+
+
+def test_resolve_console_command_fails_closed_when_missing_and_resolves_when_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acceptance = _load_release_acceptance()
+    bin_dir = tmp_path / "venv" / ("Scripts" if os.name == "nt" else "bin")
+    bin_dir.mkdir(parents=True)
+    fake_python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+    fake_python.write_text("", encoding="utf-8")
+    monkeypatch.setattr(acceptance.sys, "executable", str(fake_python))
+
+    with pytest.raises(SystemExit) as missing_exc:
+        acceptance.resolve_console_command()
+    assert missing_exc.value.code == 1
+
+    script_name = "essay-writer.exe" if os.name == "nt" else "essay-writer"
+    console_script = bin_dir / script_name
+    console_script.write_text("#!/bin/sh\n", encoding="utf-8")
+    if os.name != "nt":
+        console_script.chmod(0o755)
+
+    assert acceptance.resolve_console_command() == (str(console_script), [])
+    assert acceptance.resolve_console_command(reviewer=True) == (
+        str(console_script),
+        ["--reviewer"],
+    )
+
+
+def test_pip_install_uses_hashed_lockfiles_no_upgrade_and_strips_ci_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acceptance = _load_release_acceptance()
+    fake_repo = tmp_path / "repo"
+    fake_repo.mkdir()
+    req_build = fake_repo / "requirements-build.txt"
+    req_runtime = fake_repo / "requirements-runtime.txt"
+    req_build.write_text("setuptools==84.2.1\n", encoding="utf-8")
+    req_runtime.write_text("mcp==2.3.0\n", encoding="utf-8")
+    artifact = tmp_path / "essay_writer-1.2.3-py3-none-any.whl"
+    artifact.write_bytes(b"wheel")
+    fake_py = tmp_path / "venv" / "python"
+
+    ci_creds = (
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ACTIONS_RUNTIME_TOKEN",
+        "ACTIONS_RUNTIME_URL",
+    )
+    for key in ci_creds:
+        monkeypatch.setenv(key, f"secret-{key}")
+
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(
+        argv: list[str], *, env: dict[str, str] | None = None, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        assert env is not None
+        calls.append((list(argv), dict(env)))
+        if "--health" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout='{"version": "1.2.3"}\n', stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(acceptance.subprocess, "run", fake_run)
+    acceptance.pip_install(fake_py, artifact, root=fake_repo)
+    assert len(calls) == 2
+    assert calls[0][0] == [
+        str(fake_py),
+        "-m",
+        "pip",
+        "install",
+        "--require-hashes",
+        "-r",
+        str(req_build),
+        "-r",
+        str(req_runtime),
+    ]
+    assert calls[1][0] == [
+        str(fake_py),
+        "-m",
+        "pip",
+        "install",
+        "--no-deps",
+        "--no-build-isolation",
+        str(artifact),
+    ]
+    for argv, call_env in calls:
+        assert "--upgrade" not in argv
+        for cred in ci_creds:
+            assert cred not in call_env
+
+    calls.clear()
+    assert acceptance.health_version(fake_py, "1.2.3") == "1.2.3"
+    acceptance.run_probe(fake_py, version="1.2.3", fixtures=tmp_path / "fx", work=tmp_path / "work")
+    assert len(calls) == 2
+    for _argv, call_env in calls:
+        for cred in ci_creds:
+            assert cred not in call_env
+
+    req_runtime.unlink()
+    with pytest.raises(SystemExit) as missing_lock_exc:
+        acceptance.pip_install(fake_py, artifact, root=fake_repo)
+    assert missing_lock_exc.value.code == 1
 
 
 def test_verify_desktop_compat_accepts_valid_manifest_and_fails_closed(tmp_path: Path) -> None:
@@ -176,6 +330,7 @@ def test_verify_desktop_compat_accepts_valid_manifest_and_fails_closed(tmp_path:
         ("bad-version", {"core_version": "1.2.2"}),
         ("bad-schema-int", {"schema_version": 2}),
         ("bad-schema-bool", {"schema_version": True}),
+        ("bad-schema-float", {"schema_version": 1.0}),
         ("bad-inputs", {"inputs": {"mcp_schemas_sha256": "not-a-sha"}}),
     ]
     for label, override in bad_cases:
@@ -196,6 +351,24 @@ def test_verify_desktop_compat_accepts_valid_manifest_and_fails_closed(tmp_path:
         acceptance.verify_desktop_compat(tampered_dir, t_wheel, "1.2.3", t_hashes)
     assert tamper_exc.value.code == 1
 
+    missing_wheel_hash_dir = tmp_path / "missing-wheel-hash"
+    missing_wheel_hash_dir.mkdir()
+    mw_wheel, mw_hashes = _write_compat_fixture(missing_wheel_hash_dir, version="1.2.3")
+    del mw_hashes[mw_wheel.name]
+    with pytest.raises(SystemExit) as missing_wheel_exc:
+        acceptance.verify_desktop_compat(missing_wheel_hash_dir, mw_wheel, "1.2.3", mw_hashes)
+    assert missing_wheel_exc.value.code == 1
+
+    malformed_dir = tmp_path / "malformed"
+    malformed_dir.mkdir()
+    mal_wheel, mal_hashes = _write_compat_fixture(malformed_dir, version="1.2.3")
+    bad_json = b"{not valid json\n"
+    (malformed_dir / "desktop-compat.json").write_bytes(bad_json)
+    mal_hashes["desktop-compat.json"] = hashlib.sha256(bad_json).hexdigest()
+    with pytest.raises(SystemExit) as mal_exc:
+        acceptance.verify_desktop_compat(malformed_dir, mal_wheel, "1.2.3", mal_hashes)
+    assert mal_exc.value.code == 1
+
     if os.name != "nt":
         sym_dir = tmp_path / "symlink-case"
         sym_dir.mkdir()
@@ -208,15 +381,35 @@ def test_verify_desktop_compat_accepts_valid_manifest_and_fails_closed(tmp_path:
             acceptance.verify_desktop_compat(sym_dir, s_wheel, "1.2.3", s_hashes)
         assert sym_exc.value.code == 1
 
+        sym_assets = tmp_path / "symlink-assets-dir"
+        sym_assets.symlink_to(valid_dir)
+        with pytest.raises(SystemExit) as sym_dir_exc:
+            acceptance.verify_desktop_compat(sym_assets, wheel, "1.2.3", hashes)
+        assert sym_dir_exc.value.code == 1
+
 
 def test_probe_main_runs_live_stdio_under_stripped_path_with_clean_eof_and_reopen(
-    workspace: Path,
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     acceptance = _load_release_acceptance()
-    command, args = acceptance.resolve_console_command()
-    if Path(sys.executable).parent.joinpath("essay-writer").is_file():
+    scripts_dir = Path(sys.executable).parent
+    installed_names = ("essay-writer.exe", "essay-writer") if os.name == "nt" else ("essay-writer",)
+    has_installed_script = any((scripts_dir / name).is_file() for name in installed_names)
+    if not has_installed_script:
+        wrapper = _stage_console_wrapper(tmp_path / "bin-wrapper")
+        monkeypatch.setattr(
+            acceptance,
+            "resolve_console_command",
+            lambda *, reviewer=False: (str(wrapper), ["--reviewer"] if reviewer else []),
+        )
+    else:
+        command, args = acceptance.resolve_console_command()
         assert Path(command).name.startswith("essay-writer")
         assert args == []
+
+    src = str(ROOT / "src")
+    existing = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", f"{src}{os.pathsep}{existing}" if existing else src)
 
     fixtures = ROOT / "tests" / "fixtures" / "state" / "0.9.19"
     probe_ws = workspace / "probe"
@@ -228,7 +421,23 @@ def test_probe_main_runs_live_stdio_under_stripped_path_with_clean_eof_and_reope
     assert list(seq_dir.glob("sequence.db-*")) == []
 
 
-def test_workflows_wire_stripped_path_wheel_smoke_and_auto_release_acceptance() -> None:
+def test_wheel_smoke_main_runs_package_eof_and_restart_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acceptance = _load_release_acceptance()
+    scripts_dir = Path(sys.executable).parent
+    installed_names = ("essay-writer.exe", "essay-writer") if os.name == "nt" else ("essay-writer",)
+    if not any((scripts_dir / name).is_file() for name in installed_names):
+        wrapper = _stage_console_wrapper(tmp_path / "wheel-smoke-wrapper")
+        monkeypatch.setattr(
+            acceptance,
+            "resolve_console_command",
+            lambda *, reviewer=False: (str(wrapper), ["--reviewer"] if reviewer else []),
+        )
+    assert acceptance.wheel_smoke_main(allow_editable_checkout=True) == 0
+
+
+def test_workflows_and_threat_model_wire_shared_wheel_smoke_and_hardened_release_gates() -> None:
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
     changes_job = _job_block(ci_text, "changes")
     for trigger_path in (
@@ -240,43 +449,50 @@ def test_workflows_wire_stripped_path_wheel_smoke_and_auto_release_acceptance() 
 
     artifacts_job = _job_block(ci_text, "artifacts")
     linux_smoke = _step_block(artifacts_job, "Install the wheel into a clean virtualenv")
-    assert 'smoke_env["PATH"] = "/usr/bin:/bin"' in linux_smoke
-    assert "VIRTUAL_ENV" not in linux_smoke
-    assert '"SMK1001"' in linux_smoke
-    assert '"action": "resume"' in linux_smoke
-    assert "sequence.db-*" in linux_smoke
-    assert "subprocess.Popen" in linux_smoke
-    assert "ProcessLookupError" in linux_smoke
+    assert "tools/release_acceptance.py" in linux_smoke
+    assert "--wheel-smoke" in linux_smoke
+    assert "continue-on-error: true" not in linux_smoke
 
     windows_job = _job_block(ci_text, "test-windows")
     win_smoke = _step_block(windows_job, "Build and smoke-test Windows wheel (live stdio MCP)")
-    assert "essay-writer.exe" in win_smoke
-    assert "System32" in win_smoke
-    assert "VIRTUAL_ENV" not in win_smoke
-    assert '"SMK1001"' in win_smoke
-    assert '"action": "resume"' in win_smoke
-    assert "sequence.db-*" in win_smoke
-    assert "subprocess.Popen" in win_smoke
+    assert "release_acceptance.py" in win_smoke
+    assert "--wheel-smoke" in win_smoke
+    assert "continue-on-error: true" not in win_smoke
 
     release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     release_job = _job_block(release_text, "release")
+    prep_step = _step_block(
+        release_job, "Prepare packaging files for tags cut before this workflow"
+    )
+    assert "fetch_from_default requirements-runtime.txt" in prep_step
+
     accept_step_name = "Run release acceptance on built wheel, sdist, and desktop-compat.json"
     accept_step = _step_block(release_job, accept_step_name)
     assert 'python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"' in accept_step
+    assert 'GH_TOKEN: ""' in accept_step
+    assert "continue-on-error: true" not in accept_step
     assert _step_index(release_job, accept_step_name) < _step_index(
         release_job, "Upload the build artifacts to the release"
     )
     assert _step_index(release_job, accept_step_name) < _step_index(
         release_job, "Sign the build artifacts with Sigstore"
     )
+
     ui_browser_step_name = "Run Companion UI browser checks"
     ui_browser_step = _step_block(release_job, ui_browser_step_name)
     assert 'ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"' in ui_browser_step
+    assert 'GH_TOKEN: ""' in ui_browser_step
     assert "google-chrome" in ui_browser_step
     assert "node ui/sources/browser_test.mjs" in ui_browser_step
+    assert "continue-on-error: true" not in ui_browser_step
     assert _step_index(release_job, ui_browser_step_name) < _step_index(
         release_job, "Upload the build artifacts to the release"
     )
     assert _step_index(release_job, ui_browser_step_name) < _step_index(
         release_job, "Sign the build artifacts with Sigstore"
     )
+
+    threat_text = THREAT_MODEL.read_text(encoding="utf-8")
+    s8_block = threat_text.split("### S8 ", 1)[1].split("## Global invariants", 1)[0]
+    assert "`tools/release_acceptance.py`" in s8_block
+    assert "`ui/sources/browser_test.mjs`" in s8_block

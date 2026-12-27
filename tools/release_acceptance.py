@@ -42,6 +42,16 @@ OLD_STATE = b'{"kept": 1}\n'
 NEW_STATE = b'{"kept": 2}\n'
 STDIO_SESSION_TIMEOUT = 60.0
 STDIO_EOF_TIMEOUT = 15.0
+CI_CREDENTIAL_ENV_VARS = frozenset(
+    {
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ACTIONS_RUNTIME_TOKEN",
+        "ACTIONS_RUNTIME_URL",
+    }
+)
 REQUIRED_WRITER_CORE_TOOLS = (
     "essay_project",
     "essay_intake",
@@ -51,6 +61,28 @@ REQUIRED_WRITER_CORE_TOOLS = (
     "essay_system",
     "camp_cite",
 )
+EXPECTED_WHEEL_WRITER_TOOLS = [
+    "essay_project",
+    "essay_intake",
+    "essay_research",
+    "essay_draft",
+    "essay_compile",
+    "essay_system",
+    "camp_cite",
+    "essay_ui_sources_state",
+    "essay_ui_writing_sheet",
+    "essay_ui_draft_state",
+    "essay_ui_draft_edit_sentence",
+    "essay_ui_draft_save_section",
+    "essay_ui_delete_archived",
+]
+
+
+def sanitized_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k.upper() not in CI_CREDENTIAL_ENV_VARS}
+    if extra:
+        env.update(extra)
+    return env
 
 
 def _is_link(path: Path) -> bool:
@@ -284,7 +316,7 @@ def verify_desktop_compat(
     if not isinstance(data, dict):
         fail(f"{compat_name} top-level JSON must be an object")
     schema_version = data.get("schema_version")
-    if isinstance(schema_version, bool) or schema_version != 1:
+    if type(schema_version) is not int or schema_version != 1:
         fail(f"{compat_name} schema_version {schema_version!r} != 1")
     if data.get("core_version") != expected_version:
         fail(f"{compat_name} core_version {data.get('core_version')!r} != {expected_version!r}")
@@ -348,7 +380,9 @@ def resolve_console_command(*, reviewer: bool = False) -> tuple[str, list[str]]:
     for candidate in candidates:
         if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
             return str(candidate), extra
-    return sys.executable, ["-m", "essay_writer", *extra]
+    expected = "essay-writer.exe" if os.name == "nt" else "essay-writer"
+    fail(f"installed console script {expected!r} missing beside {sys.executable}")
+    raise AssertionError("unreachable")
 
 
 def check_stdio_eof_exit(env: dict[str, str], *, timeout: float = STDIO_EOF_TIMEOUT) -> None:
@@ -407,21 +441,47 @@ def make_venv(path: Path) -> Path:
     return python
 
 
-def pip_install(python: Path, artifact: Path) -> None:
-    print(f"pip install {artifact.name}")
+def pip_install(python: Path, artifact: Path, *, root: Path | None = None) -> None:
+    base = repo_root() if root is None else root
+    req_build = base / "requirements-build.txt"
+    req_runtime = base / "requirements-runtime.txt"
+    for req_file in (req_build, req_runtime):
+        if _is_link(req_file) or not req_file.is_file():
+            fail(f"required hashed lockfile missing or unsafe: {req_file}")
+    env = sanitized_subprocess_env()
+    print(f"pip install hashed dependencies + {artifact.name}")
     subprocess.run(
-        [str(python), "-m", "pip", "install", "--upgrade", "pip"],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--require-hashes",
+            "-r",
+            str(req_build),
+            "-r",
+            str(req_runtime),
+        ],
         check=True,
+        env=env,
     )
     subprocess.run(
-        [str(python), "-m", "pip", "install", str(artifact)],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--no-build-isolation",
+            str(artifact),
+        ],
         check=True,
+        env=env,
     )
 
 
 def health_version(python: Path, expected: str) -> str:
-    env = os.environ.copy()
-    env["ESSAY_WRITER_RESOLVERS"] = "off"
+    env = sanitized_subprocess_env({"ESSAY_WRITER_RESOLVERS": "off"})
     completed = subprocess.run(
         [str(python), "-m", "essay_writer", "--health"],
         check=True,
@@ -456,7 +516,7 @@ def run_probe(python: Path, *, version: str, fixtures: Path, work: Path) -> None
         str(work),
     ]
     print(f"probe {' '.join(cmd)}")
-    completed = subprocess.run(cmd, check=False)
+    completed = subprocess.run(cmd, check=False, env=sanitized_subprocess_env())
     if completed.returncode != 0:
         fail(f"probe failed with exit {completed.returncode}")
 
@@ -702,7 +762,7 @@ def check_crash(workspace: Path) -> None:
         "from essay_writer.workspace.durable import replace_bytes\n"
         "replace_bytes(path, b'{\\\"kept\\\": 2}\\n')\n"
     )
-    env = os.environ.copy()
+    env = sanitized_subprocess_env()
     proc = subprocess.Popen(
         [sys.executable, "-c", script, str(path), str(ready)],
         env=env,
@@ -933,6 +993,194 @@ def accept_main(
             shutil.rmtree(root, ignore_errors=True)
 
 
+def _check_installed_package_data(*, allow_editable_checkout: bool) -> tuple[Path, dict[str, Any]]:
+    import camp_cite
+    import decision_model
+    import essay_ui
+    import essay_writer
+    from essay_writer.citations.referencing_guide import read_handbook
+    from essay_writer.runtime_data import tip_sheet_text
+
+    camp_pkg = Path(camp_cite.__file__).parent
+    for name in (
+        "py.typed",
+        "styles/harvard_ctr/style.json",
+        "styles/apa7/style.json",
+        "styles/harvard_au/style.json",
+    ):
+        if not (camp_pkg / name).is_file():
+            fail(f"wheel is missing camp_cite/{name}")
+    for style_key, expected_id in (
+        ("harvard_ctr", "harvard_ctr"),
+        ("apa7", "apa7"),
+        ("harvard_au", "harvard_au"),
+        ("unsw_harvard", "harvard_au"),
+    ):
+        if camp_cite.get_style(style_key).metadata.style_id != expected_id:
+            fail(f"unexpected style resolution for {style_key}")
+
+    dm_pkg = Path(decision_model.__file__).parent
+    for name in ("py.typed", "README.md"):
+        if not (dm_pkg / name).is_file():
+            fail(f"wheel is missing decision_model/{name}")
+    if decision_model.make_sentinel_question().question_id != decision_model.SENTINEL_QUESTION_ID:
+        fail("decision_model sentinel question mismatch")
+    if (
+        decision_model.CheckSpec(
+            spec_id="smoke_check",
+            mode="binary",
+            instructions="Smoke check?",
+        )
+        .to_question()
+        .kind
+        != "noul"
+    ):
+        fail("decision_model CheckSpec kind mismatch")
+
+    ui_pkg = Path(essay_ui.__file__).parent
+    for name in ("py.typed", "assets/sources.html"):
+        if not (ui_pkg / name).is_file():
+            fail(f"wheel is missing essay_ui/{name}")
+    ui_html = essay_ui.load_sources_html(env={})
+    if not (0 < len(ui_html.encode("utf-8")) <= essay_ui.MAX_UI_HTML_BYTES):
+        fail("essay_ui sources.html size out of bounds")
+
+    package = Path(essay_writer.__file__).parent
+    for name in (
+        "FIRST-RUN.txt",
+        "_vendor/VENDOR.json",
+        "install/dsh_plugin/assets/host.mjs",
+        "install/dsh_plugin/assets/client.cjs",
+        "install/dsh_plugin/assets/launcher.mjs",
+        "install/dsh_plugin/assets/icon.svg",
+        "prompts/vnext/instructions.md",
+        "prompts/vnext/antigravity_skill.md",
+        "runtime/mcp.config.json",
+        "runtime/mid-status.md",
+        "runtime/referencing-harvard.md",
+    ):
+        if not (package / name).is_file():
+            fail(f"wheel is missing {name}")
+    if (
+        not allow_editable_checkout
+        and (package.parents[1] / "docs" / "templates" / "mid-status.md").is_file()
+    ):
+        fail("wheel smoke unexpectedly imported checkout docs beside site-packages")
+
+    if "start:" not in tip_sheet_text():
+        fail("tip_sheet_text() missing expected content")
+    checked = read_handbook()
+    if checked.get("checked") is not True or checked.get("endnote") != "Harvard":
+        fail(f"read_handbook() failed: {checked}")
+    return package, dict(checked)
+
+
+def wheel_smoke_main(*, allow_editable_checkout: bool = False) -> int:
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    import essay_writer
+
+    package, checked = _check_installed_package_data(
+        allow_editable_checkout=allow_editable_checkout
+    )
+    smoke_home = Path(tempfile.mkdtemp(prefix="ew-wheel-home-"))
+    smoke_ws = Path(tempfile.mkdtemp(prefix="ew-wheel-ws-"))
+    smoke_env = stripped_stdio_env(smoke_home, smoke_ws)
+
+    async def _check_default_stdio() -> tuple[list[str], list[str]]:
+        w_cmd, w_args = resolve_console_command(reviewer=False)
+        r_cmd, r_args = resolve_console_command(reviewer=True)
+        writer_params = StdioServerParameters(command=w_cmd, args=w_args, env=smoke_env)
+        reviewer_params = StdioServerParameters(command=r_cmd, args=r_args, env=smoke_env)
+
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(writer_params) as (w_read, w_write):
+                async with ClientSession(w_read, w_write) as writer:
+                    w_init = await writer.initialize()
+                    if not w_init.instructions or len(w_init.instructions.encode("utf-8")) >= 6144:
+                        fail("writer instructions missing or oversized")
+                    w_tools = [t.name for t in (await writer.list_tools()).tools]
+                    if w_tools != EXPECTED_WHEEL_WRITER_TOOLS:
+                        fail(f"writer tools mismatch: {w_tools}")
+                    w_resources = (await writer.list_resources()).resources
+                    if [str(r.uri) for r in w_resources] != ["ui://essay-writer/sources.html"]:
+                        fail(f"writer resources mismatch: {w_resources}")
+                    ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
+                    if (
+                        not ui_doc.contents
+                        or ui_doc.contents[0].mime_type != "text/html;profile=mcp-app"
+                    ):
+                        fail(f"unexpected UI resource payload: {ui_doc}")
+                    await _call_stdio_ok(writer, "essay_project", {"action": "list"})
+                    created = await _call_stdio_ok(
+                        writer,
+                        "essay_project",
+                        {"action": "create", "module": "SMK1001", "direct": True, "number": 1},
+                    )
+                    if created.get("essay_id") != "SMK1001-1":
+                        fail(f"unexpected created essay_id: {created}")
+
+        seq_dir = smoke_ws / "Essay-writer" / "SMK1001" / "versions" / "1"
+        _assert_no_sequence_db_sidecars(seq_dir, "wheel smoke session 1")
+
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(writer_params) as (w2_read, w2_write):
+                async with ClientSession(w2_read, w2_write) as writer2:
+                    await writer2.initialize()
+                    listed2 = await _call_stdio_ok(writer2, "essay_project", {"action": "list"})
+                    projects2 = listed2.get("projects") or []
+                    if not any(p.get("essay_id") == "SMK1001-1" for p in projects2):
+                        fail(f"SMK1001-1 missing after restart: {projects2}")
+                    resumed = await _call_stdio_ok(
+                        writer2, "essay_project", {"action": "resume", "essay_id": "SMK1001-1"}
+                    )
+                    if resumed.get("essay_id") != "SMK1001-1":
+                        fail(f"unexpected resumed essay_id: {resumed}")
+
+        _assert_no_sequence_db_sidecars(seq_dir, "wheel smoke session 2")
+
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(reviewer_params) as (r_read, r_write):
+                async with ClientSession(r_read, r_write) as reviewer:
+                    await reviewer.initialize()
+                    r_listed = (await reviewer.list_tools()).tools
+                    r_tools = [t.name for t in r_listed]
+                    if r_tools != ["essay_review"]:
+                        fail(f"reviewer tools mismatch: {r_tools}")
+                    r_schema = (
+                        getattr(r_listed[0], "input_schema", None)
+                        or getattr(r_listed[0], "inputSchema", None)
+                        or {}
+                    )
+                    r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
+                    if "ir_sha256" not in r_props or "ir_sha256" in r_schema.get("required", []):
+                        fail(f"unexpected essay_review ir_sha256 schema: {r_schema}")
+        return w_tools, r_tools
+
+    try:
+        check_stdio_eof_exit(smoke_env, timeout=20.0 if os.name == "nt" else STDIO_EOF_TIMEOUT)
+        writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
+    finally:
+        shutil.rmtree(smoke_home, ignore_errors=True)
+        shutil.rmtree(smoke_ws, ignore_errors=True)
+
+    print(
+        "wheel smoke ok:",
+        json.dumps(
+            {
+                "version": essay_writer.__version__,
+                "package": str(package),
+                "handbook": checked["endnote"],
+                "writer_tools": writer_tools,
+                "reviewer_tools": reviewer_tools,
+            }
+        ),
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -967,6 +1215,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the in-venv probe (invoked by the outer harness)",
     )
+    parser.add_argument(
+        "--wheel-smoke",
+        action="store_true",
+        help="run the installed-wheel package and stripped-PATH live-stdio smoke suite",
+    )
     parser.add_argument("--version", default=None, help="expected version for --probe")
     parser.add_argument("--fixtures", type=Path, default=None, help="0.9.19 fixture dir")
     parser.add_argument("--workspace", type=Path, default=None, help="probe workspace")
@@ -975,6 +1228,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.wheel_smoke:
+        return wheel_smoke_main()
     if args.probe:
         if args.version is None or args.fixtures is None or args.workspace is None:
             fail("--probe needs --version, --fixtures, and --workspace", code=2)
