@@ -4,27 +4,20 @@ The suite is the main safety net for a prompt-driven product: the prompts and
 checks *are* the behaviour, so most tests assert observable outcomes (tool
 results, files on disk, Word XML) rather than implementation details.
 
-## Running
+## Which test does what?
 
-```bash
-./.venv/bin/python tools/run_gates.py --allow-dirty # full local fast gate (all checks below + pytest)
-./.venv/bin/python -m pytest -q # or: uv run pytest
-./.venv/bin/python -m pytest -m contract -q # fast repo-wide policy/contract checks
-./.venv/bin/python -m ruff check src tests tools
-./.venv/bin/python -m ruff format --check --force-exclude src tests tools
-./.venv/bin/python -m mypy src
-./.venv/bin/python tools/generate_docs.py --check
-./.venv/bin/python tools/update_prompt_snapshot.py --check
-./.venv/bin/python tools/update_schema_snapshot.py --check
-./.venv/bin/python tools/check_compartments.py
-./.venv/bin/python tools/check_file_sizes.py
-./.venv/bin/python tools/check_duplicates.py
-./.venv/bin/python tools/check_dead_code.py
-./.venv/bin/python tools/check_complexity.py
-./.venv/bin/python tools/check_repo_hygiene.py
-./.venv/bin/python tools/pin_audit.py --max-pins 18
-node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
-```
+| Command | What real boundary it exercises | When it triggers automatically |
+| --- | --- | --- |
+| `tools/run_gates.py --e2e [--only=<buckets>]` | Runs `@pytest.mark.contract` + 5 parallel live-stdio E2E buckets in `tests/test_vnext_stdio_e2e.py` (`lifecycle`, `elicitation`, `ui_app`, `archive_recovery`, `student_files`) — offline, `$0` API spend, zero production backdoors | `.githooks/pre-push` on non-`main` code/UI/contract/tools/tests/manifest pushes, and on `refs/tags/v*` tag pushes |
+| `pytest -m contract -q` | Policy/invariant contracts, import graph, compartments, prompt/MCP/refusal snapshots, `contracts/` parity, `desktop-compat.json` RFC 8785 JCS parity, TLA+ protocol model, and `ui/sources/browser_test.mjs --dump-fixtures` UI fixture drift guard | PR docs-only lane, and inside `--e2e` / full suite |
+| `tools/run_gates.py` | Fast gate: docs/prompt/schema snapshots, `ruff`, `mypy`, compartments, file-size/duplicate/dead-code/complexity ratchets, repo hygiene, pin audit (`<= 18`), and full `pytest` | `.githooks/pre-push` on non-docs `main` pushes; static checks run in PR CI `lint` job, and full `pytest` runs across Linux 3.12–3.15, Windows 4-shard 3.15, and path-filtered macOS 3.15 |
+| `tools/run_gates.py --full` | Fast gate plus branch coverage (`>= 83%`), DSH Node tests (`tests/dsh_*.test.mjs`), JS/TS strict typecheck, real-browser Companion UI screen checks (`ESSAY_WRITER_REQUIRE_UI_BROWSER=1 node ui/sources/browser_test.mjs`), and reproducible sdist rebuild + extracted-tree `pytest` | Required (with a fresh stamp) by `tools/tag_release.py` and `refs/tags/v*` tag pushes |
+| `ESSAY_WRITER_REQUIRE_UI_BROWSER=1 node ui/sources/browser_test.mjs` | Headless Chromium CDP checks across all Companion UI user-facing screens (Progress & Review, Citations & Sources popover, Writing Sheet save & skip, Draft citation drawer / inline edit / section switch, Archived read-only + Move to Trash, and Empty State) across desktop/narrow × light/dark | PR CI `ui-browser` job, `run_gates.py --full`, and `.github/workflows/release.yml` |
+| `tools/release_acceptance.py --wheel-smoke` | Installed-wheel package data, stripped Finder/Explorer `PATH` console-script EOF exit with zero orphans, and live-stdio DB create → restart resume → zero sidecars | CI `artifacts` job and Windows shard 4 |
+| `tools/release_acceptance.py --assets-dir dist --tag vX.Y.Z` | Clean-venv wheel + sdist install with `--require-hashes`, `SHA256SUMS` + `desktop-compat.json` verification, stripped-`PATH` live-stdio full compile probe, crash safety, and redacted `support.zip` | Automatically inside `.github/workflows/release.yml` before upload/signing, and available manually on published tags |
+| Security & supply-chain CI (`osv-scanner`, `zizmor`, CodeQL, `scorecard`, `reproduce`) | Dependency vulnerability lockfile scan, workflow static audit, SAST, supply-chain scorecard, and reproducible-build hash verification | Automatic on PR, push to `main`, or weekly schedule |
+
+Run Python entrypoints with `./.venv/bin/python` or `uv run python` (pass `--allow-dirty` to `tools/run_gates.py` while iterating on uncommitted edits). See [gates.md](gates.md) for stamp TTL, CI path filters, and `.githooks/pre-push` hook setup.
 
 The whole suite passes on macOS, Linux, and Windows. The terminal-backed tests
 need a real terminal (see `tests/pty_support.py`) and skip where the host
@@ -144,12 +137,12 @@ The sole 8-tool layered core (`domain/`, `store/`, `engine/`, `mcp/` — 7 write
 - `tests/test_vnext_student_stops_and_ux.py` — 3–4 student confirmation stops (Stop 1 plan approval, Stop 2 optional missing-PDF pause, Stop 3 Micro Writing Sheet or skip, Stop 4 reviewed-draft compile approval), live MCP Form Elicitation with durable fallback, and plain-English error hygiene.
 - `tests/test_vnext_single_db_cutover.py` — zero legacy tracking files on vNext lifecycles, non-DB folders ignored and skipped safely without mutation, native `sequence.db` backups, and pre-update notices.
 - `tests/test_vnext_sole_default_and_hardening.py` — bare `essay-writer` / `essay-writer --reviewer` default 8-tool launch (7 writer tools + 1 isolated reviewer tool, plus `--vnext` aliases), legacy-safe zero-`.drafts/` archive/unarchive, verified `pending_tx` backup restore without instant-overwrite shortcuts, and early section preview staging refusal before Stop 1 / Stop 2.
-- `tests/test_vnext_stdio_e2e.py` — live 2-process stdio E2E workflow over bare `python -m essay_writer` and `python -m essay_writer --reviewer` (plus `--vnext` alias verification), mirrored by the installed-wheel default stdio smoke check in `.github/workflows/ci.yml`.
+- `tests/test_vnext_stdio_e2e.py` — live 2-process stdio E2E workflow over bare `python -m essay_writer` and `python -m essay_writer --reviewer` (plus `--vnext` alias verification), split into 5 parallel buckets (`lifecycle`, `elicitation`, `ui_app`, `archive_recovery`, `student_files`) exercised by `tools/run_gates.py --e2e`, and mirrored by the installed-wheel default stdio smoke check (`tools/release_acceptance.py --wheel-smoke`) in `.github/workflows/ci.yml`.
 - `tests/test_vnext_e2e_angry_paths.py` — 4 high-risk student failure & recovery journeys over `dispatch_writer_tool` / `dispatch_reviewer_tool` (messy Mac-copy writing sheet + bare citation recovery + Documents copy, independent reviewer FAIL → revise → re-review PASS → compile, version-2 clone + stale confirmation/approval recovery, and corrupt PDF + retracted source recovery).
 - `tests/camp_cite/` and `tests/test_mcp_camp_cite.py` — 3-style referencing engine (`harvard_ctr`, `apa7`, `harvard_au` / `unsw_harvard`), `.docx` checks/conversions, output confinement, and opt-in metadata lookup caps.
 - `tests/test_snowball_and_backfill.py` — consolidated OpenAlex parsing (`openalex_parse.py`), bounded concurrent missing-abstract backfill (`abstract_backfill.py`), and citation snowballing/ranking (`snowball.py`, `snowball_rank.py`).
 - `tests/test_decision_model.py`, `tests/test_decision_client_transport.py`, `tests/test_decision_rerank.py`, `tests/test_claim_audit_cache.py`, `tests/test_claim_audit_text_lane.py`, `tests/test_claim_audit_visual_lane.py`, `tests/test_plan_audit_semantic.py`, and `tests/test_calibrate_decisions.py` — portable stdlib `decision_model` runtime/cache/transport rules, Phase 2 reranking, Stop 1 & Phase 4 semantic auditing, and offline calibration helpers.
-- `tests/test_essay_ui_sources.py`, `tests/test_essay_ui_activity.py`, `tests/test_mcp_ui_sources.py`, `tests/test_ui_writing_sheet.py`, `tests/test_ui_draft.py`, `tests/test_ui_draft_free_edit.py`, and `tests/test_ui_delete_archived.py` — Companion MCP App UI view models, 6 app-only tools (including `essay_ui_draft_save_section`), compiled HTML resource loading, interactive Writing Sheet persistence/skip staging, citation-locked Draft sentence editing, free-edit section saves, and human-only archived-essay Move to Trash confirmation. When modifying `ui/sources/`, run `npm run typecheck && npm run build` and `node ui/sources/build.mjs --check`.
+- `tests/test_essay_ui_sources.py`, `tests/test_essay_ui_activity.py`, `tests/test_mcp_ui_sources.py`, `tests/test_ui_writing_sheet.py`, `tests/test_ui_draft.py`, `tests/test_ui_draft_free_edit.py`, `tests/test_ui_delete_archived.py`, and `tests/test_ui_browser_harness.py` — Companion MCP App UI view models, 6 app-only tools (including `essay_ui_draft_save_section`), compiled HTML resource loading, interactive Writing Sheet persistence/skip staging, citation-locked Draft sentence editing, free-edit section saves, human-only archived-essay Move to Trash confirmation, and the real-browser CDP harness (`ui/sources/browser_test.mjs`, including the `--dump-fixtures` UI fixture drift guard). When modifying `ui/sources/`, run `npm run typecheck && npm run build`, `node ui/sources/build.mjs --check`, and `ESSAY_WRITER_REQUIRE_UI_BROWSER=1 node ui/sources/browser_test.mjs`.
 - `tests/test_evidence_map.py`, `tests/test_add_pdf.py`, and `tests/test_shared_contracts.py` — private local `<module>-evidence-map.html` rendering, atomic mid-draft `essay_research(action="add_pdf")` verification/append, and canonical `contracts/` (`openrouter-policy.json`, `i18n-shared.json`, `security-vectors.json`) parity checks.
 - `docs/specs/workflow_protocol.tla`, `docs/specs/workflow_protocol.cfg`, `tools/check_protocol_model.py`, and `tests/test_protocol_blueprint_contract.py` — formal TLA+ workflow protocol blueprint (Stops 1–4, `pending_tx` kinds, out-of-band `.pending-rollforward`, `.pending-module-delete`, and `.pending-chat-fallback` ledgers, hash bindings, elicitation vs. chat fallback, reviewer-only verdict sealing, archive immutability, V1→V2 roll-forward, and backup restore), exhaustive zero-dependency stdlib BFS model checker over 7 safety invariants, and AST drift-sync guard against live `fsm_models.py`, `transactions.py`, `confirm_mw.py`, and `tx_fallback.py`.
 

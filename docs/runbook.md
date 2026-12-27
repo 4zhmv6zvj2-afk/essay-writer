@@ -29,14 +29,16 @@ When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loade
 
 ## Verify a release in five minutes
 
-From the repository root, on the commit you are about to call the release:
+From the repository root, on the commit you are about to tag:
 
 ```bash
 uv run python tools/check_release_version.py --tag v0.20.14
 uv run essay-writer --health
+uv run python tools/run_gates.py --full
+uv run python tools/tag_release.py v0.20.14 --dry-run
 ```
 
-The version check exits 0 when `pyproject.toml`, `uv.lock`, the newest `CHANGELOG.md` release heading, and—when present—`src/essay_writer/__init__.py`, `package.json`, `server.json`, `ui/sources/package.json`, `ui/sources/package-lock.json`, and `ui/sources/src/main.ts` agree with that tag. `## Unreleased` does not count as a release heading. `--health` prints JSON. Read `version` and require the version being released. `build_commit` is empty in a source checkout, so compare it only when the copy carries a marker or the environment supplies one.
+The version check exits 0 when `pyproject.toml`, `uv.lock`, the newest `CHANGELOG.md` release heading, and—when present—`src/essay_writer/__init__.py`, `package.json`, `server.json`, `ui/sources/package.json`, `ui/sources/package-lock.json`, and `ui/sources/src/main.ts` agree with that tag. `## Unreleased` does not count as a release heading. `--health` prints JSON; check `version` matches the release (`build_commit` is empty in a source checkout unless supplied). `tools/run_gates.py --full` writes the 60-minute full gate stamp required by `tools/tag_release.py` (drop `--dry-run` when ready to cut the tag).
 
 ### Pre-Release Quick-Scan Check
 
@@ -50,20 +52,18 @@ The published bytes are checked from the GitHub release, not from this checkout.
 
 ## Release acceptance
 
-After the five-minute check and the README verify steps, prove the published
-assets outside CI. From the repository root, the default follows `pyproject.toml`.
-Pass `--tag` for another published release.
+Before uploading or signing assets on the draft release, `.github/workflows/release.yml` automatically runs `tools/release_acceptance.py --assets-dir dist --tag "${TAG}"` (including `desktop-compat.json` verification and live-stdio stripped-`PATH` probes) and `ESSAY_WRITER_REQUIRE_UI_BROWSER=1 node ui/sources/browser_test.mjs`.
+
+After the five-minute check and the README verify steps, `python tools/release_acceptance.py` remains available to independently verify published GitHub release assets outside CI. From the repository root, omitting `--tag` reads `project_tag()` from `pyproject.toml`; pass `--tag vX.Y.Z` for another published release:
 
 ```bash
 python tools/release_acceptance.py
 ```
 
-`project_tag()` in `tools/release_acceptance.py` reads that version when `--tag` is omitted.
-
 The harness is stdlib-only on the outer path. It downloads the wheel, the
-sdist, and `SHA256SUMS` for that tag, checks each named file against
+sdist, `desktop-compat.json`, and `SHA256SUMS` for that tag, checks each named file against
 `SHA256SUMS`, installs the wheel into a clean venv, installs the sdist into a
-second clean venv, and in each venv runs `essay-writer --health` plus a probe
+second clean venv, and in each venv runs `essay-writer --health` plus a stripped-`PATH` live-stdio probe
 exercising the installed 8-tool MCP surface (7 writer tools + 1 isolated reviewer server),
 `sequence.db` round-trips, deterministic Word compilation, atomic crash safety,
 and privacy-scrubbed support bundle export (`support.zip`).
@@ -71,7 +71,7 @@ and privacy-scrubbed support bundle export (`support.zip`).
 A pass prints `PASS:` lines for each check, then `ALL PASS`, and exits 0. Keep
 the work tree with `--workdir /tmp/accept-<version>` (or `--keep`) when you need
 the downloaded hashes and probe folders as evidence. To accept a local build
-before the tag is published, put the wheel, the sdist, and `SHA256SUMS` in one
+before the tag is published, put the wheel, the sdist, `desktop-compat.json`, and `SHA256SUMS` in one
 folder and pass `--assets-dir` that folder with `--tag` matching the version
 in those filenames. A product bug found here stops the release acceptance; do
 not patch the product in the same change as this harness.
