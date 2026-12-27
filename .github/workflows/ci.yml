@@ -102,6 +102,8 @@ jobs:
         run: python tools/check_duplicates.py
       - name: Dead code ratchet
         run: python tools/check_dead_code.py
+      - name: Complexity ratchet
+        run: python tools/check_complexity.py
       - name: DSH Node bridge and launcher tests
         run: |
           node --version

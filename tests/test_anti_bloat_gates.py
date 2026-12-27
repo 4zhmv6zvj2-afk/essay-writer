@@ -278,18 +278,298 @@ def test_dead_code_symlink_syntax_error_and_cli(
     assert "SYNTAX ERROR: src/pkg/broken.py:" in err_out.err
 
 
+def test_live_repo_passes_strict_complexity_ratchet() -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+
+    assert mod.MAX_COMPLEXITY == 20
+    assert mod.MAX_STATEMENTS == 80
+    assert mod.LEGACY_COMPLEX_FUNCTIONS
+    assert mod.LEGACY_LONG_FUNCTIONS
+    assert list(mod.LEGACY_COMPLEX_FUNCTIONS) == sorted(mod.LEGACY_COMPLEX_FUNCTIONS)
+    assert list(mod.LEGACY_LONG_FUNCTIONS) == sorted(mod.LEGACY_LONG_FUNCTIONS)
+    assert all(c > mod.MAX_COMPLEXITY for c in mod.LEGACY_COMPLEX_FUNCTIONS.values())
+    assert all(s > mod.MAX_STATEMENTS for s in mod.LEGACY_LONG_FUNCTIONS.values())
+    assert mod.check_complexity(REPO, strict_no_stale=True) == []
+
+
+def test_complexity_counts_branches_nested_scopes_and_skips_docstring(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+    repo = tmp_path / "repo"
+    _write_text(
+        repo / "src" / "pkg" / "sample.py",
+        (
+            "async def branched(items, a, b, c):\n"
+            '    """Summary docstring."""\n'
+            "    total = 0\n"
+            "    if a and b or c:\n"
+            "        total += 1 if a else 0\n"
+            "    async for item in items:\n"
+            "        total += item\n"
+            "    for x in [i for i in range(3) if i > 0]:\n"
+            "        total += x\n"
+            "    while total < 0:\n"
+            "        try:\n"
+            "            match total:\n"
+            "                case 1:\n"
+            "                    total += 1\n"
+            "                case _:\n"
+            "                    total += 2\n"
+            "        except ValueError:\n"
+            "            pass\n"
+            "    def inner(v):\n"
+            "        if v:\n"
+            "            if v > 1:\n"
+            "                return 2\n"
+            "            return 1\n"
+            "        return 0\n"
+            "    return total + inner(1)\n"
+            "\n"
+            "def doc_only():\n"
+            '    """Only a docstring."""\n'
+            "\n"
+            "def dup():\n"
+            "    return 1\n"
+            "\n"
+            "def dup():\n"
+            "    if True:\n"
+            "        return 2\n"
+            "    return 3\n"
+            "\n"
+            "class Box:\n"
+            "    def method(self, x):\n"
+            "        return 1 if x else 2\n"
+        ),
+    )
+
+    violations = mod.check_complexity(
+        repo,
+        max_complexity=2,
+        max_statements=2,
+        legacy_complex={},
+        legacy_long={},
+        strict_no_stale=True,
+    )
+    joined = "\n".join(violations)
+    assert "COMPLEX FUNCTION: src/pkg/sample.py:1: branched has complexity 12 (max 2)." in joined
+    assert "LONG FUNCTION: src/pkg/sample.py:1: branched has statements 15 (max 2)." in joined
+    assert (
+        "COMPLEX FUNCTION: src/pkg/sample.py:19: branched.<locals>.inner has complexity 3 (max 2)."
+        in joined
+    )
+    assert (
+        "LONG FUNCTION: src/pkg/sample.py:19: branched.<locals>.inner has statements 5 (max 2)."
+        in joined
+    )
+    assert "doc_only" not in joined
+    assert "dup#2" in joined
+    assert "LONG FUNCTION: src/pkg/sample.py:33: dup#2 has statements 3 (max 2)." in joined
+    assert "Box.method" not in joined
+
+
+def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+    repo = tmp_path / "repo"
+
+    def _make_fn(branches: int, extra_stmts: int = 0) -> str:
+        lines = ["def target(x):"]
+        for i in range(branches):
+            lines.append(f"    if x == {i}:")
+            lines.append(f"        x += {i}")
+        for i in range(extra_stmts):
+            lines.append(f"    v_{i} = {i}")
+        lines.append("    return x")
+        return "\n".join(lines) + "\n"
+
+    target = repo / "src" / "pkg" / "mod.py"
+    _write_text(target, _make_fn(21))
+    assert (
+        mod.check_complexity(
+            repo,
+            legacy_complex={("src/pkg/mod.py", "target"): 22},
+            legacy_long={},
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    _write_text(target, _make_fn(22))
+    grew = mod.check_complexity(
+        repo,
+        legacy_complex={("src/pkg/mod.py", "target"): 22},
+        legacy_long={},
+        strict_no_stale=True,
+    )
+    assert len(grew) == 1
+    assert grew[0].startswith(
+        "OVERSIZED LEGACY COMPLEXITY: src/pkg/mod.py:1: target has complexity 23 (ceiling 22; grew by 1)."
+    )
+
+    _write_text(target, _make_fn(20))
+    shrunk = mod.check_complexity(
+        repo,
+        legacy_complex={("src/pkg/mod.py", "target"): 22},
+        legacy_long={},
+        strict_no_stale=True,
+    )
+    assert len(shrunk) == 1
+    assert shrunk[0].startswith(
+        "STALE LEGACY COMPLEXITY: src/pkg/mod.py:1: target now has complexity 21 (ceiling 22)."
+    )
+    assert (
+        mod.check_complexity(
+            repo,
+            legacy_complex={("src/pkg/mod.py", "target"): 22},
+            legacy_long={},
+            strict_no_stale=False,
+        )
+        == []
+    )
+
+    _write_text(target, _make_fn(1))
+    under = mod.check_complexity(
+        repo,
+        legacy_complex={("src/pkg/mod.py", "target"): 22},
+        legacy_long={},
+        strict_no_stale=True,
+    )
+    assert len(under) == 1
+    assert under[0].startswith(
+        "STALE LEGACY COMPLEXITY: src/pkg/mod.py:1: target now has complexity 2 (<= 20)."
+    )
+
+    invalid_and_missing = mod.check_complexity(
+        repo,
+        legacy_complex={
+            ("src/pkg/mod.py", "target"): 20,
+            ("src/pkg/gone.py", "missing_fn"): 25,
+        },
+        legacy_long={},
+        strict_no_stale=True,
+    )
+    assert any(
+        line.startswith("INVALID LEGACY COMPLEXITY: src/pkg/mod.py: target (ceiling 20 <= 20;")
+        for line in invalid_and_missing
+    )
+    assert any(
+        line.startswith(
+            "STALE LEGACY COMPLEXITY: src/pkg/gone.py: missing_fn does not match an active function"
+        )
+        for line in invalid_and_missing
+    )
+
+    _write_text(target, _make_fn(0, extra_stmts=85))
+    assert (
+        mod.check_complexity(
+            repo,
+            legacy_complex={},
+            legacy_long={("src/pkg/mod.py", "target"): 86},
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    _write_text(target, _make_fn(0, extra_stmts=86))
+    grew_long = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={("src/pkg/mod.py", "target"): 86},
+        strict_no_stale=True,
+    )
+    assert len(grew_long) == 1
+    assert grew_long[0].startswith(
+        "OVERSIZED LEGACY LENGTH: src/pkg/mod.py:1: target has statements 87 (ceiling 86; grew by 1)."
+    )
+
+    _write_text(target, _make_fn(0, extra_stmts=84))
+    shrunk_long = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={("src/pkg/mod.py", "target"): 86},
+        strict_no_stale=True,
+    )
+    assert len(shrunk_long) == 1
+    assert shrunk_long[0].startswith(
+        "STALE LEGACY LENGTH: src/pkg/mod.py:1: target now has statements 85 (ceiling 86)."
+    )
+
+    _write_text(target, _make_fn(0, extra_stmts=5))
+    invalid_and_missing_long = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={
+            ("src/pkg/mod.py", "target"): 80,
+            ("src/pkg/gone.py", "old_long"): 95,
+        },
+        strict_no_stale=True,
+    )
+    assert any(
+        line.startswith("INVALID LEGACY LENGTH: src/pkg/mod.py: target (ceiling 80 <= 80;")
+        for line in invalid_and_missing_long
+    )
+    assert any(
+        line.startswith(
+            "STALE LEGACY LENGTH: src/pkg/gone.py: old_long does not match an active function"
+        )
+        for line in invalid_and_missing_long
+    )
+
+
+def test_complexity_symlink_syntax_error_and_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    symlink_root = tmp_path / "sym_root"
+    symlink_root.mkdir()
+    (symlink_root / "src").symlink_to(outside, target_is_directory=True)
+    assert mod.check_complexity(
+        symlink_root, legacy_complex={}, legacy_long={}, strict_no_stale=True
+    ) == [
+        "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
+    ]
+
+    bad_syntax = tmp_path / "bad_syntax"
+    _write_text(bad_syntax / "src" / "pkg" / "broken.py", "def broken(:\n")
+    syntax_violations = mod.check_complexity(
+        bad_syntax, legacy_complex={}, legacy_long={}, strict_no_stale=True
+    )
+    assert len(syntax_violations) == 1
+    assert syntax_violations[0].startswith("SYNTAX ERROR: src/pkg/broken.py:")
+
+    assert mod.main(["--root", str(REPO)]) == 0
+    ok_out = capsys.readouterr()
+    assert (
+        f"complexity ok (max {mod.MAX_COMPLEXITY} complexity, max {mod.MAX_STATEMENTS} statements, "
+        f"{len(mod.LEGACY_COMPLEX_FUNCTIONS)} legacy complex, "
+        f"{len(mod.LEGACY_LONG_FUNCTIONS)} legacy long)" in ok_out.out
+    )
+    assert ok_out.err == ""
+
+    assert mod.main(["--root", str(bad_syntax)]) == 1
+    err_out = capsys.readouterr()
+    assert err_out.out == ""
+    assert "SYNTAX ERROR: src/pkg/broken.py:" in err_out.err
+
+
 def test_run_gates_and_ci_wire_anti_bloat_ratchets() -> None:
     run_gates = _load_tool("_essay_writer_run_gates_ab", "run_gates.py")
     steps = list(run_gates.FAST_STEPS)
     assert steps.index("duplicates") == steps.index("file_sizes") + 1
     assert steps.index("dead_code") == steps.index("duplicates") + 1
+    assert steps.index("complexity") == steps.index("dead_code") + 1
 
     ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert ci_text.count("python tools/check_duplicates.py") == 1
     assert ci_text.count("python tools/check_dead_code.py") == 1
+    assert ci_text.count("python tools/check_complexity.py") == 1
     assert ci_text.index("python tools/check_file_sizes.py") < ci_text.index(
         "python tools/check_duplicates.py"
     )
     assert ci_text.index("python tools/check_duplicates.py") < ci_text.index(
         "python tools/check_dead_code.py"
+    )
+    assert ci_text.index("python tools/check_dead_code.py") < ci_text.index(
+        "python tools/check_complexity.py"
     )
