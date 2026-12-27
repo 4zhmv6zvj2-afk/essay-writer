@@ -16,7 +16,9 @@ import {
   fmtFromPaperLabel,
   fmtHideCheckedItems,
   fmtMoreDraftCitations,
+  fmtOpenPdfAtPage,
   fmtOpenWordAria,
+  fmtProofVerifiedOnPage,
   fmtReviewerMetaLine,
   fmtRoundPillLabel,
   fmtScoreStat,
@@ -27,11 +29,13 @@ import {
   fmtSecondCheckUncertain,
   fmtSectionCitationCount,
   fmtShowCheckedItems,
+  fmtSourceCitedUses,
   fmtStartNewVersionChat,
   fmtVerifyTooltip,
   fmtViewingReadOnlyStrip,
   fmtWordingIssues,
   fmtWsHandoffMessage,
+  fmtWsWordHandoff,
   localizeCheckLabel,
   localizeCheckStageTitle,
   localizeDeliverableLabel,
@@ -43,28 +47,34 @@ import {
 } from "./i18n";
 import {
   type DraftAskScope,
-  type DraftDrawerMode,
+  type DraftProseFont,
   type DraftSentenceView,
   type DraftViewPayload,
+  type LockedCitationToken,
   MAX_ASK_TOTAL_CHARS,
   UNTRUSTED_FENCE_CLOSE,
   UNTRUSTED_FENCE_OPEN,
   buildDraftAskMessage,
+  buildDraftCiteGuardMessage,
   buildDraftExportMessage,
   buildDraftModelContextText,
   buildDraftReviewMessage,
+  createSectionEditorSurface,
+  findMissingLockedMarkers,
   findSentenceInPayload,
   isDraftSentenceInteractive,
   normalizeSingleLineEdit,
   parseDraftPayload,
   renderDraftTab,
+  restoreMissingCitations,
   sanitizeSingleLine,
   sanitizeUiText,
+  serializeSectionEditorToMarkdown,
 } from "./draft";
 import {
-  type SaveChipState,
+  type SaveStatusState,
   type WritingSheetViewPayload,
-  applyStatusChip,
+  applyStatusText,
   parseWritingSheetPayload,
   renderWritingSheetTab,
 } from "./writing_sheet";
@@ -422,14 +432,25 @@ let wsLoading = false;
 let wsBusy = false;
 let wsStale = false;
 let wsSkipConfirmOpen = false;
-let wsSaveState: SaveChipState = "idle";
+let wsWordMenuOpen = false;
+let wsSaveState: SaveStatusState = "idle";
+let wsSavedAtMs: number | null = null;
 let wsLoadSeq = 0;
 let wsSaveSeq = 0;
 let wsAutoSaveTimer: number | null = null;
-let wsStatusChipEl: HTMLElement | null = null;
+let wsRelaxTimer: number | null = null;
+let wsStatusEl: HTMLElement | null = null;
 const wsDraftNotes = new Map<string, string>();
-const wsOpenExcerptByPoint = new Map<string, string | null>();
 const WS_AUTOSAVE_DEBOUNCE_MS = 1200;
+const WS_SAVED_RELAX_MS = 3000;
+
+const expandedSourceIds = new Set<string>();
+let sourcesUserToggled = false;
+let sourceFlashId: string | null = null;
+let sourceFlashTimer: number | null = null;
+let copyListFeedback: "copied" | "failed" | null = null;
+let copyListTimer: number | null = null;
+const copyRefTimers = new Map<string, number>();
 
 let draftPayload: DraftViewPayload | null = null;
 let draftEssayId: string | null = null;
@@ -441,15 +462,23 @@ let draftLoading = false;
 let draftSaving = false;
 let draftSending = false;
 let draftStale = false;
-let draftEditDirty = false;
 let draftLoadSeq = 0;
 let draftSaveSeq = 0;
 let draftSelectedKey: { sectionId: string; sentenceId: string } | null = null;
-let draftDrawerMode: DraftDrawerMode = "ask";
+let draftAskOpen = false;
 let draftAskScope: DraftAskScope = "sentence";
 let draftAskText = "";
-let draftEditText = "";
+let draftEditMode = false;
+let draftEditorSurfaceEl: HTMLDivElement | null = null;
+let draftInitialLockedTokens: LockedCitationToken[] = [];
+let draftEditDirty = false;
+let draftDiscardConfirmOpen = false;
+let draftPendingLeaveAction: (() => void) | null = null;
+let draftCiteGuardMessage: string | null = null;
 let draftEditError: string | null = null;
+let draftAnnotationsOutdatedSectionId: string | null = null;
+let draftProseFont: DraftProseFont = "serif";
+let draftMoreMenuOpen = false;
 const DRAFT_SEARCH_DEBOUNCE_MS = 300;
 let pendingDraftJump: { sectionLabel: string; excerpt: string } | null = null;
 let draftFlashKey: { sectionId: string; sentenceId: string } | null = null;
@@ -1454,18 +1483,164 @@ function buildVerificationTooltip(
   return fmtVerifyTooltip(currentLang, status, card.source_id, hasSecondCheck);
 }
 
+function createCopyIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "copy-icon");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const rect = document.createElementNS(ns, "rect");
+  rect.setAttribute("x", "5.5");
+  rect.setAttribute("y", "5.5");
+  rect.setAttribute("width", "8");
+  rect.setAttribute("height", "8");
+  rect.setAttribute("rx", "1.5");
+  rect.setAttribute("stroke", "currentColor");
+  rect.setAttribute("stroke-width", "1.4");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linecap", "round");
+  svg.appendChild(rect);
+  svg.appendChild(path);
+  return svg;
+}
+
+async function openPdfUriInHost(uri: string, triggerBtn?: HTMLButtonElement): Promise<void> {
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+  }
+  try {
+    const result = await app.request(
+      {
+        method: "com.google.antigravity/toggle-aux-pane",
+        params: { tabType: "fileView", uri },
+      },
+      ToggleAuxPaneResultSchema,
+    );
+    if (result.isError) {
+      setNotice(t(currentLang, "notice.pdfOpenError"));
+    } else {
+      setNotice(null);
+    }
+  } catch (err) {
+    const code = isRecord(err) ? err.code : undefined;
+    if (code === -32601) {
+      canOpenPdfPane = false;
+      setNotice(t(currentLang, "notice.pdfOpenUnsupported"));
+      render();
+    } else {
+      setNotice(t(currentLang, "notice.pdfOpenError"));
+    }
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+    }
+  }
+}
+
+function appendHighlightedExcerpt(parent: HTMLElement, quote: string, highlight: string): void {
+  const cleanQuote = sanitizeUiText(quote, { multiline: true }).trim();
+  const cleanHi = sanitizeUiText(highlight).trim();
+  if (!cleanHi || cleanHi.length < 4) {
+    parent.appendChild(document.createTextNode(`“${cleanQuote}”`));
+    return;
+  }
+  const idx = cleanQuote.toLowerCase().indexOf(cleanHi.toLowerCase());
+  if (idx < 0) {
+    parent.appendChild(document.createTextNode(`“${cleanQuote}”`));
+    return;
+  }
+  parent.appendChild(document.createTextNode(`“${cleanQuote.slice(0, idx)}`));
+  parent.appendChild(
+    el("mark", "proof-excerpt-mark", cleanQuote.slice(idx, idx + cleanHi.length)),
+  );
+  parent.appendChild(document.createTextNode(`${cleanQuote.slice(idx + cleanHi.length)}”`));
+}
+
 function buildProofPanel(
   panelId: string,
   card: SourceCardView,
   payload: SourcesViewPayload,
+  onClose: () => void,
 ): HTMLElement {
   const panel = el("div", "proof-panel");
   panel.id = panelId;
   panel.setAttribute("role", "region");
   panel.setAttribute("aria-label", fmtCheckSummaryAria(currentLang, card.source_id));
   const innerCard = el("div", "proof-panel-card");
-  const list = el("ul", "proof-checklist");
 
+  const noteCount = card.review_notes.length;
+  const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+  const hasConflict = Boolean(card.decision_verdicts && card.decision_verdicts.contradicted > 0);
+  const isFailedProof = card.retracted || card.missing_pdf || hasConflict || hasBlocker;
+  const firstPage =
+    card.draft_citations.find((c) => c.page)?.page ??
+    card.printed_pages[0] ??
+    null;
+
+  const head = el("div", "proof-popover-head");
+  const titleText = isFailedProof
+    ? card.missing_pdf
+      ? t(currentLang, "card.proofNotFound")
+      : t(currentLang, "badge.needsFixing")
+    : firstPage
+      ? fmtProofVerifiedOnPage(currentLang, firstPage)
+      : t(currentLang, "card.proofTitle");
+  head.appendChild(
+    el(
+      "div",
+      isFailedProof ? "proof-popover-title proof-popover-failed" : "proof-popover-title",
+      titleText,
+    ),
+  );
+  const closeBtn = el("button", "proof-popover-close", "✕");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", t(currentLang, "card.proofClose"));
+  closeBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onClose();
+  });
+  head.appendChild(closeBtn);
+  innerCard.appendChild(head);
+
+  const backingQuote =
+    card.draft_citations.find((c) => c.backing_quote)?.backing_quote ?? "";
+  const primaryQuote = card.quotes[0] ?? backingQuote;
+  if (primaryQuote) {
+    if (isFailedProof) {
+      innerCard.appendChild(
+        el("div", "proof-closest-label", t(currentLang, "card.proofClosest")),
+      );
+    }
+    const quoteEl = el("blockquote", "proof-popover-quote");
+    appendHighlightedExcerpt(quoteEl, primaryQuote, backingQuote);
+    innerCard.appendChild(quoteEl);
+  }
+
+  if (card.printed_pages.length > 0 || !isFailedProof) {
+    const metaGrid = el("dl", "proof-meta-grid");
+    const addMetaRow = (label: string, value: string): void => {
+      metaGrid.appendChild(el("dt", "proof-meta-key", label));
+      metaGrid.appendChild(el("dd", "proof-meta-val", value));
+    };
+    if (!isFailedProof && primaryQuote) {
+      addMetaRow(t(currentLang, "card.proofMatch"), t(currentLang, "card.proofExactText"));
+      addMetaRow(t(currentLang, "card.proofMethod"), t(currentLang, "card.proofTextLayer"));
+    }
+    if (card.printed_pages.length > 0) {
+      addMetaRow(t(currentLang, "card.verifiedPages"), card.printed_pages.join(", "));
+    }
+    if (metaGrid.childNodes.length > 0) {
+      innerCard.appendChild(metaGrid);
+    }
+  }
+
+  const list = el("ul", "proof-checklist");
   const addItem = (kind: "ok" | "warn" | "danger" | "neutral", text: string): void => {
     const li = el("li", "proof-check-item");
     const glyph = kind === "ok" ? "✓" : kind === "neutral" ? "•" : "!";
@@ -1476,9 +1651,6 @@ function buildProofPanel(
     list.appendChild(li);
   };
 
-  // 1. Explicit Reviewer (AI) status line(s)
-  const noteCount = card.review_notes.length;
-  const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
   const wordingIssueText = fmtWordingIssues(currentLang, noteCount);
   if (payload.review_passed === null) {
     if (noteCount > 0) {
@@ -1497,7 +1669,6 @@ function buildProofPanel(
     addItem("ok", t(currentLang, "proof.revNoIssues"));
   }
 
-  // 2. Explicit second AI check verdict line(s) — only when tied to the current draft
   const verdicts = card.decision_verdicts;
   if (verdicts && verdicts.total > 0) {
     if (verdicts.contradicted > 0) {
@@ -1524,13 +1695,30 @@ function buildProofPanel(
   }
 
   innerCard.appendChild(list);
+
+  if (card.pdf_file_uri && canOpenPdfPane) {
+    const uri = card.pdf_file_uri;
+    const footer = el("div", "proof-popover-footer");
+    const openLabel = firstPage
+      ? fmtOpenPdfAtPage(currentLang, firstPage)
+      : t(currentLang, "card.openPdf");
+    const openBtn = el("button", "btn-text", openLabel);
+    openBtn.type = "button";
+    openBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void openPdfUriInHost(uri, openBtn);
+    });
+    footer.appendChild(openBtn);
+    innerCard.appendChild(footer);
+  }
+
   panel.appendChild(innerCard);
   return panel;
 }
 
 function alignProofPanel(wrap: HTMLElement, panel: HTMLElement): void {
   const rect = wrap.getBoundingClientRect();
-  const panelWidth = Math.min(265, Math.max(0, window.innerWidth - 56));
+  const panelWidth = Math.min(360, Math.max(0, window.innerWidth - 32));
   const wouldClipLeft = rect.right - panelWidth < 8;
   const fitsLeftAligned = rect.left + panelWidth <= window.innerWidth - 8;
   panel.classList.toggle(
@@ -1547,7 +1735,7 @@ function unpinAllProofPanels(exceptWrap?: HTMLElement): void {
     }
     if (node instanceof HTMLElement) {
       delete node.dataset.pinned;
-      const btn = node.querySelector(".verify-pill-btn");
+      const btn = node.querySelector(".verify-trigger-btn");
       if (btn) {
         btn.setAttribute("aria-expanded", "false");
       }
@@ -1560,38 +1748,58 @@ function buildVerificationControl(
   payload: SourcesViewPayload,
 ): HTMLElement | null {
   const status = card.verification_status;
-  if (!status) {
+  if (!status && card.quotes.length === 0 && card.printed_pages.length === 0) {
     return null;
   }
-  let toneClass = "pill-unused";
+  const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+  const hasConflict = Boolean(card.decision_verdicts && card.decision_verdicts.contradicted > 0);
+  let dotTone: ActivityTone | "current" = "neutral";
   let label = t(currentLang, "badge.notReviewedYet");
-  if (status === "reviewed_supported") {
-    toneClass = "pill-cited";
-    label = t(currentLang, "badge.supported");
+  let isDanger = false;
+
+  if (card.missing_pdf || card.retracted) {
+    dotTone = "danger";
+    label = card.missing_pdf
+      ? t(currentLang, "card.proofNotFound")
+      : t(currentLang, "badge.retracted");
+    isDanger = true;
+  } else if (status === "reviewed_supported") {
+    dotTone = "ok";
+    label = t(currentLang, "card.verified");
   } else if (status === "review_no_flags") {
-    toneClass = "pill-no-flags";
+    dotTone = "ok";
     label = t(currentLang, "badge.noIssuesFound");
   } else if (status === "review_flagged") {
-    const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
-    toneClass = hasBlocker ? "pill-danger" : "pill-warning";
+    dotTone = hasBlocker || hasConflict ? "danger" : "warn";
     label = t(currentLang, "badge.checkClaim");
+    isDanger = hasBlocker || hasConflict;
   } else if (status === "review_outdated") {
-    toneClass = "pill-warning";
+    dotTone = "warn";
     label = t(currentLang, "badge.reviewOutdated");
   }
 
   const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "");
   const panelId = `proof-panel-${safeId || "source"}`;
   const wrap = el("div", "verify-proof-wrap");
-  const panel = buildProofPanel(panelId, card, payload);
-
-  const btn = el("button", `pill ${toneClass} verify-pill-btn`);
+  const btn = el(
+    "button",
+    isDanger ? "verify-trigger-btn verify-trigger-danger" : "verify-trigger-btn",
+  );
   btn.type = "button";
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", panelId);
   btn.setAttribute("aria-label", `${label} — ${buildVerificationTooltip(card, payload)}`);
-  btn.appendChild(document.createTextNode(label));
-  btn.appendChild(createChevron("verify-chevron", 12, 1.7));
+  btn.appendChild(buildStatusDot(dotTone));
+  btn.appendChild(el("span", undefined, label));
+
+  const dismissPanel = (): void => {
+    delete wrap.dataset.pinned;
+    wrap.dataset.dismissed = "true";
+    btn.setAttribute("aria-expanded", "false");
+    btn.focus();
+  };
+  const panel = buildProofPanel(panelId, card, payload, dismissPanel);
+
   wrap.addEventListener("mouseenter", () => {
     alignProofPanel(wrap, panel);
     if (wrap.dataset.dismissed !== "true") {
@@ -1802,10 +2010,6 @@ function buildAskContextText(card: SourceCardView): string {
     body = `${body.slice(0, Math.max(0, maxBodyLen - 1))}…`;
   }
   return `${UNTRUSTED_FENCE_OPEN}\n${body}\n${UNTRUSTED_FENCE_CLOSE}`;
-}
-
-function statusLabel(status: SourceStatus): string {
-  return t(currentLang, `filter.${status}`);
 }
 
 interface ModuleProjectGroup {
@@ -2596,6 +2800,71 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
   return header;
 }
 
+function getFilteredSources(payload: SourcesViewPayload | null): SourceCardView[] {
+  if (!payload) {
+    return [];
+  }
+  return activeFilter === "all"
+    ? payload.sources
+    : payload.sources.filter((card) => card.status === activeFilter);
+}
+
+function clearCopyTimers(): void {
+  if (copyListTimer !== null) {
+    window.clearTimeout(copyListTimer);
+    copyListTimer = null;
+  }
+  copyListFeedback = null;
+  for (const timer of copyRefTimers.values()) {
+    window.clearTimeout(timer);
+  }
+  copyRefTimers.clear();
+}
+
+function clearSourceFlash(): void {
+  if (sourceFlashTimer !== null) {
+    window.clearTimeout(sourceFlashTimer);
+    sourceFlashTimer = null;
+  }
+  sourceFlashId = null;
+}
+
+function jumpToSourceCard(sourceId: string): void {
+  const cleanedId = sourceId.trim();
+  if (!cleanedId) {
+    return;
+  }
+  if (currentPayload) {
+    const matchesCurrent = getFilteredSources(currentPayload).some(
+      (c) => c.source_id === cleanedId,
+    );
+    if (!matchesCurrent) {
+      activeFilter = "all";
+    }
+  }
+  sourcesUserToggled = true;
+  if (window.innerWidth < 600) {
+    expandedSourceIds.clear();
+  }
+  expandedSourceIds.add(cleanedId);
+  clearSourceFlash();
+  sourceFlashId = cleanedId;
+  sourceFlashTimer = window.setTimeout(() => {
+    sourceFlashTimer = null;
+    sourceFlashId = null;
+    if (activeTab === "sources") {
+      render();
+    }
+  }, 1200);
+  switchTab("sources");
+  const row = contentEl.querySelector<HTMLElement>(
+    `.source-row[data-source-id="${cleanedId.replace(/"/g, "")}"]`,
+  );
+  if (row) {
+    row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
 function renderFilterRow(payload: SourcesViewPayload | null): void {
   filterRow.textContent = "";
   const counts = payload?.counts ?? {
@@ -2617,8 +2886,12 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     { key: "planned", label: t(currentLang, "filter.planned"), count: counts.planned },
     { key: "unused", label: t(currentLang, "filter.unused"), count: counts.unused },
   ];
+
+  const segmented = el("div", "segmented-control");
+  segmented.setAttribute("role", "group");
+  segmented.setAttribute("aria-label", t(currentLang, "toolbar.filterLabel"));
   for (const item of items) {
-    const btn = el("button", "filter-pill");
+    const btn = el("button", "segmented-btn");
     btn.type = "button";
     btn.dataset.focusKey = `filter-pill:${item.key}`;
     btn.setAttribute("aria-pressed", String(activeFilter === item.key));
@@ -2630,125 +2903,161 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     btn.addEventListener("click", () => {
       activeFilter = item.key;
       pendingFocusKey = `filter-pill:${item.key}`;
+      clearCopyTimers();
       render();
     });
-    filterRow.appendChild(btn);
+    segmented.appendChild(btn);
   }
+  filterRow.appendChild(segmented);
+
+  const visibleRefs = getFilteredSources(payload)
+    .map((card) => sanitizeUiText(card.formatted_reference).trim())
+    .filter((ref) => ref.length > 0);
+  const copyListText =
+    copyListFeedback === "copied"
+      ? t(currentLang, "card.copied")
+      : copyListFeedback === "failed"
+        ? t(currentLang, "card.copyFailed")
+        : t(currentLang, "card.copyList");
+  const copyListBtn = el("button", "btn btn-compact copy-list-btn");
+  copyListBtn.type = "button";
+  copyListBtn.disabled = visibleRefs.length === 0;
+  copyListBtn.title = copyListText;
+  copyListBtn.setAttribute("aria-label", copyListText);
+  const copyListLabelEl = el("span", "copy-list-label", copyListText);
+  copyListBtn.appendChild(createCopyIcon());
+  copyListBtn.appendChild(copyListLabelEl);
+  copyListBtn.addEventListener("click", async () => {
+    if (visibleRefs.length === 0) {
+      return;
+    }
+    const ok = await copyText(visibleRefs.join("\n\n"));
+    copyListFeedback = ok ? "copied" : "failed";
+    const feedbackText = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
+    copyListLabelEl.textContent = feedbackText;
+    copyListBtn.title = feedbackText;
+    copyListBtn.setAttribute("aria-label", feedbackText);
+    announceStatus(feedbackText);
+    if (copyListTimer !== null) {
+      window.clearTimeout(copyListTimer);
+    }
+    copyListTimer = window.setTimeout(() => {
+      copyListTimer = null;
+      copyListFeedback = null;
+      const defaultLabel = t(currentLang, "card.copyList");
+      copyListLabelEl.textContent = defaultLabel;
+      copyListBtn.title = defaultLabel;
+      copyListBtn.setAttribute("aria-label", defaultLabel);
+    }, 1500);
+  });
+  filterRow.appendChild(copyListBtn);
 }
 
-function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HTMLElement {
-  const article = el(
-    "article",
-    card.retracted ? "source-card source-card-retracted" : "source-card",
-  );
+function sourceUseCount(card: SourceCardView): number {
+  if (card.draft_citations.length > 0) {
+    return card.draft_citations.length;
+  }
+  return card.draft_sections.reduce((sum, sec) => sum + sec.citation_count, 0);
+}
+
+function renderSourceRow(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+  isExpanded: boolean,
+): HTMLElement {
+  const rowClasses = ["source-row"];
+  if (isExpanded) {
+    rowClasses.push("source-row-expanded");
+  }
+  if (sourceFlashId === card.source_id) {
+    rowClasses.push("draft-sent-flash");
+  }
+  const article = el("article", rowClasses.join(" "));
   article.dataset.sourceId = card.source_id;
 
-  const badges = el("div", "card-badges");
-  badges.appendChild(el("span", "pill pill-mono", `@${card.source_id}`));
-  badges.appendChild(el("span", `pill pill-${card.status}`, statusLabel(card.status)));
-  if (card.retracted) {
-    badges.appendChild(el("span", "pill pill-danger", t(currentLang, "badge.retracted")));
-  }
-  if (card.missing_pdf) {
-    badges.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.pdfMissing")));
-  }
-  article.appendChild(badges);
+  const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "") || "source";
+  const bodyId = `source-body-${safeId}`;
+  const toggleBtn = el("button", "source-row-toggle");
+  toggleBtn.type = "button";
+  toggleBtn.dataset.focusKey = `source-row:${card.source_id}`;
+  toggleBtn.setAttribute("aria-expanded", String(isExpanded));
+  toggleBtn.setAttribute("aria-controls", bodyId);
 
-  const heading = el("div", "card-heading");
-  heading.appendChild(el("div", "card-citation", card.short_citation));
+  const mainCol = el("div", "source-row-main");
+  const topLine = el("div", "source-row-top");
+  topLine.appendChild(el("span", "source-row-cite", card.short_citation));
+
+  const statusWrap = el("span", "source-row-status");
+  if (card.retracted) {
+    statusWrap.classList.add("source-row-status-danger");
+    statusWrap.appendChild(buildStatusDot("danger"));
+    statusWrap.appendChild(document.createTextNode(t(currentLang, "badge.retracted")));
+  } else if (card.status === "cited") {
+    statusWrap.appendChild(buildStatusDot("ok"));
+    statusWrap.appendChild(
+      document.createTextNode(fmtSourceCitedUses(currentLang, sourceUseCount(card))),
+    );
+  } else if (card.status === "planned") {
+    statusWrap.appendChild(buildStatusDot("current"));
+    statusWrap.appendChild(document.createTextNode(t(currentLang, "filter.planned")));
+  } else {
+    statusWrap.classList.add("source-row-status-muted");
+    statusWrap.appendChild(buildStatusDot("neutral"));
+    statusWrap.appendChild(document.createTextNode(t(currentLang, "filter.unused")));
+  }
+  topLine.appendChild(statusWrap);
+  mainCol.appendChild(topLine);
+
   const showTranslatedTitle =
     currentLang !== "en" && Boolean(card.translated_title && card.translated_title.trim());
-  heading.appendChild(
+  mainCol.appendChild(
     el(
-      "h3",
-      "card-title",
+      "div",
+      "source-row-title",
       showTranslatedTitle ? card.translated_title : card.title || card.source_id,
     ),
   );
   if (showTranslatedTitle && card.title && card.title !== card.translated_title) {
-    heading.appendChild(el("div", "card-title-sub", card.title));
-  }
-  if (card.journal) {
-    heading.appendChild(el("div", "card-meta", card.journal));
-  } else if (!card.formatted_reference && card.locator) {
-    heading.appendChild(el("div", "card-meta", card.locator));
-  }
-  article.appendChild(heading);
-
-  const actions = el("div", "card-actions");
-  if (card.pdf_file_uri && canOpenPdfPane) {
-    const uri = card.pdf_file_uri;
-    const openBtn = el("button", "btn btn-compact", t(currentLang, "card.openPdf"));
-    openBtn.type = "button";
-    openBtn.addEventListener("click", async () => {
-      openBtn.disabled = true;
-      try {
-        const result = await app.request(
-          {
-            method: "com.google.antigravity/toggle-aux-pane",
-            params: { tabType: "fileView", uri },
-          },
-          ToggleAuxPaneResultSchema,
-        );
-        if (result.isError) {
-          setNotice(t(currentLang, "notice.pdfOpenError"));
-        } else {
-          setNotice(null);
-        }
-      } catch (err) {
-        const code = isRecord(err) ? err.code : undefined;
-        if (code === -32601) {
-          canOpenPdfPane = false;
-          setNotice(t(currentLang, "notice.pdfOpenUnsupported"));
-          render();
-        } else {
-          setNotice(t(currentLang, "notice.pdfOpenError"));
-        }
-      } finally {
-        openBtn.disabled = false;
-      }
-    });
-    actions.appendChild(openBtn);
+    mainCol.appendChild(el("div", "source-row-title-sub", card.title));
   }
 
-  if (canUpdateModelContext) {
-    const askBtn = el("button", "btn btn-compact", t(currentLang, "card.askSource"));
-    askBtn.type = "button";
-    askBtn.addEventListener("click", async () => {
-      askBtn.disabled = true;
-      try {
-        await app.updateModelContext({
-          content: [
-            {
-              type: "text",
-              text: buildAskContextText(card),
-              _meta: {
-                "com.google.antigravity/ui": {
-                  label: sanitizeSingleLine(
-                    `@${card.source_id} — ${card.short_citation}`,
-                    MAX_ASK_LABEL_CHARS,
-                  ),
-                },
-              },
-            },
-          ],
-        });
-        askBtn.textContent = t(currentLang, "card.attached");
-        window.setTimeout(() => {
-          askBtn.textContent = t(currentLang, "card.askSource");
-        }, 1500);
-      } catch {
-        setNotice(t(currentLang, "notice.attachError"), "error");
-      } finally {
-        askBtn.disabled = false;
-      }
-    });
-    actions.appendChild(askBtn);
+  const metaLine = el("div", "source-row-meta");
+  const venue = card.journal || (!card.formatted_reference ? card.locator : "");
+  if (venue) {
+    metaLine.appendChild(el("span", undefined, venue));
+    metaLine.appendChild(el("span", undefined, " · "));
+  }
+  metaLine.appendChild(el("span", "cite-key-mono", `@${card.source_id}`));
+  if (card.missing_pdf && !card.retracted) {
+    metaLine.appendChild(el("span", undefined, " · "));
+    metaLine.appendChild(el("span", "source-row-missing-pdf", t(currentLang, "badge.pdfMissing")));
+  }
+  mainCol.appendChild(metaLine);
+
+  toggleBtn.appendChild(mainCol);
+  toggleBtn.appendChild(createChevron("source-row-chevron", 14, 1.6));
+  toggleBtn.addEventListener("click", () => {
+    sourcesUserToggled = true;
+    const wasOpen = expandedSourceIds.has(card.source_id);
+    if (window.innerWidth < 600) {
+      expandedSourceIds.clear();
+    }
+    if (wasOpen) {
+      expandedSourceIds.delete(card.source_id);
+    } else {
+      expandedSourceIds.add(card.source_id);
+    }
+    pendingFocusKey = `source-row:${card.source_id}`;
+    render();
+  });
+  article.appendChild(toggleBtn);
+
+  if (!isExpanded) {
+    return article;
   }
 
-  if (actions.childNodes.length > 0) {
-    article.appendChild(actions);
-  }
+  const body = el("div", "source-row-body");
+  body.id = bodyId;
 
   const showLocalizedSummary =
     currentLang !== "en" && Boolean(card.summary_localized && card.summary_localized.trim());
@@ -2763,14 +3072,15 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       list.appendChild(el("li", undefined, finding));
     }
     findingsBlock.appendChild(list);
-    article.appendChild(findingsBlock);
+    body.appendChild(findingsBlock);
   }
 
   const hasUsage =
     card.draft_citations.length > 0 ||
     card.draft_sections.length > 0 ||
     card.planned_claims.length > 0 ||
-    card.review_notes.length > 0;
+    card.review_notes.length > 0 ||
+    Boolean(card.verification_status);
   if (hasUsage) {
     const usageBlock = el("div", "section-block");
     const headerRow = el("div", "section-header-row");
@@ -2853,15 +3163,11 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     }
 
     for (const note of card.review_notes) {
-      const callout = el(
-        "div",
-        note.severity === "blocker" ? "review-callout review-callout-blocker" : "review-callout",
-      );
+      const callout = el("div", "review-callout");
       const header = el("div", "review-callout-header");
       header.appendChild(
-        el(
-          "span",
-          note.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
+        buildInlineStatus(
+          note.severity === "blocker" ? "danger" : "warn",
           note.severity === "blocker"
             ? t(currentLang, "badge.needsFixing")
             : t(currentLang, "badge.suggestion"),
@@ -2894,58 +3200,89 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       }
       usageBlock.appendChild(callout);
     }
-    article.appendChild(usageBlock);
+    body.appendChild(usageBlock);
   }
 
-  const hasExcerpts = card.quotes.length > 0 || card.printed_pages.length > 0;
-  if (card.formatted_reference || hasExcerpts) {
-    const disclosures = el("div", "card-disclosures");
+  if (card.formatted_reference) {
+    const refBlock = el("div", "section-block");
+    const refHead = el("div", "section-header-row");
+    refHead.appendChild(el("h4", "section-label", t(currentLang, "card.reference")));
+    const copyBtn = el("button", "btn-text source-copy-ref-btn");
+    copyBtn.type = "button";
+    copyBtn.appendChild(createCopyIcon());
+    const copyLabelEl = el("span", undefined, t(currentLang, "card.copy"));
+    copyBtn.appendChild(copyLabelEl);
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copyText(sanitizeUiText(card.formatted_reference));
+      const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
+      copyLabelEl.textContent = feedback;
+      announceStatus(feedback);
+      const prevTimer = copyRefTimers.get(card.source_id);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+      const nextTimer = window.setTimeout(() => {
+        copyRefTimers.delete(card.source_id);
+        copyLabelEl.textContent = t(currentLang, "card.copy");
+      }, 1500);
+      copyRefTimers.set(card.source_id, nextTimer);
+    });
+    refHead.appendChild(copyBtn);
+    refBlock.appendChild(refHead);
+    refBlock.appendChild(el("p", "source-ref-block", card.formatted_reference));
+    body.appendChild(refBlock);
+  }
 
-    if (card.formatted_reference) {
-      const citationDetails = el("details", "disclosure");
-      citationDetails.appendChild(el("summary", "details-summary", t(currentLang, "card.fullCitation")));
-      const citationBody = el("div", "citation-disclosure-body");
-      citationBody.appendChild(el("p", "citation-text", card.formatted_reference));
-      const copyBtn = el("button", "btn btn-compact", t(currentLang, "card.copy"));
-      copyBtn.type = "button";
-      copyBtn.addEventListener("click", async () => {
-        const ok = await copyText(sanitizeUiText(card.formatted_reference));
-        copyBtn.textContent = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
+  const actions = el("div", "source-row-actions");
+  if (card.pdf_file_uri && canOpenPdfPane) {
+    const uri = card.pdf_file_uri;
+    const openBtn = el("button", "btn-text", t(currentLang, "card.openPdf"));
+    openBtn.type = "button";
+    openBtn.addEventListener("click", () => {
+      void openPdfUriInHost(uri, openBtn);
+    });
+    actions.appendChild(openBtn);
+  }
+  if (canUpdateModelContext) {
+    const askBtn = el("button", "btn-text", t(currentLang, "card.askSource"));
+    askBtn.type = "button";
+    askBtn.addEventListener("click", async () => {
+      askBtn.disabled = true;
+      try {
+        await app.updateModelContext({
+          content: [
+            {
+              type: "text",
+              text: buildAskContextText(card),
+              _meta: {
+                "com.google.antigravity/ui": {
+                  label: sanitizeSingleLine(
+                    `@${card.source_id} — ${card.short_citation}`,
+                    MAX_ASK_LABEL_CHARS,
+                  ),
+                },
+              },
+            },
+          ],
+        });
+        askBtn.textContent = t(currentLang, "card.attached");
+        announceStatus(t(currentLang, "card.attached"));
         window.setTimeout(() => {
-          copyBtn.textContent = t(currentLang, "card.copy");
+          askBtn.textContent = t(currentLang, "card.askSource");
         }, 1500);
-      });
-      citationBody.appendChild(copyBtn);
-      citationDetails.appendChild(citationBody);
-      disclosures.appendChild(citationDetails);
-    }
-
-    if (hasExcerpts) {
-      const details = el("details", "disclosure");
-      const baseExcerpts = t(currentLang, "card.excerpts");
-      const summaryLabel =
-        card.quotes.length > 0 ? `${baseExcerpts} (${card.quotes.length})` : baseExcerpts;
-      details.appendChild(el("summary", "details-summary", summaryLabel));
-      const body = el("div", "excerpts-body");
-      if (card.printed_pages.length > 0) {
-        body.appendChild(
-          el(
-            "div",
-            "card-meta",
-            `${t(currentLang, "card.verifiedPages")} ${card.printed_pages.join(", ")}`,
-          ),
-        );
+      } catch {
+        setNotice(t(currentLang, "notice.attachError"), "error");
+      } finally {
+        askBtn.disabled = false;
       }
-      for (const quote of card.quotes) {
-        body.appendChild(el("blockquote", "excerpt-quote", quote));
-      }
-      details.appendChild(body);
-      disclosures.appendChild(details);
-    }
-
-    article.appendChild(disclosures);
+    });
+    actions.appendChild(askBtn);
+  }
+  if (actions.childNodes.length > 0) {
+    body.appendChild(actions);
   }
 
+  article.appendChild(body);
   return article;
 }
 
@@ -3346,7 +3683,6 @@ function applyPendingDraftJump(): boolean {
       draftSectionId = matchedSec.section_id;
       void fetchDraftState(targetEssay, {
         sectionId: matchedSec.section_id,
-        flaggedOnly: false,
         query: "",
       });
       return true;
@@ -3372,7 +3708,7 @@ function jumpToDraftTarget(sectionLabel: string, excerpt: string): void {
   }
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
   if (draftStale || !draftPayload || draftEssayId !== (targetEssay ?? null)) {
-    void fetchDraftState(targetEssay, { flaggedOnly: false, query: "" });
+    void fetchDraftState(targetEssay, { query: "" });
     return;
   }
   if (!applyPendingDraftJump()) {
@@ -3866,7 +4202,7 @@ function ensureSelectedDraftSentenceVisible(): void {
   }
   const sr = sentEl.getBoundingClientRect();
   const toolbarEl = document.querySelector<HTMLElement>(".toolbar");
-  const drawerEl = contentEl.querySelector<HTMLElement>(".draft-drawer");
+  const drawerEl = contentEl.querySelector<HTMLElement>(".draft-ask-drawer");
   const topBound = (toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0) + 8;
   const bottomBound = (drawerEl ? drawerEl.getBoundingClientRect().top : window.innerHeight) - 8;
   if (sr.top < topBound) {
@@ -3879,7 +4215,7 @@ function ensureSelectedDraftSentenceVisible(): void {
 }
 
 function isActivelyTypingInContent(): boolean {
-  if (isImeComposing) {
+  if (isImeComposing || draftEditMode) {
     return true;
   }
   const active = document.activeElement;
@@ -3888,13 +4224,13 @@ function isActivelyTypingInContent(): boolean {
   }
   return (
     active.classList.contains("ws-textarea") ||
-    active.classList.contains("draft-edit-textarea") ||
-    active.classList.contains("draft-ask-input")
+    active.classList.contains("draft-editor-surface") ||
+    active.classList.contains("draft-ask-textarea")
   );
 }
 
 interface SavedTextFocus {
-  kind: "ws-textarea" | "draft-edit" | "draft-ask" | "draft-search";
+  kind: "ws-textarea" | "draft-ask" | "draft-search";
   sectionId?: string;
   selStart: number | null;
   selEnd: number | null;
@@ -3916,10 +4252,7 @@ function captureActiveTextFocus(): SavedTextFocus | null {
       selEnd: active.selectionEnd,
     };
   }
-  if (active.classList.contains("draft-edit-textarea")) {
-    return { kind: "draft-edit", selStart: active.selectionStart, selEnd: active.selectionEnd };
-  }
-  if (active.classList.contains("draft-ask-input")) {
+  if (active.classList.contains("draft-ask-textarea")) {
     return { kind: "draft-ask", selStart: active.selectionStart, selEnd: active.selectionEnd };
   }
   if (active.id === "draft-search-input") {
@@ -3940,10 +4273,8 @@ function restoreActiveTextFocus(saved: SavedTextFocus | null): boolean {
         break;
       }
     }
-  } else if (saved.kind === "draft-edit") {
-    target = contentEl.querySelector<HTMLTextAreaElement>(".draft-edit-textarea");
   } else if (saved.kind === "draft-ask") {
-    target = contentEl.querySelector<HTMLInputElement>(".draft-ask-input");
+    target = contentEl.querySelector<HTMLTextAreaElement>(".draft-ask-textarea");
   } else if (saved.kind === "draft-search") {
     target = contentEl.querySelector<HTMLInputElement>("#draft-search-input");
   }
@@ -4086,21 +4417,38 @@ function cancelWsAutoSave(): void {
   }
 }
 
+function cancelWsRelaxTimer(): void {
+  if (wsRelaxTimer !== null) {
+    window.clearTimeout(wsRelaxTimer);
+    wsRelaxTimer = null;
+  }
+}
+
+function flushWsAutoSaveIfPending(): void {
+  if (wsAutoSaveTimer === null || !wsPayload?.active_essay_id || wsPayload.read_only || !wsPayload.can_edit) {
+    return;
+  }
+  cancelWsAutoSave();
+  void runWsAutoSave(wsPayload.active_essay_id);
+}
+
 function resetWsForEssaySwitch(): void {
   cancelWsAutoSave();
+  cancelWsRelaxTimer();
   wsLoadSeq += 1;
   wsSaveSeq += 1;
   wsLoading = false;
   wsStale = false;
   wsSkipConfirmOpen = false;
+  wsWordMenuOpen = false;
   pendingDeferredRender = false;
   wsPayload = null;
   wsEssayId = null;
   wsSaveState = "idle";
+  wsSavedAtMs = null;
   wsBusy = false;
-  wsStatusChipEl = null;
+  wsStatusEl = null;
   wsDraftNotes.clear();
-  wsOpenExcerptByPoint.clear();
   syncRefreshBtnDisabled();
 }
 
@@ -4114,9 +4462,28 @@ function collectWsNotesPayload(): Array<{ section_id: string; text: string }> {
   }));
 }
 
-function updateWsChip(state: SaveChipState): void {
+function retryWsAutoSave(): void {
+  if (wsPayload?.active_essay_id && !wsBusy) {
+    void runWsAutoSave(wsPayload.active_essay_id);
+  }
+}
+
+function updateWsStatus(state: SaveStatusState): void {
   wsSaveState = state;
-  applyStatusChip(wsStatusChipEl, currentLang, wsSaveState, wsPayload);
+  if (state !== "saved_fresh") {
+    cancelWsRelaxTimer();
+  }
+  applyStatusText(wsStatusEl, currentLang, wsSaveState, wsPayload, wsSavedAtMs, retryWsAutoSave);
+}
+
+function scheduleWsSavedRelax(): void {
+  cancelWsRelaxTimer();
+  wsRelaxTimer = window.setTimeout(() => {
+    wsRelaxTimer = null;
+    if (wsSaveState === "saved_fresh") {
+      updateWsStatus("saved_relaxed");
+    }
+  }, WS_SAVED_RELAX_MS);
 }
 
 function scheduleWsAutoSave(): void {
@@ -4124,8 +4491,9 @@ function scheduleWsAutoSave(): void {
     return;
   }
   cancelWsAutoSave();
+  cancelWsRelaxTimer();
   wsSaveSeq += 1;
-  updateWsChip("unsaved");
+  updateWsStatus("unsaved");
   const targetEssayId = wsPayload.active_essay_id;
   wsAutoSaveTimer = window.setTimeout(() => {
     wsAutoSaveTimer = null;
@@ -4139,7 +4507,7 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
   }
   const mySaveSeq = ++wsSaveSeq;
   const notes = collectWsNotesPayload();
-  updateWsChip("saving");
+  updateWsStatus("saving");
   try {
     const result = await app.callServerTool({
       name: "essay_ui_writing_sheet",
@@ -4149,25 +4517,29 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
       return;
     }
     if (result.isError) {
-      updateWsChip("failed");
-      setNotice(t(currentLang, "ws.saveError"), "error");
+      updateWsStatus("failed");
       return;
     }
     const parsed = parseWritingSheetPayload(result.structuredContent);
     if (!parsed) {
-      updateWsChip("failed");
-      setNotice(t(currentLang, "ws.saveError"), "error");
+      updateWsStatus("failed");
       return;
     }
     wsPayload = parsed;
     setNotice(null);
-    updateWsChip(parsed.writing_sheet_status === "imported" ? "autosaved" : "idle");
+    if (parsed.writing_sheet_status === "imported") {
+      wsSavedAtMs = Date.now();
+      updateWsStatus("saved_fresh");
+      scheduleWsSavedRelax();
+    } else {
+      wsSavedAtMs = null;
+      updateWsStatus("idle");
+    }
   } catch {
     if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
       return;
     }
-    updateWsChip("failed");
-    setNotice(t(currentLang, "ws.saveError"), "error");
+    updateWsStatus("failed");
   }
 }
 
@@ -4224,7 +4596,6 @@ async function fetchWritingSheetState(
     wsStale = false;
     if (essayChanged) {
       wsDraftNotes.clear();
-      wsOpenExcerptByPoint.clear();
       for (const pt of parsed.points) {
         wsDraftNotes.set(pt.section_id, pt.note_text);
       }
@@ -4237,7 +4608,7 @@ async function fetchWritingSheetState(
       wsSaveState = parsed.read_only
         ? "readonly"
         : parsed.writing_sheet_status === "imported"
-          ? "saved"
+          ? "saved_fresh"
           : parsed.writing_sheet_status === "skipped"
             ? "skipped"
             : "idle";
@@ -4270,8 +4641,8 @@ async function fetchWritingSheetState(
 interface WsSubmissionOptions {
   action: "skip" | "save";
   collectNotes?: () => Array<{ section_id: string; text: string }> | null;
-  savingChip?: SaveChipState;
-  stagedChip?: SaveChipState;
+  savingStatus?: SaveStatusState;
+  stagedStatus?: SaveStatusState;
   errorKey: string;
   noticeKey: string;
   handoffKind: "saved" | "skipped";
@@ -4283,6 +4654,7 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
     return;
   }
   cancelWsAutoSave();
+  cancelWsRelaxTimer();
   const notes = opts.collectNotes ? opts.collectNotes() : undefined;
   if (notes === null) {
     return;
@@ -4290,8 +4662,9 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
   const targetEssayId = wsPayload.active_essay_id;
   const mySaveSeq = ++wsSaveSeq;
   wsBusy = true;
-  if (opts.savingChip) {
-    updateWsChip(opts.savingChip);
+  wsWordMenuOpen = false;
+  if (opts.savingStatus) {
+    updateWsStatus(opts.savingStatus);
   }
   render();
   try {
@@ -4307,7 +4680,7 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
       return;
     }
     if (result.isError) {
-      updateWsChip("failed");
+      updateWsStatus("failed");
       setNotice(t(currentLang, opts.errorKey), "error");
       return;
     }
@@ -4315,8 +4688,8 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
     const rawData =
       rawStructured && isRecord(rawStructured.data) ? rawStructured.data : rawStructured;
     if (rawData && rawData.staged === true) {
-      if (opts.stagedChip) {
-        updateWsChip(opts.stagedChip);
+      if (opts.stagedStatus) {
+        updateWsStatus(opts.stagedStatus);
       }
       setNotice(t(currentLang, "ws.stagedConfirmNotice"), "warn");
       void fetchWritingSheetState(targetEssayId, { keepNotice: true });
@@ -4326,7 +4699,13 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
     if (!opts.applyParsed(parsed, targetEssayId)) {
       return;
     }
-    wsSaveState = opts.handoffKind;
+    if (opts.handoffKind === "saved") {
+      wsSavedAtMs = Date.now();
+      wsSaveState = "saved_fresh";
+      scheduleWsSavedRelax();
+    } else {
+      wsSaveState = "skipped";
+    }
     setNotice(t(currentLang, opts.noticeKey), "warn");
     void fetchSourcesState(targetEssayId);
     if (canSendMessage) {
@@ -4345,7 +4724,7 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
     if (mySaveSeq !== wsSaveSeq) {
       return;
     }
-    updateWsChip("failed");
+    updateWsStatus("failed");
     setNotice(t(currentLang, opts.errorKey), "error");
   } finally {
     if (mySaveSeq === wsSaveSeq) {
@@ -4391,14 +4770,14 @@ async function runWsSaveAndDraft(): Promise<void> {
       }
       return notes;
     },
-    savingChip: "saving",
-    stagedChip: "unsaved",
+    savingStatus: "saving",
+    stagedStatus: "unsaved",
     errorKey: "ws.saveError",
     noticeKey: "ws.savedHandoffReady",
     handoffKind: "saved",
     applyParsed: (parsed) => {
       if (!parsed) {
-        updateWsChip("failed");
+        updateWsStatus("failed");
         setNotice(t(currentLang, "ws.saveError"), "error");
         return false;
       }
@@ -4424,7 +4803,7 @@ function scheduleDraftSearch(query: string): void {
   const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
   draftSearchTimer = window.setTimeout(() => {
     draftSearchTimer = null;
-    void fetchDraftState(targetEssay, { query: draftQuery, flaggedOnly: draftFlaggedOnly });
+    void fetchDraftState(targetEssay, { query: draftQuery });
   }, DRAFT_SEARCH_DEBOUNCE_MS);
 }
 
@@ -4443,10 +4822,9 @@ async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
   if (!canUpdateModelContext || draftPayload?.read_only) {
     return;
   }
-  const isFiltered = draftPayload !== null && draftPayload.filter_mode !== "section";
-  const effectiveMode: DraftDrawerMode = canSendMessage ? draftDrawerMode : "edit";
+  const isSearchFiltered = draftPayload !== null && draftPayload.filter_mode === "search";
   const effectiveScope: DraftAskScope =
-    isFiltered || effectiveMode === "edit" ? "sentence" : draftAskScope;
+    isSearchFiltered || !draftAskOpen ? "sentence" : draftAskScope;
   const label =
     effectiveScope === "paragraph"
       ? `S${sent.section_index} P${sent.paragraph_index}`
@@ -4472,6 +4850,89 @@ async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
   }
 }
 
+function exitDraftEditMode(doRender = true): void {
+  draftEditMode = false;
+  draftEditorSurfaceEl = null;
+  draftInitialLockedTokens = [];
+  draftEditDirty = false;
+  draftDiscardConfirmOpen = false;
+  draftPendingLeaveAction = null;
+  draftCiteGuardMessage = null;
+  draftEditError = null;
+  if (doRender && activeTab === "draft") {
+    render();
+  }
+}
+
+function enterDraftEditMode(): void {
+  if (
+    !draftPayload ||
+    draftPayload.read_only ||
+    draftSaving ||
+    draftPayload.paragraphs.length === 0
+  ) {
+    return;
+  }
+  if (draftPayload.filter_mode === "search") {
+    cancelDraftSearch();
+    draftQuery = "";
+    const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    void fetchDraftState(targetEssay, { sectionId: draftSectionId, query: "" }).then(() => {
+      if (draftPayload && !draftPayload.read_only && draftPayload.paragraphs.length > 0) {
+        enterDraftEditMode();
+      }
+    });
+    return;
+  }
+  draftAskOpen = false;
+  draftMoreMenuOpen = false;
+  draftSelectedKey = null;
+  draftDiscardConfirmOpen = false;
+  draftPendingLeaveAction = null;
+  draftCiteGuardMessage = null;
+  draftEditError = null;
+  draftEditDirty = false;
+  const { surface, initialTokens } = createSectionEditorSurface(
+    draftPayload,
+    currentLang,
+    draftProseFont,
+    () => {
+      if (!draftEditDirty) {
+        draftEditDirty = true;
+        const statusNode = contentEl.querySelector<HTMLElement>(".draft-edit-status");
+        if (statusNode && !draftSaving) {
+          statusNode.textContent = t(currentLang, "draft.unsavedChanges");
+        }
+      }
+    },
+  );
+  draftEditorSurfaceEl = surface;
+  draftInitialLockedTokens = initialTokens;
+  draftEditMode = true;
+  pendingFocusKey = "draft-editor-surface";
+  void clearDraftModelContext();
+  render();
+}
+
+function requestLeaveDraftEdit(afterLeave: () => void): void {
+  if (!draftEditMode) {
+    afterLeave();
+    return;
+  }
+  if (!draftEditDirty) {
+    exitDraftEditMode(false);
+    afterLeave();
+    if (activeTab === "draft") {
+      render();
+    }
+    return;
+  }
+  draftDiscardConfirmOpen = true;
+  draftPendingLeaveAction = afterLeave;
+  pendingFocusKey = "draft-keep-editing";
+  render();
+}
+
 function resetDraftForEssaySwitch(): void {
   cancelDraftSearch();
   pendingDraftJump = null;
@@ -4487,23 +4948,22 @@ function resetDraftForEssaySwitch(): void {
   draftLoading = false;
   draftSaving = false;
   draftSending = false;
-  draftEditDirty = false;
   draftStale = false;
   draftSelectedKey = null;
-  draftDrawerMode = canSendMessage ? "ask" : "edit";
+  draftAskOpen = false;
   draftAskScope = "sentence";
   draftAskText = "";
-  draftEditText = "";
-  draftEditError = null;
+  draftAnnotationsOutdatedSectionId = null;
+  draftMoreMenuOpen = false;
+  exitDraftEditMode(false);
   syncRefreshBtnDisabled();
   void clearDraftModelContext();
 }
 
-function closeDraftDrawer(): void {
+function closeDraftPanel(): void {
   const prevKey = draftSelectedKey;
   draftSelectedKey = null;
-  draftEditDirty = false;
-  draftEditError = null;
+  draftAskOpen = false;
   if (prevKey) {
     pendingFocusKey = `draft-sent:${prevKey.sectionId}:${prevKey.sentenceId}`;
   }
@@ -4515,8 +4975,8 @@ async function fetchDraftState(
   essayId?: string,
   options: {
     sectionId?: string | null;
-    flaggedOnly?: boolean;
     query?: string;
+    keepEditMode?: boolean;
     keepEditError?: boolean;
     keepNotice?: boolean;
   } = {},
@@ -4538,10 +4998,6 @@ async function fetchDraftState(
     const reqSection = options.sectionId !== undefined ? options.sectionId : draftSectionId;
     if (reqSection) {
       args.section_id = reqSection;
-    }
-    const reqFlagged = options.flaggedOnly !== undefined ? options.flaggedOnly : draftFlaggedOnly;
-    if (reqFlagged) {
-      args.flagged_only = true;
     }
     const reqQuery = options.query !== undefined ? options.query : draftQuery;
     const cleanQuery = normalizeSingleLineEdit(reqQuery).trim();
@@ -4573,11 +5029,12 @@ async function fetchDraftState(
     draftEssayId = parsed.active_essay_id;
     draftSectionId = parsed.selected_section_id;
     draftStale = false;
-    if (essayChanged) {
+    if (essayChanged || (!options.keepEditMode && parsed.read_only)) {
       draftSelectedKey = null;
+      draftAskOpen = false;
       draftAskText = "";
-      draftEditText = "";
-      draftEditDirty = false;
+      draftAnnotationsOutdatedSectionId = null;
+      exitDraftEditMode(false);
       if (!options.keepEditError) {
         draftEditError = null;
       }
@@ -4586,12 +5043,7 @@ async function fetchDraftState(
       const nextSelected = findSentenceInPayload(parsed, draftSelectedKey);
       if (!nextSelected || !isDraftSentenceInteractive(parsed, nextSelected)) {
         draftSelectedKey = null;
-        draftEditDirty = false;
-        if (options.keepEditError) {
-          setNotice(t(currentLang, "draft.staleRefreshed"), "warn");
-        } else {
-          draftEditError = null;
-        }
+        draftAskOpen = false;
         void clearDraftModelContext();
       } else {
         const prevSig = prevSelected
@@ -4602,14 +5054,6 @@ async function fetchDraftState(
           void clearDraftModelContext();
         } else if (prevSig !== nextSig && activeTab === "draft" && !parsed.read_only) {
           void syncDraftModelContext(nextSelected);
-        }
-        if (
-          (draftDrawerMode === "edit" || !canSendMessage) &&
-          !draftSaving &&
-          !draftEditDirty &&
-          !options.keepEditError
-        ) {
-          draftEditText = nextSelected.prose_text;
         }
       }
     }
@@ -4636,7 +5080,10 @@ async function fetchDraftState(
           return;
         }
         const sameEssayDisplayed = hadPayload && prevEssayId === draftEssayId;
-        if (isImeComposing || (sameEssayDisplayed && isActivelyTypingInContent())) {
+        if (
+          !options.keepEditMode &&
+          (isImeComposing || (sameEssayDisplayed && isActivelyTypingInContent()))
+        ) {
           pendingDeferredRender = true;
           renderChromeOnly();
         } else {
@@ -4648,37 +5095,52 @@ async function fetchDraftState(
   }
 }
 
-async function runDraftSaveEdit(): Promise<void> {
+async function runDraftSaveSection(): Promise<void> {
   if (
     !draftPayload ||
     !draftPayload.active_essay_id ||
-    !draftSelectedKey ||
+    !draftPayload.selected_section_id ||
+    !draftEditMode ||
+    !draftEditorSurfaceEl ||
     draftSaving ||
     draftPayload.read_only
   ) {
     return;
   }
-  const trimmed = draftEditText.trim();
-  if (!trimmed) {
+  const markdown = serializeSectionEditorToMarkdown(draftEditorSurfaceEl);
+  if (!markdown.trim()) {
+    draftEditError = t(currentLang, "draft.saveError");
+    render();
     return;
   }
+
+  const missingLocked = findMissingLockedMarkers(draftInitialLockedTokens, markdown);
+  if (missingLocked.length > 0) {
+    draftCiteGuardMessage = t(currentLang, "draft.citeGuardRefusal");
+    draftEditError = null;
+    render();
+    return;
+  }
+
   const saveEssayId = draftPayload.active_essay_id;
-  const saveSectionId = draftSelectedKey.sectionId;
-  const saveSentenceId = draftSelectedKey.sentenceId;
+  const saveSectionId = draftPayload.selected_section_id;
   const saveLoadSeq = draftLoadSeq;
   const mySaveSeq = ++draftSaveSeq;
   draftSaving = true;
+  draftCiteGuardMessage = null;
   draftEditError = null;
+  draftDiscardConfirmOpen = false;
+  syncRefreshBtnDisabled();
   render();
+
   try {
     const result = await app.callServerTool({
-      name: "essay_ui_draft_edit_sentence",
+      name: "essay_ui_draft_save_section",
       arguments: {
         essay_id: saveEssayId,
         section_id: saveSectionId,
-        sentence_id: saveSentenceId,
-        expected_version: draftPayload.draft_version,
-        text: trimmed,
+        expected_ir_sha256: draftPayload.draft_version,
+        markdown,
       },
     });
     if (
@@ -4692,9 +5154,17 @@ async function runDraftSaveEdit(): Promise<void> {
     if (result.isError || (rawStructured && rawStructured.ok === false)) {
       const code = rawStructured ? asString(rawStructured.error_code) : "";
       const summary = rawStructured ? asString(rawStructured.summary) : "";
-      if (code === "stale-draft") {
+      if (code === "draft-stale" || code === "stale-draft") {
         draftEditError = t(currentLang, "draft.staleRefreshed");
-        await fetchDraftState(saveEssayId, { sectionId: saveSectionId, keepEditError: true });
+        await fetchDraftState(saveEssayId, {
+          sectionId: saveSectionId,
+          keepEditMode: true,
+          keepEditError: true,
+        });
+        return;
+      }
+      if (code.startsWith("citation-")) {
+        draftCiteGuardMessage = summary || t(currentLang, "draft.citeGuardRefusal");
         return;
       }
       draftEditError = summary || t(currentLang, "draft.saveError");
@@ -4706,31 +5176,12 @@ async function runDraftSaveEdit(): Promise<void> {
       draftEssayId = parsed.active_essay_id;
       draftSectionId = parsed.selected_section_id;
       draftStale = false;
-      draftEditDirty = false;
-      if (parsed.filter_mode === "section") {
-        draftQuery = parsed.query;
-        draftFlaggedOnly = false;
-      }
-      if (
-        draftSelectedKey !== null &&
-        draftSelectedKey.sectionId === saveSectionId &&
-        draftSelectedKey.sentenceId === saveSentenceId
-      ) {
-        const updatedSent = findSentenceInPayload(parsed, {
-          sectionId: saveSectionId,
-          sentenceId: saveSentenceId,
-        });
-        if (updatedSent) {
-          draftEditText = updatedSent.prose_text;
-          if (activeTab === "draft" && !parsed.read_only) {
-            void syncDraftModelContext(updatedSent);
-          }
-        }
-      }
-      draftEditError = null;
+      draftAnnotationsOutdatedSectionId = saveSectionId;
+      exitDraftEditMode(false);
       void fetchSourcesState(saveEssayId);
     } else {
-      draftEditDirty = false;
+      draftAnnotationsOutdatedSectionId = saveSectionId;
+      exitDraftEditMode(false);
       await fetchDraftState(saveEssayId, { sectionId: saveSectionId });
     }
   } catch {
@@ -4770,7 +5221,7 @@ async function runDraftSendAsk(): Promise<void> {
     return;
   }
   const effectiveScope: DraftAskScope =
-    draftPayload.filter_mode !== "section" ? "sentence" : draftAskScope;
+    draftPayload.filter_mode === "search" ? "sentence" : draftAskScope;
   draftSending = true;
   render();
   try {
@@ -4790,6 +5241,8 @@ async function runDraftSendAsk(): Promise<void> {
       ],
     });
     draftAskText = "";
+    draftAskOpen = false;
+    showToast(t(currentLang, "chat.sent"));
   } catch {
     setNotice(t(currentLang, "draft.sendError"), "error");
   } finally {
@@ -4810,6 +5263,7 @@ async function runDraftStageAction(kind: "review" | "export"): Promise<void> {
   ) {
     return;
   }
+  draftMoreMenuOpen = false;
   const message =
     kind === "review"
       ? buildDraftReviewMessage(currentLang, draftPayload.active_essay_id)
@@ -4821,6 +5275,7 @@ async function runDraftStageAction(kind: "review" | "export"): Promise<void> {
       role: "user",
       content: [{ type: "text", text: message }],
     });
+    showToast(t(currentLang, "chat.sent"));
   } catch {
     setNotice(t(currentLang, "draft.sendError"), "error");
   } finally {
@@ -4839,7 +5294,7 @@ function render(): void {
 
   isImeComposing = false;
   contentEl.textContent = "";
-  wsStatusChipEl = null;
+  wsStatusEl = null;
 
   if (activeTab === "draft") {
     const { root, liveStatusText } = renderDraftTab({
@@ -4847,11 +5302,20 @@ function render(): void {
       payload: draftPayload,
       selectedKey: draftSelectedKey,
       flashKey: draftFlashKey,
-      drawerMode: draftDrawerMode,
+      askOpen: draftAskOpen,
       askScope: draftAskScope,
       askText: draftAskText,
-      editText: draftEditText,
+      editMode: draftEditMode,
+      editorSurfaceEl: draftEditorSurfaceEl,
+      editDirty: draftEditDirty,
+      discardConfirmOpen: draftDiscardConfirmOpen,
+      citeGuardMessage: draftCiteGuardMessage,
       editError: draftEditError,
+      annotationsOutdated:
+        Boolean(draftPayload?.selected_section_id) &&
+        draftAnnotationsOutdatedSectionId === draftPayload?.selected_section_id,
+      proseFont: draftProseFont,
+      moreMenuOpen: draftMoreMenuOpen,
       searchInputValue: draftQuery,
       flaggedOnly: draftFlaggedOnly,
       isLoading: draftLoading,
@@ -4860,17 +5324,19 @@ function render(): void {
       canSendMessage,
       createSelectChevron: () => createChevron("select-chevron", 14, 1.6),
       onSelectSection: (sectionId, focusKey) => {
-        cancelDraftSearch();
-        draftQuery = "";
-        draftFlaggedOnly = false;
-        draftSectionId = sectionId;
-        draftSelectedKey = null;
-        draftEditDirty = false;
-        draftEditError = null;
-        pendingFocusKey = focusKey ?? "draft-section-select";
-        void clearDraftModelContext();
-        const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
-        void fetchDraftState(targetEssay, { sectionId, flaggedOnly: false, query: "" });
+        requestLeaveDraftEdit(() => {
+          cancelDraftSearch();
+          draftQuery = "";
+          draftSectionId = sectionId;
+          draftSelectedKey = null;
+          draftAskOpen = false;
+          draftMoreMenuOpen = false;
+          pendingFocusKey = focusKey ?? "draft-section-select";
+          void clearDraftModelContext();
+          const targetEssay =
+            selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+          void fetchDraftState(targetEssay, { sectionId, query: "" });
+        });
       },
       onSearchInput: (query) => {
         draftQuery = query;
@@ -4880,12 +5346,38 @@ function render(): void {
         }
         scheduleDraftSearch(query);
       },
-      onToggleFlagged: (flagged) => {
-        cancelDraftSearch();
-        draftFlaggedOnly = flagged;
+      onToggleFlagged: () => {
+        draftFlaggedOnly = !draftFlaggedOnly;
         pendingFocusKey = "draft-flagged-check";
-        const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
-        void fetchDraftState(targetEssay, { flaggedOnly: flagged, query: draftQuery });
+        if (draftFlaggedOnly && draftPayload) {
+          const currentSecSummary = draftPayload.sections.find(
+            (s) => s.section_id === draftPayload?.selected_section_id,
+          );
+          if (currentSecSummary && currentSecSummary.note_count === 0) {
+            const firstFlaggedSec = draftPayload.sections.find((s) => s.note_count > 0);
+            if (firstFlaggedSec) {
+              draftSectionId = firstFlaggedSec.section_id;
+              const targetEssay =
+                selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+              void fetchDraftState(targetEssay, { sectionId: firstFlaggedSec.section_id });
+              return;
+            }
+          }
+        }
+        render();
+      },
+      onToggleMoreMenu: (open) => {
+        draftMoreMenuOpen = open;
+        if (!open) {
+          pendingFocusKey = "draft-more-btn";
+        }
+        render();
+      },
+      onToggleProseFont: () => {
+        draftProseFont = draftProseFont === "serif" ? "sans" : "serif";
+        draftMoreMenuOpen = false;
+        pendingFocusKey = "draft-more-btn";
+        render();
       },
       onStageAction: (kind) => {
         void runDraftStageAction(kind);
@@ -4895,16 +5387,10 @@ function render(): void {
           return;
         }
         draftSelectedKey = { sectionId: sent.section_id, sentenceId: sent.sentence_id };
-        draftEditText = sent.prose_text;
-        draftEditDirty = false;
-        draftEditError = null;
-        const effectiveMode: DraftDrawerMode = canSendMessage ? draftDrawerMode : "edit";
+        draftAskOpen = sent.notes.length === 0 && canSendMessage && !draftPayload?.read_only;
+        draftAskScope = "sentence";
         if (fromKeyboard) {
-          pendingFocusKey = draftPayload?.read_only
-            ? "draft-drawer-close"
-            : effectiveMode === "ask"
-              ? "draft-ask-input"
-              : "draft-edit-textarea";
+          pendingFocusKey = draftAskOpen ? "draft-ask-input" : "draft-drawer-close";
         } else {
           pendingFocusKey = `draft-sent:${sent.section_id}:${sent.sentence_id}`;
         }
@@ -4914,34 +5400,26 @@ function render(): void {
         render();
         ensureSelectedDraftSentenceVisible();
       },
-      onCloseDrawer: () => {
-        closeDraftDrawer();
+      onClosePanel: () => {
+        closeDraftPanel();
       },
-      onChangeDrawerMode: (mode) => {
-        if (draftDrawerMode === mode) {
+      onOpenAskDrawer: () => {
+        if (!canSendMessage || draftPayload?.read_only) {
           return;
         }
-        draftDrawerMode = mode;
-        draftEditDirty = false;
-        draftEditError = null;
-        pendingFocusKey = mode === "ask" ? "draft-mode-ask" : "draft-mode-edit";
+        draftAskOpen = true;
+        pendingFocusKey = "draft-ask-input";
         if (draftSelectedKey) {
           const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
           if (sent) {
-            if (mode === "edit") {
-              draftEditText = sent.prose_text;
-            }
-            if (!draftPayload?.read_only) {
-              void syncDraftModelContext(sent);
-            }
+            void syncDraftModelContext(sent);
           }
         }
         render();
-        ensureSelectedDraftSentenceVisible();
       },
       onChangeAskScope: (scope) => {
         draftAskScope = scope;
-        pendingFocusKey = "draft-scope-select";
+        pendingFocusKey = `draft-scope:${scope}`;
         if (draftSelectedKey) {
           const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
           if (sent && !draftPayload?.read_only) {
@@ -4956,12 +5434,66 @@ function render(): void {
       onSendAsk: () => {
         void runDraftSendAsk();
       },
-      onEditInput: (text) => {
-        draftEditText = text;
-        draftEditDirty = true;
+      onEnterEditMode: () => {
+        enterDraftEditMode();
       },
-      onSaveEdit: () => {
-        void runDraftSaveEdit();
+      onCancelEdit: () => {
+        requestLeaveDraftEdit(() => {});
+      },
+      onKeepEditing: () => {
+        draftDiscardConfirmOpen = false;
+        draftPendingLeaveAction = null;
+        pendingFocusKey = "draft-editor-surface";
+        render();
+      },
+      onConfirmDiscard: () => {
+        const pending = draftPendingLeaveAction;
+        exitDraftEditMode(false);
+        if (pending) {
+          pending();
+        }
+        if (activeTab === "draft") {
+          render();
+        }
+      },
+      onSaveSection: () => {
+        void runDraftSaveSection();
+      },
+      onRestoreCitations: () => {
+        if (!draftEditorSurfaceEl || !draftPayload) {
+          return;
+        }
+        const currentMd = serializeSectionEditorToMarkdown(draftEditorSurfaceEl);
+        const missing = findMissingLockedMarkers(draftInitialLockedTokens, currentMd);
+        if (missing.length > 0) {
+          restoreMissingCitations(draftEditorSurfaceEl, missing);
+        } else {
+          const { surface, initialTokens } = createSectionEditorSurface(
+            draftPayload,
+            currentLang,
+            draftProseFont,
+            () => {
+              draftEditDirty = true;
+            },
+          );
+          draftEditorSurfaceEl = surface;
+          draftInitialLockedTokens = initialTokens;
+        }
+        draftCiteGuardMessage = null;
+        draftEditDirty = true;
+        render();
+      },
+      onAskCiteGuard: () => {
+        if (!canSendMessage || !draftPayload?.active_essay_id) {
+          return;
+        }
+        const sec = draftPayload.sections.find(
+          (s) => s.section_id === draftPayload?.selected_section_id,
+        );
+        const heading = sec?.heading || draftPayload.selected_section_id || "";
+        void sendChatHandoff(
+          buildDraftCiteGuardMessage(currentLang, draftPayload.active_essay_id, heading),
+        );
       },
     });
     contentEl.appendChild(root);
@@ -4976,23 +5508,49 @@ function render(): void {
 
   if (activeTab === "writing_sheet") {
     const shouldRestoreFocus = Boolean(
-      pendingFocusKey?.startsWith("trash-") || pendingFocusKey?.startsWith("ws-skip-"),
+      pendingFocusKey?.startsWith("trash-") ||
+        pendingFocusKey?.startsWith("ws-skip-") ||
+        pendingFocusKey === "ws-word-btn",
     );
     if (!shouldRestoreFocus) {
       pendingFocusKey = null;
     }
-    const { root, statusChipEl } = renderWritingSheetTab({
+    const { root, statusEl } = renderWritingSheetTab({
       lang: currentLang,
       payload: wsPayload,
       draftNotes: wsDraftNotes,
-      openExcerptByPoint: wsOpenExcerptByPoint,
       saveState: wsSaveState,
+      savedAtMs: wsSavedAtMs,
       isLoading: wsLoading,
       isBusy: wsBusy,
       canSendMessage,
       skipConfirmOpen: wsSkipConfirmOpen,
+      wordMenuOpen: wsWordMenuOpen,
+      createChevron: () => createChevron("version-picker-chevron", 12, 1.7),
       onNoteInput: () => {
         scheduleWsAutoSave();
+      },
+      onRetrySave: () => {
+        retryWsAutoSave();
+      },
+      onJumpToSource: (sourceId) => {
+        flushWsAutoSaveIfPending();
+        jumpToSourceCard(sourceId);
+      },
+      onToggleWordMenu: (open) => {
+        wsWordMenuOpen = open;
+        if (!open) {
+          pendingFocusKey = "ws-word-btn";
+        }
+        render();
+      },
+      onWordAction: (action) => {
+        wsWordMenuOpen = false;
+        render();
+        const targetId = wsPayload?.active_essay_id ?? currentPayload?.active_essay_id ?? "";
+        if (targetId && canSendMessage) {
+          void sendChatHandoff(fmtWsWordHandoff(currentLang, action, targetId));
+        }
       },
       onToggleSkipConfirm: (open) => {
         if (wsBusy) {
@@ -5014,7 +5572,7 @@ function render(): void {
         void runWsSaveAndDraft();
       },
     });
-    wsStatusChipEl = statusChipEl;
+    wsStatusEl = statusEl;
     contentEl.appendChild(root);
     if (!(shouldRestoreFocus && restorePendingFocus())) {
       restoreActiveTextFocus(savedTextFocus);
@@ -5064,20 +5622,29 @@ function render(): void {
     return;
   }
 
-  const filtered =
-    activeFilter === "all"
-      ? currentPayload.sources
-      : currentPayload.sources.filter((card) => card.status === activeFilter);
+  const filtered = getFilteredSources(currentPayload);
 
   if (filtered.length === 0) {
-    contentEl.appendChild(el("div", "empty-state", t(currentLang, "empty.noFilterMatch")));
+    const emptyKey =
+      activeFilter === "unused"
+        ? "empty.noUnusedSources"
+        : activeFilter === "cited"
+          ? "empty.noCitedSources"
+          : activeFilter === "planned"
+            ? "empty.noPlannedSources"
+            : "empty.noFilterMatch";
+    contentEl.appendChild(el("div", "empty-state", t(currentLang, emptyKey)));
     restorePendingFocus();
     return;
   }
 
-  const list = el("div", "card-list");
+  if (!sourcesUserToggled && expandedSourceIds.size === 0 && filtered.length > 0) {
+    expandedSourceIds.add(filtered[0].source_id);
+  }
+
+  const list = el("div", "source-list");
   for (const card of filtered) {
-    list.appendChild(renderSourceCard(card, currentPayload));
+    list.appendChild(renderSourceRow(card, currentPayload, expandedSourceIds.has(card.source_id)));
   }
   contentEl.appendChild(list);
   restorePendingFocus();
@@ -5230,11 +5797,29 @@ document.addEventListener("click", (event) => {
     if (versionPopoverOpen && !versionPickerWrap.contains(target)) {
       closeVersionPopover();
     }
+    if (wsWordMenuOpen) {
+      const wordWrap = contentEl.querySelector(".ws-word-wrap");
+      if (!wordWrap || !wordWrap.contains(target)) {
+        wsWordMenuOpen = false;
+        if (activeTab === "writing_sheet") {
+          render();
+        }
+      }
+    }
+    if (draftMoreMenuOpen) {
+      const moreWrap = contentEl.querySelector(".draft-more-wrap");
+      if (!moreWrap || !moreWrap.contains(target)) {
+        draftMoreMenuOpen = false;
+        if (activeTab === "draft") {
+          render();
+        }
+      }
+    }
     const wraps = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
     for (const node of wraps) {
       if (node instanceof HTMLElement && !node.contains(target)) {
         delete node.dataset.pinned;
-        const btn = node.querySelector(".verify-pill-btn");
+        const btn = node.querySelector(".verify-trigger-btn");
         if (btn) {
           btn.setAttribute("aria-expanded", "false");
         }
@@ -5244,15 +5829,40 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") {
+  if (event.isComposing || event.keyCode === 229 || isImeComposing) {
     return;
   }
-  if (event.isComposing || event.keyCode === 229 || isImeComposing) {
+  if (
+    activeTab === "draft" &&
+    draftEditMode &&
+    !draftSaving &&
+    (event.metaKey || event.ctrlKey) &&
+    event.key.toLowerCase() === "s"
+  ) {
+    event.preventDefault();
+    void runDraftSaveSection();
+    return;
+  }
+  if (event.key !== "Escape") {
     return;
   }
   if (versionPopoverOpen) {
     event.preventDefault();
     closeVersionPopover(true);
+    return;
+  }
+  if (activeTab === "writing_sheet" && wsWordMenuOpen) {
+    event.preventDefault();
+    wsWordMenuOpen = false;
+    pendingFocusKey = "ws-word-btn";
+    render();
+    return;
+  }
+  if (activeTab === "draft" && draftMoreMenuOpen) {
+    event.preventDefault();
+    draftMoreMenuOpen = false;
+    pendingFocusKey = "draft-more-btn";
+    render();
     return;
   }
   if (trashConfirmOpenForEssayId !== null && !trashInFlight) {
@@ -5269,9 +5879,21 @@ document.addEventListener("keydown", (event) => {
     render();
     return;
   }
+  if (activeTab === "draft" && draftEditMode && !draftSaving) {
+    event.preventDefault();
+    if (draftDiscardConfirmOpen) {
+      draftDiscardConfirmOpen = false;
+      draftPendingLeaveAction = null;
+      pendingFocusKey = "draft-editor-surface";
+      render();
+    } else {
+      requestLeaveDraftEdit(() => {});
+    }
+    return;
+  }
   if (activeTab === "draft" && draftSelectedKey !== null) {
     event.preventDefault();
-    closeDraftDrawer();
+    closeDraftPanel();
     return;
   }
   const active = document.activeElement;
@@ -5279,8 +5901,8 @@ document.addEventListener("keydown", (event) => {
   let dismissedAnyProof = false;
   for (const wrap of proofWraps) {
     const isPinned = wrap.dataset.pinned === "true";
-    const pillBtn = wrap.querySelector<HTMLElement>(".verify-pill-btn");
-    const isExpanded = pillBtn?.getAttribute("aria-expanded") === "true";
+    const triggerBtn = wrap.querySelector<HTMLElement>(".verify-trigger-btn");
+    const isExpanded = triggerBtn?.getAttribute("aria-expanded") === "true";
     const isActiveInside = active instanceof Node && wrap.contains(active);
     let isHovered = false;
     let isFocusWithin = false;
@@ -5297,10 +5919,10 @@ document.addEventListener("keydown", (event) => {
     if (isPinned || isHovered || isFocusWithin || isActiveInside || isExpanded) {
       delete wrap.dataset.pinned;
       wrap.dataset.dismissed = "true";
-      if (pillBtn) {
-        pillBtn.setAttribute("aria-expanded", "false");
-        if (isActiveInside && active !== pillBtn) {
-          pillBtn.focus();
+      if (triggerBtn) {
+        triggerBtn.setAttribute("aria-expanded", "false");
+        if (isActiveInside && active !== triggerBtn) {
+          triggerBtn.focus();
         }
       }
       dismissedAnyProof = true;
@@ -5387,6 +6009,10 @@ function switchSelectedEssay(targetEssayId: string): void {
   }
   closeVersionPopover();
   clearToast();
+  clearCopyTimers();
+  clearSourceFlash();
+  expandedSourceIds.clear();
+  sourcesUserToggled = false;
   setNotice(null);
   resetTrashState();
   briefExpandedForEssayId = null;
@@ -5420,20 +6046,31 @@ function switchTab(nextTab: TabKey): void {
   if (activeTab === nextTab) {
     return;
   }
+  if (activeTab === "draft" && draftEditMode) {
+    requestLeaveDraftEdit(() => {
+      switchTab(nextTab);
+    });
+    return;
+  }
   closeVersionPopover();
   cancelDraftSearch();
   pendingDraftJump = null;
   clearDraftFlash();
   const prevTab = activeTab;
+  if (prevTab === "writing_sheet") {
+    flushWsAutoSaveIfPending();
+    wsSkipConfirmOpen = false;
+    wsWordMenuOpen = false;
+  }
+  if (prevTab === "draft") {
+    draftMoreMenuOpen = false;
+    if (nextTab !== "draft") {
+      void clearDraftModelContext();
+    }
+  }
   activeTab = nextTab;
   if (!trashInFlight) {
     setNotice(null);
-  }
-  if (prevTab === "writing_sheet") {
-    wsSkipConfirmOpen = false;
-  }
-  if (prevTab === "draft" && nextTab !== "draft") {
-    void clearDraftModelContext();
   }
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
   if (nextTab === "writing_sheet") {
@@ -5622,9 +6259,6 @@ async function start(): Promise<void> {
     }
     canUpdateModelContext = Boolean(app.getHostCapabilities()?.updateModelContext);
     canSendMessage = Boolean(app.getHostCapabilities()?.message);
-    if (!canSendMessage) {
-      draftDrawerMode = "edit";
-    }
     render();
     if (!currentPayload) {
       await fetchSourcesState();

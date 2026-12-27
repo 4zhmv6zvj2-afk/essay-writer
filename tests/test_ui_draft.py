@@ -2453,6 +2453,26 @@ draft.appendSentenceTextWithCitations(citeHost, sent);
 for (const bad of badChars) {{
   assert.ok(!citeHost.textContent.includes(bad));
 }}
+
+// Complex marker types (narrative, multi-citation bracket, secondary cited-in) preserve exact raw markers.
+const complexSent = {{
+  ...sent,
+  raw_text: "According to @S1, cooling works [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
+  citations: [
+    {{ source_id: "S1", formatted: "(Chen, 2024, p. 14)", page: "14", title: "", summary: "", excerpt: "" }},
+    {{ source_id: "S2", formatted: "(Smith, 2022, p. 88)", page: "88", title: "", summary: "", excerpt: "" }},
+  ],
+}};
+const segs = draft.buildSentenceEditSegments(complexSent);
+const citeTokens = segs.filter((s) => s.kind === "cite").map((s) => s.token.rawMarker);
+assert.deepEqual(citeTokens, ["@S1", "[@S1, p. 14; @S2, p. 88]", "[Jones, 2019, cited in @S1, p. 14]"]);
+const mergedPair = draft.mergeSentenceNotes([
+  {{ source_kind: "reviewer", severity: "blocker", label: "Claim support note", detail: "Too broad.", source_says: "Shaded only.", suggested_fix: "Qualify.", source_id: "S1" }},
+  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Checked S1.", source_says: "Shaded only.", suggested_fix: "", source_id: "S1" }},
+]);
+assert.equal(mergedPair.length, 1);
+assert.equal(mergedPair[0].agreed, true);
+assert.equal(mergedPair[0].label, "Goes beyond source");
 const rendered = draft.renderDraftTab({{
   lang: "en",
   payload: {{
@@ -2483,3 +2503,424 @@ for (const bad of badChars) {{
 """
     proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node Cf/BiDi check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_draft_raw_text_and_tab4_section_free_edit_wave2b(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _seed_project(ws)
+    state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    first = state.payload.paragraphs[0].sentences[0]
+    assert first.raw_text == "Tree canopy cools dense streets [@S1, p. 44]."
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        "max-width:680px",
+        ".draft-prose-sans",
+        ".draft-prose-flagged-dim",
+        ".draft-flag-dot",
+        ".draft-cite-chip",
+        ".draft-cite-guard-banner",
+        ".draft-edit-bar",
+        ".draft-more-menu",
+    ):
+        assert required_css in css, f"Missing Tab 4 Wave 2B CSS: {required_css}"
+
+    for removed_css in (
+        ".draft-status-chip{",
+        ".draft-mode-toggle{",
+        ".draft-edit-textarea{",
+    ):
+        assert removed_css not in css, f"Removed legacy Tab 4 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab4_draft_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.selected = false;
+    this.checked = false;
+    this.contentEditable = "inherit";
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  insertBefore(child, ref) {
+    child.parentNode = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, child);
+    else this.children.push(child);
+    return child;
+  }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k === "contenteditable") this.contentEditable = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    if (t === "click" && !event.stopped && activeDoc) { activeDoc.dispatch("click", { target: this }); }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+const versionPickerBtn = makeEl("version-picker-btn", "button");
+const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+versionPickerWrap.appendChild(versionPickerBtn);
+versionPickerWrap.appendChild(versionPopover);
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const makeTab = (id) => {
+  const b = makeEl(id, "button");
+  const s = new NodeBase("span"); s.className = "tab-label-short";
+  const f = new NodeBase("span"); f.className = "tab-label-full";
+  b.appendChild(s); b.appendChild(f);
+  return b;
+};
+const tabProgress = makeTab("tab-progress");
+const tabSources = makeTab("tab-sources");
+const tabWritingSheet = makeTab("tab-writing-sheet");
+const tabDraft = makeTab("tab-draft");
+const filterRow = makeEl("filter-row", "nav");
+const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+activeDoc = doc;
+
+const winListeners = new Map();
+const saveCalls = [];
+const sentMessages = [];
+let nextSaveError = null;
+let currentSha = "a".repeat(64);
+let readOnlyMode = false;
+let omitRawText = false;
+
+const makeDraftPayload = () => ({
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  essay_title_subtitle: "", referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE",
+  read_only: readOnlyMode, ir_sha256: currentSha, draft_version: currentSha,
+  total_word_count: 115, selected_section_id: "sec-1", selected_section_word_count: 43,
+  review_state: "flagged", draft_approved_for_compile: false,
+  total_note_count: 2, reviewer_note_count: 1, decision_note_count: 1,
+  filter_mode: "section", query: "", truncated: false, advisories: [],
+  sections: [
+    { section_id: "sec-1", index: 1, heading: "Urban Heat Mitigation", heading_subtitle: "", word_count: 43, note_count: 2, drafted: true },
+    { section_id: "sec-2", index: 2, heading: "Transit Equity", heading_subtitle: "", word_count: 72, note_count: 0, drafted: true },
+  ],
+  paragraphs: [{
+    section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 1,
+    sentences: [
+      {
+        section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s1",
+        paragraph_index: 1, sentence_index: 1,
+        prose_text: "Mature street trees reduce afternoon heat.",
+        display_text: "Mature street trees reduce afternoon heat (Chen and Davies, 2024, p. 14).",
+        ...(omitRawText ? {} : { raw_text: "Mature street trees reduce afternoon heat [@S1, p. 14]." }),
+        citation_summary: "(Chen and Davies, 2024, p. 14)",
+        citations: [{ source_id: "S1", formatted: "(Chen and Davies, 2024, p. 14)", page: "14", title: "Canopy", summary: "", excerpt: "" }],
+        origin: "assistant", notes: [],
+      },
+      {
+        section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s2",
+        paragraph_index: 1, sentence_index: 2,
+        prose_text: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+        display_text: "Expanding tree canopy guarantees lower indoor temperatures all night (Smith and Brown, 2022, p. 88).",
+        ...(omitRawText ? {} : { raw_text: "Expanding tree canopy guarantees lower indoor temperatures all night [@S2, p. 88]." }),
+        citation_summary: "(Smith and Brown, 2022, p. 88)",
+        citations: [{ source_id: "S2", formatted: "(Smith and Brown, 2022, p. 88)", page: "88", title: "Nocturnal", summary: "", excerpt: "" }],
+        origin: "assistant",
+        notes: [
+          {
+            source_kind: "reviewer", severity: "blocker", label: "Claim support note",
+            detail: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+            source_says: "Shading has smaller cooling benefits at night.",
+            suggested_fix: "Qualify the sentence to afternoon shading.",
+            source_id: "S2",
+          },
+          {
+            source_kind: "decision_model", severity: "advisory", label: "Goes beyond source",
+            detail: "Checked against Smith and Brown (2022).",
+            source_says: "Shading has smaller cooling benefits at night.",
+            suggested_fix: "",
+            source_id: "S2",
+          },
+        ],
+      },
+    ],
+  }],
+});
+
+const win = {
+  document: doc, innerWidth: 440, innerHeight: 800, setTimeout, clearTimeout,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {}, updateModelContext: {} }, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "ui/message") {
+      sentMessages.push(msg.params?.content?.[0]?.text ?? "");
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    } else if (msg && msg.method === "ui/update-model-context") {
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    } else if (msg && msg.method === "tools/call") {
+      const name = msg.params.name;
+      const args = msg.params.arguments || {};
+      setImmediate(() => {
+        if (name === "essay_ui_sources_state") {
+          deliverMessage({
+            jsonrpc: "2.0", id: msg.id,
+            result: {
+              isError: false, content: [],
+              structuredContent: {
+                schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+                phase: "VERIFY_AND_REVISE", read_only: readOnlyMode,
+                projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: readOnlyMode, status_label: "Current", read_only: readOnlyMode }],
+                counts: { total: 0, cited: 0, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 }, sources: [],
+              },
+            },
+          });
+        } else if (name === "essay_ui_draft_state") {
+          deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+        } else if (name === "essay_ui_draft_save_section") {
+          saveCalls.push(args);
+          if (nextSaveError) {
+            const err = nextSaveError;
+            nextSaveError = null;
+            deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [], structuredContent: err } });
+            return;
+          }
+          currentSha = "b".repeat(64);
+          deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+        }
+      });
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const waitFor = async (pred, label) => {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Timeout waiting for ${label}`);
+};
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await waitFor(() => projectSelect.children.length > 0, "hydrated");
+  tabDraft.click();
+  await waitFor(() => content.querySelector(".draft-sent-inline") !== null, "draft prose rendered");
+
+  // No PARAGRAPH 1 header label in narrow mode
+  assert.equal(content.textContent.includes("Paragraph 1"), false);
+
+  // Flagged filter dims non-flagged sentences instead of hiding them
+  const flagBtn = content.querySelector(".draft-flagged-btn");
+  assert.ok(flagBtn !== null);
+  flagBtn.click();
+  await waitFor(() => content.querySelector(".draft-prose-flagged-dim") !== null, "flagged dim mode active");
+  assert.equal(content.querySelectorAll(".draft-sent-inline").length, 2, "context sentences survive in Flagged mode");
+  flagBtn.click();
+
+  // Serif/sans toggle inside overflow menu
+  const moreBtn = content.querySelector(".draft-more-btn");
+  assert.ok(moreBtn !== null);
+  moreBtn.click();
+  const fontToggle = content.querySelector('[data-action="draft-toggle-font"]');
+  assert.ok(fontToggle !== null);
+  fontToggle.click();
+  await waitFor(() => content.querySelector(".draft-prose-sans") !== null, "sans prose toggled");
+
+  // Click flagged sentence -> merged Reviewer + Fact check note (1 note, not 2!)
+  content.querySelector('.draft-sent-inline[data-sentence-id="s2"]').click();
+  await waitFor(() => content.querySelector(".draft-annotation-panel") !== null, "annotation panel open");
+  assert.ok(content.textContent.includes("Reviewer · Fact check agree"));
+  assert.equal(content.querySelectorAll(".draft-note-item").length, 1, "duplicate notes merged into 1");
+  assert.equal(content.textContent.includes("Citation kept"), false, "Citation kept removed from panel");
+
+  // Scoped Ask in chat drawer
+  content.querySelector('[data-action="draft-open-ask"]').click();
+  await waitFor(() => content.querySelector(".draft-ask-drawer") !== null, "Ask drawer open");
+  assert.equal(content.querySelectorAll(".draft-scope-btn").length, 3, "Sentence | Paragraph | Section");
+  const askInput = content.querySelector(".draft-ask-textarea");
+  askInput.value = "Qualify the nocturnal claim";
+  askInput.dispatch("input");
+  content.querySelector(".draft-ask-send-btn").click();
+  await waitFor(() => sentMessages.length === 1 && !toastEl.hidden, "Ask sent to chat");
+  assert.equal(toastEl.textContent, "Sent to chat");
+
+  // Enter section edit mode with atomic locked citation chips
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => content.querySelector(".draft-editor-surface") !== null, "section editor active");
+  const chips = content.querySelectorAll(".draft-cite-chip");
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].getAttribute("contenteditable"), "false");
+  assert.equal(chips[0].dataset.rawMarker, "[@S1, p. 14]");
+
+  // Removing a locked citation chip triggers blocking citation-guard refusal banner
+  chips[0].remove();
+  content.querySelector(".draft-editor-surface").dispatch("input");
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => content.querySelector(".draft-cite-guard-banner") !== null, "citation guard refusal banner");
+  assert.equal(saveCalls.length, 0, "blocked locally before saving broken citation");
+
+  // Restore citations restores missing chip and clears banner
+  content.querySelector('[data-action="draft-restore-citations"]').click();
+  await waitFor(() => content.querySelector(".draft-cite-guard-banner") === null, "banner cleared after restore");
+  assert.equal(content.querySelectorAll(".draft-cite-chip").length, 2);
+
+  // Optimistic concurrency draft-stale error keeps editor open & refreshes version
+  nextSaveError = { ok: false, error_code: "draft-stale", summary: "Draft changed." };
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => saveCalls.length === 1 && content.querySelector(".draft-edit-error") !== null, "stale error shown");
+  assert.equal(saveCalls[0].expected_ir_sha256, "a".repeat(64));
+  assert.ok(saveCalls[0].markdown.includes("[@S1, p. 14]"));
+  assert.ok(saveCalls[0].markdown.includes("[@S2, p. 88]"));
+
+  // Cmd+S / Ctrl+S saves section via essay_ui_draft_save_section cleanly
+  doc.dispatch("keydown", { key: "s", metaKey: true });
+  await waitFor(() => saveCalls.length === 2 && content.querySelector(".draft-editor-surface") === null, "saved via Cmd+S");
+  assert.ok(content.textContent.includes("May be outdated: re-run review"));
+
+  // Legacy payload without raw_text still reconstructs atomic citation chips
+  omitRawText = true;
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn") !== null, "legacy payload refreshed");
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => content.querySelectorAll(".draft-cite-chip").length === 2, "legacy chips reconstructed");
+  assert.equal(content.querySelectorAll(".draft-cite-chip")[0].dataset.rawMarker, "[@S1, p. 14]");
+
+  // Dirty Esc shows inline discard confirmation instead of silently dropping edits
+  content.querySelector(".draft-editor-surface").dispatch("input");
+  doc.dispatch("keydown", { key: "Escape" });
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty Esc confirm shown");
+  content.querySelector('[data-action="draft-discard-confirm"]').click();
+  await waitFor(() => content.querySelector(".draft-editor-surface") === null, "exited edit mode on discard");
+
+  // Read-only version disables Edit button
+  readOnlyMode = true;
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn")?.disabled === true, "Edit disabled on read-only");
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Tab 4 Draft Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"

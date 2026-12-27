@@ -774,7 +774,6 @@ def load_draft_state(
     else:
         pdf_page_maps_by_id, pdf_total_pages_by_id = {}, {}
 
-    # Group returned sentences into DraftParagraphViews preserving order.
     paragraphs_out: list[DraftParagraphView] = []
     current_key: tuple[str, int] | None = None
     current_sents: list[DraftSentenceView] = []
@@ -834,6 +833,7 @@ def load_draft_state(
                 citations=citations,
                 origin=sent.origin,
                 notes=s_notes,
+                raw_text=scrub_opt(sent.text, allow_multiline_ws=False),
             )
         )
     _flush_para()

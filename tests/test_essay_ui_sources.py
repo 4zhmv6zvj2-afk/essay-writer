@@ -1516,17 +1516,16 @@ def test_sources_html_bundle_static_invariants() -> None:
         "[redacted-fence]",
         r"\p{Cf}",
         "hasOwnProperty",
-        "Full citation",
+        "Reference",
         "select-wrap",
         "select-chevron",
-        "card-disclosures",
+        "source-ref-block",
         "essay-header",
         "max-width:1040px",
         "Cited in draft",
     ):
         assert token in html_decoded, f"Missing required token in sources.html: {token}"
 
-    # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
     # Plain-English proof checklist tokens must be present in the compiled bundle.
     for token in (
         "usage-pair",
@@ -1534,7 +1533,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Not reviewed yet",
         "From paper",
         "draft_citations",
-        "verify-pill-btn",
+        "verify-trigger-btn",
         "verify-proof-wrap",
         "proof-panel",
         "proof-panel-card",
@@ -1571,8 +1570,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "寫作表",
         "写作表",
         "哈佛引用格式",
-        "英文原文節錄",
-        "ws-peek-summary",
         "資料查核",
         "资料核查",
         "獨立審閱",
@@ -1583,6 +1580,8 @@ def test_sources_html_bundle_static_invariants() -> None:
         "当前版本",
         "已傳送到對話",
         "已发送到对话",
+        "essay_ui_draft_save_section",
+        "draft-cite-chip",
     ):
         assert token in html_decoded, f"Missing required token in sources.html: {token}"
     assert re.search(
@@ -1621,10 +1620,9 @@ def test_sources_html_bundle_static_invariants() -> None:
         "tab-progress",
         "tab-writing-sheet",
         "essay_ui_writing_sheet",
-        "ws-card",
-        "ws-excerpt-peek",
-        "Auto-saved",
-        "Save & Start Drafting",
+        "ws-point",
+        "ws-source-link",
+        "Save & start drafting",
         "Citations &amp; sources",
         "Progress &amp; review",
         "stepper-btn",
@@ -1686,7 +1684,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "PDF matched",
         "PDF file missing",
         "Double-checked against text & PDF pages",
-        "ir_sha256",
         "sequence.db",
         "?mode=ro",
         "read-only DB",
@@ -1696,6 +1693,9 @@ def test_sources_html_bundle_static_invariants() -> None:
         "ManuscriptIR",
     ):
         assert jargon not in html, f"Engineering jargon leaked into sources.html: {jargon}"
+    assert not re.search(r"(?<!expected_)ir_sha256", html), (
+        "Engineering jargon ir_sha256 leaked outside expected_ir_sha256 wire parameter"
+    )
     for word_jargon in ("stdio", "provenance", "actor"):
         assert not re.search(rf"\b{re.escape(word_jargon)}\b", html), (
             f"Technical word leaked into sources.html: {word_jargon}"
@@ -1712,7 +1712,6 @@ def test_sources_html_bundle_static_invariants() -> None:
     ):
         src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
         for ui_jargon in (
-            "ir_sha256",
             "sequence.db",
             "?mode=ro",
             "read-only DB",
@@ -1724,6 +1723,9 @@ def test_sources_html_bundle_static_invariants() -> None:
             assert ui_jargon not in src_text, (
                 f"Engineering jargon leaked into ui/sources/src/{ui_src}: {ui_jargon}"
             )
+        assert not re.search(r"(?<!expected_)ir_sha256", src_text), (
+            f"Engineering jargon ir_sha256 leaked into ui/sources/src/{ui_src}"
+        )
         for ui_word in (
             "MCP",
             "stdio",
@@ -1895,7 +1897,7 @@ def test_compiled_sources_html_visual_and_layout_contract() -> None:
     assert "hyphens:auto" in prose_css
     assert "overflow-wrap:anywhere" in prose_css
 
-    drawer_match = re.search(r"(?<![a-zA-Z0-9_-])\.draft-drawer\{([^}]*)\}", css)
+    drawer_match = re.search(r"(?<![a-zA-Z0-9_-])\.draft-ask-drawer\{([^}]*)\}", css)
     assert drawer_match is not None
     drawer_css = drawer_match.group(1)
     assert "max-height:" in drawer_css
@@ -1938,8 +1940,9 @@ def test_compiled_sources_html_a11y_and_locale_contract() -> None:
         "Please confirm in chat to finish updating your writing sheet.",
         "請在對話中確認，以完成更新寫作表。",
         "请在对话中确认，以完成更新写作表。",
-        "Sentence action mode",
-        "句子操作模式",
+        "Ask scope",
+        "詢問範圍",
+        "询问范围",
         "matching sentence",
         "符合條件的句子",
         "符合条件的句子",
@@ -2821,7 +2824,7 @@ const waitFor = async (predicate, label, timeoutMs = 15000) => {
 
   // Item 1: Hovered proof popover Escape dismissal with focus on body.
   const verifyWrap = content.querySelector(".verify-proof-wrap");
-  const verifyBtn = verifyWrap.querySelector(".verify-pill-btn");
+  const verifyBtn = verifyWrap.querySelector(".verify-trigger-btn");
   verifyWrap._hovered = true;
   verifyWrap.dispatch("mouseenter");
   assert.equal(verifyBtn.getAttribute("aria-expanded"), "true");
@@ -2853,14 +2856,14 @@ const waitFor = async (predicate, label, timeoutMs = 15000) => {
   details.dispatch("toggle");
   assert.equal(summary.textContent, "Show 1 checked draft claim");
 
-  // Item 2 & Item 4: Global Save Notes label, Skip confirm strip, Escape focus restore, tab reset.
+  // Item 2 & Item 4: Global Save notes label, Skip confirm strip, Escape focus restore, tab reset.
   tabWritingSheet.click();
   await waitFor(
-    () => content.querySelectorAll("button").some((b) => b.textContent === "Save Notes"),
-    "Writing Sheet Save Notes button rendered",
+    () => content.querySelectorAll("button").some((b) => b.textContent === "Save notes"),
+    "Writing Sheet Save notes button rendered",
   );
   const allBtns = content.querySelectorAll("button");
-  assert.ok(allBtns.some((b) => b.textContent === "Save Notes"));
+  assert.ok(allBtns.some((b) => b.textContent === "Save notes"));
   allBtns.find((b) => b.dataset.focusKey === "ws-skip-btn").click();
   await waitFor(
     () => content.querySelector("#ws-skip-confirm") !== null,
@@ -2904,7 +2907,7 @@ const waitFor = async (predicate, label, timeoutMs = 15000) => {
     content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").getAttribute("aria-expanded"),
     "true",
   );
-  content.querySelectorAll("button").find((b) => b.textContent === "Save Notes" || b.textContent === "Save & Start Drafting").click();
+  content.querySelectorAll("button").find((b) => b.textContent === "Save notes" || b.textContent === "Save & start drafting").click();
   await waitFor(
     () => content.querySelector("#ws-skip-confirm") === null && !noticeBar.hidden,
     "ws-skip-confirm closed and warning notice shown on empty Save",
@@ -2936,48 +2939,10 @@ def test_compiled_sources_html_narrow_ask_and_cite_pointer_events() -> None:
     assert style_match is not None
     css = style_match.group(1)
 
-    # Narrow Draft drawer Ask AI container-query layout + @supports fallback.
-    drawer_block = re.search(r"\.draft-drawer\s*\{([^}]*)\}", css)
+    drawer_block = re.search(r"\.draft-ask-drawer\s*\{([^}]*)\}", css)
     assert drawer_block is not None
-    assert re.search(r"container-type\s*:\s*inline-size", drawer_block.group(1)) is not None
-
-    container_match = re.search(
-        r"@container\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}",
-        css,
-        re.S,
-    )
-    assert container_match is not None, "Missing @container (max-width: 520px) draft drawer rule"
-    container_body = container_match.group(1)
-    assert re.search(
-        r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%[^}]*order\s*:\s*-1",
-        container_body,
-    ) or (
-        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", container_body) is not None
-        and re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", container_body) is not None
-    )
-    assert (
-        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", container_body)
-        is not None
-    )
-
-    supports_match = re.search(
-        r"@supports\s+not\s*\(container-type:\s*inline-size\)\s*\{\s*@media\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}\s*\}",
-        css,
-        re.S,
-    )
-    assert supports_match is not None, "Missing @supports not fallback for max-width: 520px"
-    supports_body = supports_match.group(1)
-    assert (
-        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", supports_body) is not None
-    )
-    assert re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", supports_body) is not None
-    assert (
-        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", supports_body)
-        is not None
-    )
-
-    # No cramped flex: 1 1 90px override fighting full-width .draft-ask-input inside @media (max-width: 440px).
-    assert re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+90px", css) is None
+    assert "max-height:60vh" in drawer_block.group(1)
+    assert "overflow-y:auto" in drawer_block.group(1)
 
     # Inline citation spans inside interactive sentences must pass clicks straight through.
     assert (
@@ -3614,7 +3579,7 @@ function runScenario(canMessage) {
 
       assert.ok(content.querySelector(".essay-header") !== null);
       tabSources.click();
-      await waitFor(() => content.querySelector(".source-card") !== null, "sources tab rendered");
+      await waitFor(() => content.querySelector(".source-row") !== null, "sources tab rendered");
       assert.equal(content.querySelector(".essay-header"), null);
       tabProgress.click();
       await waitFor(() => content.querySelector(".stepper") !== null, "back to progress tab");
@@ -3730,4 +3695,318 @@ function runScenario(canMessage) {
     )
     assert proc.returncode == 0, (
         f"Chrome/stepper bundle check failed:\n{proc.stderr}\n{proc.stdout}"
+    )
+
+
+def test_compiled_sources_html_tab2_sources_wave2b(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        ".segmented-control",
+        ".copy-list-btn",
+        ".source-row",
+        ".source-ref-block",
+        "text-indent:-24px",
+        ".proof-popover-failed",
+    ):
+        assert required_css in css, f"Missing Tab 2 Wave 2B CSS: {required_css}"
+    assert re.search(r"@media\s*\(max-width:\s*479px\)", css) is not None
+
+    for removed_css in (
+        ".source-card{",
+        ".pill-cited{",
+        ".pill-planned{",
+        ".pill-unused{",
+        ".card-disclosures{",
+    ):
+        assert removed_css not in css, f"Removed legacy Tab 2 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab2_sources_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.open = false;
+    this.selected = false;
+    this.checked = false;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    if (t === "click" && !event.stopped && activeDoc) { activeDoc.dispatch("click", { target: this }); }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+const versionPickerBtn = makeEl("version-picker-btn", "button");
+const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+versionPickerWrap.appendChild(versionPickerBtn);
+versionPickerWrap.appendChild(versionPopover);
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const makeTab = (id) => {
+  const b = makeEl(id, "button");
+  const s = new NodeBase("span"); s.className = "tab-label-short";
+  const f = new NodeBase("span"); f.className = "tab-label-full";
+  b.appendChild(s); b.appendChild(f);
+  return b;
+};
+const tabProgress = makeTab("tab-progress");
+const tabSources = makeTab("tab-sources");
+const tabWritingSheet = makeTab("tab-writing-sheet");
+const tabDraft = makeTab("tab-draft");
+const filterRow = makeEl("filter-row", "nav");
+const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+activeDoc = doc;
+
+const winListeners = new Map();
+const copiedTexts = [];
+const win = {
+  document: doc, innerWidth: 440, innerHeight: 800, setTimeout, clearTimeout,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const sourcesPayload = {
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  phase: "VERIFY_AND_REVISE", referencing_style: "harvard_ctr", referencing_style_label: "Harvard (Cite Them Right, UK)",
+  read_only: false, review_passed: false, review_is_current: true,
+  projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: false, status_label: "Current", read_only: false }],
+  counts: { total: 2, cited: 1, planned: 1, unused: 0, retracted: 0, missing_pdf: 0 },
+  sources: [
+    {
+      source_id: "S1", status: "cited", retracted: false, missing_pdf: false,
+      title: "Urban street tree canopy and peak afternoon cooling",
+      short_citation: "Chen & Davies (2024)", journal: "Urban Climate Studies",
+      formatted_reference: "Chen, L. and Davies, O. (2024) 'Urban street tree canopy', Urban Climate Studies.",
+      key_findings: ["Mature canopy yields 2.4 C daytime surface cooling."],
+      draft_citations: [{
+        section_id: "sec-1", section_heading: "Urban Heat Mitigation", sentence_id: "s1",
+        text: "Mature street trees reduce peak afternoon temperatures.", page: "14", kind: "sentence",
+        backing_quote: "2.4 C afternoon surface cooling", backing_page: "14",
+      }],
+      draft_sections: [{ section_id: "sec-1", heading: "Urban Heat Mitigation", pages: ["14"], citation_count: 1 }],
+      planned_claims: [], review_notes: [], verification_status: "reviewed_supported",
+      decision_verdicts: { supported: 1, overclaims: 0, contradicted: 0, not_addressed: 0, uncertain: 0, total: 1 },
+      quotes: ["Mature canopy produced 2.4 C afternoon surface cooling across corridors."],
+      printed_pages: ["14"],
+    },
+    {
+      source_id: "S2", status: "planned", retracted: false, missing_pdf: true,
+      title: "Transit pricing and equity",
+      short_citation: "Smith & Brown (2022)", journal: "Transport Policy",
+      formatted_reference: "Smith, A. and Brown, B. (2022) 'Transit pricing and equity', Transport Policy.",
+      key_findings: ["Rebates protect low-income riders."],
+      draft_citations: [], draft_sections: [],
+      planned_claims: [{ claim_id: "C2", section_id: "sec-2", section_heading: "Transit Equity", rhetorical_move: "argument", claim_text: "Rebates widen access.", page: "88", quote_or_fact: "Low-income commuters benefit." }],
+      review_notes: [], verification_status: "review_flagged",
+      decision_verdicts: { supported: 0, overclaims: 0, contradicted: 1, not_addressed: 0, uncertain: 0, total: 1 },
+      quotes: [], printed_pages: [],
+    },
+  ],
+};
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {}, updateModelContext: {} }, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "tools/call") {
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: sourcesPayload } }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc,
+  navigator: { clipboard: { writeText: async (text) => { copiedTexts.push(text); } } },
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const waitFor = async (pred, label) => {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Timeout waiting for ${label}`);
+};
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await waitFor(() => projectSelect.children.length > 0, "hydrated");
+  tabSources.click();
+  await waitFor(() => content.querySelectorAll(".source-row").length === 2, "2 hairline source rows rendered");
+
+  // Segmented filter + Copy list
+  assert.ok(filterRow.querySelector(".segmented-control") !== null);
+  const copyListBtn = filterRow.querySelector(".copy-list-btn");
+  assert.ok(copyListBtn !== null);
+  copyListBtn.click();
+  await waitFor(() => copiedTexts.length === 1 && copyListBtn.textContent.includes("Copied"), "Copy list feedback");
+  assert.ok(copiedTexts[0].includes("Chen, L. and Davies, O."));
+  assert.ok(copiedTexts[0].includes("Smith, A. and Brown, B."));
+  assert.ok(srLive.textContent.includes("Copied"));
+
+  // Accordion at narrow (<600px): opening S2 collapses S1
+  const rows = content.querySelectorAll(".source-row");
+  assert.equal(rows[0].querySelector(".source-row-body") !== null, true, "S1 initially expanded");
+  assert.equal(rows[1].querySelector(".source-row-body"), null, "S2 initially collapsed");
+  assert.ok(rows[0].querySelector(".source-ref-block") !== null, "Reference always visible when expanded");
+
+  // Copy single reference
+  const copyRefBtn = rows[0].querySelector(".source-copy-ref-btn");
+  assert.ok(copyRefBtn !== null);
+  copyRefBtn.click();
+  await waitFor(() => copiedTexts.length === 2 && copyRefBtn.textContent.includes("Copied"), "Copy single ref");
+
+  // Verification proof popover (calm on S1)
+  const verifyBtn = rows[0].querySelector(".verify-trigger-btn");
+  assert.ok(verifyBtn !== null);
+  verifyBtn.click();
+  const pop = rows[0].querySelector(".proof-panel");
+  assert.ok(pop !== null);
+  assert.equal(pop.querySelector(".proof-popover-failed"), null);
+
+  // Opening S2 at narrow (<600px) collapses S1; S2 missing PDF triggers failed proof header
+  rows[1].querySelector(".source-row-toggle").click();
+  await waitFor(() => content.querySelectorAll(".source-row")[1].querySelector(".source-row-body") !== null, "S2 expanded");
+  assert.equal(content.querySelectorAll(".source-row")[0].querySelector(".source-row-body"), null, "S1 collapsed on narrow accordion");
+  const s2VerifyBtn = content.querySelectorAll(".source-row")[1].querySelector(".verify-trigger-btn");
+  assert.ok(s2VerifyBtn !== null);
+  s2VerifyBtn.click();
+  assert.ok(content.querySelectorAll(".source-row")[1].querySelector(".proof-popover-failed") !== null);
+
+  // Wide (>=600px): opening S1 keeps S2 open too
+  win.innerWidth = 960;
+  content.querySelectorAll(".source-row")[0].querySelector(".source-row-toggle").click();
+  await waitFor(() => content.querySelectorAll(".source-row")[0].querySelector(".source-row-body") !== null, "S1 expanded at wide");
+  assert.ok(content.querySelectorAll(".source-row")[1].querySelector(".source-row-body") !== null, "S2 stays open at wide");
+
+  // Zero-count filter Unused is selectable and renders calm empty state
+  const unusedBtn = filterRow.querySelector('[data-focus-key="filter-pill:unused"]');
+  assert.ok(unusedBtn !== null);
+  unusedBtn.click();
+  await waitFor(() => content.querySelector(".empty-state") !== null, "unused empty state");
+  assert.ok(content.textContent.includes("No unused sources"));
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Tab 2 Sources Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
     )

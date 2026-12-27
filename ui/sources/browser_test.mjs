@@ -542,6 +542,8 @@ function makeFixtures() {
               "Urban tree canopies significantly lower afternoon surface temperatures in shaded blocks.",
             display_text:
               "Urban tree canopies significantly lower afternoon surface temperatures in shaded blocks (Smith & Jones, 2024, p. 12).",
+            raw_text:
+              "Urban tree canopies significantly lower afternoon surface temperatures in shaded blocks [@S1, p. 12].",
             citation_summary: "(Smith & Jones, 2024, p. 12)",
             citations: [
               {
@@ -579,6 +581,8 @@ function makeFixtures() {
               "Rail corridors also correlate with fewer private car trips in dense districts.",
             display_text:
               "Rail corridors also correlate with fewer private car trips in dense districts (Patel, 2023, p. 45).",
+            raw_text:
+              "Rail corridors also correlate with fewer private car trips in dense districts [@S2, p. 45].",
             citation_summary: "(Patel, 2023, p. 45)",
             citations: [
               {
@@ -733,6 +737,8 @@ function makeFixtures() {
               "Dedicated rail and bus corridors curb commuter car dependency across outer rings.",
             display_text:
               "Dedicated rail and bus corridors curb commuter car dependency across outer rings (Patel, 2023, p. 45).",
+            raw_text:
+              "Dedicated rail and bus corridors curb commuter car dependency across outer rings [@S2, p. 45].",
             citation_summary: "(Patel, 2023, p. 45)",
             citations: [
               {
@@ -969,6 +975,38 @@ function buildHostHtml(fixtures) {
               return { isError: false, structuredContent: liveDraftSec2 };
             }
             return { isError: false, structuredContent: liveDraftSec1 };
+          }
+          if (name === "essay_ui_draft_save_section") {
+            editCounter += 1;
+            const nextSha = String(editCounter).padStart(64, "c");
+            const targetSec = safeArgs.section_id === "sec-2" ? liveDraftSec2 : liveDraftSec1;
+            const rawMd = String(safeArgs.markdown || "").trim();
+            const firstPara = targetSec.paragraphs[0];
+            const baseSent = firstPara && firstPara.sentences[0] ? firstPara.sentences[0] : null;
+            const displayMd = rawMd
+              .replaceAll("[@S1, p. 12]", "(Smith & Jones, 2024, p. 12)")
+              .replaceAll("[@S2, p. 45]", "(Patel, 2023, p. 45)");
+            const updatedSent = baseSent
+              ? Object.assign({}, baseSent, {
+                  prose_text: rawMd.replace(/\[@[^\]]+\]/g, "").trim(),
+                  display_text: displayMd,
+                  raw_text: rawMd,
+                  origin: "student_repaired",
+                })
+              : null;
+            const updated = Object.assign({}, targetSec, {
+              ir_sha256: nextSha,
+              draft_version: nextSha,
+              paragraphs: updatedSent
+                ? [Object.assign({}, firstPara, { sentences: [updatedSent] })]
+                : targetSec.paragraphs,
+            });
+            if (safeArgs.section_id === "sec-2") {
+              liveDraftSec2 = updated;
+            } else {
+              liveDraftSec1 = updated;
+            }
+            return { isError: false, structuredContent: updated };
           }
           if (name === "essay_ui_draft_edit_sentence") {
             editCounter += 1;
@@ -1399,13 +1437,13 @@ async function assertTabRendered(cdp, tabId, contentSelector, label) {
 }
 
 async function checkSourcesPopover(cdp, label) {
-  await clickInFrame(cdp, ".verify-pill-btn");
+  await clickInFrame(cdp, ".verify-trigger-btn");
   await waitFor(
     cdp,
     `${label}: Check claim popover opens`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
-      const btn = doc.querySelector(".verify-pill-btn");
+      const btn = doc.querySelector(".verify-trigger-btn");
       const panel = doc.querySelector(".proof-panel");
       if (!btn || !panel) return false;
       const rect = panel.getBoundingClientRect();
@@ -1418,7 +1456,7 @@ async function checkSourcesPopover(cdp, label) {
     `${label}: Escape dismisses Check claim popover`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
-      const btn = doc.querySelector(".verify-pill-btn");
+      const btn = doc.querySelector(".verify-trigger-btn");
       const panel = doc.querySelector(".proof-panel");
       if (!btn || !panel) return false;
       const style = doc.defaultView.getComputedStyle(panel);
@@ -1514,51 +1552,48 @@ async function checkWritingSheetSaveFlow(cdp, label) {
 }
 
 async function checkDraftEditAndSectionSwitch(cdp, label) {
-  await clickInFrame(cdp, ".draft-sent-inline");
+  await clickInFrame(cdp, ".draft-edit-btn");
   await waitFor(
     cdp,
-    `${label}: Draft drawer opens for sentence edit`,
-    `Boolean(document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer"))`,
+    `${label}: Section editor opens with locked citation chips`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      return Boolean(doc.querySelector(".draft-editor-surface") && doc.querySelector(".draft-cite-chip"));
+    })()`,
   );
-  await clickInFrame(cdp, "#draft-mode-edit");
-  await waitFor(
-    cdp,
-    `${label}: Edit textarea appears`,
-    `Boolean(document.getElementById("app-frame").contentDocument.querySelector(".draft-edit-textarea"))`,
-  );
-  const editedSentence = "Shaded urban canopies cut afternoon street temperatures sharply.";
+  const editedSentence = "Shaded urban canopies cut afternoon street temperatures sharply ";
   await evalValue(
     cdp,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
-      const ta = doc.querySelector(".draft-edit-textarea");
-      if (!ta) throw new Error("Missing .draft-edit-textarea");
-      ta.value = ${JSON.stringify(editedSentence)};
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      const editor = doc.querySelector(".draft-editor-surface");
+      const firstPara = editor && editor.querySelector(".draft-edit-para");
+      if (!editor || !firstPara) throw new Error("Missing .draft-editor-surface");
+      const firstFlag = firstPara.querySelector(".draft-edit-flagged") || firstPara;
+      const textNode = Array.from(firstFlag.childNodes).find((n) => n.nodeType === 3);
+      if (textNode) {
+        textNode.textContent = ${JSON.stringify(editedSentence)};
+      }
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
-  await clickInFrame(cdp, ".draft-edit-footer .btn-primary");
+  await clickInFrame(cdp, '[data-action="draft-save-section"]');
   await waitFor(
     cdp,
-    `${label}: essay_ui_draft_edit_sentence persisted and rendered`,
+    `${label}: essay_ui_draft_save_section persisted and rendered`,
     `(() => {
       const calls = window.__uiHost.getToolCalls();
       const called = calls.some(
         (c) =>
-          c.name === "essay_ui_draft_edit_sentence" &&
+          c.name === "essay_ui_draft_save_section" &&
           c.args &&
-          String(c.args.text || "").includes("Shaded urban canopies")
+          String(c.args.markdown || "").includes("Shaded urban canopies") &&
+          String(c.args.markdown || "").includes("[@S1, p. 12]")
       );
       const doc = document.getElementById("app-frame").contentDocument;
       const firstSent = doc.querySelector(".draft-sent-inline");
-      return Boolean(called && firstSent && firstSent.textContent.includes("Shaded urban canopies"));
+      return Boolean(called && !doc.querySelector(".draft-editor-surface") && firstSent && firstSent.textContent.includes("Shaded urban canopies"));
     })()`,
-  );
-  await pressEscape(cdp);
-  await waitFor(
-    cdp,
-    `${label}: Escape closes Draft drawer after edit`,
-    `!document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer")`,
   );
 
   await evalValue(
@@ -1580,7 +1615,7 @@ async function checkDraftEditAndSectionSwitch(cdp, label) {
         (c) => c.name === "essay_ui_draft_state" && c.args && c.args.section_id === "sec-2"
       );
       const doc = document.getElementById("app-frame").contentDocument;
-      const body = doc.querySelector(".draft-para-card");
+      const body = doc.querySelector(".draft-para-block");
       return Boolean(called && body && body.textContent.includes("Dedicated rail and bus corridors"));
     })()`,
   );
@@ -1617,7 +1652,7 @@ async function checkArchivedTrashFlow(cdp, label) {
   );
   await assertNoHorizontalOverflow(cdp, `${label} [Archived view]`);
 
-  await assertTabRendered(cdp, "tab-writing-sheet", ".ws-card", `${label} [Archived Writing Sheet]`);
+  await assertTabRendered(cdp, "tab-writing-sheet", ".ws-point", `${label} [Archived Writing Sheet]`);
   const wsReadOnly = await evalValue(
     cdp,
     `(() => {
@@ -1633,19 +1668,20 @@ async function checkArchivedTrashFlow(cdp, label) {
   assert.equal(wsReadOnly.hasActionBar, false, `${label}: archived Writing Sheet must hide save/skip bar`);
   assert(wsReadOnly.textareaCount > 0 && wsReadOnly.allDisabled, `${label}: archived Writing Sheet textareas must be disabled`);
 
-  await assertTabRendered(cdp, "tab-draft", ".draft-para-card", `${label} [Archived Draft]`);
+  await assertTabRendered(cdp, "tab-draft", ".draft-para-block", `${label} [Archived Draft]`);
   const draftReadOnly = await evalValue(
     cdp,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
+      const editBtn = doc.querySelector(".draft-edit-btn");
       return {
-        hasEditBtn: Boolean(doc.getElementById("draft-mode-edit")),
-        hasEditTextarea: Boolean(doc.querySelector(".draft-edit-textarea")),
+        editDisabled: Boolean(!editBtn || editBtn.disabled),
+        hasEditorSurface: Boolean(doc.querySelector(".draft-editor-surface")),
       };
     })()`,
   );
-  assert.equal(draftReadOnly.hasEditBtn, false, `${label}: archived Draft must not expose Edit mode`);
-  assert.equal(draftReadOnly.hasEditTextarea, false, `${label}: archived Draft must not expose edit textarea`);
+  assert.equal(draftReadOnly.editDisabled, true, `${label}: archived Draft must disable Edit button`);
+  assert.equal(draftReadOnly.hasEditorSurface, false, `${label}: archived Draft must not expose section editor`);
 
   await clickInFrame(cdp, ".btn-trash-archived");
   await waitFor(
@@ -1757,10 +1793,23 @@ async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
   await clickPoint(cdp, hitInfo.clickX, hitInfo.clickY);
   await waitFor(
     cdp,
-    `${label}: Draft drawer opens on inline citation click`,
+    `${label}: Draft annotation panel opens on inline citation click`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
-      const drawer = doc.querySelector(".draft-drawer");
+      const panel = doc.querySelector(".draft-annotation-panel");
+      if (!panel) return false;
+      const rect = panel.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    })()`,
+  );
+
+  await clickInFrame(cdp, '[data-action="draft-open-ask"]');
+  await waitFor(
+    cdp,
+    `${label}: Scoped Ask in chat drawer opens`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const drawer = doc.querySelector(".draft-ask-drawer");
       if (!drawer) return false;
       const rect = drawer.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
@@ -1773,9 +1822,9 @@ async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
       `(() => {
         const doc = document.getElementById("app-frame").contentDocument;
         const win = document.getElementById("app-frame").contentWindow;
-        const drawer = doc.querySelector(".draft-drawer");
+        const drawer = doc.querySelector(".draft-ask-drawer");
         const dr = drawer.getBoundingClientRect();
-        const selectors = [".draft-scope-select", ".draft-ask-input", ".draft-ask-body .btn"];
+        const selectors = [".draft-scope-control", ".draft-ask-textarea", ".draft-ask-send-btn"];
         const controls = selectors.map((sel) => {
           const el = drawer.querySelector(sel);
           if (!el) return { sel, missing: true };
@@ -1804,18 +1853,18 @@ async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
 
     assert(
       layout.drawerLeft >= -2 && layout.drawerRight <= layout.innerWidth + 2,
-      `${label}: .draft-drawer clipped horizontally (${layout.drawerLeft}..${layout.drawerRight} vs ${layout.innerWidth})`,
+      `${label}: .draft-ask-drawer clipped horizontally (${layout.drawerLeft}..${layout.drawerRight} vs ${layout.innerWidth})`,
     );
     assert(
       layout.drawerScrollWidth <= layout.drawerClientWidth + 2,
-      `${label}: .draft-drawer overflows horizontally (${layout.drawerScrollWidth} > ${layout.drawerClientWidth})`,
+      `${label}: .draft-ask-drawer overflows horizontally (${layout.drawerScrollWidth} > ${layout.drawerClientWidth})`,
     );
     for (const ctrl of layout.controls) {
-      assert(!ctrl.missing, `${label}: missing Ask AI control ${ctrl.sel}`);
-      assert(ctrl.width > 0 && ctrl.height > 0, `${label}: empty Ask AI control ${ctrl.sel}`);
+      assert(!ctrl.missing, `${label}: missing Ask control ${ctrl.sel}`);
+      assert(ctrl.width > 0 && ctrl.height > 0, `${label}: empty Ask control ${ctrl.sel}`);
       assert(
         ctrl.left >= -2 && ctrl.right <= layout.innerWidth + 2,
-        `${label}: Ask AI control ${ctrl.sel} clipped horizontally (${ctrl.left}..${ctrl.right} vs ${layout.innerWidth})`,
+        `${label}: Ask control ${ctrl.sel} clipped horizontally (${ctrl.left}..${ctrl.right} vs ${layout.innerWidth})`,
       );
     }
     for (let i = 0; i < layout.controls.length; i += 1) {
@@ -1826,7 +1875,7 @@ async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
         const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
         assert(
           !(overlapX > 1 && overlapY > 1),
-          `${label}: Ask AI controls overlap (${a.sel} and ${b.sel})`,
+          `${label}: Ask controls overlap (${a.sel} and ${b.sel})`,
         );
       }
     }
@@ -1836,8 +1885,8 @@ async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
   await pressEscape(cdp);
   await waitFor(
     cdp,
-    `${label}: Escape closes Draft drawer`,
-    `(() => !document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer"))()`,
+    `${label}: Escape closes Draft Ask drawer`,
+    `(() => !document.getElementById("app-frame").contentDocument.querySelector(".draft-ask-drawer"))()`,
   );
 }
 
@@ -1918,14 +1967,14 @@ async function runMatrix(cdp, url) {
         `Boolean(document.getElementById("app-frame").contentDocument.getElementById("version-popover").hidden)`,
       );
 
-      await assertTabRendered(cdp, "tab-sources", ".verify-pill-btn", `${label} [Citations & Sources]`);
+      await assertTabRendered(cdp, "tab-sources", ".verify-trigger-btn", `${label} [Citations & Sources]`);
       await checkSourcesPopover(cdp, `${label} [Citations & Sources]`);
 
-      await assertTabRendered(cdp, "tab-writing-sheet", ".ws-card", `${label} [Writing Sheet]`);
+      await assertTabRendered(cdp, "tab-writing-sheet", ".ws-point", `${label} [Writing Sheet]`);
       await checkWritingSheetSkipFlow(cdp, `${label} [Writing Sheet]`);
       await checkWritingSheetSaveFlow(cdp, `${label} [Writing Sheet]`);
 
-      await assertTabRendered(cdp, "tab-draft", ".draft-para-card", `${label} [Draft]`);
+      await assertTabRendered(cdp, "tab-draft", ".draft-para-block", `${label} [Draft]`);
       await checkDraftInlineCitationAndDrawer(cdp, viewport, `${label} [Draft]`);
       await checkDraftEditAndSectionSwitch(cdp, `${label} [Draft]`);
 

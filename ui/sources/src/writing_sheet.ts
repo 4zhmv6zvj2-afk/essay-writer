@@ -3,6 +3,7 @@ import {
   type UiLang,
   fmtWsMetaSummary,
   fmtWsNoteAria,
+  fmtWsSavedAgo,
   fmtWsTargetWords,
   fmtWsWordCount,
   localizeKnownText,
@@ -11,7 +12,15 @@ import {
 } from "./i18n";
 
 export type WritingSheetStatus = "pending" | "imported" | "skipped";
-export type SaveChipState = "idle" | "saving" | "autosaved" | "saved" | "unsaved" | "skipped" | "failed" | "readonly";
+export type SaveStatusState =
+  | "idle"
+  | "saving"
+  | "saved_fresh"
+  | "saved_relaxed"
+  | "unsaved"
+  | "skipped"
+  | "failed"
+  | "readonly";
 
 export interface WritingSheetSourceRef {
   source_id: string;
@@ -94,12 +103,22 @@ function wsEl<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function countNoteWords(text: string): number {
+function countNoteWords(text: string): number {
   if (!text) {
     return 0;
   }
   const matches = text.match(WORD_TOKEN_RE);
   return matches ? matches.length : 0;
+}
+
+function autoResizeTextarea(ta: HTMLTextAreaElement): void {
+  if (!ta.style) {
+    return;
+  }
+  ta.style.height = "auto";
+  if (typeof ta.scrollHeight === "number" && ta.scrollHeight > 0) {
+    ta.style.height = `${Math.max(96, ta.scrollHeight)}px`;
+  }
 }
 
 export function parseWritingSheetPayload(raw: unknown): WritingSheetViewPayload | null {
@@ -188,128 +207,98 @@ export interface WritingSheetRenderCallbacks {
   lang: UiLang;
   payload: WritingSheetViewPayload | null;
   draftNotes: Map<string, string>;
-  openExcerptByPoint: Map<string, string | null>;
-  saveState: SaveChipState;
+  saveState: SaveStatusState;
+  savedAtMs: number | null;
   isLoading: boolean;
   isBusy: boolean;
   canSendMessage: boolean;
   skipConfirmOpen: boolean;
+  wordMenuOpen: boolean;
+  createChevron: () => SVGSVGElement;
   onNoteInput: (sectionId: string, text: string, wordCount: number) => void;
+  onRetrySave: () => void;
+  onJumpToSource: (sourceId: string) => void;
+  onToggleWordMenu: (open: boolean) => void;
+  onWordAction: (action: "open" | "import") => void;
   onToggleSkipConfirm: (open: boolean) => void;
   onConfirmSkip: () => void;
   onSaveAndDraft: () => void;
 }
 
-function statusChipInfo(
+export function applyStatusText(
+  statusEl: HTMLElement | null,
   lang: UiLang,
-  state: SaveChipState,
-  payload: WritingSheetViewPayload,
-): { label: string; cls: string } | null {
+  state: SaveStatusState,
+  payload: WritingSheetViewPayload | null,
+  savedAtMs: number | null,
+  onRetry: () => void,
+): void {
+  if (!statusEl || !payload) {
+    return;
+  }
+  statusEl.textContent = "";
+  statusEl.className = "ws-status-text";
+
   if (payload.read_only || state === "readonly") {
-    return { label: t(lang, "ws.statusReadOnly"), cls: "ws-status-chip ws-status-neutral" };
+    statusEl.hidden = false;
+    statusEl.textContent = t(lang, "ws.statusReadOnly");
+    return;
   }
-  if (state === "saving") {
-    return { label: t(lang, "ws.statusSaving"), cls: "ws-status-chip ws-status-neutral" };
-  }
-  if (state === "unsaved") {
-    return { label: t(lang, "ws.statusUnsaved"), cls: "ws-status-chip ws-status-neutral" };
-  }
-  if (state === "autosaved") {
-    return { label: t(lang, "ws.statusAutoSaved"), cls: "ws-status-chip ws-status-ok" };
-  }
-  if (state === "saved") {
-    return { label: t(lang, "ws.statusSaved"), cls: "ws-status-chip ws-status-ok" };
-  }
-  if (state === "skipped") {
-    return { label: t(lang, "ws.statusSkipped"), cls: "ws-status-chip ws-status-neutral" };
+  if (state === "saving" || state === "unsaved") {
+    statusEl.hidden = false;
+    statusEl.textContent = t(lang, "ws.statusSaving");
+    return;
   }
   if (state === "failed") {
-    return { label: t(lang, "ws.statusFailed"), cls: "ws-status-chip ws-status-danger" };
+    statusEl.hidden = false;
+    statusEl.classList.add("ws-status-danger");
+    statusEl.appendChild(document.createTextNode(`${t(lang, "ws.statusCouldntSave")} · `));
+    const retryBtn = wsEl("button", "btn-text ws-retry-btn", t(lang, "ws.retry"));
+    retryBtn.type = "button";
+    retryBtn.addEventListener("click", () => onRetry());
+    statusEl.appendChild(retryBtn);
+    return;
+  }
+  if (state === "saved_fresh") {
+    statusEl.hidden = false;
+    statusEl.textContent = t(lang, "ws.statusSavedCheck");
+    return;
+  }
+  if (state === "saved_relaxed") {
+    statusEl.hidden = false;
+    const mins =
+      savedAtMs !== null ? Math.max(0, Math.floor((Date.now() - savedAtMs) / 60_000)) : 0;
+    statusEl.textContent = fmtWsSavedAgo(lang, mins);
+    return;
+  }
+  if (state === "skipped" || payload.writing_sheet_status === "skipped") {
+    statusEl.hidden = false;
+    statusEl.textContent = t(lang, "ws.statusSkipped");
+    return;
   }
   if (payload.writing_sheet_status === "imported") {
-    return { label: t(lang, "ws.statusSaved"), cls: "ws-status-chip ws-status-ok" };
-  }
-  if (payload.writing_sheet_status === "skipped") {
-    return { label: t(lang, "ws.statusSkipped"), cls: "ws-status-chip ws-status-neutral" };
-  }
-  return null;
-}
-
-export function applyStatusChip(
-  chipEl: HTMLElement | null,
-  lang: UiLang,
-  state: SaveChipState,
-  payload: WritingSheetViewPayload | null,
-): void {
-  if (!chipEl || !payload) {
+    statusEl.hidden = false;
+    statusEl.textContent = t(lang, "ws.statusSavedCheck");
     return;
   }
-  const info = statusChipInfo(lang, state, payload);
-  if (!info) {
-    chipEl.hidden = true;
-    chipEl.textContent = "";
-    chipEl.className = "ws-status-chip";
-    return;
-  }
-  chipEl.hidden = false;
-  chipEl.className = info.cls;
-  chipEl.textContent = info.label;
-}
-
-export function renderExcerptPeek(lang: UiLang, src: WritingSheetSourceRef): HTMLElement {
-  const safeCite = sanitizeUiText(src.short_citation);
-  const safePage = src.page ? sanitizeUiText(src.page) : "";
-  const safeTitle = sanitizeUiText(src.title);
-  const safeSummary = sanitizeUiText(src.summary, { multiline: true }).trim();
-  const safeExcerpt = sanitizeUiText(src.excerpt, { multiline: true }).trim();
-
-  const box = wsEl("div", "ws-excerpt-peek");
-  box.setAttribute("role", "region");
-  box.setAttribute("aria-label", `${t(lang, "ws.excerptLabel")}: ${safeCite}`);
-
-  const head = wsEl("div", "ws-excerpt-head");
-  head.appendChild(wsEl("strong", "ws-excerpt-cite", safeCite));
-  if (safePage) {
-    const pageText =
-      lang === "zh-HK" ? `第 ${safePage} 頁` : lang === "zh-CN" ? `第 ${safePage} 页` : `p. ${safePage}`;
-    head.appendChild(wsEl("span", "ws-excerpt-page", pageText));
-  }
-  box.appendChild(head);
-
-  if (safeTitle) {
-    box.appendChild(wsEl("div", "ws-excerpt-title", safeTitle));
-  }
-  if (safeSummary.length > 0) {
-    box.appendChild(wsEl("p", "ws-peek-summary", safeSummary));
-    if (safeExcerpt) {
-      const orig = wsEl("p", "ws-peek-original-quote");
-      if (lang !== "en") {
-        orig.appendChild(wsEl("strong", undefined, `${t(lang, "ws.originalQuoteLabel")} `));
-      }
-      orig.appendChild(document.createTextNode(`“${safeExcerpt}”`));
-      box.appendChild(orig);
-    }
-  } else {
-    const bodyText = safeExcerpt ? `“${safeExcerpt}”` : t(lang, "ws.noExcerpt");
-    box.appendChild(wsEl("p", "ws-excerpt-body", bodyText));
-  }
-  return box;
+  statusEl.hidden = true;
 }
 
 export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
   root: HTMLElement;
-  statusChipEl: HTMLElement | null;
+  statusEl: HTMLElement | null;
 } {
   const {
     lang,
     payload,
     draftNotes,
-    openExcerptByPoint,
     saveState,
+    savedAtMs,
     isLoading,
     isBusy,
     canSendMessage,
     skipConfirmOpen,
+    wordMenuOpen,
   } = opts;
   const wrap = wsEl("div", "ws-shell");
 
@@ -321,7 +310,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
         isLoading ? t(lang, "ws.loading") : t(lang, "ws.waiting"),
       ),
     );
-    return { root: wrap, statusChipEl: null };
+    return { root: wrap, statusEl: null };
   }
 
   if (!payload.plan_approved || payload.points.length === 0) {
@@ -331,95 +320,119 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
         ? t(lang, "ws.beforePlan")
         : t(lang, "ws.noPoints");
     wrap.appendChild(wsEl("div", "empty-state", message));
-    return { root: wrap, statusChipEl: null };
+    return { root: wrap, statusEl: null };
   }
 
   const metaBar = wsEl("div", "ws-meta-bar");
-  const metaSummary = wsEl(
-    "div",
-    "ws-meta-summary",
-    fmtWsMetaSummary(lang, payload.points.length, payload.target_words),
+  metaBar.appendChild(
+    wsEl(
+      "div",
+      "ws-meta-summary",
+      fmtWsMetaSummary(lang, payload.points.length, payload.target_words),
+    ),
   );
-  metaBar.appendChild(metaSummary);
 
-  const statusChipEl = wsEl("span", "ws-status-chip");
-  statusChipEl.id = "ws-status-chip";
-  statusChipEl.setAttribute("role", "status");
-  statusChipEl.setAttribute("aria-live", "polite");
-  applyStatusChip(statusChipEl, lang, saveState, payload);
-  metaBar.appendChild(statusChipEl);
+  const metaRight = wsEl("div", "ws-meta-right");
+  const statusEl = wsEl("span", "ws-status-text");
+  statusEl.id = "ws-status-text";
+  statusEl.setAttribute("role", "status");
+  statusEl.setAttribute("aria-live", "polite");
+  applyStatusText(statusEl, lang, saveState, payload, savedAtMs, opts.onRetrySave);
+  metaRight.appendChild(statusEl);
+
+  if (!payload.read_only && payload.can_edit && canSendMessage) {
+    const wordWrap = wsEl("div", "ws-word-wrap");
+    const wordBtn = wsEl("button", "ws-word-btn");
+    wordBtn.type = "button";
+    wordBtn.dataset.focusKey = "ws-word-btn";
+    wordBtn.setAttribute("aria-haspopup", "menu");
+    wordBtn.setAttribute("aria-expanded", String(wordMenuOpen));
+    wordBtn.setAttribute("aria-controls", "ws-word-menu");
+    wordBtn.disabled = isBusy;
+    wordBtn.appendChild(document.createTextNode(t(lang, "ws.wordMenu")));
+    wordBtn.appendChild(opts.createChevron());
+    wordBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      opts.onToggleWordMenu(!wordMenuOpen);
+    });
+    wordWrap.appendChild(wordBtn);
+
+    const menu = wsEl("div", "ws-word-menu");
+    menu.id = "ws-word-menu";
+    menu.setAttribute("role", "menu");
+    menu.hidden = !wordMenuOpen;
+
+    const addMenuItem = (
+      action: "open" | "import",
+      dataAction: string,
+      labelKey: string,
+    ): void => {
+      const item = wsEl("button", "version-menu-item version-menu-action");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.dataset.action = dataAction;
+      item.appendChild(wsEl("span", undefined, t(lang, labelKey)));
+      const arrow = wsEl("span", "version-menu-arrow", "↗");
+      arrow.setAttribute("aria-hidden", "true");
+      item.appendChild(arrow);
+      item.addEventListener("click", (event) => {
+        event.stopPropagation();
+        opts.onWordAction(action);
+      });
+      menu.appendChild(item);
+    };
+    addMenuItem("open", "ws-open-word", "ws.openInWord");
+    addMenuItem("import", "ws-import-word", "ws.importFromWord");
+    wordWrap.appendChild(menu);
+    metaRight.appendChild(wordWrap);
+  }
+
+  metaBar.appendChild(metaRight);
   wrap.appendChild(metaBar);
 
-  const list = wsEl("div", "ws-card-list");
+  const list = wsEl("div", "ws-point-list");
   for (const pt of payload.points) {
-    const card = wsEl("section", "ws-card");
-    card.dataset.sectionId = pt.section_id;
+    const point = wsEl("section", "ws-point");
+    point.dataset.sectionId = pt.section_id;
 
     const safeHeading = sanitizeUiText(pt.heading);
     const safeSubtitle = sanitizeUiText(pt.heading_subtitle);
     const safeGoal = sanitizeUiText(pt.goal, { multiline: true });
 
-    const header = wsEl("div", "ws-card-header");
-    const titleWrap = wsEl("div", "ws-card-title-wrap");
-    titleWrap.appendChild(wsEl("h2", "ws-card-heading", safeHeading));
+    const header = wsEl("div", "ws-point-header");
+    const titleWrap = wsEl("div", "ws-point-title-wrap");
+    titleWrap.appendChild(wsEl("h2", "ws-point-heading", safeHeading));
     if (safeSubtitle && safeSubtitle !== safeHeading) {
-      titleWrap.appendChild(wsEl("div", "ws-card-subtitle", safeSubtitle));
+      titleWrap.appendChild(wsEl("div", "ws-point-subtitle", safeSubtitle));
     }
     header.appendChild(titleWrap);
     if (pt.target_words > 0) {
       header.appendChild(
-        wsEl("span", "ws-card-target", fmtWsTargetWords(lang, pt.target_words)),
+        wsEl("span", "ws-point-target", fmtWsTargetWords(lang, pt.target_words)),
       );
     }
-    card.appendChild(header);
+    point.appendChild(header);
 
     if (safeGoal) {
-      card.appendChild(wsEl("p", "ws-card-goal", safeGoal));
+      point.appendChild(wsEl("p", "ws-point-goal", safeGoal));
     }
 
     if (pt.sources.length > 0) {
-      const chipRow = wsEl("div", "ws-source-row");
-      const peekHost = wsEl("div", "ws-peek-host");
-      const activeSid = openExcerptByPoint.get(pt.section_id) ?? null;
-
-      const renderPeek = (sid: string | null): void => {
-        peekHost.textContent = "";
-        if (!sid) {
-          return;
+      const srcRow = wsEl("div", "ws-source-links");
+      srcRow.appendChild(wsEl("span", "ws-source-prefix", `${t(lang, "ws.sourcesPrefix")} `));
+      pt.sources.forEach((src, idx) => {
+        if (idx > 0) {
+          srcRow.appendChild(wsEl("span", "ws-source-sep", " · "));
         }
-        const matched = pt.sources.find((s) => s.source_id === sid);
-        if (matched) {
-          peekHost.appendChild(renderExcerptPeek(lang, matched));
-        }
-      };
-
-      const buttons: Array<{ sid: string; btn: HTMLButtonElement }> = [];
-      for (const src of pt.sources) {
-        const isOpen = activeSid === src.source_id;
         const safeCite = sanitizeUiText(src.short_citation);
-        const btn = wsEl("button", "ws-source-chip", safeCite);
-        btn.type = "button";
-        btn.title = safeCite;
-        btn.setAttribute("aria-pressed", String(isOpen));
-        btn.setAttribute("aria-expanded", String(isOpen));
-        btn.addEventListener("click", () => {
-          const nextSid = openExcerptByPoint.get(pt.section_id) === src.source_id
-            ? null
-            : src.source_id;
-          openExcerptByPoint.set(pt.section_id, nextSid);
-          for (const entry of buttons) {
-            const open = entry.sid === nextSid;
-            entry.btn.setAttribute("aria-pressed", String(open));
-            entry.btn.setAttribute("aria-expanded", String(open));
-          }
-          renderPeek(nextSid);
-        });
-        buttons.push({ sid: src.source_id, btn });
-        chipRow.appendChild(btn);
-      }
-      card.appendChild(chipRow);
-      renderPeek(activeSid);
-      card.appendChild(peekHost);
+        const link = wsEl("button", "ws-source-link", safeCite);
+        link.type = "button";
+        link.dataset.sourceId = src.source_id;
+        link.title = sanitizeUiText(src.title) || safeCite;
+        link.addEventListener("click", () => opts.onJumpToSource(src.source_id));
+        srcRow.appendChild(link);
+      });
+      point.appendChild(srcRow);
     }
 
     const currentText = draftNotes.has(pt.section_id)
@@ -427,12 +440,13 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
       : sanitizeUiText(pt.note_text, { multiline: true });
 
     const textarea = wsEl("textarea", "ws-textarea");
-    textarea.rows = 3;
+    textarea.rows = 4;
     textarea.value = currentText;
     textarea.dataset.sectionId = pt.section_id;
     textarea.placeholder = t(lang, "ws.placeholder");
     textarea.setAttribute("aria-label", fmtWsNoteAria(lang, safeHeading));
     textarea.disabled = payload.read_only || !payload.can_edit;
+    autoResizeTextarea(textarea);
 
     const countEl = wsEl(
       "div",
@@ -445,35 +459,18 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
       const wc = countNoteWords(value);
       draftNotes.set(pt.section_id, value);
       countEl.textContent = fmtWsWordCount(lang, wc);
+      autoResizeTextarea(textarea);
       opts.onNoteInput(pt.section_id, value, wc);
     });
 
-    card.appendChild(textarea);
-    card.appendChild(countEl);
-    list.appendChild(card);
+    point.appendChild(textarea);
+    point.appendChild(countEl);
+    list.appendChild(point);
   }
   wrap.appendChild(list);
 
   if (!payload.read_only && payload.can_edit) {
-    const actions = wsEl("div", "ws-action-bar");
-    const skipBtn = wsEl("button", "btn btn-secondary", t(lang, "ws.skip"));
-    skipBtn.type = "button";
-    skipBtn.dataset.focusKey = "ws-skip-btn";
-    skipBtn.setAttribute("aria-expanded", String(skipConfirmOpen));
-    skipBtn.setAttribute("aria-controls", "ws-skip-confirm");
-    skipBtn.disabled = isBusy;
-    skipBtn.addEventListener("click", () => opts.onToggleSkipConfirm(!skipConfirmOpen));
-
-    const saveLabel = canSendMessage ? t(lang, "ws.saveAndDraft") : t(lang, "ws.saveNotes");
-    const saveBtn = wsEl("button", "btn btn-primary", saveLabel);
-    saveBtn.type = "button";
-    saveBtn.disabled = isBusy;
-    saveBtn.addEventListener("click", () => opts.onSaveAndDraft());
-
-    actions.appendChild(skipBtn);
-    actions.appendChild(saveBtn);
-    wrap.appendChild(actions);
-
+    const footer = wsEl("div", "ws-footer");
     if (skipConfirmOpen) {
       const strip = wsEl("div", "ws-skip-confirm");
       strip.id = "ws-skip-confirm";
@@ -509,9 +506,29 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
       confirmActions.appendChild(confirmBtn);
       confirmActions.appendChild(cancelBtn);
       strip.appendChild(confirmActions);
-      wrap.appendChild(strip);
+      footer.appendChild(strip);
     }
+
+    const actions = wsEl("div", "ws-action-bar");
+    const skipBtn = wsEl("button", "btn-text btn-text-secondary", t(lang, "ws.skip"));
+    skipBtn.type = "button";
+    skipBtn.dataset.focusKey = "ws-skip-btn";
+    skipBtn.setAttribute("aria-expanded", String(skipConfirmOpen));
+    skipBtn.setAttribute("aria-controls", "ws-skip-confirm");
+    skipBtn.disabled = isBusy;
+    skipBtn.addEventListener("click", () => opts.onToggleSkipConfirm(!skipConfirmOpen));
+
+    const saveLabel = canSendMessage ? t(lang, "ws.saveAndDraft") : t(lang, "ws.saveNotes");
+    const saveBtn = wsEl("button", "btn btn-primary", saveLabel);
+    saveBtn.type = "button";
+    saveBtn.disabled = isBusy;
+    saveBtn.addEventListener("click", () => opts.onSaveAndDraft());
+
+    actions.appendChild(skipBtn);
+    actions.appendChild(saveBtn);
+    footer.appendChild(actions);
+    wrap.appendChild(footer);
   }
 
-  return { root: wrap, statusChipEl };
+  return { root: wrap, statusEl };
 }
