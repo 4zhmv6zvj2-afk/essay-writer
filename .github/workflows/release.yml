@@ -127,14 +127,41 @@ jobs:
             echo "::error::Release ${TAG} must be a draft before assets are built; publish it only after this workflow succeeds."
             exit 1
           fi
+          is_prerelease="$(gh release view "${TAG}" --json isPrerelease --jq '.isPrerelease')"
+          if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then
+            echo "::error::Could not determine isPrerelease for ${TAG} (got '${is_prerelease}')."
+            exit 1
+          fi
+          echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
 
       - name: Build twice and require identical hashes
         run: python tools/reproducible_build.py --outdir dist
 
+      - name: Generate desktop-compat.json
+        if: env.IS_PRERELEASE != 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/; found ${#wheels[@]}"
+            exit 1
+          fi
+          python tools/generate_desktop_compat.py \
+            --tag "${TAG}" \
+            --wheel "${wheels[0]}" \
+            --output dist/desktop-compat.json
+
       - name: Generate SHA256SUMS
         working-directory: dist
         run: |
-          sha256sum *.whl *.tar.gz > SHA256SUMS
+          set -euo pipefail
+          if [ "${IS_PRERELEASE:-false}" != "true" ]; then
+            test -f desktop-compat.json
+            sha256sum *.whl *.tar.gz desktop-compat.json > SHA256SUMS
+          else
+            sha256sum *.whl *.tar.gz > SHA256SUMS
+          fi
           sha256sum -c SHA256SUMS
 
       - name: Install test tooling
@@ -261,8 +288,17 @@ jobs:
               artifacts+=("${artifact}")
             done
           done
-          if [ "${#artifacts[@]}" -ne 3 ]; then
-            echo "::error::expected the wheel, the sdist, and SHA256SUMS to sign; found ${#artifacts[@]} file(s)"
+          expected_count=3
+          if [ "${IS_PRERELEASE:-false}" != "true" ]; then
+            expected_count=4
+            if [ ! -f "dist/desktop-compat.json" ]; then
+              echo "::error::missing dist/desktop-compat.json for non-prerelease ${TAG}"
+              exit 1
+            fi
+            artifacts+=("dist/desktop-compat.json")
+          fi
+          if [ "${#artifacts[@]}" -ne "${expected_count}" ]; then
+            echo "::error::expected ${expected_count} artifacts to sign; found ${#artifacts[@]} file(s)"
             exit 1
           fi
           for artifact in "${artifacts[@]}"; do
@@ -273,7 +309,7 @@ jobs:
               --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
               "${artifact}"
           done
-          echo "cosign verified the wheel, the sdist, and SHA256SUMS against the release workflow identity."
+          echo "cosign verified the release artifacts and SHA256SUMS against the release workflow identity."
 
       - name: Upload the signature bundles to the release
         run: gh release upload "${TAG}" dist/*.sigstore.json --clobber
@@ -318,7 +354,11 @@ jobs:
             echo "Verifying the build provenance of ${artifact}"
             verify_attestation "${artifact}"
           done
-          echo "gh verified the build provenance of the wheel and the sdist."
+          if [ -f "dist/desktop-compat.json" ]; then
+            echo "Verifying the build provenance of dist/desktop-compat.json"
+            verify_attestation "dist/desktop-compat.json"
+          fi
+          echo "gh verified the build provenance of the release artifacts."
 
       - name: Assets are attached; publish the draft
         run: |
