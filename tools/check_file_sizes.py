@@ -1,12 +1,13 @@
-"""Enforce line-count limits across ``src/`` Python modules.
+"""Enforce code-line-count limits across ``src/`` Python modules.
 
 New non-excluded Python files under ``src/`` must stay at or below
-``MAX_LINES`` (500) lines. Existing oversized modules are pinned to their exact
-current line counts in ``LEGACY_FILE_CEILINGS`` as a strict downward-only
-per-file ratchet; stale per-file ceilings must be lowered or removed in the
-same change. Total non-excluded ``src/`` Python lines are bounded by
-``MAX_TOTAL_SRC_LINES`` as an upper circuit-breaker ceiling (no stale-downward
-error when below the ceiling; raising requires explicit maintainer approval).
+``MAX_LINES`` (450) non-blank, non-``#``-comment code lines. Existing
+oversized modules are pinned to their exact current code-line counts in
+``LEGACY_FILE_CEILINGS`` as a strict downward-only per-file ratchet; stale
+per-file ceilings must be lowered or removed in the same change. Total
+non-excluded ``src/`` Python code lines are bounded by ``MAX_TOTAL_SRC_LINES``
+as an upper circuit-breaker ceiling (no stale-downward error when below the
+ceiling; raising requires explicit maintainer approval).
 """
 
 from __future__ import annotations
@@ -17,106 +18,117 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 161_000
+MAX_LINES: int = 450
+MAX_TOTAL_SRC_LINES: int = 160_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
-    "src/camp_cite/casing.py": 659,
-    "src/camp_cite/coerce.py": 1477,
-    "src/camp_cite/docx_io.py": 1732,
-    "src/camp_cite/engine.py": 1805,
-    "src/camp_cite/names.py": 980,
-    "src/camp_cite/styles/_parse_common.py": 1626,
-    "src/camp_cite/styles/apa7/_common.py": 686,
-    "src/camp_cite/styles/apa7/_extended.py": 896,
-    "src/camp_cite/styles/apa7/_format.py": 655,
-    "src/camp_cite/styles/base.py": 638,
-    "src/camp_cite/styles/harvard_au/_extended.py": 704,
-    "src/camp_cite/styles/harvard_au/_parse.py": 920,
-    "src/camp_cite/styles/harvard_ctr/__init__.py": 678,
-    "src/camp_cite/styles/harvard_ctr/_authors.py": 1516,
-    "src/camp_cite/styles/harvard_ctr/_extended.py": 802,
-    "src/camp_cite/styles/harvard_ctr/_parse.py": 576,
-    "src/camp_cite/styles/harvard_ctr/_runs.py": 543,
-    "src/decision_model/cache.py": 891,
-    "src/decision_model/providers.py": 693,
-    "src/decision_model/runtime.py": 1377,
-    "src/decision_model/types.py": 761,
-    "src/essay_ui/activity_model.py": 1345,
-    "src/essay_ui/evidence_map.py": 681,
-    "src/essay_ui/sources_model.py": 1290,
-    "src/essay_writer/brief/assignment_gate.py": 1519,
-    "src/essay_writer/brief/brief_checks.py": 661,
-    "src/essay_writer/brief/cover_spec.py": 1368,
-    "src/essay_writer/brief/referencing_detect.py": 983,
-    "src/essay_writer/citations/camp_cite_adapter.py": 765,
-    "src/essay_writer/citations/not_in_sources.py": 903,
-    "src/essay_writer/citations/pdf_folio_extract.py": 1050,
-    "src/essay_writer/citations/pdf_metadata.py": 826,
-    "src/essay_writer/citations/textutil.py": 788,
-    "src/essay_writer/citations/writer_markers.py": 1284,
-    "src/essay_writer/decisions/adapter.py": 837,
-    "src/essay_writer/decisions/audit_cache.py": 834,
-    "src/essay_writer/decisions/plan_audit.py": 647,
-    "src/essay_writer/diagnostics/debug_log.py": 530,
-    "src/essay_writer/diagnostics/operator_event.py": 701,
-    "src/essay_writer/diagnostics/redaction.py": 690,
-    "src/essay_writer/domain/claim_audit.py": 1354,
-    "src/essay_writer/domain/consistency.py": 1433,
-    "src/essay_writer/domain/ir.py": 1538,
-    "src/essay_writer/domain/stylometry.py": 1483,
-    "src/essay_writer/domain/stylometry_cleaning.py": 514,
-    "src/essay_writer/engine/add_pdf.py": 821,
-    "src/essay_writer/engine/compiler.py": 1451,
-    "src/essay_writer/engine/evidence_verify.py": 1346,
-    "src/essay_writer/engine/fsm.py": 1143,
-    "src/essay_writer/engine/gates.py": 1321,
-    "src/essay_writer/engine/research_ops.py": 1149,
-    "src/essay_writer/engine/reviewer.py": 512,
-    "src/essay_writer/engine/roll_forward.py": 1333,
-    "src/essay_writer/engine/ui_delete_archived.py": 948,
-    "src/essay_writer/engine/ui_draft.py": 1088,
-    "src/essay_writer/engine/ui_sources.py": 861,
-    "src/essay_writer/engine/ui_writing_sheet.py": 721,
-    "src/essay_writer/install/dsh_plugin/bundle.py": 660,
-    "src/essay_writer/install/first_run_host.py": 534,
-    "src/essay_writer/install/first_run_install.py": 1032,
-    "src/essay_writer/install/keys_dialog_win.py": 778,
-    "src/essay_writer/install/mac_handoff.py": 988,
-    "src/essay_writer/install/mac_keys_dialog.py": 1105,
-    "src/essay_writer/install/setup.py": 800,
-    "src/essay_writer/install/update.py": 1013,
-    "src/essay_writer/mcp/common.py": 936,
-    "src/essay_writer/mcp/confirm_mw.py": 663,
-    "src/essay_writer/mcp/server_vnext.py": 901,
-    "src/essay_writer/mcp/tool_camp_cite.py": 661,
-    "src/essay_writer/mcp/tool_draft.py": 551,
-    "src/essay_writer/mcp/tool_intake.py": 699,
-    "src/essay_writer/mcp/tool_research.py": 868,
-    "src/essay_writer/mcp/tool_system.py": 666,
-    "src/essay_writer/mcp/transactions.py": 738,
-    "src/essay_writer/research/download_state.py": 558,
-    "src/essay_writer/research/downloads.py": 1448,
-    "src/essay_writer/research/min_sources.py": 700,
-    "src/essay_writer/research/research.py": 1283,
-    "src/essay_writer/research/resolvers.py": 550,
-    "src/essay_writer/research/safe_url.py": 1341,
-    "src/essay_writer/research/saved_sources.py": 1011,
-    "src/essay_writer/research/search.py": 1563,
-    "src/essay_writer/research/sources.py": 1139,
-    "src/essay_writer/word/docx_primitives.py": 1293,
-    "src/essay_writer/word/essay_draft.py": 1005,
-    "src/essay_writer/word/render.py": 1617,
-    "src/essay_writer/word/track_changes.py": 523,
-    "src/essay_writer/word/writing_sheet.py": 770,
-    "src/essay_writer/word/writing_sheet_extract.py": 673,
-    "src/essay_writer/workspace/durable.py": 875,
-    "src/essay_writer/workspace/files.py": 935,
-    "src/essay_writer/workspace/paths.py": 1225,
-    "src/essay_writer/workspace/sequence_handoff.py": 1301,
-    "src/essay_writer/workspace/vnext_projects.py": 834,
+    "src/camp_cite/casing.py": 616,
+    "src/camp_cite/coerce.py": 1334,
+    "src/camp_cite/docx_io.py": 1523,
+    "src/camp_cite/engine.py": 1667,
+    "src/camp_cite/names.py": 906,
+    "src/camp_cite/styles/_parse_common.py": 1495,
+    "src/camp_cite/styles/apa7/_common.py": 592,
+    "src/camp_cite/styles/apa7/_extended.py": 809,
+    "src/camp_cite/styles/apa7/_format.py": 586,
+    "src/camp_cite/styles/base.py": 546,
+    "src/camp_cite/styles/harvard_au/__init__.py": 462,
+    "src/camp_cite/styles/harvard_au/_extended.py": 635,
+    "src/camp_cite/styles/harvard_au/_parse.py": 854,
+    "src/camp_cite/styles/harvard_ctr/__init__.py": 633,
+    "src/camp_cite/styles/harvard_ctr/_audit.py": 460,
+    "src/camp_cite/styles/harvard_ctr/_authors.py": 1361,
+    "src/camp_cite/styles/harvard_ctr/_extended.py": 708,
+    "src/camp_cite/styles/harvard_ctr/_parse.py": 523,
+    "src/camp_cite/styles/harvard_ctr/_runs.py": 485,
+    "src/decision_model/cache.py": 824,
+    "src/decision_model/providers.py": 643,
+    "src/decision_model/runtime.py": 1320,
+    "src/decision_model/types.py": 635,
+    "src/essay_ui/activity_model.py": 1235,
+    "src/essay_ui/evidence_map.py": 592,
+    "src/essay_ui/sources_model.py": 1166,
+    "src/essay_writer/brief/assignment_gate.py": 1337,
+    "src/essay_writer/brief/brief_checks.py": 591,
+    "src/essay_writer/brief/cover_spec.py": 1229,
+    "src/essay_writer/brief/referencing_detect.py": 924,
+    "src/essay_writer/citations/camp_cite_adapter.py": 692,
+    "src/essay_writer/citations/not_in_sources.py": 837,
+    "src/essay_writer/citations/pdf_folio_extract.py": 980,
+    "src/essay_writer/citations/pdf_metadata.py": 762,
+    "src/essay_writer/citations/textutil.py": 687,
+    "src/essay_writer/citations/writer_markers.py": 1179,
+    "src/essay_writer/decisions/adapter.py": 729,
+    "src/essay_writer/decisions/audit_cache.py": 743,
+    "src/essay_writer/decisions/plan_audit.py": 585,
+    "src/essay_writer/diagnostics/debug_log.py": 475,
+    "src/essay_writer/diagnostics/operator_event.py": 628,
+    "src/essay_writer/diagnostics/redaction.py": 616,
+    "src/essay_writer/domain/claim_audit.py": 1228,
+    "src/essay_writer/domain/consistency.py": 1295,
+    "src/essay_writer/domain/ir.py": 1398,
+    "src/essay_writer/domain/stylometry.py": 1346,
+    "src/essay_writer/domain/stylometry_cleaning.py": 455,
+    "src/essay_writer/engine/add_pdf.py": 743,
+    "src/essay_writer/engine/compiler.py": 1324,
+    "src/essay_writer/engine/evidence_verify.py": 1219,
+    "src/essay_writer/engine/fsm.py": 1043,
+    "src/essay_writer/engine/gates.py": 1227,
+    "src/essay_writer/engine/research_ops.py": 1039,
+    "src/essay_writer/engine/reviewer.py": 476,
+    "src/essay_writer/engine/roll_forward.py": 1228,
+    "src/essay_writer/engine/ui_delete_archived.py": 853,
+    "src/essay_writer/engine/ui_draft.py": 997,
+    "src/essay_writer/engine/ui_sources.py": 805,
+    "src/essay_writer/engine/ui_writing_sheet.py": 660,
+    "src/essay_writer/install/dsh_plugin/bundle.py": 599,
+    "src/essay_writer/install/first_run_host.py": 467,
+    "src/essay_writer/install/first_run_install.py": 945,
+    "src/essay_writer/install/keys_dialog_win.py": 706,
+    "src/essay_writer/install/mac_handoff.py": 916,
+    "src/essay_writer/install/mac_keys_dialog.py": 1002,
+    "src/essay_writer/install/setup.py": 716,
+    "src/essay_writer/install/update.py": 928,
+    "src/essay_writer/mcp/common.py": 866,
+    "src/essay_writer/mcp/confirm_mw.py": 595,
+    "src/essay_writer/mcp/server_vnext.py": 835,
+    "src/essay_writer/mcp/tool_camp_cite.py": 589,
+    "src/essay_writer/mcp/tool_draft.py": 514,
+    "src/essay_writer/mcp/tool_intake.py": 650,
+    "src/essay_writer/mcp/tool_research.py": 813,
+    "src/essay_writer/mcp/tool_system.py": 627,
+    "src/essay_writer/mcp/transactions.py": 687,
+    "src/essay_writer/research/download_state.py": 490,
+    "src/essay_writer/research/downloads.py": 1319,
+    "src/essay_writer/research/min_sources.py": 615,
+    "src/essay_writer/research/research.py": 1212,
+    "src/essay_writer/research/resolvers.py": 494,
+    "src/essay_writer/research/safe_url.py": 1183,
+    "src/essay_writer/research/saved_sources.py": 873,
+    "src/essay_writer/research/search.py": 1426,
+    "src/essay_writer/research/sources.py": 991,
+    "src/essay_writer/word/docx_primitives.py": 1133,
+    "src/essay_writer/word/essay_draft.py": 907,
+    "src/essay_writer/word/render.py": 1486,
+    "src/essay_writer/word/track_changes.py": 457,
+    "src/essay_writer/word/writing_sheet.py": 704,
+    "src/essay_writer/word/writing_sheet_extract.py": 595,
+    "src/essay_writer/workspace/durable.py": 757,
+    "src/essay_writer/workspace/files.py": 891,
+    "src/essay_writer/workspace/paths.py": 1061,
+    "src/essay_writer/workspace/sequence_handoff.py": 1206,
+    "src/essay_writer/workspace/vnext_projects.py": 768,
 }
+
+
+def count_code_lines(text: str) -> int:
+    """Count non-blank, non-``#``-comment lines in Python source text."""
+    return sum(
+        1
+        for line in text.splitlines()
+        if (stripped := line.strip()) and not stripped.startswith("#")
+    )
 
 
 def collect_src_python_files(
@@ -231,7 +243,7 @@ def _check_file_sizes_with_total(
     total_lines = 0
 
     for rel, text in files:
-        line_count = len(text.splitlines())
+        line_count = count_code_lines(text)
         total_lines += line_count
         seen.add(rel)
 

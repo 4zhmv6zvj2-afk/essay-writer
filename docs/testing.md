@@ -20,6 +20,7 @@ results, files on disk, Word XML) rather than implementation details.
 ./.venv/bin/python tools/check_file_sizes.py
 ./.venv/bin/python tools/check_duplicates.py
 ./.venv/bin/python tools/check_dead_code.py
+./.venv/bin/python tools/check_complexity.py
 ./.venv/bin/python tools/check_repo_hygiene.py
 ./.venv/bin/python tools/pin_audit.py --max-pins 18
 node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs

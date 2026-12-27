@@ -34,6 +34,7 @@ uv run python tools/check_compartments.py
 uv run python tools/check_file_sizes.py
 uv run python tools/check_duplicates.py
 uv run python tools/check_dead_code.py
+uv run python tools/check_complexity.py
 uv run python tools/check_repo_hygiene.py
 uv run python tools/pin_audit.py --max-pins 18
 uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term

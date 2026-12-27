@@ -33,12 +33,18 @@ def _write_lines(path: Path, count: int) -> None:
 
 def test_live_repo_passes_strict_file_size_ratchet() -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
-    assert mod.MAX_LINES == 500
-    assert mod.MAX_TOTAL_SRC_LINES == 161_000
+    assert mod.MAX_LINES == 450
+    assert mod.MAX_TOTAL_SRC_LINES == 160_000
     assert mod.LEGACY_FILE_CEILINGS
     assert list(mod.LEGACY_FILE_CEILINGS) == sorted(mod.LEGACY_FILE_CEILINGS)
     assert all(ceiling > mod.MAX_LINES for ceiling in mod.LEGACY_FILE_CEILINGS.values())
     assert mod.check_file_sizes(REPO, strict_no_stale=True) == []
+
+
+def test_count_code_lines_excludes_blanks_and_comment_only_lines() -> None:
+    mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
+    sample = "\n   \n# full comment\n    # indented comment\nx = 1\ny = 2  # trailing comment\n"
+    assert mod.count_code_lines(sample) == 2
 
 
 def test_total_src_loc_exact_exceeded_shrunk_and_non_strict(tmp_path: Path) -> None:
@@ -94,75 +100,82 @@ def test_total_src_loc_exact_exceeded_shrunk_and_non_strict(tmp_path: Path) -> N
 def test_new_file_at_and_above_limit(tmp_path: Path) -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
     repo = tmp_path / "repo"
-    _write_lines(repo / "src" / "pkg" / "exact.py", 500)
-    _write_lines(repo / "src" / "pkg" / "too_big.py", 501)
+    _write_lines(repo / "src" / "pkg" / "exact.py", 450)
+    _write_lines(repo / "src" / "pkg" / "too_big.py", 451)
+    padded = repo / "src" / "pkg" / "padded_ok.py"
+    padded.write_text(
+        "\n" * 40
+        + "# comment line\n" * 40
+        + "".join(f"x_{i} = {i}  # inline\n" for i in range(450)),
+        encoding="utf-8",
+    )
 
     violations = mod.check_file_sizes(repo, legacy_ceilings={}, strict_no_stale=True)
     assert len(violations) == 1
-    assert violations[0].startswith("FILE TOO LARGE: src/pkg/too_big.py has 501 lines (max 500).")
+    assert violations[0].startswith("FILE TOO LARGE: src/pkg/too_big.py has 451 lines (max 450).")
 
 
 def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
     repo = tmp_path / "repo"
     legacy_path = repo / "src" / "pkg" / "legacy.py"
-    _write_lines(legacy_path, 520)
+    _write_lines(legacy_path, 470)
 
     assert (
         mod.check_file_sizes(
             repo,
-            legacy_ceilings={"src/pkg/legacy.py": 520},
+            legacy_ceilings={"src/pkg/legacy.py": 470},
             strict_no_stale=True,
         )
         == []
     )
 
-    _write_lines(legacy_path, 521)
+    _write_lines(legacy_path, 471)
     grew = mod.check_file_sizes(
         repo,
-        legacy_ceilings={"src/pkg/legacy.py": 520},
+        legacy_ceilings={"src/pkg/legacy.py": 470},
         strict_no_stale=True,
     )
     assert len(grew) == 1
     assert grew[0].startswith(
-        "OVERSIZED LEGACY FILE: src/pkg/legacy.py has 521 lines (ceiling 520; grew by 1)."
+        "OVERSIZED LEGACY FILE: src/pkg/legacy.py has 471 lines (ceiling 470; grew by 1)."
     )
 
-    _write_lines(legacy_path, 519)
+    _write_lines(legacy_path, 469)
     shrunk = mod.check_file_sizes(
         repo,
-        legacy_ceilings={"src/pkg/legacy.py": 520},
+        legacy_ceilings={"src/pkg/legacy.py": 470},
         strict_no_stale=True,
     )
     assert len(shrunk) == 1
-    assert shrunk[0].startswith("STALE LEGACY CEILING: src/pkg/legacy.py now has 519 lines")
-    assert "to 519" in shrunk[0]
+    assert shrunk[0].startswith("STALE LEGACY CEILING: src/pkg/legacy.py now has 469 lines")
+    assert "to 469" in shrunk[0]
 
     assert (
         mod.check_file_sizes(
             repo,
-            legacy_ceilings={"src/pkg/legacy.py": 520},
+            legacy_ceilings={"src/pkg/legacy.py": 470},
             strict_no_stale=False,
         )
         == []
     )
 
-    _write_lines(legacy_path, 500)
+    _write_lines(legacy_path, 450)
     under_limit = mod.check_file_sizes(
         repo,
-        legacy_ceilings={"src/pkg/legacy.py": 520},
+        legacy_ceilings={"src/pkg/legacy.py": 470},
         strict_no_stale=True,
     )
     assert len(under_limit) == 1
     assert under_limit[0].startswith(
-        "STALE LEGACY CEILING: src/pkg/legacy.py now has 500 lines (<= 500)."
+        "STALE LEGACY CEILING: src/pkg/legacy.py now has 450 lines (<= 450)."
     )
     assert "Remove its entry" in under_limit[0]
 
     missing = mod.check_file_sizes(
         repo,
         legacy_ceilings={
-            "src/pkg/legacy.py": 520,
+            "src/pkg/legacy.py": 470,
             "src/pkg/deleted.py": 610,
         },
         strict_no_stale=True,
@@ -174,14 +187,14 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
         for line in missing
     )
 
-    _write_lines(legacy_path, 490)
+    _write_lines(legacy_path, 440)
     invalid = mod.check_file_sizes(
         repo,
-        legacy_ceilings={"src/pkg/legacy.py": 500},
+        legacy_ceilings={"src/pkg/legacy.py": 450},
         strict_no_stale=True,
     )
     assert len(invalid) == 1
-    assert invalid[0].startswith("INVALID LEGACY CEILING: src/pkg/legacy.py (ceiling 500 <= 500;")
+    assert invalid[0].startswith("INVALID LEGACY CEILING: src/pkg/legacy.py (ceiling 450 <= 450;")
 
 
 def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path) -> None:
@@ -277,11 +290,11 @@ def test_cli_pass_and_fail_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixt
     assert captured_ok.err == ""
 
     bad_root = tmp_path / "bad"
-    _write_lines(bad_root / "src" / "pkg" / "oversized.py", 505)
+    _write_lines(bad_root / "src" / "pkg" / "oversized.py", 455)
     assert mod.main(["--root", str(bad_root)]) == 1
     captured_err = capsys.readouterr()
     assert captured_err.out == ""
-    assert "FILE TOO LARGE: src/pkg/oversized.py has 505 lines (max 500)." in captured_err.err
+    assert "FILE TOO LARGE: src/pkg/oversized.py has 455 lines (max 450)." in captured_err.err
 
 
 def test_run_gates_and_ci_wire_file_size_ratchet() -> None:
