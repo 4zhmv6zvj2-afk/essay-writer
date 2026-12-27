@@ -177,6 +177,13 @@ def test_build_activity_view_empty_and_early_states() -> None:
                 "created_at": "2026-01-01T09:02:00+00:00",
             },
             {
+                "event_type": "profile_cleared",
+                "actor": "student",
+                "summary": "Cleared profile",
+                "details": {},
+                "created_at": "2026-01-01T09:02:30+00:00",
+            },
+            {
                 "event_type": "version_archived",
                 "actor": "system",
                 "summary": "Archived",
@@ -185,6 +192,9 @@ def test_build_activity_view_empty_and_early_states() -> None:
             },
         ],
     )
+    from essay_ui.activity_model import _IGNORED_EVENTS
+
+    assert "profile_cleared" in _IGNORED_EVENTS
     assert len(planned.events) == 1
     assert planned.events[0].title == "You approved the essay plan"
     assert planned.events[0].sender_role == "you"

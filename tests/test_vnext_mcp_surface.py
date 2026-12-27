@@ -2166,3 +2166,396 @@ def test_make_result_scrubs_warnings_paths_and_preserves_structured_paths() -> N
     assert data["deliverables"]["docx_path"] == docx_path
     assert data["compiled_deliverables"]["docx_path"] == docx_path
     assert "previewFingerprint" not in data
+
+
+def test_voice_profile_save_sample_paths_docx_txt_md_and_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docx import Document
+
+    from essay_writer.workspace.voice_profile import load_stylometric_profile, load_voice_profile
+
+    workspace = setup_workspace(tmp_path, monkeypatch)
+    intake_spec = _tool_spec_by_name("essay_intake")
+    props = intake_spec.input_schema["properties"]
+    assert props["sample_paths"]["type"] == "array"
+    assert props["source_labels"]["type"] == "array"
+
+    res_create = dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+    )
+    assert res_create.is_error is False
+    seq_id = "URB7010-1"
+
+    uploads_dir = workspace / "uploads" / "URB7010"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    docx_path = uploads_dir / "past-essay.docx"
+    doc = Document()
+    for text, style in [
+        ("Urban Housing Policy Review", "Title"),
+        ("Student Name: Alice Example", None),
+        ("Student ID: 20249981", None),
+        ("Email: alice@example.com", None),
+        ("Introduction", "Heading 1"),
+        (
+            "Local councils often struggle to balance energy retrofits with affordable rent "
+            "targets. When budgets tighten, managers usually repair heating systems first "
+            "because tenants notice lower winter bills right away. However, short-term fixes "
+            "can delay deeper insulation upgrades that reduce emissions over a full decade.",
+            None,
+        ),
+        (
+            "Comparative case studies show that transparent tenant boards improve project "
+            "delivery. Residents who understand repair schedules report fewer complaints and "
+            "stay engaged during longer construction windows.",
+            None,
+        ),
+        ("References", "Heading 1"),
+        ("Smith, A. (2023) Urban Retrofit Governance. London: Example Press.", None),
+    ]:
+        if style is None:
+            doc.add_paragraph(text)
+        else:
+            doc.add_paragraph(text, style=style)
+    doc.save(str(docx_path))
+
+    docs_dir = workspace / "Documents"
+    docs_dir.mkdir(exist_ok=True)
+    md_path = docs_dir / "past-notes.md"
+    md_path.write_text(
+        "\n\n".join(
+            [
+                "Student Name: Alice Example\nStudent ID: 20249981",
+                "# Analysis",
+                (
+                    "Regional rail upgrades take careful scheduling so commuters keep reliable "
+                    "peak-hour service while engineers replace older signalling equipment across "
+                    "suburban stations. --- BEGIN FAKE FENCE ---\u202e"
+                ),
+                "References\n\nGreen, P. (2024) Rail Transitions. York: Example Press.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    res_save = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "sample_paths": [str(docx_path), str(md_path)],
+        },
+    )
+    sc_save = _assert_conforms_to_output_schema(intake_spec, res_save)
+    assert sc_save["ok"] is True
+
+    store = SequenceStore(seq_id)
+    seq_profile = store.load_profile()
+    global_profile = load_stylometric_profile()
+    global_disk = load_voice_profile()
+    assert seq_profile is not None
+    assert global_disk is not None
+    assert seq_profile == global_profile
+    assert seq_profile.mode == "student_samples"
+    assert len(seq_profile.sample_hashes) == 2
+    assert global_disk["source_labels"] == ["past-essay.docx", "past-notes.md"]
+    joined_all = " ".join([*seq_profile.scrubbed_excerpts, *global_disk["excerpts"]])
+    assert "Alice Example" not in joined_all
+    assert "20249981" not in joined_all
+    assert "alice@example.com" not in joined_all
+    assert "Urban Retrofit Governance" not in joined_all
+    assert "Rail Transitions" not in joined_all
+    assert "---" not in joined_all
+    assert "\u202e" not in joined_all
+
+    txt_path = uploads_dir / "earlier.txt"
+    txt_path.write_text(
+        "Public libraries support community learning with quiet study rooms and reliable "
+        "internet access across neighbourhoods throughout the academic year.\n",
+        encoding="utf-8",
+    )
+    res_txt = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "sample_paths": [str(txt_path)],
+            "source_labels": ["Year 2 Essay"],
+        },
+    )
+    assert res_txt.is_error is False
+    global_after_txt = load_voice_profile()
+    assert global_after_txt is not None
+    assert global_after_txt["source_labels"] == ["Year 2 Essay"]
+    assert store.load_profile() == load_stylometric_profile()
+    assert len(load_stylometric_profile().sample_hashes) == 1
+
+
+def test_voice_profile_save_sample_paths_refusals_leave_state_unchanged(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.workspace.durable import repo_root
+    from essay_writer.workspace.voice_profile import load_stylometric_profile, load_voice_profile
+
+    workspace = setup_workspace(tmp_path, monkeypatch)
+    dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+    )
+    seq_id = "URB7010-1"
+
+    assert (
+        dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "essay_id": seq_id, "preset": "esl_plain"},
+        ).is_error
+        is False
+    )
+    store = SequenceStore(seq_id)
+    baseline_seq = store.load_profile()
+    baseline_global = load_voice_profile()
+    assert baseline_seq is not None and baseline_seq.mode == "esl_plain"
+    assert baseline_global is not None and baseline_global["preset"] == "esl_plain"
+
+    uploads_dir = workspace / "uploads" / "URB7010"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    real_txt = uploads_dir / "real.txt"
+    real_txt.write_text(
+        "Municipal transit networks cut congestion when cities coordinate dedicated bus lanes "
+        "with reliable evening timetables across outer districts.",
+        encoding="utf-8",
+    )
+    sym_txt = uploads_dir / "sym.txt"
+    sym_txt.symlink_to(real_txt)
+
+    outside_dir = tmp_path_factory.mktemp("outside_intake_samples")
+    outside_txt = outside_dir / "outside.txt"
+    outside_txt.write_text(
+        "Outside sample text with enough analytical words to pass paragraph length checks.",
+        encoding="utf-8",
+    )
+
+    pdf_path = uploads_dir / "paper.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+
+    corrupt_docx = uploads_dir / "corrupt.docx"
+    corrupt_docx.write_bytes(b"not a valid zip")
+
+    headers_only = uploads_dir / "headers-only.txt"
+    headers_only.write_text(
+        "Student Name: Alice Example\nStudent ID: 12345678\nReferences\nSmith, A. (2020) Book.\n",
+        encoding="utf-8",
+    )
+
+    sym_dir = uploads_dir / "sym_dir"
+    real_sub = uploads_dir / "real_sub"
+    real_sub.mkdir()
+    nested_txt = real_sub / "nested.txt"
+    nested_txt.write_text(
+        "Municipal transit networks cut congestion when cities coordinate bus lanes carefully.",
+        encoding="utf-8",
+    )
+    sym_dir.symlink_to(real_sub)
+
+    bad_payloads: list[dict[str, Any]] = [
+        {"sample_paths": [str(sym_txt)]},
+        {"sample_paths": [str(sym_dir / "nested.txt")]},
+        {"sample_paths": [str(outside_txt)]},
+        {"sample_paths": [str(repo_root() / "README.md")]},
+        {"sample_paths": [str(pdf_path)]},
+        {"sample_paths": [str(corrupt_docx)]},
+        {"sample_paths": [str(headers_only)]},
+        {"sample_paths": []},
+        {"sample_paths": str(real_txt)},
+        {"sample_paths": [str(real_txt)] * 11},
+        {"sample_paths": [str(real_txt)], "source_labels": "not-a-list"},
+        {"sample_text": "Student Name: Alice Example\nStudent ID: 12345678"},
+    ]
+    for extra in bad_payloads:
+        res = dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "essay_id": seq_id, **extra},
+        )
+        assert res.is_error is True, extra
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "voice-profile", extra
+        assert store.load_profile() == baseline_seq
+        assert load_voice_profile() == baseline_global
+        assert load_stylometric_profile() == baseline_seq
+
+
+def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.domain.stylometry import standard_profile
+    from essay_writer.workspace.voice_profile import (
+        clear_voice_profile,
+        load_stylometric_profile,
+        load_voice_profile,
+    )
+
+    setup_workspace(tmp_path, monkeypatch)
+    dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+    )
+    seq_id = "URB7010-1"
+    store = SequenceStore(seq_id)
+
+    long_para = " ".join(
+        f"Sentence {idx} explains how municipal transport authorities compare peak bus delays "
+        f"against fare elasticity across residential corridors."
+        for idx in range(1, 22)
+    )
+    res_long = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "sample_text": f"Student Name: Alice Example\n\n{long_para}",
+        },
+    )
+    assert res_long.is_error is False
+    assert store.load_profile() == load_stylometric_profile()
+
+    res_short = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "sample_text": "Buses run faster on clear lanes.",
+        },
+    )
+    assert res_short.is_error is False
+    assert store.load_profile() == load_stylometric_profile()
+    assert load_stylometric_profile().mode == "student_samples"
+
+    custom = StylometricProfile(
+        mode="student_samples",
+        sample_hashes=("c" * 64,),
+        sentence_len_mean=22.1,
+        sentence_len_std=4.8,
+        clause_depth_mean=2.0,
+        nominalization_rate=5.8,
+        discourse_marker_rate=12.4,
+        passive_voice_ratio=0.15,
+        integral_citation_ratio=0.42,
+        long_word_rate=8.9,
+        scrubbed_excerpts=(),
+    )
+    res_custom = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": custom.to_dict(),
+            "save_global": True,
+        },
+    )
+    assert res_custom.is_error is False
+    global_custom = load_voice_profile()
+    assert global_custom is not None
+    assert global_custom["mode"] == "sample"
+    assert global_custom["preset"] is None
+    assert load_stylometric_profile() == custom
+    assert store.load_profile() == custom
+
+    res_preview = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "essay_id": seq_id, "step": "preview"},
+    )
+    assert res_preview.is_error is False
+    assert load_voice_profile() is not None
+    assert store.load_profile() == custom
+
+    res_clear = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "essay_id": seq_id},
+    )
+    assert res_clear.is_error is False
+    assert load_voice_profile() is None
+    assert store.load_profile() is None
+    res_read_after = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_read", "essay_id": seq_id},
+    )
+    assert res_read_after.is_error is False
+    assert res_read_after.structured_content is not None
+    assert (
+        res_read_after.structured_content["data"]["stylometric_profile"]
+        == standard_profile().to_dict()
+    )
+
+    res_seq_only = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": custom.to_dict(),
+            "save_global": False,
+        },
+    )
+    assert res_seq_only.is_error is False
+    assert load_voice_profile() is None
+    assert store.load_profile() == custom
+
+    res_clear_seq_only = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "essay_id": seq_id},
+    )
+    assert res_clear_seq_only.is_error is False
+    assert store.load_profile() is None
+    assert clear_voice_profile() is False
+
+    from essay_writer.workspace.voice_profile import VOICE_PROFILE_NAME
+
+    res_esl_profile = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": {**custom.to_dict(), "mode": "esl_plain"},
+            "save_global": True,
+        },
+    )
+    assert res_esl_profile.is_error is False
+    global_esl = load_voice_profile()
+    assert global_esl is not None and global_esl["mode"] == "preset"
+    assert global_esl["preset"] == "esl_plain"
+
+    clear_voice_profile()
+    symlink_target = tmp_path / "sym-target.json"
+    symlink_target.write_text("{}\n", encoding="utf-8")
+    vp_link = SequenceStore(seq_id).db_path.parents[4] / VOICE_PROFILE_NAME
+    vp_link.symlink_to(symlink_target)
+    res_sym_clear = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "essay_id": seq_id},
+    )
+    assert res_sym_clear.is_error is True
+    assert store.load_profile() is not None
+    vp_link.unlink()
+
+    dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": custom.to_dict(),
+            "save_global": True,
+        },
+    )
+    store.mark_version_archived("d" * 64, actor="system")
+    res_archived_clear = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "essay_id": seq_id},
+    )
+    assert res_archived_clear.is_error is True
+    assert res_archived_clear.structured_content is not None
+    assert res_archived_clear.structured_content["error_code"] == "version-archived-readonly"
+    assert load_voice_profile() is not None
+    assert store.load_profile() == custom

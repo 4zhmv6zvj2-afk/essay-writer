@@ -167,6 +167,15 @@ def test_stale_legacy_standard_voice_profile_upgrades_while_sample_mode_preserve
     assert direct_sample.nominalization_rate == 6.3
     assert direct_sample.sample_hashes == ("abcd1234abcd1234",)
 
+    legacy_sample_no_stylo = {k: v for k, v in sample_payload.items() if k != "stylometric_profile"}
+    (workspace / VOICE_PROFILE_NAME).write_text(
+        json.dumps(legacy_sample_no_stylo), encoding="utf-8"
+    )
+    loaded_legacy_sample = load_voice_profile()
+    assert loaded_legacy_sample is not None
+    assert loaded_legacy_sample["stylometric_profile"]["mode"] == "student_samples"
+    assert load_stylometric_profile(legacy_sample_no_stylo).mode == "student_samples"
+
 
 def test_preset_save_load_clear_round_trip(workspace: Path) -> None:
     assert load_voice_profile() is None
@@ -915,3 +924,97 @@ def test_voice_profile_extracts_sdt_paragraphs_and_keeps_narrative_citations(
         is True
     )
     assert extract_sample_excerpts(initials_narrative, allow_file=False) == [initials_narrative]
+
+
+def test_save_voice_profile_preserves_explicit_stylometric_profile_in_sample_mode_only(
+    workspace: Path,
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.domain.stylometry import standard_profile
+    from essay_writer.workspace.voice_profile import DEFAULT_SAMPLE_CEILING
+
+    custom_profile = StylometricProfile(
+        mode="student_samples",
+        sample_hashes=("a" * 64, "b" * 64),
+        sentence_len_mean=23.4,
+        sentence_len_std=5.2,
+        clause_depth_mean=2.3,
+        nominalization_rate=6.1,
+        discourse_marker_rate=11.5,
+        passive_voice_ratio=0.14,
+        integral_citation_ratio=0.45,
+        long_word_rate=9.2,
+        scrubbed_excerpts=("Short representative sample excerpt.",),
+    )
+
+    saved_sample = save_voice_profile(
+        mode="sample",
+        excerpts=["Short representative sample excerpt."],
+        source_labels=["essay-one.docx", "essay-two.md"],
+        stylometric_profile=custom_profile,
+    )
+    assert saved_sample["stylometric_profile"] == custom_profile.to_dict()
+    assert load_stylometric_profile() == custom_profile
+
+    saved_empty_excerpts = save_voice_profile(
+        mode="sample",
+        ceiling=list(DEFAULT_SAMPLE_CEILING),
+        excerpts=[],
+        stylometric_profile=custom_profile,
+    )
+    assert saved_empty_excerpts["stylometric_profile"] == custom_profile.to_dict()
+    assert load_stylometric_profile() == custom_profile
+
+    saved_preset = save_voice_profile(
+        mode="preset",
+        preset="standard",
+        stylometric_profile=custom_profile,
+    )
+    assert saved_preset["stylometric_profile"] == standard_profile().to_dict()
+    assert load_stylometric_profile() == standard_profile()
+
+    with pytest.raises(TypeError, match="StylometricProfile"):
+        save_voice_profile(
+            mode="sample",
+            excerpts=["Valid excerpt."],
+            stylometric_profile={"mode": "student_samples"},  # type: ignore[arg-type]
+        )
+
+
+def test_sequence_store_clear_profile_and_archive_guard(workspace: Path) -> None:
+    from essay_writer.domain.stylometry import compute_stylometric_profile
+    from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
+    from essay_writer.workspace.paths import ARCHIVED_NAME, work_dir
+
+    seq_id = "MOD1004AA-1"
+    store = SequenceStore(seq_id)
+    profile = compute_stylometric_profile(
+        ["Local transport networks improve reliability when bus corridors stay clear."],
+        mode="student_samples",
+    )
+    store.save_profile(profile, actor="student")
+    assert store.load_profile() == profile
+
+    assert store.clear_profile(actor="student") is True
+    assert store.load_profile() is None
+    events = store.list_provenance()
+    cleared_events = [ev for ev in events if ev["event_type"] == "profile_cleared"]
+    assert len(cleared_events) == 1
+    assert cleared_events[0]["actor"] == "student"
+
+    assert store.clear_profile(actor="student") is False
+    events_after = [ev for ev in store.list_provenance() if ev["event_type"] == "profile_cleared"]
+    assert len(events_after) == 1
+
+    store.save_profile(profile, actor="student")
+    marker = work_dir(seq_id) / ARCHIVED_NAME
+    marker.write_text("archived\n", encoding="utf-8")
+    with pytest.raises(ArchivedSequenceError):
+        store.clear_profile(actor="student")
+    assert store.load_profile() == profile
+    marker.unlink()
+
+    store.mark_version_archived("a" * 64, actor="system")
+    with pytest.raises(ArchivedSequenceError):
+        store.clear_profile(actor="student")
+    assert store.load_profile() == profile
