@@ -67,17 +67,34 @@
   ],
   "sharedGlossary": {
     "appTitle": { "en": "Essay Writer", "zh-HK": "Essay Writer", "zh-CN": "Essay Writer" },
+    "archiveInstead": { "en": "Archive instead", "zh-HK": "改為封存", "zh-CN": "改为归档" },
+    "backupFirst": {
+      "en": "Back up the current state first",
+      "zh-HK": "先備份目前狀態",
+      "zh-CN": "先备份当前状态"
+    },
     "cancel": { "en": "Cancel", "zh-HK": "取消", "zh-CN": "取消" },
     "cited": { "en": "Cited", "zh-HK": "已引用", "zh-CN": "已引用" },
+    "compareVersions": { "en": "Compare versions", "zh-HK": "比較版本", "zh-CN": "比较版本" },
+    "continueFrom": { "en": "Continue from {v}", "zh-HK": "從 {v} 繼續", "zh-CN": "从 {v} 继续" },
     "copied": { "en": "Copied", "zh-HK": "已複製", "zh-CN": "已复制" },
     "copy": { "en": "Copy", "zh-HK": "複製", "zh-CN": "复制" },
+    "deletePermanently": { "en": "Delete permanently", "zh-HK": "永久刪除", "zh-CN": "永久删除" },
     "edit": { "en": "Edit", "zh-HK": "編輯", "zh-CN": "编辑" },
+    "factCheck": { "en": "Fact check", "zh-HK": "資料查核", "zh-CN": "资料核查" },
+    "flagged": { "en": "Flagged", "zh-HK": "已標記", "zh-CN": "已标记" },
     "openPdf": { "en": "Open PDF", "zh-HK": "開啟 PDF", "zh-CN": "打开 PDF" },
     "refresh": { "en": "Refresh", "zh-HK": "重新整理", "zh-CN": "刷新" },
+    "restore": { "en": "Restore…", "zh-HK": "還原…", "zh-CN": "恢复…" },
     "reviewer": { "en": "Reviewer", "zh-HK": "審閱", "zh-CN": "审阅" },
     "save": { "en": "Save", "zh-HK": "儲存", "zh-CN": "保存" },
     "saved": { "en": "Saved", "zh-HK": "已儲存", "zh-CN": "已保存" },
     "section": { "en": "Section", "zh-HK": "章節", "zh-CN": "章节" },
-    "skip": { "en": "Skip", "zh-HK": "略過", "zh-CN": "跳过" }
+    "sentToChat": { "en": "Sent to chat", "zh-HK": "已傳送到對話", "zh-CN": "已发送到对话" },
+    "skip": { "en": "Skip", "zh-HK": "略過", "zh-CN": "跳过" },
+    "startFresh": { "en": "Start fresh", "zh-HK": "重新開始", "zh-CN": "重新开始" },
+    "versionCurrent": { "en": "Current", "zh-HK": "目前版本", "zh-CN": "当前版本" },
+    "versionSaved": { "en": "Saved version", "zh-HK": "已儲存版本", "zh-CN": "已保存版本" },
+    "versionSubmitted": { "en": "Submitted", "zh-HK": "已提交", "zh-CN": "已提交" }
   }
 }

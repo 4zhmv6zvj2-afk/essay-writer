@@ -248,6 +248,27 @@ def test_i18n_shared_contract_schema_and_no_middle_dots() -> None:
 
     glossary = contract["sharedGlossary"]
     assert isinstance(glossary, dict) and len(glossary) >= 10
+    expected_shared_terms = {
+        "versionCurrent": {"en": "Current", "zh-HK": "目前版本", "zh-CN": "当前版本"},
+        "versionSubmitted": {"en": "Submitted", "zh-HK": "已提交", "zh-CN": "已提交"},
+        "versionSaved": {"en": "Saved version", "zh-HK": "已儲存版本", "zh-CN": "已保存版本"},
+        "continueFrom": {"en": "Continue from {v}", "zh-HK": "從 {v} 繼續", "zh-CN": "从 {v} 继续"},
+        "startFresh": {"en": "Start fresh", "zh-HK": "重新開始", "zh-CN": "重新开始"},
+        "compareVersions": {"en": "Compare versions", "zh-HK": "比較版本", "zh-CN": "比较版本"},
+        "archiveInstead": {"en": "Archive instead", "zh-HK": "改為封存", "zh-CN": "改为归档"},
+        "deletePermanently": {"en": "Delete permanently", "zh-HK": "永久刪除", "zh-CN": "永久删除"},
+        "restore": {"en": "Restore…", "zh-HK": "還原…", "zh-CN": "恢复…"},
+        "backupFirst": {
+            "en": "Back up the current state first",
+            "zh-HK": "先備份目前狀態",
+            "zh-CN": "先备份当前状态",
+        },
+        "sentToChat": {"en": "Sent to chat", "zh-HK": "已傳送到對話", "zh-CN": "已发送到对话"},
+        "flagged": {"en": "Flagged", "zh-HK": "已標記", "zh-CN": "已标记"},
+        "factCheck": {"en": "Fact check", "zh-HK": "資料查核", "zh-CN": "资料核查"},
+    }
+    for key, expected_val in expected_shared_terms.items():
+        assert glossary.get(key) == expected_val, f"sharedGlossary[{key!r}] mismatch"
     for term_key, entry in glossary.items():
         assert set(entry.keys()) == {"en", "zh-HK", "zh-CN"}, term_key
         for lang, value in entry.items():

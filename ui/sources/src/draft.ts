@@ -600,6 +600,7 @@ export interface DraftRenderCallbacks {
   lang: UiLang;
   payload: DraftViewPayload | null;
   selectedKey: { sectionId: string; sentenceId: string } | null;
+  flashKey?: { sectionId: string; sentenceId: string } | null;
   drawerMode: DraftDrawerMode;
   askScope: DraftAskScope;
   askText: string;
@@ -674,6 +675,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     lang,
     payload,
     selectedKey,
+    flashKey = null,
     drawerMode,
     askScope,
     askText,
@@ -955,6 +957,13 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         if (isSelected && effectiveScope === "sentence") {
           btn.classList.add("draft-sent-selected");
         }
+        if (
+          flashKey !== null &&
+          flashKey.sectionId === sent.section_id &&
+          flashKey.sentenceId === sent.sentence_id
+        ) {
+          btn.classList.add("draft-sent-flash");
+        }
 
         const textSpan = draftEl(
           "span",
@@ -1016,6 +1025,14 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           const span = draftEl("span", "draft-sent-inline draft-sent-inline-readonly");
           span.dataset.sectionId = sent.section_id;
           span.dataset.sentenceId = sent.sentence_id;
+          span.dataset.focusKey = `draft-sent:${sent.section_id}:${sent.sentence_id}`;
+          if (
+            flashKey !== null &&
+            flashKey.sectionId === sent.section_id &&
+            flashKey.sentenceId === sent.sentence_id
+          ) {
+            span.classList.add("draft-sent-flash");
+          }
           span.title = t(lang, "badge.readOnly");
           appendSentenceTextWithCitations(span, sent);
           prose.appendChild(span);
@@ -1047,6 +1064,13 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           span.classList.add(
             isFlagged ? "draft-sent-inline-selected-flagged" : "draft-sent-inline-selected",
           );
+        }
+        if (
+          flashKey !== null &&
+          flashKey.sectionId === sent.section_id &&
+          flashKey.sentenceId === sent.sentence_id
+        ) {
+          span.classList.add("draft-sent-flash");
         }
         appendSentenceTextWithCitations(span, sent);
         const accessibleBase = sanitizeUiText(normalizeSentenceSpacing(sent.display_text));

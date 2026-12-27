@@ -1,80 +1,79 @@
 # UI style guide
 
-This captures the visual language and conventions used by the existing MCP App companion UI (`ui/sources/`) so every UI surface in this repo looks and behaves like part of the same product.
+This captures the shared **Gallery paper & Prussian ink** visual language and conventions used across the MCP App companion UI (`ui/sources/`) and Essay Writer Desktop so every surface reads like one quiet document with a margin.
 
 ## Source of truth
 
-- **Design tokens:** [`ui/sources/src/styles.css`](../ui/sources/src/styles.css) lines 1–48 (`:root` and `[data-theme="dark"]`). Do not copy hex palettes into docs or new stylesheets; update the CSS variables in one place so light and dark modes stay in sync.
-- **Compiled bundle:** `src/essay_ui/assets/sources.html`, built into a single self-contained HTML file with no external fonts, CDNs, or network fetches by [`ui/sources/build.mjs`](../ui/sources/build.mjs).
-- **Adding a second UI:** Extract the `:root` / `[data-theme="dark"]` token block and shared primitives (`.toolbar`, `.tab-btn`, `.btn`, `.pill`, `.notice-bar`, `.empty-state`, `.source-card`) into a shared CSS file rather than duplicating them.
+- **Design tokens:** [`ui/sources/src/styles.css`](../ui/sources/src/styles.css) (`:root`, `[data-theme="dark"]`, and `:lang(zh-HK)` / `:lang(zh-CN)` serif font hooks). Do not copy hex palettes into docs or outside token blocks; update the CSS variables in one place so light and dark modes stay in sync.
+- **Compiled bundle:** `src/essay_ui/assets/sources.html`, built into a single self-contained HTML file with zero external fonts, CDNs, or network fetches by [`ui/sources/build.mjs`](../ui/sources/build.mjs).
+- **Shared primitives:** Keep the `:root` / `[data-theme="dark"]` token block and core primitives (`.toolbar`, `.tab-btn`, `.btn`, `.btn-text`, `.status-dot`, `.stepper`, `.attention-item`, `.notice-bar`, `.empty-state`) aligned across surfaces.
 
 ## Theme & semantic colours
 
-All colours go through `--ui-*` tokens, which defer to the host app's MCP App variables (`--color-*`, `--font-sans`) applied via `applyDocumentTheme` and `applyHostStyleVariables` in [`ui/sources/src/main.ts`](../ui/sources/src/main.ts), with built-in light and dark fallbacks.
+All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer to MCP App host variables (`--color-background-*`, `--color-text-*`, `--color-border-*`, `--color-ring-primary`, `--font-sans`) applied via `applyDocumentTheme` and `applyHostStyleVariables` in [`ui/sources/src/main.ts`](../ui/sources/src/main.ts), with built-in Gallery paper & Prussian ink light and dark fallbacks. App-owned internal tokens add serif/mono stacks, Prussian ink accent, ochre review flag, citation/selection tints, diff highlights, and popover elevation.
 
-- **Surfaces:** `--ui-bg-primary` (page & cards), `--ui-bg-secondary` (inputs, toolbars, subtle panels, nested items), `--ui-bg-tertiary` (hover, neutral chips).
-- **Text:** `--ui-text-primary` (titles, body copy), `--ui-text-secondary` (labels, metadata, inactive controls), `--ui-text-tertiary` (captions, section kickers, separators).
-- **Borders & focus:** `--ui-border-primary` (interactive controls, strong dividers), `--ui-border-secondary` (card outlines, subtle row dividers), `--ui-ring-primary` (keyboard focus & active selection).
-- **Status semantics** (always pair `--ui-bg-*`, `--ui-text-*`, and matching `--ui-border-*` where bordered):
-  - **Success** (`--ui-*-success`): cited, verified, passed, ok.
-  - **Info** (`--ui-*-info`): planned, active tab/filter, selected state, reviewer accent.
-  - **Warning** (`--ui-*-warning`): needs review, caution, non-blocking notice.
-  - **Danger** (`--ui-*-danger`): retracted, blocker, error notice.
-  - **Neutral** (`--ui-bg-tertiary` / `--ui-text-secondary`): unused or inactive.
-
-A few elements in `styles.css` use hardcoded `rgba(...)` values outside the token block (drop shadows, the dotted `.flow-frame` background, and selection halos on `.flow-node-selected` / `.flow-edge-pill-selected`). If you change `--ui-ring-primary` or `--ui-text-info`, update those halos in both light and dark modes too.
+- **Surfaces:** `--ui-bg-primary` (paper canvas), `--ui-bg-secondary` (toolbars, read-only strips, quotes, subtle panels), `--ui-bg-tertiary` (hover, neutral fill).
+- **Ink:** `--ui-text-primary` (titles, body copy), `--ui-text-secondary` (labels, metadata, inactive controls), `--ui-text-tertiary` (timestamps, secondary lines, monospace citation keys).
+- **Hairlines & focus:** `--ui-border-primary` (interactive controls, strong dividers), `--ui-border-secondary` (row dividers, section hairlines), `--ui-ring-primary` (keyboard `:focus-visible` outline).
+- **App-owned internal tokens:**
+  - **Typography:** `--ui-font-serif` (local-name lookup only with zero `@font-face` or `url()`), `--ui-font-mono` (citation keys and IDs).
+  - **Prussian accent:** `--ui-accent` (solid primary button, active tab underline), `--ui-accent-hover`, `--ui-accent-on`.
+  - **Ochre attention (`--ui-flag`, `--ui-flag-bg`):** Reviewer and Decision Model "needs revision" feedback uses a `2px` `--ui-flag` left rule on the normal canvas rather than pink/red alert boxes.
+  - **Inline highlights & elevation:** `--ui-cite-bg` (inline citation tint), `--ui-select-bg` (flat selection fill and `1.2s` jump-to-draft flash — replaces all glowing halos and double outlines), `--ui-diff-del-*` / `--ui-diff-ins-*`, and `--ui-shadow-pop` (popovers and drawers only).
+- **Status semantics (dot + plain text, not rainbow pills):**
+  - **Success** (`--ui-*-success`): solid dot (`●`) for verified, cited, facts checked, ready.
+  - **Info / Current** (`--ui-*-info`, `--ui-accent`): hollow accent ring (`○`) for current version, drafting, in progress.
+  - **Warning / Attention** (`--ui-*-warning`, `--ui-flag`): ochre dot for reviewer changes requested, non-blocking caution.
+  - **Danger** (`--ui-*-danger`): reserved strictly for failed verification, failed saves, retracted sources, and destructive actions (`Move to Trash`).
+  - **Neutral** (`--ui-border-primary` / `--ui-text-tertiary`): hollow neutral ring for waiting or not started.
 
 ## Layout & shell
 
-- **Sticky top toolbar (`.toolbar`):** full-width sticky header with a `1px` bottom border (`--ui-border-secondary`).
-  1. Top row (`.toolbar-top`): split module `<select>` (`.select-wrap-module` / `#project-select`) and auto-hiding version `<select>` (`.select-wrap-version` / `#version-select`, hidden when only one version exists) on the left, secondary `Refresh` button on the right.
-  2. Tab row (`.tab-row`): underline tabs (`.tab-btn`, `2px` bottom border on `aria-selected="true"`).
-  3. Optional filter row (`.filter-row`): wrapping pill toggles (`.filter-pill`, `aria-pressed="true"` for active).
-- **Centered content column (`.content`):** `max-width: 1040px` across all tabs (`.toolbar-inner` and `.content` at `1040px`, `.notice-bar` at `min(calc(100% - 36px), 1004px)`) so switching tabs keeps the chrome stationary while the `940px` workflow diagram fits without horizontal scrolling.
-- **Spacing:** `12px 18px 10px` toolbar padding, `16px 18px 28px` content padding, `16px–18px` gaps between major cards/sections, `6px–8px` between badges and controls, `10px–14px` inside cards/items.
-- **Notices:** place `.notice-bar` between the toolbar and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger tone, `data-kind="ok"` for success tone).
+- **Sticky top chrome (`.toolbar`, `84px` total at narrow):** full-width sticky header with a `1px` bottom border (`--ui-border-secondary`).
+  1. Top row (`.toolbar-top`, `44px`): ghost module `<select>` (`#project-select`) on the left, compact ghost version picker button (`#version-picker-btn`, e.g. `V2 · Current ⌄`) opening `#version-popover` (listing `Current`, `Submitted`, `Saved version`, plus `↗` chat handoffs `Start new version… ↗` and `Compare versions… ↗` for 2+ versions when the host supports messaging), and a `32px × 32px` spinning icon `Refresh` button (`#refresh-btn`) on the right.
+  2. Tab row (`.tab-row`, `40px`): underline tabs (`.tab-btn`) with `2px` `--ui-accent` active underline, showing short labels at `<600px` (`Progress`, `Sources`, `Sheet`, `Draft`) and full labels at `>=600px` (`Progress & review`, `Citations & sources`, `Writing sheet`, `Draft`).
+  3. Optional filter row (`.filter-row`): shown on the Sources tab only.
+- **Read-only strip (`.readonly-strip`, `36px`, `--ui-bg-secondary`):** shown directly below the toolbar whenever viewing a non-current or read-only version (`Viewing V1 · Submitted · read-only` or `Viewing V1 · Saved version · read-only`), with `Continue from V1 ↗` (when messaging is available) and `Move to Trash` (for eligible archived versions).
+- **Centered content column (`.content`):** `max-width: 1040px` across all tabs (`.toolbar-inner` and `.content` at `1040px`, `.notice-bar` at `min(calc(100% - 36px), 1004px)`). Pane horizontal padding scales `16px` (`<600px`) → `24px` (`>=600px`) → `32px` (`>=900px`).
+- **Tab 1 Progress & review layout:**
+  - Essay title, 2-line clamped brief (`More`/`Less` toggle), and referencing style appear **once** on Tab 1 and are not repeated on Tabs 2–4.
+  - Vertical progress stepper (`.stepper`: You → Writer → Fact check → Reviewer → Final Word) with `10px` semantic dots and a `1px` connecting hairline. At `<900px` the stepper stacks cleanly above `.detail-panel` (zero horizontal overflow at `440px`); at `>=900px` `.progress-layout` switches to a two-column grid (`280px` sticky stepper left, `minmax(0, 1fr)` detail right).
+  - Calm reviewer detail uses `2px` `--ui-flag` left-rule `.attention-item` blocks with `Show in draft →` (switches to Tab 4, scrolls to the matched sentence, and flashes `--ui-select-bg` for `1.2s`), plain Reviewer summary, collapsed-by-default `Claim-by-claim check` disclosure, and a Final Word status row.
+- **Notices & toasts:** place `.notice-bar` between the toolbar/read-only strip and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger, `data-kind="ok"` for success). Quiet ephemeral feedback (`Sent to chat`) uses `#toast`.
 
 ## Typography
 
-- **Body:** `--ui-font-sans` (system sans stack), `13.5px` base, `1.55` line-height, antialiased.
+- **Body:** `--ui-font-sans` (system sans stack), `14px` base, `1.43` line-height, antialiased. Weights **400 / 500 / 600 only** (no `700`).
 - **Scale & hierarchy:**
-  - Page/essay title (`.essay-title`): `15.5px`, `600`, tight tracking (`-0.01em`).
-  - Card & panel titles (`.card-title`, `.detail-title`): `14.5px`, `600–700`.
-  - Body, list items, buttons, tabs: `12.5px–13px`.
-  - Metadata & secondary text: `11.5px–12px`.
-  - Badges & pills: `10.5px–11px`, `600`, `nowrap`.
-  - Section labels (`.section-label`, `.usage-sublabel`): `11px`, uppercase, `600–700`, `0.03em–0.04em` letter-spacing, `--ui-text-tertiary`.
-- **Special styles:** use `ui-monospace` only for IDs/codes (`.pill-mono`), and `font-variant-numeric: tabular-nums` for counts.
+  - Essay title (`.essay-title`): `20px / 28px`, `600`, tight tracking (`-0.01em`).
+  - Draft prose (`.draft-para-prose`) and review quotes (`.attention-quote`): `--ui-font-serif`, `15px–16px`.
+  - Section & panel titles (`.detail-title`, `.card-title`): `15px`, `600`.
+  - Section labels (`.section-label`, `.usage-sublabel`): `13px`, `500`, sentence case, `--ui-text-secondary` (no uppercase headers).
+  - Metadata & secondary lines: `12px`, `--ui-text-tertiary`.
+- **Special styles:** use `--ui-font-mono` only for citation keys and IDs (`.cite-key-mono`, `.pill-mono`), and `font-variant-numeric: tabular-nums` for counts and dates.
 
 ## Surfaces, depth & shape
 
-- **Flat by default:** define hierarchy with surface tints (`--ui-bg-primary` vs `--ui-bg-secondary`) and `1px solid var(--ui-border-secondary)` borders, not heavy shadows.
-- **Shadows only where floating or selected:** `.proof-panel-card` popover, sticky `.draft-drawer` panel, `.flow-node` / `.flow-edge-pill` canvas items, and focus/selection halos.
-- **Border radii** (match the tier; prefer the bolded value for new components so styles stay tight):
-  - **`999px`**: pills, status badges, filter chips, round pickers, edge pills.
-  - **`7px`** (existing range `6px–7px`): buttons, `<select>`, inline citation boxes.
-  - **`8px`** (existing range `8px–9px`): notice bars, callouts, nested activity/claim/check rows.
-  - **`10px`**: top-level cards (`.source-card`), empty states (`.empty-state`), popovers.
-  - **`12px`**: flow canvas frame, flow nodes, detail panels (`.detail-panel`).
+- **Flat by default:** define hierarchy with hairline dividers (`1px solid var(--ui-border-secondary)`), whitespace, and subtle surface shifts (`--ui-bg-primary` vs `--ui-bg-secondary`), never cards inside cards and never glowing outlines.
+- **Elevation only where floating:** `#version-popover`, `.proof-panel-card`, `.draft-drawer`, and `#toast` use `--ui-shadow-pop`.
+- **Border radii:** `4px` for inline citation tints and compact tags; `6px` for buttons, inputs, segmented controls, and notices; `8px` for popovers, drawers, and toasts.
 
-## Interaction, accessibility & disclosure
+## Interaction, accessibility & motion
 
-- **Focus rings:** every interactive control uses `outline: 2px solid var(--ui-ring-primary)` on `:focus-visible`.
-- **Disabled controls:** `opacity: 0.55–0.7` and `cursor: default`.
-- **Progressive disclosure:** keep primary cards scannable; tuck secondary content (full citations, excerpts, raw details) inside `<details class="disclosure">` below a `1px` top border (`.card-disclosures`).
-- **ARIA:** use `role="tablist"` / `role="tab"` with `aria-selected`, `aria-pressed` on toggle pills, `.sr-only` labels for icon-only or implicit controls, and `aria-hidden="true"` on decorative SVGs.
+- **Focus rings:** every interactive control uses `outline: 2px solid var(--ui-ring-primary); outline-offset: 2px;` on `:focus-visible` only (no box-shadow rings).
+- **Motion:** `120ms ease-out` transitions for popovers and hover states, a single `400ms` spin on refresh, and a `1.2s` `--ui-select-bg` flash on jump-to-draft. All transitions and animations collapse under `@media (prefers-reduced-motion: reduce)`.
+- **ARIA:** `role="tablist"` / `role="tab"` with roving `tabindex` and arrow-key navigation, `role="menu"` / `role="menuitemradio"` / `role="menuitem"` with arrow-key navigation and `Escape` focus restoration in the version picker, `aria-live="polite"` on notices, toasts, and `#sr-live`, and `aria-hidden="true"` on decorative SVGs and dots.
 
 ## Copy & internationalisation
 
-- Route all user-visible UI text through [`ui/sources/src/i18n.ts`](../ui/sources/src/i18n.ts) with entries for `en`, `zh-HK`, and `zh-CN` (`yue` Cantonese normalises to `zh-HK` UI chrome while optional `*_localized` fields display student-language content).
-- Write concise, plain-English labels (for example: `Cited in draft`, `Not reviewed yet`, `From paper`, `Full citation`) rather than internal codes or jargon.
+- Route all user-visible UI text through [`ui/sources/src/i18n.ts`](../ui/sources/src/i18n.ts) with entries for `en`, `zh-HK`, and `zh-CN`, synced against the cross-surface glossary in [`contracts/i18n-shared.json`](../contracts/i18n-shared.json).
+- Use the shared version vocabulary (`Current`, `Submitted`, `Saved version`, `Continue from {v}`, `Start fresh`, `Compare versions`) and plain-English step names (`Fact check`, `Reviewer`, `Final Word`).
 
 ## Build & check commands
 
 When changing anything under `ui/sources/`:
 
 ```bash
-cd ui/sources && npm run typecheck && npm run build
-node ui/sources/build.mjs --check
+cd ui/sources && npm run typecheck && npm run build && node build.mjs --check
 .venv/bin/python -m pytest tests/test_essay_ui_sources.py tests/test_essay_ui_activity.py tests/test_mcp_ui_sources.py tests/test_ui_writing_sheet.py tests/test_ui_draft.py tests/test_ui_draft_free_edit.py tests/test_ui_delete_archived.py -q
 ```

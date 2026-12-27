@@ -61,10 +61,46 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "toolbar.groupArchived": ["Archived", "已封存", "已归档"],
   "toolbar.refresh": ["Refresh", "重新整理", "刷新"],
   "toolbar.tabsLabel": ["Essay companion views", "論文輔助檢視", "论文辅助视图"],
-  "toolbar.tabProgress": ["Progress & Review", "進度與審閱", "进度与审阅"],
-  "toolbar.tabSources": ["Citations & Sources", "引用與文獻", "引用与文献"],
-  "toolbar.tabWritingSheet": ["Writing Sheet", "寫作表", "写作表"],
+  "toolbar.tabProgress": ["Progress & review", "進度與審閱", "进度与审阅"],
+  "toolbar.tabProgressShort": ["Progress", "進度", "进度"],
+  "toolbar.tabSources": ["Citations & sources", "引用與文獻", "引用与文献"],
+  "toolbar.tabSourcesShort": ["Sources", "文獻", "文献"],
+  "toolbar.tabWritingSheet": ["Writing sheet", "寫作表", "写作表"],
+  "toolbar.tabWritingSheetShort": ["Sheet", "寫作表", "写作表"],
   "toolbar.tabDraft": ["Draft", "草稿", "草稿"],
+  "toolbar.tabDraftShort": ["Draft", "草稿", "草稿"],
+
+  "version.current": ["Current", "目前版本", "当前版本"],
+  "version.submitted": ["Submitted", "已提交", "已提交"],
+  "version.saved": ["Saved version", "已儲存版本", "已保存版本"],
+  "version.continueFrom": ["Continue from {v}", "從 {v} 繼續", "从 {v} 继续"],
+  "version.startFresh": ["Start fresh", "重新開始", "重新开始"],
+  "version.startNew": ["Start new version…", "建立新版本…", "新建版本…"],
+  "version.compare": ["Compare versions", "比較版本", "比较版本"],
+  "version.compareAction": ["Compare versions…", "比較版本…", "比较版本…"],
+  "version.compareRun": ["Compare", "開始比較", "开始比较"],
+  "version.compareFrom": ["From version", "來源版本", "来源版本"],
+  "version.compareTo": ["To version", "目標版本", "目标版本"],
+  "version.today": ["today", "今天", "今天"],
+
+  "project.archiveInstead": ["Archive instead", "改為封存", "改为归档"],
+  "project.deletePermanently": ["Delete permanently", "永久刪除", "永久删除"],
+  "backup.restore": ["Restore…", "還原…", "恢复…"],
+  "backup.backupFirst": ["Back up the current state first", "先備份目前狀態", "先备份当前状态"],
+  "chat.sent": ["Sent to chat", "已傳送到對話", "已发送到对话"],
+  "draft.flagged": ["Flagged", "已標記", "已标记"],
+  "stepper.decisionModel": ["Decision model", "決策模型", "决策模型"],
+  "stepper.sentBackToWriter": ["sent back to Writer", "已退回撰寫", "已退回撰写"],
+  "stepper.more": ["More", "展開", "展开"],
+  "stepper.less": ["Less", "收起", "收起"],
+  "stepper.needsAttention": ["Needs your attention", "需要你留意", "需要你留意"],
+  "stepper.reviewerSummary": ["Reviewer summary", "審閱摘要", "审阅摘要"],
+  "stepper.suggestedPrefix": ["Suggested: ", "建議：", "建议："],
+  "stepper.showInDraft": ["Show in draft →", "在草稿中顯示 →", "在草稿中显示 →"],
+  "stepper.askInChat": ["Ask in chat", "在對話中詢問", "在对话中询问"],
+  "stepper.compileInChat": ["Compile in chat", "在對話中匯出", "在对话中导出"],
+  "stepper.ready": ["Ready", "已就緒", "已就绪"],
+  "stepper.notReadyGeneric": ["Not ready yet", "尚未就緒", "尚未就绪"],
   "toolbar.filterLabel": ["Filter sources by status", "按狀態篩選文獻", "按状态筛选文献"],
   "toolbar.noEssays": ["No essays found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
   "toolbar.loadingEssays": ["Loading essays…", "正在載入論文…", "正在加载论文…"],
@@ -77,17 +113,12 @@ const UI_STRINGS: Record<string, LangTuple> = {
 
   "badge.readOnly": ["Read-only", "唯讀", "只读"],
   "badge.reviewOutdated": ["Review outdated", "審閱已過時", "审阅已过期"],
-  "badge.reviewPassed": ["AI review passed", "AI 審閱通過", "AI 审阅通过"],
-  "badge.reviewNotes": ["AI review notes", "AI 審閱備註", "AI 审阅备注"],
   "badge.retracted": ["Retracted", "已撤稿", "已撤稿"],
   "badge.pdfMissing": ["PDF missing", "缺少 PDF", "缺少 PDF"],
   "badge.noAi": ["No AI", "非 AI", "非 AI"],
-  "badge.secondCheck": ["Decision Model", "決策模型", "决策模型"],
-  "badge.separateReadOnly": ["Separate · Read-only", "獨立 · 唯讀", "独立 · 只读"],
   "badge.localBackupUsed": ["Local backup used", "已使用本地備援", "已使用本地备用"],
   "badge.outdatedReview": ["Outdated review", "審閱已過時", "审阅已过期"],
   "badge.needsFixing": ["Needs fixing", "需要修改", "需要修改"],
-  "badge.needsUpdating": ["Needs updating", "需要更新", "需要更新"],
   "badge.needsRevision": ["Needs revision", "需要修訂", "需要修订"],
   "badge.advisory": ["Advisory", "建議參考", "参考建议"],
   "badge.suggestion": ["Suggestion", "建議", "建议"],
@@ -218,9 +249,8 @@ const UI_STRINGS: Record<string, LangTuple> = {
   ],
   "flow.node.you": ["You", "你", "你"],
   "flow.node.writer": ["Writer", "撰寫", "撰写"],
-  "flow.node.fact_check": ["Fact Check", "資料查核", "资料核查"],
+  "flow.node.fact_check": ["Fact check", "資料查核", "资料核查"],
   "flow.node.reviewer": ["Reviewer", "審閱", "审阅"],
-  "flow.node.reviewerFull": ["Independent Reviewer", "獨立審閱", "独立审阅"],
   "flow.node.final": ["Final Word", "匯出 Word 檔", "导出 Word 文件"],
   "flow.desc.you": ["Your notes & approvals", "你的筆記與確認", "你的笔记与批准"],
   "flow.desc.writer": ["Researches & drafts your essay", "檢索資料並撰寫論文草稿", "检索资料并撰写论文草稿"],
@@ -244,14 +274,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "score.sourceRanking": ["Source ranking", "文獻排序", "文献排序"],
   "score.papersRankedFallback": ["Papers ranked", "已排序文獻", "已排序文献"],
 
-  "detail.changesHeading": [
-    "Changes the Reviewer asked the Writer to make",
-    "審閱要求撰寫修改的項目",
-    "审阅要求撰写修改的项目",
-  ],
-  "detail.claimByClaim": ["Claim-by-claim check", "逐項論點查核", "逐项论点核查"],
-  "detail.why": ["Why: ", "原因：", "原因："],
-  "detail.suggestedUpdate": ["Suggested update: ", "建議更新：", "建议更新："],
   "detail.openWordFile": ["Open Word file", "開啟 Word 檔", "打开 Word 文件"],
   "detail.reviewRounds": ["Review rounds", "審閱輪次", "审阅轮次"],
   "detail.steps": ["Steps", "步驟", "步骤"],
@@ -434,19 +456,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
 export function t(lang: UiLang, key: string): string {
   const entry = hasKey(UI_STRINGS, key) ? UI_STRINGS[key] : undefined;
   return entry ? pick(lang, entry) : key;
-}
-
-const PHASE_LABELS: Record<string, LangTuple> = {
-  INGEST_CONTRACT: ["Essay brief", "題目要求", "题目要求"],
-  EVIDENCE_GRAPH: ["Research & plan", "檢索與大綱", "检索与大纲"],
-  MICRO_SHEET_AND_DRAFTING: ["Drafting", "撰寫中", "撰写中"],
-  VERIFY_AND_REVISE: ["Review & revise", "審閱與修改", "审阅与修改"],
-  COMPILE: ["Ready to export", "準備匯出", "准备导出"],
-  COMPLETE: ["Complete", "已完成", "已完成"],
-};
-
-export function localizePhase(lang: UiLang, phase: string): string {
-  return hasKey(PHASE_LABELS, phase) ? pick(lang, PHASE_LABELS[phase]) : phase;
 }
 
 const REFERENCING_STYLE_LABELS: Record<string, LangTuple> = {
@@ -1081,26 +1090,6 @@ export function localizeKnownText(lang: UiLang, text: string): string {
   return text;
 }
 
-export function fmtVersionCurrent(lang: UiLang, versionLabel: string): string {
-  if (lang === "zh-HK") {
-    return `${versionLabel} · 目前`;
-  }
-  if (lang === "zh-CN") {
-    return `${versionLabel} · 当前`;
-  }
-  return `${versionLabel} · Current`;
-}
-
-export function fmtVersionReadOnly(lang: UiLang, versionLabel: string): string {
-  if (lang === "zh-HK") {
-    return `${versionLabel}（唯讀）`;
-  }
-  if (lang === "zh-CN") {
-    return `${versionLabel}（只读）`;
-  }
-  return `${versionLabel} (read-only)`;
-}
-
 export function fmtWordingIssues(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
     return `獨立審閱（AI）：下方有 ${n} 項用字問題需要檢查`;
@@ -1398,19 +1387,6 @@ export function fmtRoundPillLabel(
       : `${roundLabel} (Changes needed)`;
 }
 
-export function fmtEdgeAriaLabel(
-  lang: UiLang,
-  fromLabel: string,
-  toLabel: string,
-  edgeLabel: string,
-): string {
-  const localEdge = localizeKnownText(lang, edgeLabel);
-  if (lang === "en") {
-    return `${fromLabel} to ${toLabel}: ${localEdge}`;
-  }
-  return `${fromLabel} → ${toLabel}：${localEdge}`;
-}
-
 export function fmtOpenWordAria(lang: UiLang, filename: string): string {
   if (lang === "zh-HK") {
     return `開啟 Word 檔 ${filename}`;
@@ -1592,4 +1568,108 @@ export function fmtDraftExportRequest(lang: UiLang, essayId: string): string {
     return `审阅已完成，请准备论文 ${essayId} 的确认并导出 Word 文件。`;
   }
   return `The AI review is clear. Please open the final approval prompt for essay ${essayId} and export the Word deliverables.`;
+}
+
+export function fmtContinueFromLabel(lang: UiLang, versionLabel: string): string {
+  return t(lang, "version.continueFrom").replace("{v}", versionLabel);
+}
+
+export function fmtViewingReadOnlyStrip(
+  lang: UiLang,
+  versionLabel: string,
+  statusLabel: string,
+): string {
+  if (lang === "zh-HK") {
+    return `正在檢視 ${versionLabel} · ${statusLabel} · 唯讀`;
+  }
+  if (lang === "zh-CN") {
+    return `正在查看 ${versionLabel} · ${statusLabel} · 只读`;
+  }
+  return `Viewing ${versionLabel} · ${statusLabel} · read-only`;
+}
+
+export function fmtContinueVersionChat(
+  lang: UiLang,
+  moduleName: string,
+  versionLabel: string,
+): string {
+  if (lang === "zh-HK") {
+    return `請從 ${versionLabel} 為 ${moduleName} 建立新版本。`;
+  }
+  if (lang === "zh-CN") {
+    return `请从 ${versionLabel} 为 ${moduleName} 新建版本。`;
+  }
+  return `Start a new version of ${moduleName} from ${versionLabel}.`;
+}
+
+export function fmtStartNewVersionChat(
+  lang: UiLang,
+  moduleName: string,
+  currentLabel: string,
+): string {
+  if (lang === "zh-HK") {
+    return `請從 ${currentLabel} 為 ${moduleName} 建立新版本，並詢問我要繼續修訂、上傳已編輯的 Word 檔，還是重新開始。`;
+  }
+  if (lang === "zh-CN") {
+    return `请从 ${currentLabel} 为 ${moduleName} 新建版本，并询问我要继续修订、上传已编辑的 Word 文件，还是重新开始。`;
+  }
+  return `Start a new version of ${moduleName} from ${currentLabel}. Ask me whether to continue, upload an edited Word file, or start fresh.`;
+}
+
+export function fmtCompareVersionsChat(
+  lang: UiLang,
+  moduleName: string,
+  vA: string,
+  vB: string,
+): string {
+  if (lang === "zh-HK") {
+    return `請為 ${moduleName} 建立 ${vA} 與 ${vB} 的 Word 修訂追蹤比較檔。`;
+  }
+  if (lang === "zh-CN") {
+    return `请为 ${moduleName} 生成 ${vA} 与 ${vB} 的 Word 修订追踪比较文件。`;
+  }
+  return `Create a Word Track Changes comparison of ${moduleName} ${vA} vs ${vB}.`;
+}
+
+export function fmtReviewerMetaLine(lang: UiLang, draftNumber: number | null): string {
+  if (draftNumber !== null) {
+    if (lang === "zh-HK") {
+      return `唯讀 · 已查核草稿 ${draftNumber}`;
+    }
+    if (lang === "zh-CN") {
+      return `只读 · 已核查草稿 ${draftNumber}`;
+    }
+    return `Read-only · checked Draft ${draftNumber}`;
+  }
+  return t(lang, "badge.readOnly");
+}
+
+export function fmtClaimCheckDisclosure(
+  lang: UiLang,
+  totalCount: number,
+  needsRevisionCount: number,
+): string {
+  if (lang === "zh-HK") {
+    const base = `逐項論點查核 · ${totalCount} 項論點`;
+    return needsRevisionCount > 0 ? `${base} · 需修訂 ${needsRevisionCount} 項` : base;
+  }
+  if (lang === "zh-CN") {
+    const base = `逐项论点核查 · ${totalCount} 项论点`;
+    return needsRevisionCount > 0 ? `${base} · 需修订 ${needsRevisionCount} 项` : base;
+  }
+  const base = `Claim-by-claim check · ${totalCount} claim${totalCount === 1 ? "" : "s"}`;
+  return needsRevisionCount > 0 ? `${base} · ${needsRevisionCount} needs revision` : base;
+}
+
+export function fmtFinalWordNotReady(lang: UiLang, changeCount: number): string {
+  if (changeCount > 0) {
+    if (lang === "zh-HK") {
+      return `尚未就緒：請先處理 ${changeCount} 項修改`;
+    }
+    if (lang === "zh-CN") {
+      return `尚未就绪：请先处理 ${changeCount} 项修改`;
+    }
+    return `Not ready: resolve ${changeCount} change${changeCount === 1 ? "" : "s"} first`;
+  }
+  return t(lang, "stepper.notReadyGeneric");
 }

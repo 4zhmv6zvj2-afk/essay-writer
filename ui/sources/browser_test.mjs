@@ -1600,17 +1600,18 @@ async function checkArchivedTrashFlow(cdp, label) {
   );
   await waitFor(
     cdp,
-    `${label}: Archived project loads with read-only badge and Move to Trash button`,
+    `${label}: Archived project loads with read-only strip and Move to Trash button`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const btn = doc.querySelector(".btn-trash-archived");
-      const badge = doc.querySelector(".pill-warning");
+      const strip = doc.getElementById("readonly-strip");
       return Boolean(
         btn &&
         btn.getBoundingClientRect().width > 0 &&
-        badge &&
-        badge.getBoundingClientRect().width > 0 &&
-        /read[- ]only/i.test(badge.textContent || "")
+        strip &&
+        !strip.hidden &&
+        strip.getBoundingClientRect().width > 0 &&
+        /read[- ]only/i.test(strip.textContent || "")
       );
     })()`,
   );
@@ -1877,7 +1878,7 @@ async function runMatrix(cdp, url) {
       if (!window.__uiHost || !window.__uiHost.isInitialized()) return false;
       const frame = document.getElementById("app-frame");
       const doc = frame && frame.contentDocument;
-      return Boolean(doc && doc.querySelector(".flow-frame"));
+      return Boolean(doc && doc.querySelector(".stepper"));
     })()`,
   );
 
@@ -1898,7 +1899,24 @@ async function runMatrix(cdp, url) {
         `document.getElementById("app-frame").contentDocument.documentElement.getAttribute("data-theme") === ${JSON.stringify(theme)}`,
       );
 
-      await assertTabRendered(cdp, "tab-progress", ".flow-frame", `${label} [Progress & Review]`);
+      await assertTabRendered(cdp, "tab-progress", ".stepper", `${label} [Progress & Review]`);
+      await clickInFrame(cdp, "#version-picker-btn");
+      await waitFor(
+        cdp,
+        `${label}: #version-popover opens`,
+        `(() => {
+          const doc = document.getElementById("app-frame").contentDocument;
+          const pop = doc.getElementById("version-popover");
+          return Boolean(pop && !pop.hidden && pop.getBoundingClientRect().width > 0);
+        })()`,
+      );
+      await assertNoHorizontalOverflow(cdp, `${label} [Version popover]`);
+      await pressEscape(cdp);
+      await waitFor(
+        cdp,
+        `${label}: Escape closes #version-popover`,
+        `Boolean(document.getElementById("app-frame").contentDocument.getElementById("version-popover").hidden)`,
+      );
 
       await assertTabRendered(cdp, "tab-sources", ".verify-pill-btn", `${label} [Citations & Sources]`);
       await checkSourcesPopover(cdp, `${label} [Citations & Sources]`);
