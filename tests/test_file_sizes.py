@@ -41,10 +41,10 @@ def test_live_repo_passes_strict_file_size_ratchet() -> None:
     assert mod.check_file_sizes(REPO, strict_no_stale=True) == []
 
 
-def test_count_code_lines_excludes_blanks_and_comment_only_lines() -> None:
+def test_count_nonblank_lines_excludes_only_blanks_and_counts_comments() -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
     sample = "\n   \n# full comment\n    # indented comment\nx = 1\ny = 2  # trailing comment\n"
-    assert mod.count_code_lines(sample) == 2
+    assert mod.count_nonblank_lines(sample) == 4
 
 
 def test_total_src_loc_exact_exceeded_shrunk_and_non_strict(tmp_path: Path) -> None:
@@ -104,15 +104,25 @@ def test_new_file_at_and_above_limit(tmp_path: Path) -> None:
     _write_lines(repo / "src" / "pkg" / "too_big.py", 451)
     padded = repo / "src" / "pkg" / "padded_ok.py"
     padded.write_text(
-        "\n" * 40
-        + "# comment line\n" * 40
-        + "".join(f"x_{i} = {i}  # inline\n" for i in range(450)),
+        "\n" * 40 + "".join(f"x_{i} = {i}  # inline\n" for i in range(450)),
+        encoding="utf-8",
+    )
+    comment_over = repo / "src" / "pkg" / "comment_over.py"
+    comment_over.write_text(
+        "# comment line\n" * 6 + "".join(f"x_{i} = {i}\n" for i in range(445)),
         encoding="utf-8",
     )
 
     violations = mod.check_file_sizes(repo, legacy_ceilings={}, strict_no_stale=True)
-    assert len(violations) == 1
-    assert violations[0].startswith("FILE TOO LARGE: src/pkg/too_big.py has 451 lines (max 450).")
+    assert len(violations) == 2
+    assert any(
+        line.startswith("FILE TOO LARGE: src/pkg/comment_over.py has 451 lines (max 450).")
+        for line in violations
+    )
+    assert any(
+        line.startswith("FILE TOO LARGE: src/pkg/too_big.py has 451 lines (max 450).")
+        for line in violations
+    )
 
 
 def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> None:
