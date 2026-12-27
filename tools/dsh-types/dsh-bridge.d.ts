@@ -48,7 +48,10 @@ declare module "node:fs" {
     X_OK: number;
     F_OK: number;
   };
-  export function realpathSync(path: string): string;
+  export const realpathSync: {
+    (path: string): string;
+    native?: (path: string) => string;
+  };
 }
 
 declare module "node:fs/promises" {
@@ -79,6 +82,7 @@ declare module "node:path" {
   export function resolve(...paths: string[]): string;
   export const win32: {
     dirname(p: string): string;
+    isAbsolute(p: string): boolean;
     normalize(p: string): string;
   };
 }
