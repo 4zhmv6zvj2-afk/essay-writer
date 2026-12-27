@@ -1,9 +1,11 @@
-"""Enforce downward-only AST complexity and statement-count ratchets under ``src/``.
+"""Enforce downward-only AST complexity, statement-count, and nested-ternary ratchets under ``src/``.
 
 New Python functions and async functions under ``src/`` must stay at or below
 ``MAX_COMPLEXITY`` (20) cyclomatic complexity and ``MAX_STATEMENTS`` (80)
-statements. Existing functions above either ceiling are pinned in
-``LEGACY_COMPLEX_FUNCTIONS`` and ``LEGACY_LONG_FUNCTIONS`` as strict
+statements, and new files under ``src/`` must stay at or below
+``MAX_NESTED_TERNARIES`` (0) nested ternary expressions. Existing functions and
+files above those ceilings are pinned in ``LEGACY_COMPLEX_FUNCTIONS``,
+``LEGACY_LONG_FUNCTIONS``, and ``LEGACY_NESTED_TERNARIES`` as strict
 downward-only ratchets; stale entries must be lowered or removed in the same
 change.
 """
@@ -40,6 +42,7 @@ _file_sizes = _load_file_sizes()
 
 MAX_COMPLEXITY: int = 20
 MAX_STATEMENTS: int = 80
+MAX_NESTED_TERNARIES: int = 0
 
 LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_check_parse.py", "_extract_citations_from_paragraph"): 37,
@@ -533,6 +536,40 @@ LEGACY_LONG_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/workspace/vnext_projects.py", "vnext_project_delete"): 118,
 }
 
+LEGACY_NESTED_TERNARIES: dict[str, int] = {
+    "src/camp_cite/_engine_convert_detect.py": 1,
+    "src/camp_cite/styles/_cluster_render.py": 1,
+    "src/camp_cite/styles/_parse_ref_common.py": 1,
+    "src/camp_cite/styles/apa7/_common.py": 1,
+    "src/camp_cite/styles/harvard_ctr/_authors.py": 2,
+    "src/camp_cite/styles/harvard_ctr/_format.py": 2,
+    "src/decision_model/runtime.py": 1,
+    "src/essay_ui/activity_model.py": 8,
+    "src/essay_ui/draft_model.py": 2,
+    "src/essay_ui/writing_sheet_model.py": 1,
+    "src/essay_writer/brief/referencing_detect.py": 1,
+    "src/essay_writer/decisions/audit_cache.py": 1,
+    "src/essay_writer/decisions/claim_audit_text_lane.py": 1,
+    "src/essay_writer/decisions/claim_audit_visual_lane.py": 1,
+    "src/essay_writer/domain/relevance_scoring.py": 1,
+    "src/essay_writer/domain/source_identity.py": 1,
+    "src/essay_writer/engine/compiler.py": 1,
+    "src/essay_writer/engine/fsm.py": 5,
+    "src/essay_writer/engine/research_ops.py": 5,
+    "src/essay_writer/engine/ui_access.py": 2,
+    "src/essay_writer/engine/ui_draft.py": 1,
+    "src/essay_writer/engine/ui_sources.py": 1,
+    "src/essay_writer/engine/word_import.py": 4,
+    "src/essay_writer/mcp/action_helpers.py": 1,
+    "src/essay_writer/mcp/archive_guard.py": 1,
+    "src/essay_writer/mcp/elicitation.py": 1,
+    "src/essay_writer/mcp/transactions.py": 1,
+    "src/essay_writer/research/downloads.py": 1,
+    "src/essay_writer/research/saved_sources_format.py": 1,
+    "src/essay_writer/word/render.py": 2,
+    "src/essay_writer/workspace/files.py": 2,
+}
+
 
 @dataclass(frozen=True)
 class _FunctionMetrics:
@@ -691,18 +728,97 @@ def _check_metric_ratchet(
     return violations
 
 
+def _count_nested_ternaries(tree: ast.AST) -> tuple[int, int]:
+    count = 0
+    first_lineno = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.IfExp) and (
+            isinstance(node.test, ast.IfExp)
+            or isinstance(node.body, ast.IfExp)
+            or isinstance(node.orelse, ast.IfExp)
+        ):
+            count += 1
+            if first_lineno == 0 or node.lineno < first_lineno:
+                first_lineno = node.lineno
+    return count, first_lineno
+
+
+def _check_nested_ternary_ratchet(
+    observed: Mapping[str, tuple[int, int]],
+    ceilings: Mapping[str, int],
+    *,
+    limit: int,
+    strict_no_stale: bool,
+) -> list[str]:
+    advice = "Replace chained if/else expressions with clear if/elif/else statements or a helper."
+    violations: list[str] = []
+    for rel in sorted(observed):
+        count, lineno = observed[rel]
+        location = f"{rel}:{lineno}" if lineno else rel
+        if rel in ceilings:
+            ceiling = ceilings[rel]
+            if ceiling <= limit:
+                violations.append(
+                    f"INVALID LEGACY NESTED TERNARIES: {rel} "
+                    f"(ceiling {ceiling} <= {limit}; "
+                    "remove it from LEGACY_NESTED_TERNARIES in tools/check_complexity.py)"
+                )
+            elif count > ceiling:
+                violations.append(
+                    f"OVERSIZED LEGACY NESTED TERNARIES: {location}: file has {count} "
+                    f"nested ternary expression(s) (ceiling {ceiling}; "
+                    f"grew by {count - ceiling}). {advice}"
+                )
+            elif strict_no_stale and count < ceiling:
+                if count <= limit:
+                    violations.append(
+                        f"STALE LEGACY NESTED TERNARIES: {location}: file now has {count} "
+                        f"nested ternary expression(s) (<= {limit}). "
+                        "Remove its entry from LEGACY_NESTED_TERNARIES in "
+                        "tools/check_complexity.py."
+                    )
+                else:
+                    violations.append(
+                        f"STALE LEGACY NESTED TERNARIES: {location}: file now has {count} "
+                        f"nested ternary expression(s) (ceiling {ceiling}). "
+                        f"Lower LEGACY_NESTED_TERNARIES[{rel!r}] to {count} in "
+                        "tools/check_complexity.py."
+                    )
+        elif count > limit:
+            violations.append(
+                f"NESTED TERNARY: {location}: file has {count} "
+                f"nested ternary expression(s) (max {limit}). {advice}"
+            )
+
+    if strict_no_stale:
+        for rel in sorted(ceilings):
+            if rel not in observed:
+                violations.append(
+                    f"STALE LEGACY NESTED TERNARIES: {rel}: does not match an active "
+                    "file under src/. Remove its entry from LEGACY_NESTED_TERNARIES "
+                    "in tools/check_complexity.py."
+                )
+
+    return violations
+
+
 def check_complexity(
     root: Path,
     *,
     max_complexity: int = MAX_COMPLEXITY,
     max_statements: int = MAX_STATEMENTS,
+    max_nested_ternaries: int = MAX_NESTED_TERNARIES,
     legacy_complex: Mapping[tuple[str, str], int] | None = None,
     legacy_long: Mapping[tuple[str, str], int] | None = None,
+    legacy_nested_ternaries: Mapping[str, int] | None = None,
     strict_no_stale: bool = True,
 ) -> list[str]:
-    """Return human-readable violations for ``src/`` complexity and length ratchets."""
+    """Return human-readable violations for ``src/`` complexity, length, and ternary ratchets."""
     complex_ceilings = LEGACY_COMPLEX_FUNCTIONS if legacy_complex is None else legacy_complex
     long_ceilings = LEGACY_LONG_FUNCTIONS if legacy_long is None else legacy_long
+    nested_ceilings = (
+        LEGACY_NESTED_TERNARIES if legacy_nested_ternaries is None else legacy_nested_ternaries
+    )
 
     files, violations = _file_sizes.collect_src_python_files(root)
     if (
@@ -716,6 +832,7 @@ def check_complexity(
 
     observed_complex: dict[tuple[str, str], tuple[int, int]] = {}
     observed_long: dict[tuple[str, str], tuple[int, int]] = {}
+    observed_nested: dict[str, tuple[int, int]] = {}
     for rel, text in files:
         try:
             tree = ast.parse(text, filename=rel)
@@ -728,6 +845,7 @@ def check_complexity(
             key = (item.rel, item.qualname)
             observed_complex[key] = (item.complexity, item.lineno)
             observed_long[key] = (item.statements, item.lineno)
+        observed_nested[rel] = _count_nested_ternaries(tree)
 
     violations.extend(
         _check_metric_ratchet(
@@ -763,6 +881,14 @@ def check_complexity(
             strict_no_stale=strict_no_stale,
         )
     )
+    violations.extend(
+        _check_nested_ternary_ratchet(
+            observed_nested,
+            nested_ceilings,
+            limit=max_nested_ternaries,
+            strict_no_stale=strict_no_stale,
+        )
+    )
     return violations
 
 
@@ -782,8 +908,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     sys.stdout.write(
         f"complexity ok (max {MAX_COMPLEXITY} complexity, max {MAX_STATEMENTS} statements, "
+        f"max {MAX_NESTED_TERNARIES} nested ternaries, "
         f"{len(LEGACY_COMPLEX_FUNCTIONS)} legacy complex, "
-        f"{len(LEGACY_LONG_FUNCTIONS)} legacy long)\n"
+        f"{len(LEGACY_LONG_FUNCTIONS)} legacy long, "
+        f"{len(LEGACY_NESTED_TERNARIES)} legacy nested-ternary files)\n"
     )
     return 0
 

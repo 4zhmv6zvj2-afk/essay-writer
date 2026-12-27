@@ -283,12 +283,16 @@ def test_live_repo_passes_strict_complexity_ratchet() -> None:
 
     assert mod.MAX_COMPLEXITY == 20
     assert mod.MAX_STATEMENTS == 80
+    assert mod.MAX_NESTED_TERNARIES == 0
     assert mod.LEGACY_COMPLEX_FUNCTIONS
     assert mod.LEGACY_LONG_FUNCTIONS
+    assert mod.LEGACY_NESTED_TERNARIES
     assert list(mod.LEGACY_COMPLEX_FUNCTIONS) == sorted(mod.LEGACY_COMPLEX_FUNCTIONS)
     assert list(mod.LEGACY_LONG_FUNCTIONS) == sorted(mod.LEGACY_LONG_FUNCTIONS)
+    assert list(mod.LEGACY_NESTED_TERNARIES) == sorted(mod.LEGACY_NESTED_TERNARIES)
     assert all(c > mod.MAX_COMPLEXITY for c in mod.LEGACY_COMPLEX_FUNCTIONS.values())
     assert all(s > mod.MAX_STATEMENTS for s in mod.LEGACY_LONG_FUNCTIONS.values())
+    assert all(n > mod.MAX_NESTED_TERNARIES for n in mod.LEGACY_NESTED_TERNARIES.values())
     assert mod.check_complexity(REPO, strict_no_stale=True) == []
 
 
@@ -347,6 +351,7 @@ def test_complexity_counts_branches_nested_scopes_and_skips_docstring(tmp_path: 
         max_statements=2,
         legacy_complex={},
         legacy_long={},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     joined = "\n".join(violations)
@@ -387,6 +392,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
             repo,
             legacy_complex={("src/pkg/mod.py", "target"): 22},
             legacy_long={},
+            legacy_nested_ternaries={},
             strict_no_stale=True,
         )
         == []
@@ -397,6 +403,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
         repo,
         legacy_complex={("src/pkg/mod.py", "target"): 22},
         legacy_long={},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert len(grew) == 1
@@ -409,6 +416,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
         repo,
         legacy_complex={("src/pkg/mod.py", "target"): 22},
         legacy_long={},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert len(shrunk) == 1
@@ -420,6 +428,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
             repo,
             legacy_complex={("src/pkg/mod.py", "target"): 22},
             legacy_long={},
+            legacy_nested_ternaries={},
             strict_no_stale=False,
         )
         == []
@@ -430,6 +439,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
         repo,
         legacy_complex={("src/pkg/mod.py", "target"): 22},
         legacy_long={},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert len(under) == 1
@@ -444,6 +454,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
             ("src/pkg/gone.py", "missing_fn"): 25,
         },
         legacy_long={},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert any(
@@ -463,6 +474,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
             repo,
             legacy_complex={},
             legacy_long={("src/pkg/mod.py", "target"): 86},
+            legacy_nested_ternaries={},
             strict_no_stale=True,
         )
         == []
@@ -473,6 +485,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
         repo,
         legacy_complex={},
         legacy_long={("src/pkg/mod.py", "target"): 86},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert len(grew_long) == 1
@@ -485,6 +498,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
         repo,
         legacy_complex={},
         legacy_long={("src/pkg/mod.py", "target"): 86},
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert len(shrunk_long) == 1
@@ -500,6 +514,7 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
             ("src/pkg/mod.py", "target"): 80,
             ("src/pkg/gone.py", "old_long"): 95,
         },
+        legacy_nested_ternaries={},
         strict_no_stale=True,
     )
     assert any(
@@ -514,6 +529,159 @@ def test_complexity_and_length_legacy_ratchets(tmp_path: Path) -> None:
     )
 
 
+def test_nested_ternary_detection_positions_and_simple_ternary(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+    repo = tmp_path / "repo"
+
+    _write_text(repo / "src" / "pkg" / "simple.py", "def pick(x):\n    return 1 if x else 2\n")
+    _write_text(
+        repo / "src" / "pkg" / "orelse.py",
+        "VALUE = 1 if True else 2 if False else 3\n",
+    )
+    _write_text(
+        repo / "src" / "pkg" / "body.py",
+        "class Box:\n    attr = (1 if True else 2) if False else 3\n",
+    )
+    _write_text(
+        repo / "src" / "pkg" / "test_expr.py",
+        "items = [1 if (True if False else True) else 2 for _ in range(1)]\n",
+    )
+    _write_text(
+        repo / "src" / "pkg" / "in_lambda.py",
+        "fn = lambda a, b, c: a if b else c if a else 0\n",
+    )
+    _write_text(
+        repo / "src" / "pkg" / "in_fn.py",
+        "def choose(a, b, c):\n    return a if b else c if a else 0\n",
+    )
+
+    violations = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={},
+        strict_no_stale=True,
+    )
+    assert len(violations) == 5
+    joined = "\n".join(violations)
+    assert "simple.py" not in joined
+    for expected in (
+        "NESTED TERNARY: src/pkg/orelse.py:1: file has 1 nested ternary expression(s) (max 0).",
+        "NESTED TERNARY: src/pkg/body.py:2: file has 1 nested ternary expression(s) (max 0).",
+        "NESTED TERNARY: src/pkg/test_expr.py:1: file has 1 nested ternary expression(s) (max 0).",
+        "NESTED TERNARY: src/pkg/in_lambda.py:1: file has 1 nested ternary expression(s) (max 0).",
+        "NESTED TERNARY: src/pkg/in_fn.py:2: file has 1 nested ternary expression(s) (max 0).",
+    ):
+        assert expected in joined
+
+
+def test_nested_ternary_legacy_ratchet(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_complexity", "check_complexity.py")
+    repo = tmp_path / "repo"
+    target = repo / "src" / "pkg" / "legacy.py"
+    rel = "src/pkg/legacy.py"
+
+    _write_text(
+        target,
+        "A = 1 if True else 2 if False else 3\nB = (1 if True else 2) if False else 3\n",
+    )
+    assert (
+        mod.check_complexity(
+            repo,
+            legacy_complex={},
+            legacy_long={},
+            legacy_nested_ternaries={rel: 2},
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    _write_text(
+        target,
+        "A = 1 if True else 2 if False else 3\n"
+        "B = (1 if True else 2) if False else 3\n"
+        "C = 1 if (True if False else True) else 2\n",
+    )
+    grew = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={rel: 2},
+        strict_no_stale=True,
+    )
+    assert len(grew) == 1
+    assert grew[0].startswith(
+        "OVERSIZED LEGACY NESTED TERNARIES: src/pkg/legacy.py:1: file has 3 "
+        "nested ternary expression(s) (ceiling 2; grew by 1)."
+    )
+
+    _write_text(target, "A = 1 if True else 2 if False else 3\n")
+    shrunk = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={rel: 2},
+        strict_no_stale=True,
+    )
+    assert len(shrunk) == 1
+    assert shrunk[0].startswith(
+        "STALE LEGACY NESTED TERNARIES: src/pkg/legacy.py:1: file now has 1 "
+        "nested ternary expression(s) (ceiling 2)."
+    )
+    assert f"Lower LEGACY_NESTED_TERNARIES[{rel!r}] to 1 in tools/check_complexity.py." in shrunk[0]
+    assert (
+        mod.check_complexity(
+            repo,
+            legacy_complex={},
+            legacy_long={},
+            legacy_nested_ternaries={rel: 2},
+            strict_no_stale=False,
+        )
+        == []
+    )
+
+    _write_text(target, "A = 1 if True else 2\n")
+    dropped_to_zero = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={rel: 2},
+        strict_no_stale=True,
+    )
+    assert len(dropped_to_zero) == 1
+    assert dropped_to_zero[0].startswith(
+        "STALE LEGACY NESTED TERNARIES: src/pkg/legacy.py: file now has 0 "
+        "nested ternary expression(s) (<= 0)."
+    )
+    assert (
+        "Remove its entry from LEGACY_NESTED_TERNARIES in tools/check_complexity.py."
+        in dropped_to_zero[0]
+    )
+
+    invalid_and_missing = mod.check_complexity(
+        repo,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={
+            rel: 0,
+            "src/pkg/gone.py": 2,
+        },
+        strict_no_stale=True,
+    )
+    assert any(
+        line.startswith("INVALID LEGACY NESTED TERNARIES: src/pkg/legacy.py (ceiling 0 <= 0;")
+        and "remove it from LEGACY_NESTED_TERNARIES in tools/check_complexity.py" in line
+        for line in invalid_and_missing
+    )
+    assert any(
+        line.startswith(
+            "STALE LEGACY NESTED TERNARIES: src/pkg/gone.py: does not match an active file"
+        )
+        and "Remove its entry from LEGACY_NESTED_TERNARIES in tools/check_complexity.py." in line
+        for line in invalid_and_missing
+    )
+
+
 def test_complexity_symlink_syntax_error_and_cli(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -525,7 +693,11 @@ def test_complexity_symlink_syntax_error_and_cli(
     symlink_root.mkdir()
     (symlink_root / "src").symlink_to(outside, target_is_directory=True)
     assert mod.check_complexity(
-        symlink_root, legacy_complex={}, legacy_long={}, strict_no_stale=True
+        symlink_root,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={},
+        strict_no_stale=True,
     ) == [
         "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
     ]
@@ -533,7 +705,11 @@ def test_complexity_symlink_syntax_error_and_cli(
     bad_syntax = tmp_path / "bad_syntax"
     _write_text(bad_syntax / "src" / "pkg" / "broken.py", "def broken(:\n")
     syntax_violations = mod.check_complexity(
-        bad_syntax, legacy_complex={}, legacy_long={}, strict_no_stale=True
+        bad_syntax,
+        legacy_complex={},
+        legacy_long={},
+        legacy_nested_ternaries={},
+        strict_no_stale=True,
     )
     assert len(syntax_violations) == 1
     assert syntax_violations[0].startswith("SYNTAX ERROR: src/pkg/broken.py:")
@@ -542,8 +718,10 @@ def test_complexity_symlink_syntax_error_and_cli(
     ok_out = capsys.readouterr()
     assert (
         f"complexity ok (max {mod.MAX_COMPLEXITY} complexity, max {mod.MAX_STATEMENTS} statements, "
+        f"max {mod.MAX_NESTED_TERNARIES} nested ternaries, "
         f"{len(mod.LEGACY_COMPLEX_FUNCTIONS)} legacy complex, "
-        f"{len(mod.LEGACY_LONG_FUNCTIONS)} legacy long)" in ok_out.out
+        f"{len(mod.LEGACY_LONG_FUNCTIONS)} legacy long, "
+        f"{len(mod.LEGACY_NESTED_TERNARIES)} legacy nested-ternary files)" in ok_out.out
     )
     assert ok_out.err == ""
 
