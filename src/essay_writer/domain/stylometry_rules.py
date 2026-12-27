@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import Final, NamedTuple
 
 NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9][0-9]*+(?![0-9０-９])")
 PAREN_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
@@ -392,5 +392,35 @@ POLISH_PRIORITY: Final[dict[str, int]] = {
     "stylometry-clause-overload": 44,
 }
 
-LEGACY_STANDARD_METRICS: Final[tuple[float, ...]] = (19.5, 6.8, 1.8, 5.5, 28.0, 0.22, 0.4, 9.0)
-STANDARD_PROFILE_METRICS: Final[tuple[float, ...]] = (17.5, 7.0, 1.5, 4.2, 22.0, 0.16, 0.4, 7.5)
+
+class StylometricBaselineMetrics(NamedTuple):
+    sentence_len_mean: float
+    sentence_len_std: float
+    clause_depth_mean: float
+    nominalization_rate: float
+    discourse_marker_rate: float
+    passive_voice_ratio: float
+    integral_citation_ratio: float
+    long_word_rate: float
+
+
+LEGACY_STANDARD_METRICS: Final[StylometricBaselineMetrics] = StylometricBaselineMetrics(
+    sentence_len_mean=19.5,
+    sentence_len_std=6.8,
+    clause_depth_mean=1.8,
+    nominalization_rate=5.5,
+    discourse_marker_rate=28.0,
+    passive_voice_ratio=0.22,
+    integral_citation_ratio=0.4,
+    long_word_rate=9.0,
+)
+STANDARD_PROFILE_METRICS: Final[StylometricBaselineMetrics] = StylometricBaselineMetrics(
+    sentence_len_mean=17.5,
+    sentence_len_std=7.0,
+    clause_depth_mean=1.5,
+    nominalization_rate=4.2,
+    discourse_marker_rate=22.0,
+    passive_voice_ratio=0.16,
+    integral_citation_ratio=0.4,
+    long_word_rate=7.5,
+)

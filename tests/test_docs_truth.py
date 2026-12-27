@@ -613,3 +613,50 @@ def test_readme_and_architecture_cover_dsh_1click_and_setup() -> None:
     architecture = _read("ARCHITECTURE.md")
     for token in ("launcher.mjs", "oa_links.py", "docs/dsh-setup.md"):
         assert token in architecture, f"ARCHITECTURE.md missing {token}"
+
+
+def test_clarity_methodology_and_calibration_docs_match_live_rules() -> None:
+    """Clarity methodology Appendix A.5 and calibration report match live stylometry_rules."""
+    from essay_writer.domain.stylometry_rules import (
+        MAX_AI_PARAGRAPH_WORDS,
+        MAX_AI_SENTENCE_WORDS,
+        MIN_PASSIVE_CLUSTER_LEN,
+        POLISH_PRIORITY,
+        STANDARD_PROFILE_METRICS,
+    )
+
+    m = STANDARD_PROFILE_METRICS
+    methodology = _read("docs/verification-methodology.md")
+    appendix_a5 = methodology.split("### A.5 Active Production Constants", 1)[1]
+    for token in (
+        f"mean = {m.sentence_len_mean:.1f}w",
+        f"std = {m.sentence_len_std:.1f}",
+        f"clause_depth = {m.clause_depth_mean:.2f}",
+        f"nominalization = {m.nominalization_rate:.1f}%",
+        f"passive = {round(m.passive_voice_ratio * 100)}%",
+        f"long_words = {m.long_word_rate:.1f}%",
+        f"MAX_AI_SENTENCE_WORDS = {MAX_AI_SENTENCE_WORDS}",
+        f"max({MAX_AI_SENTENCE_WORDS}, round(mean * 1.8))",
+        f"MAX_AI_PARAGRAPH_WORDS = {MAX_AI_PARAGRAPH_WORDS}",
+        f"MIN_PASSIVE_CLUSTER_LEN = {MIN_PASSIVE_CLUSTER_LEN}",
+        "stylometry-clause-overload",
+        "stylometry-dense-prose-drift",
+        "TRUE_CLAUSE_SUBORDINATORS",
+    ):
+        assert token in appendix_a5, f"docs/verification-methodology.md A.5 missing {token!r}"
+
+    report = _read("docs/writing-clarity-calibration-report.md")
+    for token in (
+        f"mean = {m.sentence_len_mean:.1f}",
+        f"std = {m.sentence_len_std:.1f}",
+        f"max({MAX_AI_SENTENCE_WORDS}, round(profile.sentence_len_mean * 1.8))",
+        "stylometry-clause-overload",
+        "stylometry-uniform-cadence",
+        "TRUE_CLAUSE_SUBORDINATORS",
+    ):
+        assert token in report, f"docs/writing-clarity-calibration-report.md missing {token!r}"
+    assert "monotone-cadence" not in report
+
+    cited_codes = set(re.findall(r"\bstylometry-[a-z0-9-]+\b", report))
+    assert cited_codes
+    assert cited_codes <= set(POLISH_PRIORITY), sorted(cited_codes - set(POLISH_PRIORITY))

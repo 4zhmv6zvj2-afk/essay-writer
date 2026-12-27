@@ -12,6 +12,8 @@ from helpers import open_sequence
 from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.mcp.schemas import vnext_instructions, vnext_reviewer_instructions
 from essay_writer.prompt_loader import raw as prompt_text
+from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.prompt_loader import text as prompt_section
 from essay_writer.word.writing_sheet import (
     DRAFT_PLACEHOLDER,
 )
@@ -216,7 +218,13 @@ def test_voice_profile_tool_lifecycle_fingerprint_and_joint_state(
 def test_prompts_carry_voice_rules_and_no_banned_tools() -> None:
     """Surviving prompts carry second-language review rules and zero banned tools."""
     review_rules = prompt_text("reviewer/review.md")
-    assert "second-language" in review_rules.casefold()
+    assert set(prompt_sections("reviewer/review.md")) == {"highest_band"}
+    highest_band = prompt_section("reviewer/review.md", "highest_band")
+    assert highest_band.strip()
+    assert "highest band" in highest_band.casefold()
+
+    reviewer_instructions = vnext_reviewer_instructions()
+    assert "second-language" in reviewer_instructions.casefold()
 
     vnext_antigravity_rules = render_plugin_rules()
     assert 'essay_intake(action="voice_profile_save")' in vnext_antigravity_rules
@@ -231,7 +239,7 @@ def test_prompts_carry_voice_rules_and_no_banned_tools() -> None:
             review_rules,
             vnext_antigravity_rules,
             prompt_text("vnext/instructions.md"),
-            vnext_reviewer_instructions(),
+            reviewer_instructions,
             (repo_root() / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8"),
             (repo_root() / "docs" / "verification-methodology.md").read_text(encoding="utf-8"),
         ]
@@ -263,10 +271,8 @@ def test_plain_first_clarity_prompts_reviewer_and_docs_alignment() -> None:
     assert "second-language" in reviewer_low
     assert "non-blocking advisory" in reviewer_low
 
-    review_md = prompt_text("reviewer/review.md").casefold()
-    assert "second-language" in review_md
-    assert "assistant" in review_md
-    assert "non-blocking advisory" in review_md
+    assert set(prompt_sections("reviewer/review.md")) == {"highest_band"}
+    assert "highest band" in prompt_section("reviewer/review.md", "highest_band").casefold()
 
     helpers_doc = (
         (repo_root() / "docs" / "academic-writing-helpers.md")

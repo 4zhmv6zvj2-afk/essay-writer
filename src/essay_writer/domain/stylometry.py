@@ -41,37 +41,19 @@ from essay_writer.domain.stylometry_cleaning import (
 )
 from essay_writer.domain.stylometry_rules import AI_DRAFTED_ORIGINS as _AI_DRAFTED_ORIGINS
 from essay_writer.domain.stylometry_rules import CONCLUSION_HEADING_RE as _CONCLUSION_HEADING_RE
-from essay_writer.domain.stylometry_rules import (
-    DIARY_ENTRY_HEADING_RE as _DIARY_ENTRY_HEADING_RE,  # noqa: F401
-)
 from essay_writer.domain.stylometry_rules import DISCOURSE_MARKERS as _DISCOURSE_MARKERS
 from essay_writer.domain.stylometry_rules import EM_DASH_RE as _EM_DASH_RE
 from essay_writer.domain.stylometry_rules import FORMULAIC_OPENERS as _FORMULAIC_OPENERS
 from essay_writer.domain.stylometry_rules import GENERIC_FILLER_PATTERNS as _GENERIC_FILLER_PATTERNS
 from essay_writer.domain.stylometry_rules import INTEGRAL_YEAR_CITE_RE as _INTEGRAL_YEAR_CITE_RE
-from essay_writer.domain.stylometry_rules import (
-    MAX_AI_PARAGRAPH_WORDS as _MAX_AI_PARAGRAPH_WORDS,  # noqa: F401
-)
-from essay_writer.domain.stylometry_rules import (
-    MAX_AI_SENTENCE_WORDS as _MAX_AI_SENTENCE_WORDS,  # noqa: F401
-)
 from essay_writer.domain.stylometry_rules import META_SIGNPOST_RE as _META_SIGNPOST_RE
 from essay_writer.domain.stylometry_rules import (
-    METHODS_HEADING_RE as _METHODS_HEADING_RE,  # noqa: F401
-)
-from essay_writer.domain.stylometry_rules import (
     MILD_DISCOURSE_TRANSITIONS as _MILD_DISCOURSE_TRANSITIONS,
-)
-from essay_writer.domain.stylometry_rules import (
-    MIN_PASSIVE_CLUSTER_LEN as _MIN_PASSIVE_CLUSTER_LEN,  # noqa: F401
 )
 from essay_writer.domain.stylometry_rules import (
     MIN_WORDY_CONSTRUCTIONS_PER_SECTION as _MIN_WORDY_CONSTRUCTIONS_PER_SECTION,
 )
 from essay_writer.domain.stylometry_rules import NARRATIVE_CITE_COUNT_RE as _NARRATIVE_CITE_COUNT_RE
-from essay_writer.domain.stylometry_rules import (
-    NON_ANALYTICAL_HEADINGS as _NON_ANALYTICAL_HEADINGS,  # noqa: F401
-)
 from essay_writer.domain.stylometry_rules import NOT_X_BUT_Y_RE as _NOT_X_BUT_Y_RE
 from essay_writer.domain.stylometry_rules import PAREN_YEAR_CITE_RE as _PAREN_YEAR_CITE_RE
 from essay_writer.domain.stylometry_rules import PASSIVE_RE as _PASSIVE_RE
@@ -252,14 +234,14 @@ def standard_profile() -> StylometricProfile:
     return StylometricProfile(
         mode="standard",
         sample_hashes=(),
-        sentence_len_mean=STANDARD_PROFILE_METRICS[0],
-        sentence_len_std=STANDARD_PROFILE_METRICS[1],
-        clause_depth_mean=STANDARD_PROFILE_METRICS[2],
-        nominalization_rate=STANDARD_PROFILE_METRICS[3],
-        discourse_marker_rate=STANDARD_PROFILE_METRICS[4],
-        passive_voice_ratio=STANDARD_PROFILE_METRICS[5],
-        integral_citation_ratio=STANDARD_PROFILE_METRICS[6],
-        long_word_rate=STANDARD_PROFILE_METRICS[7],
+        sentence_len_mean=STANDARD_PROFILE_METRICS.sentence_len_mean,
+        sentence_len_std=STANDARD_PROFILE_METRICS.sentence_len_std,
+        clause_depth_mean=STANDARD_PROFILE_METRICS.clause_depth_mean,
+        nominalization_rate=STANDARD_PROFILE_METRICS.nominalization_rate,
+        discourse_marker_rate=STANDARD_PROFILE_METRICS.discourse_marker_rate,
+        passive_voice_ratio=STANDARD_PROFILE_METRICS.passive_voice_ratio,
+        integral_citation_ratio=STANDARD_PROFILE_METRICS.integral_citation_ratio,
+        long_word_rate=STANDARD_PROFILE_METRICS.long_word_rate,
     )
 
 

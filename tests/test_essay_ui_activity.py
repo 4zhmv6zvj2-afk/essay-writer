@@ -1118,3 +1118,14 @@ def test_claim_checks_distinguish_blocker_advisory_and_supported() -> None:
         "advisory",
         "advisory",
     ]
+
+
+def test_humanize_blocker_code_stylometry_fallback() -> None:
+    from essay_ui.activity_text import humanize_blocker_code, sanitize_student_text
+
+    expected = "Writing clarity or style needs a quick look against your voice baseline."
+    for code in ("stylometry-clause-overload", "stylometry-dense-prose-drift"):
+        label = humanize_blocker_code(code)
+        assert label == expected
+        assert sanitize_student_text(label) == label
+        _assert_no_jargon_or_hashes({"label": label})
