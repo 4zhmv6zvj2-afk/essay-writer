@@ -55,7 +55,6 @@ from essay_writer.word.writing_sheet import (
     WRITING_SHEET_NAME,
 )
 from essay_writer.workspace.paths import sequence_dir, work_dir
-from essay_writer.workspace.voice_profile import essay_voice_profile
 
 
 def _sidecar_files(folder: Path) -> list[str]:
@@ -244,21 +243,15 @@ def test_vnext_writing_sheet_import_persists_seed_notes_and_blends_saved_voice_p
     blends any saved global voice profile into mode='combined', writes a single revision into
     sequence.db, and leaves zero legacy state.json/.drafts/ or SQLite sidecars."""
     sample_doc = _make_past_sample_docx(tmp_path / "past-sample-vnext.docx")
-    vp_prev = essay_voice_profile(
-        action="save",
-        step="preview",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
+    vp_saved = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "sample_paths": [str(sample_doc)],
+        },
     )
-    assert vp_prev["ok"] is True
-    vp_saved = essay_voice_profile(
-        action="save",
-        step="save",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
-        previewFingerprint=vp_prev["previewFingerprint"],
-    )
-    assert vp_saved["ok"] is True
+    assert vp_saved.is_error is False, vp_saved
+    assert vp_saved.structured_content["ok"] is True  # type: ignore[index]
 
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "MOD9100"})
     assert res_create.is_error is False, res_create

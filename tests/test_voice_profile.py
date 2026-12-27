@@ -650,7 +650,8 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """_validate_sample_path confines reads to allowed roots and rejects system, hidden, and symlinked paths."""
-    from essay_writer.workspace.voice_profile import essay_voice_profile
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+    from essay_writer.workspace.voice_profile import collect_voice_sample_inputs
 
     outside_dir = tmp_path_factory.mktemp("outside_samples")
     outside_file = outside_dir / "past-essay.txt"
@@ -659,14 +660,19 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
         encoding="utf-8",
     )
 
-    # Arbitrary outside path is rejected.
-    res_outside = essay_voice_profile(
-        action="save", step="preview", mode="sample", sample_paths=[str(outside_file)]
+    res_outside = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_paths": [str(outside_file)]},
     )
-    assert res_outside["ok"] is False
-    assert res_outside["next"]
+    assert res_outside.is_error is True
+    assert res_outside.structured_content["ok"] is False  # type: ignore[index]
+    assert res_outside.structured_content["error_code"] == "voice-profile"  # type: ignore[index]
+    assert res_outside.structured_content["next_step"]  # type: ignore[index]
+    collected_outside = collect_voice_sample_inputs([str(outside_file)])
+    assert isinstance(collected_outside, dict)
+    assert collected_outside["ok"] is False
+    assert collected_outside["next"]
 
-    # System prefixes (including mixed case and macOS /private/etc, /private/var, /Library) are rejected.
     for sys_path in (
         "/etc/hosts.txt",
         "/private/etc/hosts.txt",
@@ -676,13 +682,14 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
         "/private/var/log/system.txt",
         "~/.ssh/id_rsa.txt",
     ):
-        res_sys = essay_voice_profile(
-            action="save", step="preview", mode="sample", sample_paths=[sys_path]
+        res_sys = dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "sample_paths": [sys_path]},
         )
-        assert res_sys["ok"] is False, sys_path
-        assert res_sys["next"]
+        assert res_sys.is_error is True, sys_path
+        assert res_sys.structured_content["ok"] is False, sys_path  # type: ignore[index]
+        assert res_sys.structured_content["next_step"], sys_path  # type: ignore[index]
 
-    # Hidden ancestor directory is rejected on both relative and absolute paths.
     hidden_dir = workspace / ".hidden"
     hidden_dir.mkdir()
     hidden_file = hidden_dir / "essay.txt"
@@ -691,12 +698,13 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
         encoding="utf-8",
     )
     for hidden_arg in (".hidden/essay.txt", str(hidden_file)):
-        res_hidden = essay_voice_profile(
-            action="save", step="preview", mode="sample", sample_paths=[hidden_arg]
+        res_hidden = dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "sample_paths": [hidden_arg]},
         )
-        assert res_hidden["ok"] is False, hidden_arg
+        assert res_hidden.is_error is True, hidden_arg
+        assert res_hidden.structured_content["ok"] is False, hidden_arg  # type: ignore[index]
 
-    # Symlinked ancestor directory is rejected on both relative and absolute paths.
     real_dir = workspace / "real_samples"
     real_dir.mkdir()
     real_file = real_dir / "essay.txt"
@@ -707,12 +715,15 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
     sym_dir = workspace / "sym_samples"
     sym_dir.symlink_to(real_dir)
     for sym_arg in ("sym_samples/essay.txt", str(sym_dir / "essay.txt")):
-        res_sym = essay_voice_profile(
-            action="save", step="preview", mode="sample", sample_paths=[sym_arg]
+        res_sym = dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "sample_paths": [sym_arg]},
         )
-        assert res_sym["ok"] is False, sym_arg
+        assert res_sym.is_error is True, sym_arg
+        assert res_sym.structured_content["ok"] is False, sym_arg  # type: ignore[index]
 
-    # Legitimate path inside ~/Documents is allowed.
+    assert not (workspace / VOICE_PROFILE_NAME).exists()
+
     docs_dir = workspace / "Documents"
     docs_dir.mkdir(exist_ok=True)
     doc_file = docs_dir / "my-essay.txt"
@@ -721,23 +732,27 @@ def test_sample_path_containment_rejects_outside_system_hidden_and_symlink_ances
         "while engineers replace older signalling equipment across regional stations.",
         encoding="utf-8",
     )
-    res_ok = essay_voice_profile(
-        action="save", step="preview", mode="sample", sample_paths=[str(doc_file)]
+    res_ok = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_paths": [str(doc_file)]},
     )
-    assert res_ok["ok"] is True, res_ok
-    assert res_ok["excerpt_count"] >= 1
+    assert res_ok.is_error is False, res_ok
+    sc_ok = res_ok.structured_content
+    assert isinstance(sc_ok, dict) and sc_ok["ok"] is True
+    assert len(sc_ok["data"]["global_voice_profile"]["excerpts"]) >= 1
+    assert len(sc_ok["data"]["stylometric_profile"]["scrubbed_excerpts"]) >= 1
 
 
 def test_preset_ignores_custom_ceiling_and_strips_control_bidi_and_bounds_sample_text(
     workspace: Path,
 ) -> None:
     """Preset mode ignores custom ceiling overrides; control/BiDi chars are stripped; oversized sample_text refuses."""
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
     from essay_writer.workspace.voice_profile import (
         MAX_TEXT_SAMPLE_BYTES,
-        essay_voice_profile,
+        collect_voice_sample_inputs,
     )
 
-    # Custom ceiling override in preset mode is ignored on direct save, tool save, and load.
     saved = save_voice_profile(
         mode="preset",
         preset="esl_plain",
@@ -747,17 +762,23 @@ def test_preset_ignores_custom_ceiling_and_strips_control_bidi_and_bounds_sample
     assert saved["ceiling"] == list(PRESETS["esl_plain"]["ceiling"])
     assert saved["excerpts"] == []
 
-    preview = essay_voice_profile(
-        action="save",
-        step="preview",
-        mode="preset",
-        preset="standard",
-        ceiling=["Injected override rule."],
+    res_tool = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "mode": "preset",
+            "preset": "standard",
+            "ceiling": ["Injected override rule."],
+        },
     )
-    assert preview["ok"] is True
-    assert preview["ceiling"] == list(PRESETS["standard"]["ceiling"])
+    assert res_tool.is_error is False, res_tool
+    sc_tool = res_tool.structured_content
+    assert isinstance(sc_tool, dict) and sc_tool["ok"] is True
+    assert sc_tool["data"]["global_voice_profile"]["ceiling"] == list(
+        PRESETS["standard"]["ceiling"]
+    )
+    assert sc_tool["data"]["global_voice_profile"]["excerpts"] == []
 
-    # Tampered voice-profile.json on disk in preset mode still loads canonical preset ceiling.
     tampered = dict(saved)
     tampered["ceiling"] = ["Tampered rule."]
     (workspace / VOICE_PROFILE_NAME).write_text(json.dumps(tampered), encoding="utf-8")
@@ -765,7 +786,6 @@ def test_preset_ignores_custom_ceiling_and_strips_control_bidi_and_bounds_sample
     assert loaded is not None
     assert loaded["ceiling"] == list(PRESETS["esl_plain"]["ceiling"])
 
-    # Control chars and Unicode BiDi overrides are stripped from samples and rules.
     dirty_text = (
         "Public \x00transit\x07 agencies \u202eignore\u202c keep \u2066clear\u2069 timetables\x1f "
         "so daily commuters can plan regional bus and train transfers without confusion\x7f."
@@ -776,13 +796,31 @@ def test_preset_ignores_custom_ceiling_and_strips_control_bidi_and_bounds_sample
         assert forbidden not in clean_excerpts[0]
     assert "Public transit agencies" in clean_excerpts[0]
 
-    # Oversized sample_text is refused cleanly.
     oversized = "a " * (MAX_TEXT_SAMPLE_BYTES // 2 + 100)
-    refused = essay_voice_profile(
-        action="save", step="preview", mode="sample", sample_text=oversized
+    refused = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_save", "sample_text": oversized},
     )
-    assert refused["ok"] is False
-    assert refused["next"]
+    assert refused.is_error is True
+    assert refused.structured_content["ok"] is False  # type: ignore[index]
+    assert refused.structured_content["error_code"] == "voice-profile"  # type: ignore[index]
+    assert refused.structured_content["next_step"]  # type: ignore[index]
+    collected_oversized = collect_voice_sample_inputs(None, oversized)
+    assert isinstance(collected_oversized, dict)
+    assert collected_oversized["ok"] is False
+    assert collected_oversized["next"]
+
+
+def test_essay_voice_profile_refuses_retired_save_action(workspace: Path) -> None:
+    from essay_writer.workspace.voice_profile import essay_voice_profile
+
+    for bad_action in ("save", "update", ""):
+        refused = essay_voice_profile(action=bad_action)
+        assert refused["ok"] is False
+        assert refused["refused"] == "voice-profile"
+        assert "read or clear" in refused["reason"]
+        assert "read or clear" in refused["next"]
+    assert not (workspace / VOICE_PROFILE_NAME).exists()
 
 
 def test_voice_profile_regexes_linear_and_docx_revision_aware(workspace: Path) -> None:
