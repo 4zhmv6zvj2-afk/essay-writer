@@ -1018,3 +1018,63 @@ def test_sequence_store_clear_profile_and_archive_guard(workspace: Path) -> None
     with pytest.raises(ArchivedSequenceError):
         store.clear_profile(actor="student")
     assert store.load_profile() == profile
+
+
+def test_validate_sample_path_rejects_backslash_unc_and_drive_relative_lexically(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.workspace.voice_profile_samples import validate_sample_path_raw
+
+    def _forbid_fs(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("unsafe lexical path must fail before filesystem I/O")
+
+    monkeypatch.setattr(Path, "lstat", _forbid_fs)
+    monkeypatch.setattr(Path, "resolve", _forbid_fs)
+
+    for bad_raw in (
+        r"\Users\other\secret.txt",
+        r"\\server\share\secret.txt",
+        "//server/share/secret.txt",
+        r"\\?\UNC\server\share\secret.txt",
+        "C:secret.txt",
+        "c:folder/secret.docx",
+    ):
+        validated, err = validate_sample_path_raw(bad_raw, workspace_root_fn=_forbid_fs)  # type: ignore[arg-type]
+        assert validated is None, bad_raw
+        assert err is not None, bad_raw
+        assert "location" in err[0].casefold(), (bad_raw, err)
+
+
+def test_save_voice_profile_refuses_payload_exceeding_max_profile_bytes(
+    workspace: Path,
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.workspace.voice_profile import (
+        DEFAULT_SAMPLE_CEILING,
+        MAX_PROFILE_BYTES,
+    )
+
+    baseline = save_voice_profile(mode="preset", preset="esl_plain")
+    oversized = StylometricProfile(
+        mode="student_samples",
+        sample_hashes=(),
+        sentence_len_mean=18.0,
+        sentence_len_std=5.0,
+        clause_depth_mean=1.6,
+        nominalization_rate=4.0,
+        discourse_marker_rate=16.0,
+        passive_voice_ratio=0.12,
+        integral_citation_ratio=0.35,
+        long_word_rate=6.0,
+        scrubbed_excerpts=("x" * (MAX_PROFILE_BYTES + 1024),),
+    )
+
+    with pytest.raises(ValueError, match="size limit"):
+        save_voice_profile(
+            mode="sample",
+            ceiling=list(DEFAULT_SAMPLE_CEILING),
+            excerpts=[],
+            stylometric_profile=oversized,
+        )
+    assert load_voice_profile() == baseline

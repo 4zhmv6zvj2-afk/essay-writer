@@ -2173,6 +2173,7 @@ def test_voice_profile_save_sample_paths_docx_txt_md_and_sync(
 ) -> None:
     from docx import Document
 
+    from essay_writer.prompt_loader import UNTRUSTED_FENCE
     from essay_writer.workspace.voice_profile import load_stylometric_profile, load_voice_profile
 
     workspace = setup_workspace(tmp_path, monkeypatch)
@@ -2249,6 +2250,17 @@ def test_voice_profile_save_sample_paths_docx_txt_md_and_sync(
     )
     sc_save = _assert_conforms_to_output_schema(intake_spec, res_save)
     assert sc_save["ok"] is True
+    assert sc_save["data"]["untrusted"] is True
+    assert sc_save["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+    res_read_samples = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_read", "essay_id": seq_id},
+    )
+    sc_read_samples = _assert_conforms_to_output_schema(intake_spec, res_read_samples)
+    assert sc_read_samples["ok"] is True
+    assert sc_read_samples["data"]["untrusted"] is True
+    assert sc_read_samples["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
     store = SequenceStore(seq_id)
     seq_profile = store.load_profile()
@@ -2363,6 +2375,9 @@ def test_voice_profile_save_sample_paths_refusals_leave_state_unchanged(
     bad_payloads: list[dict[str, Any]] = [
         {"sample_paths": [str(sym_txt)]},
         {"sample_paths": [str(sym_dir / "nested.txt")]},
+        {"sample_paths": [r"\Users\other\secret.txt"]},
+        {"sample_paths": [r"\\server\share\secret.txt"]},
+        {"sample_paths": ["C:secret.txt"]},
         {"sample_paths": [str(outside_txt)]},
         {"sample_paths": [str(repo_root() / "README.md")]},
         {"sample_paths": [str(pdf_path)]},
@@ -2392,7 +2407,11 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
 ) -> None:
     from essay_writer.domain.ir import StylometricProfile
     from essay_writer.domain.stylometry import standard_profile
+    from essay_writer.prompt_loader import UNTRUSTED_FENCE
     from essay_writer.workspace.voice_profile import (
+        MAX_EXCERPT_CHARS,
+        MAX_EXCERPTS,
+        MAX_SOURCE_LABELS,
         clear_voice_profile,
         load_stylometric_profile,
         load_voice_profile,
@@ -2420,6 +2439,9 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
         },
     )
     assert res_long.is_error is False
+    assert res_long.structured_content is not None
+    assert res_long.structured_content["data"]["untrusted"] is True
+    assert res_long.structured_content["data"]["untrusted_notice"] == UNTRUSTED_FENCE
     assert store.load_profile() == load_stylometric_profile()
 
     res_short = dispatch_writer_tool(
@@ -2526,6 +2548,60 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
     global_esl = load_voice_profile()
     assert global_esl is not None and global_esl["mode"] == "preset"
     assert global_esl["preset"] == "esl_plain"
+
+    res_std_profile = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": {**custom.to_dict(), "mode": "standard", "sentence_len_mean": 31.0},
+            "save_global": True,
+        },
+    )
+    assert res_std_profile.is_error is False
+    global_std = load_voice_profile()
+    assert global_std is not None and global_std["mode"] == "preset"
+    assert global_std["preset"] == "standard"
+    assert load_stylometric_profile() == standard_profile()
+
+    huge_excerpt = "Municipal transport analysis improves commuter reliability. " * 400
+    res_bounded = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": {
+                **custom.to_dict(),
+                "sample_hashes": [f"{idx:064x}" for idx in range(MAX_SOURCE_LABELS + 5)],
+                "scrubbed_excerpts": [huge_excerpt] * (MAX_EXCERPTS + 4),
+            },
+            "save_global": True,
+        },
+    )
+    assert res_bounded.is_error is False
+    loaded_bounded = load_voice_profile()
+    assert loaded_bounded is not None
+    bounded_stylo = load_stylometric_profile()
+    assert len(bounded_stylo.sample_hashes) == MAX_SOURCE_LABELS
+    assert len(bounded_stylo.scrubbed_excerpts) == MAX_EXCERPTS
+    assert all(len(item) <= MAX_EXCERPT_CHARS for item in bounded_stylo.scrubbed_excerpts)
+    assert store.load_profile() == bounded_stylo
+
+    res_oversized_hash = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": seq_id,
+            "profile": {
+                **custom.to_dict(),
+                "sample_hashes": ["a" * 65],
+            },
+            "save_global": True,
+        },
+    )
+    assert res_oversized_hash.is_error is True
+    assert load_stylometric_profile() == bounded_stylo
+    assert store.load_profile() == bounded_stylo
 
     clear_voice_profile()
     symlink_target = tmp_path / "sym-target.json"

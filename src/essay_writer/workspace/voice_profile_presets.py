@@ -349,6 +349,8 @@ def save_voice_profile(
 
     target = voice_profile_path()
     payload = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    if len(payload.encode("utf-8")) > MAX_PROFILE_BYTES:
+        raise ValueError("Voice profile exceeds the size limit.")
     replace_text(target, payload, mkdir=True)
     return record
 

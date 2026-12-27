@@ -21,18 +21,23 @@ from essay_writer.mcp.common import (
     run_two_step_action,
     store_for,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.workspace.voice_profile import (
     DEFAULT_SAMPLE_CEILING,
     MAX_EXCERPTS,
+    MAX_SOURCE_LABELS,
     collect_voice_sample_inputs,
     load_stylometric_profile,
     save_voice_profile,
     scrub_voice_sample,
 )
 from essay_writer.workspace.voice_profile_text import (
+    clean_excerpts,
     clean_source_labels,
     select_representative,
 )
+
+_MAX_SAMPLE_HASH_CHARS = 64
 
 
 def _voice_profile_error(
@@ -71,16 +76,35 @@ def _parse_optional_source_labels(
         )
 
 
+def _clean_explicit_sample_hashes(raw_hashes: object) -> list[str]:
+    if isinstance(raw_hashes, (str, bytes)) or not isinstance(raw_hashes, Sequence):
+        raise ValueError("sample_hashes must be a list of strings.")
+    cleaned: list[str] = []
+    for item in raw_hashes:
+        if not isinstance(item, str):
+            raise ValueError("Each sample hash must be a string.")
+        stripped = item.strip()
+        if not stripped:
+            continue
+        if len(stripped) > _MAX_SAMPLE_HASH_CHARS:
+            raise ValueError(
+                f"Each sample hash must be at most {_MAX_SAMPLE_HASH_CHARS} characters."
+            )
+        cleaned.append(stripped)
+        if len(cleaned) >= MAX_SOURCE_LABELS:
+            break
+    return cleaned
+
+
 def _build_profile_from_explicit_dict(raw_profile: Mapping[str, Any]) -> StylometricProfile:
     raw_dict = dict(raw_profile)
-    if isinstance(raw_dict.get("scrubbed_excerpts"), Sequence) and not isinstance(
-        raw_dict.get("scrubbed_excerpts"), (str, bytes)
-    ):
-        raw_dict["scrubbed_excerpts"] = [
-            cleaned
-            for item in raw_dict["scrubbed_excerpts"]
-            if (cleaned := scrub_voice_sample(str(item)))
-        ]
+    if "scrubbed_excerpts" in raw_dict and raw_dict["scrubbed_excerpts"] is not None:
+        raw_excerpts = raw_dict["scrubbed_excerpts"]
+        if isinstance(raw_excerpts, (str, bytes)) or not isinstance(raw_excerpts, Sequence):
+            raise ValueError("scrubbed_excerpts must be a list of strings.")
+        raw_dict["scrubbed_excerpts"] = clean_excerpts([str(item) for item in raw_excerpts])
+    if "sample_hashes" in raw_dict and raw_dict["sample_hashes"] is not None:
+        raw_dict["sample_hashes"] = _clean_explicit_sample_hashes(raw_dict["sample_hashes"])
     return StylometricProfile.from_dict(raw_dict)
 
 
@@ -176,16 +200,24 @@ def action_voice_profile_read(
     global_profile = load_stylometric_profile()
     active_profile = seq_profile or global_profile
     mode_label = active_profile.mode.replace("_", " ")
+    data: dict[str, Any] = {
+        "voice_profile": legacy_res,
+        "stylometric_profile": active_profile.to_dict(),
+    }
+    legacy_profile = legacy_res.get("profile") if isinstance(legacy_res, Mapping) else None
+    has_legacy_excerpts = isinstance(legacy_profile, Mapping) and bool(
+        legacy_profile.get("excerpts")
+    )
+    if active_profile.scrubbed_excerpts or has_legacy_excerpts:
+        data["untrusted"] = True
+        data["untrusted_notice"] = UNTRUSTED_FENCE
     return make_result(
         tool="essay_intake",
         action=action,
         ok=True,
         summary=f"Your active writing voice profile is set to {mode_label}.",
         essay_id=essay_id,
-        data={
-            "voice_profile": legacy_res,
-            "stylometric_profile": active_profile.to_dict(),
-        },
+        data=data,
     )
 
 
@@ -242,16 +274,21 @@ def action_voice_profile_save(
         store = store_for(essay_id, args)
         store.save_profile(profile, actor="student")
 
+    data: dict[str, Any] = {
+        "stylometric_profile": profile.to_dict(),
+        "global_voice_profile": legacy_saved,
+    }
+    has_saved_excerpts = isinstance(legacy_saved, Mapping) and bool(legacy_saved.get("excerpts"))
+    if raw_sample_paths is not None or profile.scrubbed_excerpts or has_saved_excerpts:
+        data["untrusted"] = True
+        data["untrusted_notice"] = UNTRUSTED_FENCE
     return make_result(
         tool="essay_intake",
         action=action,
         ok=True,
         summary="Saved your writing voice baseline so the draft stays natural and consistent.",
         essay_id=essay_id,
-        data={
-            "stylometric_profile": profile.to_dict(),
-            "global_voice_profile": legacy_saved,
-        },
+        data=data,
     )
 
 

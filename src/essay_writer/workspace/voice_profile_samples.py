@@ -22,6 +22,11 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.workspace.durable import is_link, repo_save_refused
 from essay_writer.workspace.known_paths import is_roam_root
+from essay_writer.workspace.lexical_guards import (
+    has_control_chars,
+    has_parent_traversal,
+    is_backslash_rooted,
+)
 from essay_writer.workspace.paths import (
     documents_root,
     has_symlink_ancestor,
@@ -29,6 +34,10 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
+from essay_writer.workspace.system_paths import (
+    is_unc_or_non_drive_device_path,
+    is_windows_drive_prefix,
+)
 from essay_writer.workspace.voice_profile_presets import read_bounded_bytes_no_symlink
 from essay_writer.workspace.voice_profile_text import (
     MAX_EXCERPT_WORDS,
@@ -269,6 +278,26 @@ def _match_allowed_root(
     return None
 
 
+def _reject_unsafe_lexical_sample_path(text: str) -> tuple[str, str] | None:
+    if has_control_chars(text):
+        return (
+            "That sample file path is not valid.",
+            "Choose a valid .docx, .md, or .txt writing sample file, then try again.",
+        )
+    if has_parent_traversal(text):
+        return (
+            "Sample paths cannot climb out of their folder.",
+            "Choose a direct path to a .docx, .md, or .txt sample file.",
+        )
+    if is_backslash_rooted(text) or is_unc_or_non_drive_device_path(text):
+        return _ERR_LOCATION
+    if is_windows_drive_prefix(text) and (
+        len(text) < 3 or text[2] not in ("/", "\\") or not Path(text).is_absolute()
+    ):
+        return _ERR_LOCATION
+    return None
+
+
 def validate_sample_path_raw(
     raw: object,
     *,
@@ -282,17 +311,9 @@ def validate_sample_path_raw(
             "Choose a .docx, .md, or .txt writing sample file, then try again.",
         )
     text = raw.strip()
-    if "\x00" in text or "\n" in text or "\r" in text:
-        return None, (
-            "That sample file path is not valid.",
-            "Choose a valid .docx, .md, or .txt writing sample file, then try again.",
-        )
-    normalized_parts = text.replace("\\", "/").split("/")
-    if any(part == ".." for part in normalized_parts):
-        return None, (
-            "Sample paths cannot climb out of their folder.",
-            "Choose a direct path to a .docx, .md, or .txt sample file.",
-        )
+    lexical_err = _reject_unsafe_lexical_sample_path(text)
+    if lexical_err is not None:
+        return None, lexical_err
     candidate = Path(text).expanduser()
     if not candidate.is_absolute():
         matched_base = workspace_root_fn()
