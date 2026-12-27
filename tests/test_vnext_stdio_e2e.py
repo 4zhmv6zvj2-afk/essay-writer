@@ -1079,7 +1079,12 @@ def test_e2e_bucket_ui_app(tmp_path: Path) -> None:
                 "essay_ui_delete_archived",
                 {"essay_id": active_id, "expected_state_sha256": "a" * 64},
             )
-            assert refused_active_trash["error_code"] == "not-archived"
+            expected_active_trash_err = (
+                "not-archived"
+                if sys.platform in {"darwin", "win32"}
+                else "desktop-confirmation-unavailable"
+            )
+            assert refused_active_trash["error_code"] == expected_active_trash_err
 
             await _call_ok(writer, "essay_project", {"action": "archive", "module": "UI7011"})
             arch_sources = await _call_ok(
@@ -1093,10 +1098,12 @@ def test_e2e_bucket_ui_app(tmp_path: Path) -> None:
                 "essay_ui_delete_archived",
                 {"essay_id": archived_id, "expected_state_sha256": "0" * 64},
             )
-            assert stale_trash["error_code"] in {
-                "stale-trash-state",
-                "desktop-confirmation-unavailable",
-            }
+            expected_stale_trash_err = (
+                "stale-trash-state"
+                if sys.platform in {"darwin", "win32"}
+                else "desktop-confirmation-unavailable"
+            )
+            assert stale_trash["error_code"] == expected_stale_trash_err
 
         async with _open_stdio_session(
             w_params, stderr_dir=stderr_dir, label="ui-w2-reload", timeout=30.0
