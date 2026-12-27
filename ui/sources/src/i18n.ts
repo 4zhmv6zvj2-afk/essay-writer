@@ -87,6 +87,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "project.deletePermanently": ["Delete permanently", "永久刪除", "永久删除"],
   "backup.restore": ["Restore…", "還原…", "恢复…"],
   "backup.backupFirst": ["Back up the current state first", "先備份目前狀態", "先备份当前状态"],
+  "shared.save": ["Save", "儲存", "保存"],
   "chat.sent": ["Sent to chat", "已傳送到對話", "已发送到对话"],
   "draft.flagged": ["Flagged", "已標記", "已标记"],
   "stepper.decisionModel": ["Decision model", "決策模型", "决策模型"],
@@ -316,7 +317,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "目前尚未有可用的写作表笔记。",
   ],
   "ws.statusSaved": ["Saved", "已儲存", "已保存"],
-  "ws.statusSavedCheck": ["✓ Saved", "✓ 已儲存", "✓ 已保存"],
   "ws.statusSavedJustNow": ["Saved just now", "剛剛已儲存", "刚刚已保存"],
   "ws.statusSaving": ["Saving…", "正在儲存…", "正在保存…"],
   "ws.statusSkipped": ["Skipped", "已略過", "已跳过"],
@@ -417,7 +417,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.scopeSection": ["Section", "章節", "章节"],
   "draft.askPlaceholder": ["Ask or request an edit…", "詢問或提出修改要求…", "询问或提出修改要求…"],
   "draft.send": ["Send", "傳送", "发送"],
-  "draft.save": ["Save", "儲存", "保存"],
   "draft.saveSection": ["Save section", "儲存章節", "保存章节"],
   "draft.saving": ["Saving…", "儲存中…", "保存中…"],
   "draft.unsavedChanges": ["Unsaved changes", "尚有未儲存修改", "尚有未保存修改"],
@@ -1537,14 +1536,14 @@ export function fmtDraftEditingHeading(lang: UiLang, heading: string): string {
   return `Editing ${heading}`;
 }
 
-export function fmtDraftCiteGuardAsk(lang: UiLang, essayId: string, heading: string): string {
+export function fmtDraftCiteGuardAsk(lang: UiLang, essayId: string): string {
   if (lang === "zh-HK") {
-    return `我在編輯論文 ${essayId} 的「${heading}」章節時更改了已核實的引用，請幫我調整內文並保留正確引用。`;
+    return `我在編輯論文 ${essayId} 的以下章節時更改了已核實的引用，請幫我調整內文並保留正確引用。`;
   }
   if (lang === "zh-CN") {
-    return `我在编辑论文 ${essayId} 的「${heading}」章节时更改了已核实的引用，请帮我调整正文并保留正确引用。`;
+    return `我在编辑论文 ${essayId} 的以下章节时更改了已核实的引用，请帮我调整正文并保留正确引用。`;
   }
-  return `While editing section "${heading}" in essay ${essayId}, a verified citation was changed. Please help me update this section while keeping verified citations intact.`;
+  return `While editing the following section in essay ${essayId}, a verified citation was changed. Please help me update this section while keeping verified citations intact.`;
 }
 
 export function fmtSourceCitedUses(lang: UiLang, count: number): string {

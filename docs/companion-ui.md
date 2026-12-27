@@ -19,13 +19,13 @@ Shows the live 5-node workflow graph (**You → Writer → Fact Check → Indepe
 
 ![Citations and Sources companion tab](images/ui-sources-citations.png)
 
-Lists every saved source in calm hairline-divided rows (accordion on narrow panes, multi-open on wide screens) with segmented **All | Cited | Planned | Unused** filters, a **Copy list** button (with 1.5s `Copied` aria-live feedback), always-visible hanging-indent serif formatted references with **Copy**, drafted sentences paired with the exact source quote and page that backs them, local PDF links verified on disk, and a calm **Verification Proof** popover (bottom sheet on narrow screens) attributing **Reviewer (AI)** and **Decision model** checks separately.
+Lists every saved source in calm hairline-divided rows (accordion on narrow panes, multi-open on wide screens) with segmented **All | Cited | Planned | Unused** filters, a **Copy list** button (with 1.5s `Copied` aria-live feedback), expanded source rows displaying the hanging-indent serif formatted reference directly with **Copy**, drafted sentences paired with the exact source quote and page that backs them, local PDF links verified on disk, and a calm **Verification Proof** popover (bottom sheet on narrow screens) attributing **Reviewer (AI)** and **Decision model** checks separately.
 
 ### 3. Writing Sheet
 
 ![Writing Sheet companion tab](images/ui-writing-sheet.png)
 
-An interactive in-app companion to the 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`). Shows length-scaled hairline-divided section points (`2`–`6` points), target word counts, section goals, inline source links that jump straight to Tab 2 and expand that source, auto-growing note areas with live word counters, plain-text autosave status (`✓ Saved`, `Saving…`, `Couldn't save · Retry`), a **Word ⌄** chat-handoff menu, and a sticky footer with **Skip** (confirmation-gated) and **Save & start drafting**.
+An interactive in-app companion to the 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`). Shows length-scaled hairline-divided section points (`2`–`6` points), target word counts, section goals, inline source links that jump straight to Tab 2 and expand that source, auto-growing note areas with live word counters, plain-text autosave status (`✓ Saved`, `Saving…`, `Couldn’t save · Retry`), a **Word ⌄** chat-handoff menu, and a sticky footer with **Skip** (confirmation-gated) and **Save & start drafting**.
 
 ### 4. Draft
 

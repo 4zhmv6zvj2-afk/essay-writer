@@ -154,6 +154,9 @@ export interface LockedCitationToken {
   sourceId: string;
   paragraphIndex: number;
   sentenceIndex: number;
+  anchorBefore: string;
+  anchorAfter: string;
+  charOffset: number;
 }
 
 function isObj(value: unknown): value is Record<string, unknown> {
@@ -408,6 +411,24 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
   };
 }
 
+function mergeDistinctText(primary: string, secondary: string): string {
+  const a = primary.trim();
+  const b = secondary.trim();
+  if (!a) {
+    return b;
+  }
+  if (!b) {
+    return a;
+  }
+  if (a.toLowerCase().includes(b.toLowerCase())) {
+    return a;
+  }
+  if (b.toLowerCase().includes(a.toLowerCase())) {
+    return b;
+  }
+  return `${a}\n${b}`;
+}
+
 export function mergeSentenceNotes(notes: readonly DraftSentenceNote[]): MergedDraftNote[] {
   const reviewerNotes = notes.filter((n) => n.source_kind === "reviewer");
   const decisionNotes = notes.filter((n) => n.source_kind === "decision_model");
@@ -416,17 +437,17 @@ export function mergeSentenceNotes(notes: readonly DraftSentenceNote[]): MergedD
 
   for (const rev of reviewerNotes) {
     let matchIdx = -1;
-    for (let i = 0; i < decisionNotes.length; i += 1) {
-      if (consumedDecision.has(i)) {
-        continue;
-      }
-      const dm = decisionNotes[i];
-      const sameSource =
-        (rev.source_id && dm.source_id && rev.source_id === dm.source_id) ||
-        (!rev.source_id && decisionNotes.length === 1);
-      if (sameSource) {
-        matchIdx = i;
-        break;
+    const revSid = rev.source_id?.trim() ?? "";
+    if (revSid) {
+      for (let i = 0; i < decisionNotes.length; i += 1) {
+        if (consumedDecision.has(i)) {
+          continue;
+        }
+        const dmSid = decisionNotes[i].source_id?.trim() ?? "";
+        if (dmSid && dmSid === revSid) {
+          matchIdx = i;
+          break;
+        }
       }
     }
     if (matchIdx >= 0) {
@@ -439,10 +460,10 @@ export function mergeSentenceNotes(notes: readonly DraftSentenceNote[]): MergedD
         source_kind: "reviewer",
         severity: rev.severity === "blocker" || dm.severity === "blocker" ? "blocker" : "advisory",
         label: genericRevLabel && dm.label ? dm.label : rev.label || dm.label,
-        detail: rev.detail || dm.detail,
-        source_says: rev.source_says || dm.source_says,
-        suggested_fix: rev.suggested_fix || dm.suggested_fix,
-        source_id: rev.source_id ?? dm.source_id,
+        detail: mergeDistinctText(rev.detail, dm.detail),
+        source_says: mergeDistinctText(rev.source_says, dm.source_says),
+        suggested_fix: mergeDistinctText(rev.suggested_fix, dm.suggested_fix),
+        source_id: rev.source_id,
       });
     } else {
       merged.push({
@@ -693,18 +714,24 @@ export function buildDraftCiteGuardMessage(
   essayId: string,
   sectionHeading: string,
 ): string {
-  return fmtDraftCiteGuardAsk(
-    lang,
-    sanitizeSingleLine(essayId, 64),
-    sanitizeSingleLine(sectionHeading, 120),
-  );
+  const prompt = fmtDraftCiteGuardAsk(lang, sanitizeSingleLine(essayId, 64));
+  const safeHeading = sanitizeSingleLine(sectionHeading, 120);
+  if (!safeHeading) {
+    return prompt;
+  }
+  return `${prompt}\n${UNTRUSTED_FENCE_OPEN}\nSection heading: ${safeHeading}\n${UNTRUSTED_FENCE_CLOSE}`;
 }
 
 type EditSegment =
   | { kind: "text"; text: string }
   | { kind: "cite"; token: LockedCitationToken };
 
-const RAW_MARKER_RE = /\[(?:[^\[\]]*?\bcited in\s+)?@S\d+[^\[\]]*\]|(?<![A-Za-z0-9._%+-])@S\d+\b/g;
+const RAW_MARKER_SOURCE =
+  String.raw`\[(?:[^\[\]]*?\bcited in\s+)?@S\d+[^\[\]]*\]|(?<![A-Za-z0-9._%+-])@S\d+\b`;
+
+function stripRawMarkers(text: string): string {
+  return text.replace(new RegExp(RAW_MARKER_SOURCE, "g"), "");
+}
 
 function stripOuterParens(label: string): string {
   const trimmed = label.trim();
@@ -761,19 +788,27 @@ function displayLabelForRawMarker(
   return { label: rawMarker.replace(/^\[|\]$/g, ""), sourceId: primaryId };
 }
 
-export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[] {
+export function buildSentenceEditSegments(
+  sent: DraftSentenceView,
+  paraOffsetBase = 0,
+): EditSegment[] {
   const raw = sanitizeUiText(sent.raw_text).trim();
   if (raw) {
     const segs: EditSegment[] = [];
     const usedCiteIndexes = new Set<number>();
-    RAW_MARKER_RE.lastIndex = 0;
+    const markerRe = new RegExp(RAW_MARKER_SOURCE, "g");
     let cursor = 0;
+    let proseLen = paraOffsetBase;
     let match: RegExpExecArray | null;
-    while ((match = RAW_MARKER_RE.exec(raw)) !== null) {
-      if (match.index > cursor) {
-        segs.push({ kind: "text", text: raw.slice(cursor, match.index) });
+    while ((match = markerRe.exec(raw)) !== null) {
+      const beforeChunk = raw.slice(cursor, match.index);
+      if (beforeChunk) {
+        segs.push({ kind: "text", text: beforeChunk });
+        proseLen += beforeChunk.length;
       }
       const rawMarker = match[0];
+      const afterSlice = raw.slice(match.index + rawMarker.length, match.index + rawMarker.length + 24);
+      const beforeSlice = raw.slice(Math.max(0, match.index - 24), match.index);
       const { label, sourceId } = displayLabelForRawMarker(
         rawMarker,
         sent.citations,
@@ -787,6 +822,9 @@ export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[
           sourceId,
           paragraphIndex: sent.paragraph_index,
           sentenceIndex: sent.sentence_index,
+          anchorBefore: stripRawMarkers(beforeSlice).trim(),
+          anchorAfter: stripRawMarkers(afterSlice).trim(),
+          charOffset: proseLen,
         },
       });
       cursor = match.index + rawMarker.length;
@@ -814,6 +852,7 @@ export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[
   const segs: EditSegment[] = [];
   const matchedIndexes = new Set<number>();
   let cursor = 0;
+  let proseLen = paraOffsetBase;
 
   while (cursor < text.length) {
     let bestStart = -1;
@@ -836,13 +875,20 @@ export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[
       }
     }
     if (bestStart === -1 || !bestEntry) {
-      segs.push({ kind: "text", text: text.slice(cursor) });
+      const tail = text.slice(cursor);
+      segs.push({ kind: "text", text: tail });
+      proseLen += tail.length;
       break;
     }
     if (bestStart > cursor) {
-      segs.push({ kind: "text", text: text.slice(cursor, bestStart) });
+      const beforeChunk = text.slice(cursor, bestStart);
+      segs.push({ kind: "text", text: beforeChunk });
+      proseLen += beforeChunk.length;
     }
     matchedIndexes.add(bestEntry.idx);
+    const beforeSlice = text.slice(Math.max(0, bestStart - 24), bestStart).trim();
+    const afterStart = bestStart + bestEntry.target.length;
+    const afterSlice = text.slice(afterStart, afterStart + 24).trim();
     segs.push({
       kind: "cite",
       token: {
@@ -851,15 +897,19 @@ export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[
         sourceId: bestEntry.cite.source_id,
         paragraphIndex: sent.paragraph_index,
         sentenceIndex: sent.sentence_index,
+        anchorBefore: beforeSlice,
+        anchorAfter: afterSlice,
+        charOffset: proseLen,
       },
     });
-    cursor = bestStart + bestEntry.target.length;
+    cursor = afterStart;
   }
 
   const unmatched = sent.citations.filter((_c, idx) => !matchedIndexes.has(idx));
   if (unmatched.length > 0) {
     for (const cite of unmatched) {
       segs.push({ kind: "text", text: " " });
+      proseLen += 1;
       segs.push({
         kind: "cite",
         token: {
@@ -868,6 +918,9 @@ export function buildSentenceEditSegments(sent: DraftSentenceView): EditSegment[
           sourceId: cite.source_id,
           paragraphIndex: sent.paragraph_index,
           sentenceIndex: sent.sentence_index,
+          anchorBefore: text.slice(-24).trim(),
+          anchorAfter: "",
+          charOffset: proseLen,
         },
       });
     }
@@ -962,16 +1015,19 @@ export function createSectionEditorSurface(
   for (const para of payload.paragraphs) {
     const pEl = draftEl("p", "draft-edit-para");
     pEl.dataset.paraIndex = String(para.paragraph_index);
+    let paraProseOffset = 0;
     para.sentences.forEach((sent, sIdx) => {
       if (sIdx > 0) {
         pEl.appendChild(document.createTextNode(" "));
+        paraProseOffset += 1;
       }
-      const segs = buildSentenceEditSegments(sent);
+      const segs = buildSentenceEditSegments(sent, paraProseOffset);
       const container: HTMLElement =
         sent.notes.length > 0 ? draftEl("span", "draft-edit-flagged") : pEl;
       for (const seg of segs) {
         if (seg.kind === "text") {
           container.appendChild(document.createTextNode(seg.text));
+          paraProseOffset += seg.text.length;
         } else {
           initialTokens.push(seg.token);
           container.appendChild(createLockedCitationChip(seg.token));
@@ -1066,37 +1122,129 @@ export function serializeSectionEditorToMarkdown(editorEl: HTMLElement): string 
   return blocks.join("\n\n");
 }
 
-function countMarkerOccurrences(text: string, marker: string): number {
-  if (!marker) {
-    return 0;
+function extractRawMarkerTokens(markdown: string): string[] {
+  const markerRe = new RegExp(RAW_MARKER_SOURCE, "g");
+  const tokens: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = markerRe.exec(markdown)) !== null) {
+    tokens.push(match[0]);
   }
-  let count = 0;
-  let pos = 0;
-  while ((pos = text.indexOf(marker, pos)) !== -1) {
-    count += 1;
-    pos += marker.length;
-  }
-  return count;
+  return tokens;
 }
 
 export function findMissingLockedMarkers(
   initialTokens: readonly LockedCitationToken[],
   markdown: string,
 ): LockedCitationToken[] {
-  const expectedByMarker = new Map<string, LockedCitationToken[]>();
-  for (const tok of initialTokens) {
-    const list = expectedByMarker.get(tok.rawMarker) ?? [];
-    list.push(tok);
-    expectedByMarker.set(tok.rawMarker, list);
+  const presentCounts = new Map<string, number>();
+  for (const tok of extractRawMarkerTokens(markdown)) {
+    presentCounts.set(tok, (presentCounts.get(tok) ?? 0) + 1);
   }
   const missing: LockedCitationToken[] = [];
-  for (const [marker, toks] of expectedByMarker.entries()) {
-    const present = countMarkerOccurrences(markdown, marker);
-    if (present < toks.length) {
-      missing.push(...toks.slice(present));
+  for (const tok of initialTokens) {
+    const remaining = presentCounts.get(tok.rawMarker) ?? 0;
+    if (remaining > 0) {
+      presentCounts.set(tok.rawMarker, remaining - 1);
+    } else {
+      missing.push(tok);
     }
   }
   return missing;
+}
+
+function collectEditableTextNodes(root: HTMLElement): Node[] {
+  const out: Node[] = [];
+  const walk = (node: Node): void => {
+    if (node.nodeType === 3) {
+      out.push(node);
+      return;
+    }
+    if (node instanceof HTMLElement && node.classList.contains("draft-cite-chip")) {
+      return;
+    }
+    for (const child of Array.from(node.childNodes)) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function insertChipInTextNode(
+  textNode: Node,
+  splitIdx: number,
+  chip: HTMLSpanElement,
+): boolean {
+  const parent = textNode.parentNode;
+  if (!parent) {
+    return false;
+  }
+  const full = textNode.textContent ?? "";
+  const clamped = Math.max(0, Math.min(full.length, splitIdx));
+  const before = full.slice(0, clamped);
+  const after = full.slice(clamped);
+  const needsLeadSpace = before.length > 0 && !/\s$/.test(before);
+  const needsTrailSpace = after.length > 0 && !/^[\s,.;:!?)\]。，；：！？]/.test(after);
+  textNode.textContent = needsLeadSpace ? `${before} ` : before;
+  const nextSib = textNode.nextSibling;
+  parent.insertBefore(chip, nextSib);
+  if (after) {
+    parent.insertBefore(
+      document.createTextNode(needsTrailSpace ? ` ${after}` : after),
+      chip.nextSibling,
+    );
+  }
+  return true;
+}
+
+function insertTokenInParagraph(targetPara: HTMLElement, tok: LockedCitationToken): void {
+  const chip = createLockedCitationChip(tok);
+  const textNodes = collectEditableTextNodes(targetPara);
+
+  if (tok.anchorBefore) {
+    for (const tn of textNodes) {
+      const content = tn.textContent ?? "";
+      const idx = content.indexOf(tok.anchorBefore);
+      if (idx >= 0) {
+        if (insertChipInTextNode(tn, idx + tok.anchorBefore.length, chip)) {
+          return;
+        }
+      }
+    }
+  }
+  if (tok.anchorAfter) {
+    for (const tn of textNodes) {
+      const content = tn.textContent ?? "";
+      const idx = content.indexOf(tok.anchorAfter);
+      if (idx >= 0) {
+        if (insertChipInTextNode(tn, idx, chip)) {
+          return;
+        }
+      }
+    }
+  }
+  let seen = 0;
+  for (const tn of textNodes) {
+    const content = tn.textContent ?? "";
+    if (seen + content.length >= tok.charOffset) {
+      const localIdx = Math.max(0, tok.charOffset - seen);
+      if (insertChipInTextNode(tn, localIdx, chip)) {
+        return;
+      }
+    }
+    seen += content.length;
+  }
+  if (textNodes.length > 0) {
+    const lastNode = textNodes[textNodes.length - 1];
+    const lastText = lastNode.textContent ?? "";
+    const punctMatch = /([.!?。！？]+)\s*$/.exec(lastText);
+    const splitAt = punctMatch ? punctMatch.index : lastText.length;
+    if (insertChipInTextNode(lastNode, splitAt, chip)) {
+      return;
+    }
+  }
+  targetPara.appendChild(document.createTextNode(" "));
+  targetPara.appendChild(chip);
 }
 
 export function restoreMissingCitations(
@@ -1112,9 +1260,10 @@ export function restoreMissingCitations(
 
   for (const tok of missing) {
     const targetPara =
-      paras.find((p) => Number(p.dataset.paraIndex) === tok.paragraphIndex) ?? fallbackPara;
-    targetPara.appendChild(document.createTextNode(" "));
-    targetPara.appendChild(createLockedCitationChip(tok));
+      paras.find((p) => Number(p.dataset.paraIndex) === tok.paragraphIndex) ??
+      paras[tok.paragraphIndex - 1] ??
+      fallbackPara;
+    insertTokenInParagraph(targetPara, tok);
   }
 }
 
@@ -1131,6 +1280,7 @@ export interface DraftRenderCallbacks {
   editDirty: boolean;
   discardConfirmOpen: boolean;
   citeGuardMessage: string | null;
+  canRestoreCitations: boolean;
   editError: string | null;
   annotationsOutdated: boolean;
   proseFont: DraftProseFont;
@@ -1390,6 +1540,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     editDirty,
     discardConfirmOpen,
     citeGuardMessage,
+    canRestoreCitations,
     editError,
     annotationsOutdated,
     proseFont,
@@ -1661,15 +1812,17 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
       guard.setAttribute("role", "alert");
       guard.appendChild(draftEl("p", "draft-cite-guard-text", citeGuardMessage));
       const guardActions = draftEl("div", "draft-cite-guard-actions");
-      const restoreBtn = draftEl(
-        "button",
-        "btn btn-compact btn-secondary",
-        t(lang, "draft.restoreCitations"),
-      );
-      restoreBtn.type = "button";
-      restoreBtn.dataset.action = "draft-restore-citations";
-      restoreBtn.addEventListener("click", () => opts.onRestoreCitations());
-      guardActions.appendChild(restoreBtn);
+      if (canRestoreCitations) {
+        const restoreBtn = draftEl(
+          "button",
+          "btn btn-compact btn-secondary",
+          t(lang, "draft.restoreCitations"),
+        );
+        restoreBtn.type = "button";
+        restoreBtn.dataset.action = "draft-restore-citations";
+        restoreBtn.addEventListener("click", () => opts.onRestoreCitations());
+        guardActions.appendChild(restoreBtn);
+      }
       if (canSendMessage) {
         const askGuardBtn = draftEl("button", "btn-text", t(lang, "draft.askInChat"));
         askGuardBtn.type = "button";
@@ -1677,7 +1830,9 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         askGuardBtn.addEventListener("click", () => opts.onAskCiteGuard());
         guardActions.appendChild(askGuardBtn);
       }
-      guard.appendChild(guardActions);
+      if (guardActions.childNodes.length > 0) {
+        guard.appendChild(guardActions);
+      }
       editWrap.appendChild(guard);
     }
 

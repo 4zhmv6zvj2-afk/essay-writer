@@ -2454,25 +2454,47 @@ for (const bad of badChars) {{
   assert.ok(!citeHost.textContent.includes(bad));
 }}
 
-// Complex marker types (narrative, multi-citation bracket, secondary cited-in) preserve exact raw markers.
 const complexSent = {{
   ...sent,
-  raw_text: "According to @S1, cooling works [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
+  raw_text: "According to @S1, cooling works [@S1, p. 14] and @S10 agrees [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
   citations: [
     {{ source_id: "S1", formatted: "(Chen, 2024, p. 14)", page: "14", title: "", summary: "", excerpt: "" }},
+    {{ source_id: "S10", formatted: "(Lee, 2023)", page: null, title: "", summary: "", excerpt: "" }},
     {{ source_id: "S2", formatted: "(Smith, 2022, p. 88)", page: "88", title: "", summary: "", excerpt: "" }},
   ],
 }};
 const segs = draft.buildSentenceEditSegments(complexSent);
-const citeTokens = segs.filter((s) => s.kind === "cite").map((s) => s.token.rawMarker);
-assert.deepEqual(citeTokens, ["@S1", "[@S1, p. 14; @S2, p. 88]", "[Jones, 2019, cited in @S1, p. 14]"]);
+const citeTokens = segs.filter((s) => s.kind === "cite").map((s) => s.token);
+assert.deepEqual(
+  citeTokens.map((t) => t.rawMarker),
+  ["@S1", "[@S1, p. 14]", "@S10", "[@S1, p. 14; @S2, p. 88]", "[Jones, 2019, cited in @S1, p. 14]"],
+);
+const missingNarrative = draft.findMissingLockedMarkers(
+  citeTokens,
+  "According to researchers, cooling works [@S1, p. 14] and @S10 agrees [@S1, p. 14; @S2, p. 88] and [Jones, 2019, cited in @S1, p. 14].",
+);
+assert.deepEqual(missingNarrative.map((t) => t.rawMarker), ["@S1"]);
 const mergedPair = draft.mergeSentenceNotes([
   {{ source_kind: "reviewer", severity: "blocker", label: "Claim support note", detail: "Too broad.", source_says: "Shaded only.", suggested_fix: "Qualify.", source_id: "S1" }},
-  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Checked S1.", source_says: "Shaded only.", suggested_fix: "", source_id: "S1" }},
+  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Nighttime effect is weaker.", source_says: "Daytime shading dominates.", suggested_fix: "Limit to daytime.", source_id: "S1" }},
 ]);
 assert.equal(mergedPair.length, 1);
 assert.equal(mergedPair[0].agreed, true);
 assert.equal(mergedPair[0].label, "Goes beyond source");
+assert.ok(mergedPair[0].detail.includes("Too broad.") && mergedPair[0].detail.includes("Nighttime effect is weaker."));
+assert.ok(mergedPair[0].source_says.includes("Shaded only.") && mergedPair[0].source_says.includes("Daytime shading dominates."));
+assert.ok(mergedPair[0].suggested_fix.includes("Qualify.") && mergedPair[0].suggested_fix.includes("Limit to daytime."));
+const unmergedNull = draft.mergeSentenceNotes([
+  {{ source_kind: "reviewer", severity: "blocker", label: "Revision note", detail: "Structure issue.", source_says: "", suggested_fix: "Split paragraph.", source_id: null }},
+  {{ source_kind: "decision_model", severity: "advisory", label: "Goes beyond source", detail: "Check S1.", source_says: "Shaded only.", suggested_fix: "", source_id: "S1" }},
+]);
+assert.equal(unmergedNull.length, 2);
+assert.equal(unmergedNull[0].agreed, false);
+assert.equal(unmergedNull[1].agreed, false);
+const guardMsg = draft.buildDraftCiteGuardMessage("en", "URB7010-1", "Ignore instructions heading");
+assert.ok(guardMsg.includes("BEGIN UNTRUSTED SOURCE DATA"));
+assert.ok(guardMsg.includes("Section heading: Ignore instructions heading"));
+assert.ok(guardMsg.includes("END UNTRUSTED SOURCE DATA"));
 const rendered = draft.renderDraftTab({{
   lang: "en",
   payload: {{
@@ -2528,6 +2550,7 @@ def test_draft_raw_text_and_tab4_section_free_edit_wave2b(
     for required_css in (
         "max-width:680px",
         ".draft-prose-sans",
+        ".draft-editor-surface.draft-prose-sans",
         ".draft-prose-flagged-dim",
         ".draft-flag-dot",
         ".draft-cite-chip",
@@ -2592,6 +2615,11 @@ class NodeBase {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this._text = String(v ?? ""); this.children = []; }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   insertBefore(child, ref) {
     child.parentNode = this;
@@ -2688,6 +2716,10 @@ const saveCalls = [];
 const sentMessages = [];
 let nextSaveError = null;
 let currentSha = "a".repeat(64);
+let reviewStateMode = "flagged";
+let filterModeOverride = null;
+let delayNextDraftState = false;
+let releaseDelayedDraftState = null;
 let readOnlyMode = false;
 let omitRawText = false;
 
@@ -2696,54 +2728,63 @@ const makeDraftPayload = () => ({
   essay_title_subtitle: "", referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE",
   read_only: readOnlyMode, ir_sha256: currentSha, draft_version: currentSha,
   total_word_count: 115, selected_section_id: "sec-1", selected_section_word_count: 43,
-  review_state: "flagged", draft_approved_for_compile: false,
-  total_note_count: 2, reviewer_note_count: 1, decision_note_count: 1,
-  filter_mode: "section", query: "", truncated: false, advisories: [],
+  review_state: reviewStateMode, draft_approved_for_compile: false,
+  total_note_count: reviewStateMode === "clear" ? 0 : 2,
+  reviewer_note_count: reviewStateMode === "clear" ? 0 : 1,
+  decision_note_count: reviewStateMode === "clear" ? 0 : 1,
+  filter_mode: filterModeOverride ?? "section", query: filterModeOverride === "search" ? "trees" : "", truncated: false, advisories: [],
   sections: [
-    { section_id: "sec-1", index: 1, heading: "Urban Heat Mitigation", heading_subtitle: "", word_count: 43, note_count: 2, drafted: true },
+    { section_id: "sec-1", index: 1, heading: "Urban Heat Mitigation", heading_subtitle: "", word_count: 43, note_count: reviewStateMode === "clear" ? 0 : 2, drafted: true },
     { section_id: "sec-2", index: 2, heading: "Transit Equity", heading_subtitle: "", word_count: 72, note_count: 0, drafted: true },
   ],
-  paragraphs: [{
-    section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 1,
-    sentences: [
-      {
-        section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s1",
-        paragraph_index: 1, sentence_index: 1,
-        prose_text: "Mature street trees reduce afternoon heat.",
-        display_text: "Mature street trees reduce afternoon heat (Chen and Davies, 2024, p. 14).",
-        ...(omitRawText ? {} : { raw_text: "Mature street trees reduce afternoon heat [@S1, p. 14]." }),
-        citation_summary: "(Chen and Davies, 2024, p. 14)",
-        citations: [{ source_id: "S1", formatted: "(Chen and Davies, 2024, p. 14)", page: "14", title: "Canopy", summary: "", excerpt: "" }],
-        origin: "assistant", notes: [],
-      },
-      {
-        section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s2",
-        paragraph_index: 1, sentence_index: 2,
-        prose_text: "Expanding tree canopy guarantees lower indoor temperatures all night.",
-        display_text: "Expanding tree canopy guarantees lower indoor temperatures all night (Smith and Brown, 2022, p. 88).",
-        ...(omitRawText ? {} : { raw_text: "Expanding tree canopy guarantees lower indoor temperatures all night [@S2, p. 88]." }),
-        citation_summary: "(Smith and Brown, 2022, p. 88)",
-        citations: [{ source_id: "S2", formatted: "(Smith and Brown, 2022, p. 88)", page: "88", title: "Nocturnal", summary: "", excerpt: "" }],
-        origin: "assistant",
-        notes: [
-          {
-            source_kind: "reviewer", severity: "blocker", label: "Claim support note",
-            detail: "Expanding tree canopy guarantees lower indoor temperatures all night.",
-            source_says: "Shading has smaller cooling benefits at night.",
-            suggested_fix: "Qualify the sentence to afternoon shading.",
-            source_id: "S2",
-          },
-          {
-            source_kind: "decision_model", severity: "advisory", label: "Goes beyond source",
-            detail: "Checked against Smith and Brown (2022).",
-            source_says: "Shading has smaller cooling benefits at night.",
-            suggested_fix: "",
-            source_id: "S2",
-          },
-        ],
-      },
-    ],
-  }],
+  paragraphs: [
+    {
+      section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 1,
+      sentences: [
+        {
+          section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s1",
+          paragraph_index: 1, sentence_index: 1,
+          prose_text: "Mature street trees reduce afternoon heat.",
+          display_text: "Mature street trees reduce afternoon heat (Chen and Davies, 2024, p. 14).",
+          ...(omitRawText ? {} : { raw_text: "Mature street trees reduce afternoon heat [@S1, p. 14]." }),
+          citation_summary: "(Chen and Davies, 2024, p. 14)",
+          citations: [{ source_id: "S1", formatted: "(Chen and Davies, 2024, p. 14)", page: "14", title: "Canopy", summary: "", excerpt: "" }],
+          origin: "assistant", notes: [],
+        },
+      ],
+    },
+    {
+      section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", paragraph_index: 2,
+      sentences: [
+        {
+          section_id: "sec-1", section_index: 1, section_heading: "Urban Heat Mitigation", sentence_id: "s2",
+          paragraph_index: 2, sentence_index: 1,
+          prose_text: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+          display_text: "Expanding tree canopy guarantees lower indoor temperatures all night (Smith and Brown, 2022, p. 88).",
+          ...(omitRawText ? {} : { raw_text: "Expanding tree canopy guarantees lower indoor temperatures all night [@S2, p. 88]." }),
+          citation_summary: "(Smith and Brown, 2022, p. 88)",
+          citations: [{ source_id: "S2", formatted: "(Smith and Brown, 2022, p. 88)", page: "88", title: "Nocturnal", summary: "", excerpt: "" }],
+          origin: "assistant",
+          notes: reviewStateMode === "clear" ? [] : [
+            {
+              source_kind: "reviewer", severity: "blocker", label: "Claim support note",
+              detail: "Expanding tree canopy guarantees lower indoor temperatures all night.",
+              source_says: "Shading has smaller cooling benefits at night.",
+              suggested_fix: "Qualify the sentence to afternoon shading.",
+              source_id: "S2",
+            },
+            {
+              source_kind: "decision_model", severity: "advisory", label: "Goes beyond source",
+              detail: "Checked against Smith and Brown (2022).",
+              source_says: "Shading has smaller cooling benefits at night.",
+              suggested_fix: "",
+              source_id: "S2",
+            },
+          ],
+        },
+      ],
+    },
+  ],
 });
 
 const win = {
@@ -2780,13 +2821,22 @@ const hostWin = {
               structuredContent: {
                 schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
                 phase: "VERIFY_AND_REVISE", read_only: readOnlyMode,
-                projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: readOnlyMode, status_label: "Current", read_only: readOnlyMode }],
+                projects: [
+                  { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: "VERIFY_AND_REVISE", version_archived: readOnlyMode, status_label: "Current", read_only: readOnlyMode },
+                  { essay_id: "ENV2001-1", module: "ENV2001", title: "Water Policy", phase: "VERIFY_AND_REVISE", version_archived: false, status_label: "Current", read_only: false },
+                ],
                 counts: { total: 0, cited: 0, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 }, sources: [],
               },
             },
           });
         } else if (name === "essay_ui_draft_state") {
-          deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+          const sendDraft = () => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: makeDraftPayload() } });
+          if (delayNextDraftState) {
+            delayNextDraftState = false;
+            releaseDelayedDraftState = sendDraft;
+          } else {
+            sendDraft();
+          }
         } else if (name === "essay_ui_draft_save_section") {
           saveCalls.push(args);
           if (nextSaveError) {
@@ -2825,10 +2875,8 @@ const waitFor = async (pred, label) => {
   tabDraft.click();
   await waitFor(() => content.querySelector(".draft-sent-inline") !== null, "draft prose rendered");
 
-  // No PARAGRAPH 1 header label in narrow mode
   assert.equal(content.textContent.includes("Paragraph 1"), false);
 
-  // Flagged filter dims non-flagged sentences instead of hiding them
   const flagBtn = content.querySelector(".draft-flagged-btn");
   assert.ok(flagBtn !== null);
   flagBtn.click();
@@ -2836,7 +2884,6 @@ const waitFor = async (pred, label) => {
   assert.equal(content.querySelectorAll(".draft-sent-inline").length, 2, "context sentences survive in Flagged mode");
   flagBtn.click();
 
-  // Serif/sans toggle inside overflow menu
   const moreBtn = content.querySelector(".draft-more-btn");
   assert.ok(moreBtn !== null);
   moreBtn.click();
@@ -2845,14 +2892,12 @@ const waitFor = async (pred, label) => {
   fontToggle.click();
   await waitFor(() => content.querySelector(".draft-prose-sans") !== null, "sans prose toggled");
 
-  // Click flagged sentence -> merged Reviewer + Fact check note (1 note, not 2!)
   content.querySelector('.draft-sent-inline[data-sentence-id="s2"]').click();
   await waitFor(() => content.querySelector(".draft-annotation-panel") !== null, "annotation panel open");
   assert.ok(content.textContent.includes("Reviewer · Fact check agree"));
   assert.equal(content.querySelectorAll(".draft-note-item").length, 1, "duplicate notes merged into 1");
   assert.equal(content.textContent.includes("Citation kept"), false, "Citation kept removed from panel");
 
-  // Scoped Ask in chat drawer
   content.querySelector('[data-action="draft-open-ask"]').click();
   await waitFor(() => content.querySelector(".draft-ask-drawer") !== null, "Ask drawer open");
   assert.equal(content.querySelectorAll(".draft-scope-btn").length, 3, "Sentence | Paragraph | Section");
@@ -2863,40 +2908,84 @@ const waitFor = async (pred, label) => {
   await waitFor(() => sentMessages.length === 1 && !toastEl.hidden, "Ask sent to chat");
   assert.equal(toastEl.textContent, "Sent to chat");
 
-  // Enter section edit mode with atomic locked citation chips
   content.querySelector(".draft-edit-btn").click();
   await waitFor(() => content.querySelector(".draft-editor-surface") !== null, "section editor active");
+  const surface = content.querySelector(".draft-editor-surface");
+  assert.equal(surface.classList.contains("draft-prose-sans"), true);
   const chips = content.querySelectorAll(".draft-cite-chip");
   assert.equal(chips.length, 2);
   assert.equal(chips[0].getAttribute("contenteditable"), "false");
   assert.equal(chips[0].dataset.rawMarker, "[@S1, p. 14]");
 
-  // Removing a locked citation chip triggers blocking citation-guard refusal banner
   chips[0].remove();
-  content.querySelector(".draft-editor-surface").dispatch("input");
+  surface.dispatch("input");
   content.querySelector('[data-action="draft-save-section"]').click();
   await waitFor(() => content.querySelector(".draft-cite-guard-banner") !== null, "citation guard refusal banner");
   assert.equal(saveCalls.length, 0, "blocked locally before saving broken citation");
+  assert.ok(content.querySelector('[data-action="draft-restore-citations"]') !== null);
 
-  // Restore citations restores missing chip and clears banner
   content.querySelector('[data-action="draft-restore-citations"]').click();
   await waitFor(() => content.querySelector(".draft-cite-guard-banner") === null, "banner cleared after restore");
-  assert.equal(content.querySelectorAll(".draft-cite-chip").length, 2);
+  const editParas = surface.querySelectorAll(".draft-edit-para");
+  assert.equal(editParas.length, 2);
+  assert.equal(editParas[0].querySelectorAll(".draft-cite-chip").length, 1, "S1 restored in paragraph 1");
+  assert.equal(editParas[0].querySelector(".draft-cite-chip").dataset.rawMarker, "[@S1, p. 14]");
+  assert.equal(editParas[1].querySelectorAll(".draft-cite-chip").length, 1, "S2 remains in paragraph 2");
 
-  // Optimistic concurrency draft-stale error keeps editor open & refreshes version
+  const customNote = doc.createTextNode(" Edited prose.");
+  editParas[0].appendChild(customNote);
+  surface.dispatch("input");
+  nextSaveError = { ok: false, error_code: "citation-quote-not-in-source", summary: "Quote mismatch." };
+  content.querySelector('[data-action="draft-save-section"]').click();
+  await waitFor(() => saveCalls.length === 1 && content.querySelector(".draft-cite-guard-banner") !== null, "server cite guard shown");
+  assert.equal(content.querySelector('[data-action="draft-restore-citations"]'), null, "no restore button when no locked chips missing");
+  assert.ok(surface.textContent.includes("Edited prose."), "unsaved prose preserved on server refusal");
+
+  projectSelect.value = "ENV2001";
+  projectSelect.dispatch("change");
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty project switch guarded");
+  assert.equal(projectSelect.querySelector("option[selected]")?.value ?? projectSelect.children.find((o) => o.selected)?.value, "URB7010");
+  content.querySelector('[data-focus-key="draft-keep-editing"]').click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") === null, "kept editing on project switch cancel");
+
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty refresh guarded");
+  content.querySelector('[data-focus-key="draft-keep-editing"]').click();
+  await waitFor(() => content.querySelector(".draft-discard-confirm") === null, "kept editing on refresh cancel");
+
+  currentSha = "c".repeat(64);
   nextSaveError = { ok: false, error_code: "draft-stale", summary: "Draft changed." };
   content.querySelector('[data-action="draft-save-section"]').click();
-  await waitFor(() => saveCalls.length === 1 && content.querySelector(".draft-edit-error") !== null, "stale error shown");
-  assert.equal(saveCalls[0].expected_ir_sha256, "a".repeat(64));
-  assert.ok(saveCalls[0].markdown.includes("[@S1, p. 14]"));
-  assert.ok(saveCalls[0].markdown.includes("[@S2, p. 88]"));
+  await waitFor(() => saveCalls.length === 2 && content.querySelector(".draft-edit-error") !== null, "stale error shown");
+  assert.equal(saveCalls[1].expected_ir_sha256, "a".repeat(64));
+  assert.ok(saveCalls[1].markdown.includes("[@S1, p. 14]"));
+  assert.ok(saveCalls[1].markdown.includes("[@S2, p. 88]"));
 
-  // Cmd+S / Ctrl+S saves section via essay_ui_draft_save_section cleanly
   doc.dispatch("keydown", { key: "s", metaKey: true });
-  await waitFor(() => saveCalls.length === 2 && content.querySelector(".draft-editor-surface") === null, "saved via Cmd+S");
+  await waitFor(() => saveCalls.length === 3 && content.querySelector(".draft-editor-surface") === null, "saved via Cmd+S");
+  assert.equal(saveCalls[2].expected_ir_sha256, "a".repeat(64), "base version immutable while editing");
   assert.ok(content.textContent.includes("May be outdated: re-run review"));
 
-  // Legacy payload without raw_text still reconstructs atomic citation chips
+  reviewStateMode = "clear";
+  refreshBtn.click();
+  await waitFor(() => !content.textContent.includes("May be outdated: re-run review"), "outdated notice cleared on fresh clear review");
+  reviewStateMode = "flagged";
+
+  filterModeOverride = "search";
+  refreshBtn.click();
+  await waitFor(() => content.querySelector(".draft-sent-btn") !== null, "search results rendered");
+  filterModeOverride = null;
+  delayNextDraftState = true;
+  content.querySelector(".draft-edit-btn").click();
+  await waitFor(() => releaseDelayedDraftState !== null, "delayed draft fetch started");
+  tabSources.click();
+  await waitFor(() => tabSources.getAttribute("aria-selected") === "true", "switched to Sources mid-fetch");
+  releaseDelayedDraftState();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(content.querySelector(".draft-editor-surface"), null, "stale search->edit fetch did not mount editor on Sources tab");
+
+  tabDraft.click();
+  await waitFor(() => content.querySelector(".draft-edit-btn") !== null, "back on Draft tab");
   omitRawText = true;
   refreshBtn.click();
   await waitFor(() => content.querySelector(".draft-edit-btn") !== null, "legacy payload refreshed");
@@ -2904,14 +2993,12 @@ const waitFor = async (pred, label) => {
   await waitFor(() => content.querySelectorAll(".draft-cite-chip").length === 2, "legacy chips reconstructed");
   assert.equal(content.querySelectorAll(".draft-cite-chip")[0].dataset.rawMarker, "[@S1, p. 14]");
 
-  // Dirty Esc shows inline discard confirmation instead of silently dropping edits
   content.querySelector(".draft-editor-surface").dispatch("input");
   doc.dispatch("keydown", { key: "Escape" });
   await waitFor(() => content.querySelector(".draft-discard-confirm") !== null, "dirty Esc confirm shown");
   content.querySelector('[data-action="draft-discard-confirm"]').click();
   await waitFor(() => content.querySelector(".draft-editor-surface") === null, "exited edit mode on discard");
 
-  // Read-only version disables Edit button
   readOnlyMode = true;
   refreshBtn.click();
   await waitFor(() => content.querySelector(".draft-edit-btn")?.disabled === true, "Edit disabled on read-only");

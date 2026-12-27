@@ -1008,38 +1008,6 @@ function buildHostHtml(fixtures) {
             }
             return { isError: false, structuredContent: updated };
           }
-          if (name === "essay_ui_draft_edit_sentence") {
-            editCounter += 1;
-            const nextSha = String(editCounter).padStart(64, "c");
-            const targetSec = safeArgs.section_id === "sec-2" ? liveDraftSec2 : liveDraftSec1;
-            const nextParas = targetSec.paragraphs.map((para) =>
-              Object.assign({}, para, {
-                sentences: para.sentences.map((sent) => {
-                  if (sent.sentence_id !== safeArgs.sentence_id) return sent;
-                  const newProse = String(safeArgs.text || sent.prose_text);
-                  const displayText = sent.citation_summary
-                    ? newProse.replace(/\.$/, "") + " " + sent.citation_summary + "."
-                    : newProse;
-                  return Object.assign({}, sent, {
-                    prose_text: newProse,
-                    display_text: displayText,
-                    origin: "student",
-                  });
-                }),
-              }),
-            );
-            const updated = Object.assign({}, targetSec, {
-              ir_sha256: nextSha,
-              draft_version: nextSha,
-              paragraphs: nextParas,
-            });
-            if (safeArgs.section_id === "sec-2") {
-              liveDraftSec2 = updated;
-            } else {
-              liveDraftSec1 = updated;
-            }
-            return { isError: false, structuredContent: updated };
-          }
           if (name === "essay_ui_delete_archived") {
             if (
               safeArgs.essay_id === "ARC7020-1" &&

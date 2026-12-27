@@ -2258,7 +2258,11 @@ body {
   line-height: 1.45;
 }
 
-.ws-source-prefix,
+.ws-source-prefix {
+  color: var(--ui-text-tertiary);
+  margin-right: 4px;
+}
+
 .ws-source-sep {
   color: var(--ui-text-tertiary);
 }
@@ -3035,6 +3039,12 @@ body {
 .draft-editor-surface:focus-visible {
   outline: 2px solid var(--ui-ring-primary);
   outline-offset: 2px;
+}
+
+.draft-editor-surface.draft-prose-sans {
+  font-family: var(--ui-font-sans);
+  font-size: 15.5px;
+  line-height: 26px;
 }
 
 .draft-edit-para {

@@ -1738,6 +1738,8 @@ def test_compiled_sources_html_tab3_writing_sheet_wave2b(tmp_path: Path) -> None
 
     for required_css in (
         ".ws-point",
+        ".ws-source-prefix",
+        "margin-right:4px",
         ".ws-source-link",
         ".ws-word-menu",
         ".ws-footer",
@@ -1883,10 +1885,17 @@ function runScenario(canMessage) {
 
     const winListeners = new Map();
     const sentMessages = [];
-    const autosaveCalls = [];
-    let failNextAutosave = false;
+    const wsCalls = [];
+    const scheduledDelays = [];
+    let failNextAction = null;
+    let delayNextSave = false;
+    let releaseDelayedSave = null;
+    const trackedSetTimeout = (fn, ms, ...rest) => {
+      scheduledDelays.push(ms);
+      return setTimeout(fn, ms, ...rest);
+    };
     const win = {
-      document: doc, innerWidth: 440, innerHeight: 800, setTimeout, clearTimeout,
+      document: doc, innerWidth: 440, innerHeight: 800, setTimeout: trackedSetTimeout, clearTimeout,
       matchMedia: () => ({ matches: false }),
       requestAnimationFrame: (cb) => setTimeout(cb, 0), cancelAnimationFrame: clearTimeout, scrollBy() {},
       addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
@@ -1908,7 +1917,7 @@ function runScenario(canMessage) {
     const wsPayload = {
       schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
       phase: "MICRO_SHEET_AND_DRAFTING", read_only: false, plan_approved: true, can_edit: true,
-      writing_sheet_status: "pending", recommended_points: 2, target_words: 2000, has_draft: false,
+      writing_sheet_status: canMessage ? "pending" : "imported", recommended_points: 2, target_words: 2000, has_draft: false,
       saved_note_count: 0, total_note_words: 0,
       points: [
         {
@@ -1939,14 +1948,28 @@ function runScenario(canMessage) {
             if (name === "essay_ui_sources_state") {
               deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: sourcesPayload } });
             } else if (name === "essay_ui_writing_sheet") {
-              if (args.action === "autosave") {
-                autosaveCalls.push(args);
-                if (failNextAutosave) {
-                  failNextAutosave = false;
-                  deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [], structuredContent: {} } });
-                  return;
+              if (args.action === "autosave" || args.action === "save" || args.action === "skip") {
+                wsCalls.push(args);
+                const finish = () => {
+                  if (failNextAction === args.action) {
+                    failNextAction = null;
+                    deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [], structuredContent: {} } });
+                    return;
+                  }
+                  const nextStatus = args.action === "skip" ? "skipped" : "imported";
+                  const noteById = new Map((args.notes || []).map((n) => [n.section_id, n.text]));
+                  const updatedPoints = wsPayload.points.map((pt) => ({
+                    ...pt,
+                    note_text: noteById.has(pt.section_id) ? noteById.get(pt.section_id) : pt.note_text,
+                  }));
+                  deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: { ...wsPayload, points: updatedPoints, writing_sheet_status: nextStatus } } });
+                };
+                if (args.action === "save" && delayNextSave) {
+                  delayNextSave = false;
+                  releaseDelayedSave = finish;
+                } else {
+                  finish();
                 }
-                deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: { ...wsPayload, writing_sheet_status: "imported" } } });
                 return;
               }
               deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: wsPayload } });
@@ -1980,15 +2003,18 @@ function runScenario(canMessage) {
       assert.equal(content.querySelector(".ws-card"), null);
       assert.ok(content.querySelector(".ws-footer") !== null);
 
-      // Word menu visibility depends on canSendMessage
       const wordBtn = content.querySelector('[data-focus-key="ws-word-btn"]');
       if (canMessage) {
         assert.ok(wordBtn !== null);
+        const taPreWord = content.querySelector(".ws-textarea");
+        taPreWord.value = "Draft note before Word handoff.";
+        taPreWord.dispatch("input");
         wordBtn.click();
         const wordMenu = content.querySelector("#ws-word-menu");
         assert.ok(wordMenu !== null && !wordMenu.hidden);
         wordMenu.querySelector('[data-action="ws-open-word"]').click();
-        await waitFor(() => sentMessages.length === 1 && !toastEl.hidden, "Open in Word sent");
+        await waitFor(() => sentMessages.length === 1 && !toastEl.hidden && wsCalls.length === 1, "Open in Word flushed autosave and sent");
+        assert.equal(wsCalls[0].action, "autosave");
         assert.equal(toastEl.textContent, "Sent to chat");
 
         wordBtn.click();
@@ -1996,14 +2022,14 @@ function runScenario(canMessage) {
         await waitFor(() => sentMessages.length === 2, "Import from Word sent");
       } else {
         assert.equal(wordBtn, null);
+        assert.ok(scheduledDelays.includes(3000), "initial imported load schedules 3s Saved relax timer");
       }
 
-      // Failed autosave shows plain-text error + Retry link, clicking Retry succeeds
+      const callsBeforeJump = wsCalls.length;
       const ta = content.querySelector(".ws-textarea");
-      failNextAutosave = true;
+      failNextAction = "autosave";
       ta.value = "Afternoon shade first.";
       ta.dispatch("input");
-      // Clicking a source link jumps to Tab 2 and expands that source AND flushes pending autosave
       const s2Link = content.querySelector('.ws-source-link[data-source-id="S2"]');
       assert.ok(s2Link !== null);
       s2Link.click();
@@ -2013,13 +2039,41 @@ function runScenario(canMessage) {
           content.querySelector('.source-row[data-source-id="S2"]')?.querySelector(".source-row-body") !== null,
         "jumped to Tab 2 and expanded S2",
       );
-      await waitFor(() => autosaveCalls.length === 1, "flushed pending autosave on tab switch");
+      await waitFor(() => wsCalls.length === callsBeforeJump + 1, "flushed pending autosave on tab switch");
 
-      // Back to Writing Sheet: failed status shows Retry button
       tabWritingSheet.click();
       await waitFor(() => content.querySelector(".ws-retry-btn") !== null, "Retry link visible after failed autosave");
       content.querySelector(".ws-retry-btn").click();
-      await waitFor(() => autosaveCalls.length === 2 && content.querySelector("#ws-status-text").textContent.includes("Saved"), "Retry succeeded");
+      await waitFor(() => wsCalls.length === callsBeforeJump + 2 && content.querySelector("#ws-status-text").textContent.includes("Saved"), "Retry succeeded");
+      assert.equal(wsCalls[wsCalls.length - 1].action, "autosave");
+
+      const findSaveBtn = () => content.querySelectorAll("button").find((b) => b.textContent === "Save notes" || b.textContent === "Save & start drafting");
+      const saveBtn = findSaveBtn();
+      assert.ok(saveBtn !== null);
+      failNextAction = "save";
+      saveBtn.click();
+      await waitFor(() => content.querySelector(".ws-retry-btn") !== null, "Retry visible after failed Save");
+      assert.equal(wsCalls[wsCalls.length - 1].action, "save");
+      content.querySelector(".ws-retry-btn").click();
+      await waitFor(
+        () => wsCalls.filter((c) => c.action === "save").length === 2 && findSaveBtn() && !findSaveBtn().disabled,
+        "Retry replayed save action and finished",
+      );
+
+      delayNextSave = true;
+      findSaveBtn().click();
+      await waitFor(() => releaseDelayedSave !== null, "delayed save in flight");
+      const taDuringSave = content.querySelector(".ws-textarea");
+      taDuringSave.value = "Typed during save.";
+      taDuringSave.dispatch("input");
+      releaseDelayedSave();
+      await waitFor(
+        () => {
+          const btnAfter = findSaveBtn();
+          return btnAfter && !btnAfter.disabled && wsCalls[wsCalls.length - 1].action === "autosave";
+        },
+        "wsBusy cleared and queued autosave flushed after in-flight edit",
+      );
 
       resolve();
     })().catch(reject);

@@ -261,7 +261,7 @@ export function applyStatusText(
   }
   if (state === "saved_fresh") {
     statusEl.hidden = false;
-    statusEl.textContent = t(lang, "ws.statusSavedCheck");
+    statusEl.textContent = `✓ ${t(lang, "ws.statusSaved")}`;
     return;
   }
   if (state === "saved_relaxed") {
@@ -278,7 +278,7 @@ export function applyStatusText(
   }
   if (payload.writing_sheet_status === "imported") {
     statusEl.hidden = false;
-    statusEl.textContent = t(lang, "ws.statusSavedCheck");
+    statusEl.textContent = `✓ ${t(lang, "ws.statusSaved")}`;
     return;
   }
   statusEl.hidden = true;
@@ -419,7 +419,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
 
     if (pt.sources.length > 0) {
       const srcRow = wsEl("div", "ws-source-links");
-      srcRow.appendChild(wsEl("span", "ws-source-prefix", `${t(lang, "ws.sourcesPrefix")} `));
+      srcRow.appendChild(wsEl("span", "ws-source-prefix", t(lang, "ws.sourcesPrefix")));
       pt.sources.forEach((src, idx) => {
         if (idx > 0) {
           srcRow.appendChild(wsEl("span", "ws-source-sep", " · "));

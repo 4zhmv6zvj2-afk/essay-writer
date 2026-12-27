@@ -2606,6 +2606,11 @@ class NodeBase {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this._text = String(v ?? ""); this.children = []; }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
@@ -3345,6 +3350,11 @@ class NodeBase {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this._text = String(v ?? ""); this.children = []; }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
@@ -3777,6 +3787,11 @@ class NodeBase {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this._text = String(v ?? ""); this.children = []; }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
@@ -3948,7 +3963,6 @@ const waitFor = async (pred, label) => {
   tabSources.click();
   await waitFor(() => content.querySelectorAll(".source-row").length === 2, "2 hairline source rows rendered");
 
-  // Segmented filter + Copy list
   assert.ok(filterRow.querySelector(".segmented-control") !== null);
   const copyListBtn = filterRow.querySelector(".copy-list-btn");
   assert.ok(copyListBtn !== null);
@@ -3956,29 +3970,43 @@ const waitFor = async (pred, label) => {
   await waitFor(() => copiedTexts.length === 1 && copyListBtn.textContent.includes("Copied"), "Copy list feedback");
   assert.ok(copiedTexts[0].includes("Chen, L. and Davies, O."));
   assert.ok(copiedTexts[0].includes("Smith, A. and Brown, B."));
+  const firstAnnouncement = srLive.textContent;
+  assert.ok(firstAnnouncement.includes("Copied"));
+  copyListBtn.click();
+  await waitFor(
+    () => copiedTexts.length === 2 && srLive.textContent !== firstAnnouncement,
+    "Second Copy list click re-announces",
+  );
   assert.ok(srLive.textContent.includes("Copied"));
+  assert.notEqual(srLive.textContent, firstAnnouncement);
 
-  // Accordion at narrow (<600px): opening S2 collapses S1
   const rows = content.querySelectorAll(".source-row");
   assert.equal(rows[0].querySelector(".source-row-body") !== null, true, "S1 initially expanded");
   assert.equal(rows[1].querySelector(".source-row-body"), null, "S2 initially collapsed");
   assert.ok(rows[0].querySelector(".source-ref-block") !== null, "Reference always visible when expanded");
 
-  // Copy single reference
   const copyRefBtn = rows[0].querySelector(".source-copy-ref-btn");
   assert.ok(copyRefBtn !== null);
   copyRefBtn.click();
-  await waitFor(() => copiedTexts.length === 2 && copyRefBtn.textContent.includes("Copied"), "Copy single ref");
+  await waitFor(() => copiedTexts.length === 3 && copyRefBtn.textContent.includes("Copied"), "Copy single ref");
 
-  // Verification proof popover (calm on S1)
+  const verifyWrap = rows[0].querySelector(".verify-proof-wrap");
   const verifyBtn = rows[0].querySelector(".verify-trigger-btn");
-  assert.ok(verifyBtn !== null);
+  assert.ok(verifyWrap !== null && verifyBtn !== null);
   verifyBtn.click();
   const pop = rows[0].querySelector(".proof-panel");
   assert.ok(pop !== null);
   assert.equal(pop.querySelector(".proof-popover-failed"), null);
+  verifyBtn.focus();
+  doc.dispatch("keydown", { key: "Escape" });
+  assert.equal(verifyWrap.dataset.dismissed, "true");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "false");
+  verifyWrap.dispatch("mouseleave");
+  assert.equal(verifyWrap.dataset.dismissed, "true");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "false");
+  verifyWrap.dispatch("focusout", { relatedTarget: bodyEl });
+  assert.equal(verifyWrap.dataset.dismissed, undefined);
 
-  // Opening S2 at narrow (<600px) collapses S1; S2 missing PDF triggers failed proof header
   rows[1].querySelector(".source-row-toggle").click();
   await waitFor(() => content.querySelectorAll(".source-row")[1].querySelector(".source-row-body") !== null, "S2 expanded");
   assert.equal(content.querySelectorAll(".source-row")[0].querySelector(".source-row-body"), null, "S1 collapsed on narrow accordion");
@@ -3987,18 +4015,22 @@ const waitFor = async (pred, label) => {
   s2VerifyBtn.click();
   assert.ok(content.querySelectorAll(".source-row")[1].querySelector(".proof-popover-failed") !== null);
 
-  // Wide (>=600px): opening S1 keeps S2 open too
   win.innerWidth = 960;
   content.querySelectorAll(".source-row")[0].querySelector(".source-row-toggle").click();
   await waitFor(() => content.querySelectorAll(".source-row")[0].querySelector(".source-row-body") !== null, "S1 expanded at wide");
   assert.ok(content.querySelectorAll(".source-row")[1].querySelector(".source-row-body") !== null, "S2 stays open at wide");
 
-  // Zero-count filter Unused is selectable and renders calm empty state
   const unusedBtn = filterRow.querySelector('[data-focus-key="filter-pill:unused"]');
   assert.ok(unusedBtn !== null);
   unusedBtn.click();
   await waitFor(() => content.querySelector(".empty-state") !== null, "unused empty state");
   assert.ok(content.textContent.includes("No unused sources"));
+
+  tabProgress.click();
+  await waitFor(() => tabProgress.getAttribute("aria-selected") === "true", "switched away from Sources");
+  tabSources.click();
+  await waitFor(() => filterRow.querySelector(".copy-list-btn") !== null, "returned to Sources");
+  assert.equal(filterRow.querySelector(".copy-list-btn").textContent.includes("Copied"), false);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
     proc = subprocess.run(

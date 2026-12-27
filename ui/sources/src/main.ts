@@ -437,6 +437,9 @@ let wsSaveState: SaveStatusState = "idle";
 let wsSavedAtMs: number | null = null;
 let wsLoadSeq = 0;
 let wsSaveSeq = 0;
+let wsSubmitSeq = 0;
+let wsLastFailedAction: "autosave" | "save" | "skip" | null = null;
+let wsPendingAutosaveAfterSubmit = false;
 let wsAutoSaveTimer: number | null = null;
 let wsRelaxTimer: number | null = null;
 let wsStatusEl: HTMLElement | null = null;
@@ -450,6 +453,7 @@ let sourceFlashId: string | null = null;
 let sourceFlashTimer: number | null = null;
 let copyListFeedback: "copied" | "failed" | null = null;
 let copyListTimer: number | null = null;
+const copyRefFeedback = new Map<string, "copied" | "failed">();
 const copyRefTimers = new Map<string, number>();
 
 let draftPayload: DraftViewPayload | null = null;
@@ -469,6 +473,7 @@ let draftAskOpen = false;
 let draftAskScope: DraftAskScope = "sentence";
 let draftAskText = "";
 let draftEditMode = false;
+let draftEditBaseVersion: string | null = null;
 let draftEditorSurfaceEl: HTMLDivElement | null = null;
 let draftInitialLockedTokens: LockedCitationToken[] = [];
 let draftEditDirty = false;
@@ -477,6 +482,7 @@ let draftPendingLeaveAction: (() => void) | null = null;
 let draftCiteGuardMessage: string | null = null;
 let draftEditError: string | null = null;
 let draftAnnotationsOutdatedSectionId: string | null = null;
+let draftOutdatedForVersion: string | null = null;
 let draftProseFont: DraftProseFont = "serif";
 let draftMoreMenuOpen = false;
 const DRAFT_SEARCH_DEBOUNCE_MS = 300;
@@ -1009,7 +1015,7 @@ function buildCheckStageRow(
   row.appendChild(head);
 
   if (stage.items.length > 0) {
-    const details = el("details", "disclosure");
+    const details = el("details");
     const openKey = `${options.essayId ?? ""}:${stage.stage_id}`;
     const focusKey = `check-stage:${stage.stage_id}`;
     const savedOpen = checkStageOpenByEssay.get(openKey);
@@ -1802,6 +1808,9 @@ function buildVerificationControl(
 
   wrap.addEventListener("mouseenter", () => {
     alignProofPanel(wrap, panel);
+    if (wrap.dataset.dismissed === "true" && !wrap.contains(document.activeElement)) {
+      delete wrap.dataset.dismissed;
+    }
     if (wrap.dataset.dismissed !== "true") {
       btn.setAttribute("aria-expanded", "true");
     }
@@ -1813,9 +1822,11 @@ function buildVerificationControl(
     }
   });
   wrap.addEventListener("mouseleave", () => {
-    delete wrap.dataset.dismissed;
-    if (wrap.dataset.pinned !== "true" && !wrap.contains(document.activeElement)) {
-      btn.setAttribute("aria-expanded", "false");
+    if (!wrap.contains(document.activeElement)) {
+      delete wrap.dataset.dismissed;
+      if (wrap.dataset.pinned !== "true") {
+        btn.setAttribute("aria-expanded", "false");
+      }
     }
   });
   wrap.addEventListener("focusout", (event) => {
@@ -2819,6 +2830,47 @@ function clearCopyTimers(): void {
     window.clearTimeout(timer);
   }
   copyRefTimers.clear();
+  copyRefFeedback.clear();
+}
+
+function syncCopyListButtonLabel(): void {
+  const btn = filterRow.querySelector<HTMLButtonElement>(".copy-list-btn");
+  if (!btn) {
+    return;
+  }
+  const text =
+    copyListFeedback === "copied"
+      ? t(currentLang, "card.copied")
+      : copyListFeedback === "failed"
+        ? t(currentLang, "card.copyFailed")
+        : t(currentLang, "card.copyList");
+  btn.title = text;
+  btn.setAttribute("aria-label", text);
+  const label = btn.querySelector<HTMLElement>(".copy-list-label");
+  if (label) {
+    label.textContent = text;
+  }
+}
+
+function syncCopyRefButtonLabel(sourceId: string): void {
+  const safeId = sourceId.replace(/"/g, "");
+  const btn = contentEl.querySelector<HTMLButtonElement>(
+    `.source-copy-ref-btn[data-source-id="${safeId}"]`,
+  );
+  if (!btn) {
+    return;
+  }
+  const state = copyRefFeedback.get(sourceId);
+  const text =
+    state === "copied"
+      ? t(currentLang, "card.copied")
+      : state === "failed"
+        ? t(currentLang, "card.copyFailed")
+        : t(currentLang, "card.copy");
+  const label = btn.querySelector<HTMLElement>(".source-copy-ref-label");
+  if (label) {
+    label.textContent = text;
+  }
 }
 
 function clearSourceFlash(): void {
@@ -2934,9 +2986,7 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     const ok = await copyText(visibleRefs.join("\n\n"));
     copyListFeedback = ok ? "copied" : "failed";
     const feedbackText = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
-    copyListLabelEl.textContent = feedbackText;
-    copyListBtn.title = feedbackText;
-    copyListBtn.setAttribute("aria-label", feedbackText);
+    syncCopyListButtonLabel();
     announceStatus(feedbackText);
     if (copyListTimer !== null) {
       window.clearTimeout(copyListTimer);
@@ -2944,10 +2994,7 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     copyListTimer = window.setTimeout(() => {
       copyListTimer = null;
       copyListFeedback = null;
-      const defaultLabel = t(currentLang, "card.copyList");
-      copyListLabelEl.textContent = defaultLabel;
-      copyListBtn.title = defaultLabel;
-      copyListBtn.setAttribute("aria-label", defaultLabel);
+      syncCopyListButtonLabel();
     }, 1500);
   });
   filterRow.appendChild(copyListBtn);
@@ -3209,13 +3256,22 @@ function renderSourceRow(
     refHead.appendChild(el("h4", "section-label", t(currentLang, "card.reference")));
     const copyBtn = el("button", "btn-text source-copy-ref-btn");
     copyBtn.type = "button";
+    copyBtn.dataset.sourceId = card.source_id;
     copyBtn.appendChild(createCopyIcon());
-    const copyLabelEl = el("span", undefined, t(currentLang, "card.copy"));
-    copyBtn.appendChild(copyLabelEl);
+    const refState = copyRefFeedback.get(card.source_id);
+    const initialCopyLabel =
+      refState === "copied"
+        ? t(currentLang, "card.copied")
+        : refState === "failed"
+          ? t(currentLang, "card.copyFailed")
+          : t(currentLang, "card.copy");
+    copyBtn.appendChild(el("span", "source-copy-ref-label", initialCopyLabel));
     copyBtn.addEventListener("click", async () => {
       const ok = await copyText(sanitizeUiText(card.formatted_reference));
+      const nextState: "copied" | "failed" = ok ? "copied" : "failed";
       const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
-      copyLabelEl.textContent = feedback;
+      copyRefFeedback.set(card.source_id, nextState);
+      syncCopyRefButtonLabel(card.source_id);
       announceStatus(feedback);
       const prevTimer = copyRefTimers.get(card.source_id);
       if (prevTimer !== undefined) {
@@ -3223,7 +3279,8 @@ function renderSourceRow(
       }
       const nextTimer = window.setTimeout(() => {
         copyRefTimers.delete(card.source_id);
-        copyLabelEl.textContent = t(currentLang, "card.copy");
+        copyRefFeedback.delete(card.source_id);
+        syncCopyRefButtonLabel(card.source_id);
       }, 1500);
       copyRefTimers.set(card.source_id, nextTimer);
     });
@@ -3849,7 +3906,7 @@ function buildReviewRoundDetail(
     const needsRevCount = ev.claim_checks.filter(
       (cc) => cc.status_label === "Needs revision",
     ).length;
-    const details = el("details", "disclosure claim-disclosure");
+    const details = el("details", "claim-disclosure");
     details.appendChild(
       el(
         "summary",
@@ -4178,11 +4235,18 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
 }
 
 function announceStatus(text: string): void {
-  if (!srLiveEl || text === lastSrAnnouncement) {
+  if (!srLiveEl) {
     return;
   }
-  lastSrAnnouncement = text;
-  srLiveEl.textContent = text;
+  if (!text) {
+    lastSrAnnouncement = "";
+    srLiveEl.textContent = "";
+    return;
+  }
+  srLiveEl.textContent = "";
+  const nextText = text === lastSrAnnouncement ? `${text}\u00a0` : text;
+  lastSrAnnouncement = nextText;
+  srLiveEl.textContent = nextText;
 }
 
 function ensureSelectedDraftSentenceVisible(): void {
@@ -4429,6 +4493,10 @@ function flushWsAutoSaveIfPending(): void {
     return;
   }
   cancelWsAutoSave();
+  if (wsBusy) {
+    wsPendingAutosaveAfterSubmit = true;
+    return;
+  }
   void runWsAutoSave(wsPayload.active_essay_id);
 }
 
@@ -4437,6 +4505,7 @@ function resetWsForEssaySwitch(): void {
   cancelWsRelaxTimer();
   wsLoadSeq += 1;
   wsSaveSeq += 1;
+  wsSubmitSeq += 1;
   wsLoading = false;
   wsStale = false;
   wsSkipConfirmOpen = false;
@@ -4447,6 +4516,8 @@ function resetWsForEssaySwitch(): void {
   wsSaveState = "idle";
   wsSavedAtMs = null;
   wsBusy = false;
+  wsLastFailedAction = null;
+  wsPendingAutosaveAfterSubmit = false;
   wsStatusEl = null;
   wsDraftNotes.clear();
   syncRefreshBtnDisabled();
@@ -4462,8 +4533,15 @@ function collectWsNotesPayload(): Array<{ section_id: string; text: string }> {
   }));
 }
 
-function retryWsAutoSave(): void {
-  if (wsPayload?.active_essay_id && !wsBusy) {
+function retryWsFailedAction(): void {
+  if (!wsPayload?.active_essay_id || wsBusy) {
+    return;
+  }
+  if (wsLastFailedAction === "save") {
+    void runWsSaveAndDraft();
+  } else if (wsLastFailedAction === "skip") {
+    void runWsSkip();
+  } else {
     void runWsAutoSave(wsPayload.active_essay_id);
   }
 }
@@ -4473,7 +4551,7 @@ function updateWsStatus(state: SaveStatusState): void {
   if (state !== "saved_fresh") {
     cancelWsRelaxTimer();
   }
-  applyStatusText(wsStatusEl, currentLang, wsSaveState, wsPayload, wsSavedAtMs, retryWsAutoSave);
+  applyStatusText(wsStatusEl, currentLang, wsSaveState, wsPayload, wsSavedAtMs, retryWsFailedAction);
 }
 
 function scheduleWsSavedRelax(): void {
@@ -4493,6 +4571,7 @@ function scheduleWsAutoSave(): void {
   cancelWsAutoSave();
   cancelWsRelaxTimer();
   wsSaveSeq += 1;
+  wsLastFailedAction = null;
   updateWsStatus("unsaved");
   const targetEssayId = wsPayload.active_essay_id;
   wsAutoSaveTimer = window.setTimeout(() => {
@@ -4502,7 +4581,11 @@ function scheduleWsAutoSave(): void {
 }
 
 async function runWsAutoSave(targetEssayId: string): Promise<void> {
-  if (!wsPayload || wsPayload.active_essay_id !== targetEssayId || wsBusy) {
+  if (!wsPayload || wsPayload.active_essay_id !== targetEssayId) {
+    return;
+  }
+  if (wsBusy) {
+    wsPendingAutosaveAfterSubmit = true;
     return;
   }
   const mySaveSeq = ++wsSaveSeq;
@@ -4517,14 +4600,17 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
       return;
     }
     if (result.isError) {
+      wsLastFailedAction = "autosave";
       updateWsStatus("failed");
       return;
     }
     const parsed = parseWritingSheetPayload(result.structuredContent);
     if (!parsed) {
+      wsLastFailedAction = "autosave";
       updateWsStatus("failed");
       return;
     }
+    wsLastFailedAction = null;
     wsPayload = parsed;
     setNotice(null);
     if (parsed.writing_sheet_status === "imported") {
@@ -4539,6 +4625,7 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
     if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
       return;
     }
+    wsLastFailedAction = "autosave";
     updateWsStatus("failed");
   }
 }
@@ -4605,13 +4692,20 @@ async function fetchWritingSheetState(
       }
     }
     if (!preserveLocalEdits) {
-      wsSaveState = parsed.read_only
-        ? "readonly"
-        : parsed.writing_sheet_status === "imported"
-          ? "saved_fresh"
-          : parsed.writing_sheet_status === "skipped"
-            ? "skipped"
-            : "idle";
+      if (parsed.read_only) {
+        wsSavedAtMs = null;
+        wsSaveState = "readonly";
+      } else if (parsed.writing_sheet_status === "imported") {
+        wsSavedAtMs = Date.now();
+        wsSaveState = "saved_fresh";
+        scheduleWsSavedRelax();
+      } else if (parsed.writing_sheet_status === "skipped") {
+        wsSavedAtMs = null;
+        wsSaveState = "skipped";
+      } else {
+        wsSavedAtMs = null;
+        wsSaveState = "idle";
+      }
     }
     if (!options.keepNotice) {
       setNotice(null);
@@ -4661,7 +4755,10 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
   }
   const targetEssayId = wsPayload.active_essay_id;
   const mySaveSeq = ++wsSaveSeq;
+  const mySubmitSeq = ++wsSubmitSeq;
   wsBusy = true;
+  wsLastFailedAction = null;
+  wsPendingAutosaveAfterSubmit = false;
   wsWordMenuOpen = false;
   if (opts.savingStatus) {
     updateWsStatus(opts.savingStatus);
@@ -4676,11 +4773,15 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
       name: "essay_ui_writing_sheet",
       arguments: args,
     });
-    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
+    if (mySubmitSeq !== wsSubmitSeq || wsEssayId !== targetEssayId) {
       return;
     }
+    const userEditedWhileInFlight = mySaveSeq !== wsSaveSeq;
     if (result.isError) {
-      updateWsStatus("failed");
+      wsLastFailedAction = opts.action;
+      if (!userEditedWhileInFlight) {
+        updateWsStatus("failed");
+      }
       setNotice(t(currentLang, opts.errorKey), "error");
       return;
     }
@@ -4688,7 +4789,8 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
     const rawData =
       rawStructured && isRecord(rawStructured.data) ? rawStructured.data : rawStructured;
     if (rawData && rawData.staged === true) {
-      if (opts.stagedStatus) {
+      wsLastFailedAction = null;
+      if (!userEditedWhileInFlight && opts.stagedStatus) {
         updateWsStatus(opts.stagedStatus);
       }
       setNotice(t(currentLang, "ws.stagedConfirmNotice"), "warn");
@@ -4696,9 +4798,18 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
       return;
     }
     const parsed = parseWritingSheetPayload(result.structuredContent);
-    if (!opts.applyParsed(parsed, targetEssayId)) {
+    if (userEditedWhileInFlight) {
+      if (parsed) {
+        wsPayload = parsed;
+      }
+      wsPendingAutosaveAfterSubmit = true;
       return;
     }
+    if (!opts.applyParsed(parsed, targetEssayId)) {
+      wsLastFailedAction = opts.action;
+      return;
+    }
+    wsLastFailedAction = null;
     if (opts.handoffKind === "saved") {
       wsSavedAtMs = Date.now();
       wsSaveState = "saved_fresh";
@@ -4721,14 +4832,27 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
       }
     }
   } catch {
-    if (mySaveSeq !== wsSaveSeq) {
+    if (mySubmitSeq !== wsSubmitSeq || wsEssayId !== targetEssayId) {
       return;
     }
-    updateWsStatus("failed");
+    wsLastFailedAction = opts.action;
+    if (mySaveSeq === wsSaveSeq) {
+      updateWsStatus("failed");
+    }
     setNotice(t(currentLang, opts.errorKey), "error");
   } finally {
-    if (mySaveSeq === wsSaveSeq) {
+    if (mySubmitSeq === wsSubmitSeq) {
       wsBusy = false;
+      const shouldFlushQueued =
+        wsPendingAutosaveAfterSubmit &&
+        wsEssayId === targetEssayId &&
+        wsPayload !== null &&
+        !wsPayload.read_only &&
+        wsPayload.can_edit;
+      wsPendingAutosaveAfterSubmit = false;
+      if (shouldFlushQueued) {
+        void runWsAutoSave(targetEssayId);
+      }
       if (activeTab === "writing_sheet") {
         render();
       }
@@ -4852,6 +4976,7 @@ async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
 
 function exitDraftEditMode(doRender = true): void {
   draftEditMode = false;
+  draftEditBaseVersion = null;
   draftEditorSurfaceEl = null;
   draftInitialLockedTokens = [];
   draftEditDirty = false;
@@ -4873,14 +4998,24 @@ function enterDraftEditMode(): void {
   ) {
     return;
   }
+  cancelDraftSearch();
   if (draftPayload.filter_mode === "search") {
-    cancelDraftSearch();
     draftQuery = "";
     const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
-    void fetchDraftState(targetEssay, { sectionId: draftSectionId, query: "" }).then(() => {
-      if (draftPayload && !draftPayload.read_only && draftPayload.paragraphs.length > 0) {
-        enterDraftEditMode();
+    const fetchPromise = fetchDraftState(targetEssay, { sectionId: draftSectionId, query: "" });
+    const myLoadSeq = draftLoadSeq;
+    void fetchPromise.then(() => {
+      if (
+        myLoadSeq !== draftLoadSeq ||
+        activeTab !== "draft" ||
+        !draftPayload ||
+        draftPayload.read_only ||
+        draftPayload.filter_mode === "search" ||
+        draftPayload.paragraphs.length === 0
+      ) {
+        return;
       }
+      enterDraftEditMode();
     });
     return;
   }
@@ -4892,6 +5027,7 @@ function enterDraftEditMode(): void {
   draftCiteGuardMessage = null;
   draftEditError = null;
   draftEditDirty = false;
+  draftEditBaseVersion = draftPayload.draft_version;
   const { surface, initialTokens } = createSectionEditorSurface(
     draftPayload,
     currentLang,
@@ -4954,6 +5090,7 @@ function resetDraftForEssaySwitch(): void {
   draftAskScope = "sentence";
   draftAskText = "";
   draftAnnotationsOutdatedSectionId = null;
+  draftOutdatedForVersion = null;
   draftMoreMenuOpen = false;
   exitDraftEditMode(false);
   syncRefreshBtnDisabled();
@@ -5034,26 +5171,39 @@ async function fetchDraftState(
       draftAskOpen = false;
       draftAskText = "";
       draftAnnotationsOutdatedSectionId = null;
+      draftOutdatedForVersion = null;
       exitDraftEditMode(false);
       if (!options.keepEditError) {
         draftEditError = null;
       }
       void clearDraftModelContext();
-    } else if (draftSelectedKey) {
-      const nextSelected = findSentenceInPayload(parsed, draftSelectedKey);
-      if (!nextSelected || !isDraftSentenceInteractive(parsed, nextSelected)) {
-        draftSelectedKey = null;
-        draftAskOpen = false;
-        void clearDraftModelContext();
-      } else {
-        const prevSig = prevSelected
-          ? `${prevSelected.display_text}\n${prevSelected.notes.length}\n${prevSelected.citation_summary}`
-          : "";
-        const nextSig = `${nextSelected.display_text}\n${nextSelected.notes.length}\n${nextSelected.citation_summary}`;
-        if (!prevReadOnly && parsed.read_only) {
+    } else {
+      if (
+        draftAnnotationsOutdatedSectionId !== null &&
+        (parsed.review_state === "clear" ||
+          (currentPayload?.active_essay_id === parsed.active_essay_id &&
+            currentPayload.review_is_current) ||
+          (draftOutdatedForVersion !== null && parsed.draft_version !== draftOutdatedForVersion))
+      ) {
+        draftAnnotationsOutdatedSectionId = null;
+        draftOutdatedForVersion = null;
+      }
+      if (draftSelectedKey) {
+        const nextSelected = findSentenceInPayload(parsed, draftSelectedKey);
+        if (!nextSelected || !isDraftSentenceInteractive(parsed, nextSelected)) {
+          draftSelectedKey = null;
+          draftAskOpen = false;
           void clearDraftModelContext();
-        } else if (prevSig !== nextSig && activeTab === "draft" && !parsed.read_only) {
-          void syncDraftModelContext(nextSelected);
+        } else {
+          const prevSig = prevSelected
+            ? `${prevSelected.display_text}\n${prevSelected.notes.length}\n${prevSelected.citation_summary}`
+            : "";
+          const nextSig = `${nextSelected.display_text}\n${nextSelected.notes.length}\n${nextSelected.citation_summary}`;
+          if (!prevReadOnly && parsed.read_only) {
+            void clearDraftModelContext();
+          } else if (prevSig !== nextSig && activeTab === "draft" && !parsed.read_only) {
+            void syncDraftModelContext(nextSelected);
+          }
         }
       }
     }
@@ -5139,7 +5289,7 @@ async function runDraftSaveSection(): Promise<void> {
       arguments: {
         essay_id: saveEssayId,
         section_id: saveSectionId,
-        expected_ir_sha256: draftPayload.draft_version,
+        expected_ir_sha256: draftEditBaseVersion ?? draftPayload.draft_version,
         markdown,
       },
     });
@@ -5177,12 +5327,14 @@ async function runDraftSaveSection(): Promise<void> {
       draftSectionId = parsed.selected_section_id;
       draftStale = false;
       draftAnnotationsOutdatedSectionId = saveSectionId;
+      draftOutdatedForVersion = parsed.draft_version;
       exitDraftEditMode(false);
       void fetchSourcesState(saveEssayId);
     } else {
-      draftAnnotationsOutdatedSectionId = saveSectionId;
       exitDraftEditMode(false);
       await fetchDraftState(saveEssayId, { sectionId: saveSectionId });
+      draftAnnotationsOutdatedSectionId = saveSectionId;
+      draftOutdatedForVersion = draftPayload?.draft_version ?? null;
     }
   } catch {
     if (
@@ -5275,6 +5427,10 @@ async function runDraftStageAction(kind: "review" | "export"): Promise<void> {
       role: "user",
       content: [{ type: "text", text: message }],
     });
+    if (kind === "review") {
+      draftAnnotationsOutdatedSectionId = null;
+      draftOutdatedForVersion = null;
+    }
     showToast(t(currentLang, "chat.sent"));
   } catch {
     setNotice(t(currentLang, "draft.sendError"), "error");
@@ -5310,6 +5466,13 @@ function render(): void {
       editDirty: draftEditDirty,
       discardConfirmOpen: draftDiscardConfirmOpen,
       citeGuardMessage: draftCiteGuardMessage,
+      canRestoreCitations:
+        draftEditMode &&
+        draftEditorSurfaceEl !== null &&
+        findMissingLockedMarkers(
+          draftInitialLockedTokens,
+          serializeSectionEditorToMarkdown(draftEditorSurfaceEl),
+        ).length > 0,
       editError: draftEditError,
       annotationsOutdated:
         Boolean(draftPayload?.selected_section_id) &&
@@ -5465,20 +5628,10 @@ function render(): void {
         }
         const currentMd = serializeSectionEditorToMarkdown(draftEditorSurfaceEl);
         const missing = findMissingLockedMarkers(draftInitialLockedTokens, currentMd);
-        if (missing.length > 0) {
-          restoreMissingCitations(draftEditorSurfaceEl, missing);
-        } else {
-          const { surface, initialTokens } = createSectionEditorSurface(
-            draftPayload,
-            currentLang,
-            draftProseFont,
-            () => {
-              draftEditDirty = true;
-            },
-          );
-          draftEditorSurfaceEl = surface;
-          draftInitialLockedTokens = initialTokens;
+        if (missing.length === 0) {
+          return;
         }
+        restoreMissingCitations(draftEditorSurfaceEl, missing);
         draftCiteGuardMessage = null;
         draftEditDirty = true;
         render();
@@ -5531,7 +5684,7 @@ function render(): void {
         scheduleWsAutoSave();
       },
       onRetrySave: () => {
-        retryWsAutoSave();
+        retryWsFailedAction();
       },
       onJumpToSource: (sourceId) => {
         flushWsAutoSaveIfPending();
@@ -5545,6 +5698,7 @@ function render(): void {
         render();
       },
       onWordAction: (action) => {
+        flushWsAutoSaveIfPending();
         wsWordMenuOpen = false;
         render();
         const targetId = wsPayload?.active_essay_id ?? currentPayload?.active_essay_id ?? "";
@@ -5669,6 +5823,15 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
     trashConfirmOpenForEssayId = null;
   }
 
+  if (
+    draftEssayId &&
+    parsed.active_essay_id === draftEssayId &&
+    parsed.review_is_current &&
+    draftAnnotationsOutdatedSectionId !== null
+  ) {
+    draftAnnotationsOutdatedSectionId = null;
+    draftOutdatedForVersion = null;
+  }
   if (sameEssay && isActivelyTypingInContent()) {
     renderChromeOnly();
     if (draftEssayId && parsed.active_essay_id === draftEssayId) {
@@ -5759,6 +5922,15 @@ async function fetchSourcesState(
         (parsed.active_essay_id !== trashConfirmOpenForEssayId || !parsed.can_trash_archived)
       ) {
         trashConfirmOpenForEssayId = null;
+      }
+      if (
+        draftEssayId &&
+        parsed.active_essay_id === draftEssayId &&
+        parsed.review_is_current &&
+        draftAnnotationsOutdatedSectionId !== null
+      ) {
+        draftAnnotationsOutdatedSectionId = null;
+        draftOutdatedForVersion = null;
       }
       if (!options.keepNotice) {
         setNotice(null);
@@ -6007,6 +6179,16 @@ function switchSelectedEssay(targetEssayId: string): void {
   if (!cleaned) {
     return;
   }
+  if (activeTab === "draft" && draftEditMode) {
+    closeVersionPopover();
+    if (draftEditDirty) {
+      renderProjectSelect(currentPayload);
+    }
+    requestLeaveDraftEdit(() => {
+      switchSelectedEssay(cleaned);
+    });
+    return;
+  }
   closeVersionPopover();
   clearToast();
   clearCopyTimers();
@@ -6057,6 +6239,9 @@ function switchTab(nextTab: TabKey): void {
   pendingDraftJump = null;
   clearDraftFlash();
   const prevTab = activeTab;
+  if (prevTab === "sources") {
+    clearCopyTimers();
+  }
   if (prevTab === "writing_sheet") {
     flushWsAutoSaveIfPending();
     wsSkipConfirmOpen = false;
@@ -6145,17 +6330,25 @@ refreshBtn.addEventListener("click", () => {
   if (trashInFlight) {
     return;
   }
-  closeVersionPopover();
-  triggerRefreshSpin();
-  resetTrashState();
-  wsSkipConfirmOpen = false;
-  const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
-  void fetchSourcesState(targetEssay);
-  if (activeTab === "writing_sheet") {
-    void fetchWritingSheetState(targetEssay);
-  } else if (activeTab === "draft") {
-    void fetchDraftState(targetEssay);
+  const doRefresh = (): void => {
+    closeVersionPopover();
+    clearCopyTimers();
+    triggerRefreshSpin();
+    resetTrashState();
+    wsSkipConfirmOpen = false;
+    const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    void fetchSourcesState(targetEssay);
+    if (activeTab === "writing_sheet") {
+      void fetchWritingSheetState(targetEssay);
+    } else if (activeTab === "draft") {
+      void fetchDraftState(targetEssay);
+    }
+  };
+  if (activeTab === "draft" && draftEditMode) {
+    requestLeaveDraftEdit(doRefresh);
+    return;
   }
+  doRefresh();
 });
 
 let pendingEssayId: string | undefined;
