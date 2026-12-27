@@ -27,6 +27,7 @@ from essay_writer.domain.source_relevance import sanitize_evidence_text
 from essay_writer.domain.stylometry import standard_profile
 from essay_writer.engine.gates import GateReport
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_codecs import VersionArchiveReason
 from essay_writer.store.sequence_db import WritingSheetStatus
 
 
@@ -350,6 +351,23 @@ def format_commit_status_note(
     return "All required checks passed cleanly."
 
 
+def format_archived_next_action(
+    prefix: str,
+    version_archived_reason: VersionArchiveReason | None,
+) -> str:
+    """Format the plain-English next-action summary for a read-only archived version."""
+    if version_archived_reason == "superseded":
+        return (
+            prefix + "This saved version is read-only because a newer version was started. "
+            "Switch to the current version or start a new version to make changes."
+        )
+    return (
+        prefix + "This version is finished, compiled, and archived (read-only) so your approved "
+        "Word file stays protected. Upload your edited Word file or start a new version "
+        "to make changes."
+    )
+
+
 @dataclass(frozen=True)
 class ResumeSnapshot:
     """Crash- and multi-day-safe progress snapshot reconstructed from ``sequence.db``."""
@@ -371,6 +389,7 @@ class ResumeSnapshot:
     draft_status: str = "no_draft"
     compiled_deliverables: Mapping[str, str] = MappingProxyType({})
     version_archived: bool = False
+    version_archived_reason: VersionArchiveReason | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -391,6 +410,7 @@ class ResumeSnapshot:
             "draft_status": self.draft_status,
             "compiled_deliverables": dict(self.compiled_deliverables),
             "version_archived": self.version_archived,
+            "version_archived_reason": self.version_archived_reason,
         }
 
 

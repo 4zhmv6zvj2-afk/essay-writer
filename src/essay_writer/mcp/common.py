@@ -32,7 +32,12 @@ from essay_writer.engine.roll_forward import (
     prepare_roll_forward_plan,
     resolve_roll_forward_parent,
 )
-from essay_writer.mcp.archive_guard import find_archived_version, is_sqlite_error
+from essay_writer.mcp.archive_guard import (
+    find_archived_version,
+    format_roll_forward_outcome_summary,
+    is_sqlite_error,
+    version_archived_refusal_parts,
+)
 from essay_writer.mcp.confirm_mw import stage_roll_forward_action
 from essay_writer.mcp.elicitation import build_confirmation_prompt, supports_elicitation
 from essay_writer.mcp.popup_copy import (
@@ -564,17 +569,7 @@ def version_archived_refusal(
         step=action.replace("_", "-"),
         sequence=matched_seq_id,
     )
-    data: dict[str, Any] = {
-        "read_only": True,
-        "version_archived": True,
-        "archived_at": archived_info.get("archived_at"),
-        "format": "current",
-        "status_label": "Completed (archived)",
-    }
-    summary = (
-        f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
-        "Start a new version to make changes."
-    )
+    summary, refusal_phase, data = version_archived_refusal_parts(matched_seq_id, archived_info)
     if action == "delete":
         folder_path: Path | None = None
         try:
@@ -598,7 +593,7 @@ def version_archived_refusal(
         "version-archived-readonly",
         summary,
         essay_id=matched_seq_id,
-        phase="COMPLETE",
+        phase=refusal_phase,
         next_step="Upload your edited Word file or start a new version to make changes.",
         data=data,
     )
@@ -707,36 +702,7 @@ def format_roll_forward_summary(
     reopened_module: bool = False,
 ) -> str:
     """Format a plain-English summary after rolling forward to a new essay version."""
-    child_id = str(rolled["essay_id"])
-    parent_id = str(rolled["parent_id"])
-    stage = int(rolled["target_stage"])
-    stage_label = str(rolled["stage_label"])
-    prefix = f"Reopened {rolled['module']} and started " if reopened_module else "Started "
-    if rolled.get("fresh_start"):
-        parent_state = "archived and untouched" if rolled.get("parent_archived") else "untouched"
-        return (
-            f"{prefix}{child_id} fresh from {parent_id} at Stage {stage} ({stage_label}), "
-            "keeping your brief, voice profile, research files, and provenance while clearing "
-            f"the old argument plan and draft. {parent_id} stays {parent_state}."
-        )
-    if rolled.get("from_docx"):
-        relinked = int(rolled.get("relinked_citations") or 0)
-        unrec = rolled.get("unrecognized_citations") or []
-        unrec_note = (
-            f" {len(unrec)} hand-typed citation(s) could not be matched automatically and will be "
-            "flagged for you to check."
-            if unrec
-            else ""
-        )
-        return (
-            f"{prefix}{child_id} from your edited Word file at Stage {stage} ({stage_label}), "
-            f"re-linking {relinked} verified citation(s). {parent_id} stays archived and untouched."
-            f"{unrec_note}"
-        )
-    return (
-        f"{prefix}{child_id} from {parent_id} at Stage {stage} ({stage_label}). "
-        f"{parent_id} stays untouched."
-    )
+    return format_roll_forward_outcome_summary(rolled, reopened_module=reopened_module)
 
 
 def handle_roll_forward_request(
@@ -827,6 +793,7 @@ def handle_roll_forward_request(
                 target_stage=plan.target_stage,
                 fresh_start=plan.fresh_start,
                 parent_archived=plan.parent_archived,
+                parent_archived_reason=plan.parent_archived_reason,
                 edited_docx_name=safe_name,
             )
             return_summary = popup_summary

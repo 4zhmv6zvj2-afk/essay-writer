@@ -32,8 +32,45 @@ from essay_writer.engine.fsm_models import (
     planned_section_ids,
 )
 from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.store.sequence_codecs import VersionArchiveReason
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
+
+
+def version_archived_status_label(
+    *,
+    version_archived: bool,
+    version_archived_reason: str | None,
+    module_archived: bool = False,
+) -> str:
+    """Return the canonical status label for an essay version or archived module."""
+    if module_archived:
+        return "Completed (archived)"
+    if version_archived:
+        return (
+            "Saved version" if version_archived_reason == "superseded" else "Completed (archived)"
+        )
+    return "Current"
+
+
+def version_archived_readonly_message(
+    essay_id: str | None,
+    version_archived_reason: str | None,
+) -> str:
+    """Return an honest plain-English read-only message for compiled vs superseded versions."""
+    if version_archived_reason == "superseded":
+        if essay_id:
+            return (
+                f"Version {essay_id} is a read-only saved version because a newer version was "
+                "started. Switch to the current version or start a new version to make changes."
+            )
+        return "This saved essay version is read-only because a newer version was started."
+    if essay_id:
+        return (
+            f"Version {essay_id} is finished and archived so your approved Word file stays "
+            "protected. Start a new version to make changes."
+        )
+    return "This completed essay version is archived and read-only."
 
 
 def is_valid_passing_verdict(
@@ -65,6 +102,7 @@ class SequenceSnapshot:
     profile_loaded: bool = True
     use_default_stylometry_profile: bool = True
     version_archived: bool = False
+    version_archived_reason: VersionArchiveReason | None = None
     contract_reopen_required: bool = False
     drafting_reopen_required: bool = False
     plan_approved: bool = False
@@ -76,6 +114,10 @@ class SequenceSnapshot:
     writing_sheet_status: WritingSheetStatus = "pending"
     pending_actions: tuple[PendingAction, ...] = ()
     open_revision_tickets: tuple[RevisionTicket, ...] = ()
+
+    @property
+    def is_compiled_archived(self) -> bool:
+        return self.version_archived and self.version_archived_reason != "superseded"
 
     @property
     def latest_ir_sha256(self) -> str | None:
@@ -175,6 +217,39 @@ class SequenceEvaluation:
         )
 
 
+def _load_manuscript_flags(
+    store: SequenceStore,
+    manuscript: ManuscriptIR | None,
+    *,
+    word_count_acknowledged: bool | None,
+    skip_archived_gate_queries: bool,
+    compiled_archived: bool,
+) -> tuple[bool, ReviewVerdict | None, bool, bool, Mapping[str, str]]:
+    explicit_wc_ack = word_count_acknowledged if isinstance(word_count_acknowledged, bool) else None
+    if manuscript is None:
+        return bool(explicit_wc_ack), None, False, False, MappingProxyType({})
+    ir_sha = manuscript.ir_sha256
+    if skip_archived_gate_queries:
+        effective_wc_ack = bool(explicit_wc_ack)
+        passing_verdict = None
+        draft_approved = False
+    else:
+        effective_wc_ack = (
+            explicit_wc_ack
+            if explicit_wc_ack is not None
+            else store.is_word_count_acknowledged(ir_sha)
+        )
+        passing_verdict = store.load_passing_verdict_for(ir_sha)
+        draft_approved = store.is_draft_approved_for_compile(ir_sha)
+    compiled = store.is_compiled_for(ir_sha)
+    compiled_deliverables: Mapping[str, str] = (
+        MappingProxyType(store.load_compiled_deliverables(ir_sha))
+        if (compiled or compiled_archived)
+        else MappingProxyType({})
+    )
+    return effective_wc_ack, passing_verdict, draft_approved, compiled, compiled_deliverables
+
+
 def load_sequence_snapshot(
     store: SequenceStore,
     *,
@@ -185,9 +260,12 @@ def load_sequence_snapshot(
 ) -> SequenceSnapshot:
     """Load all persisted workflow records and lifecycle flags in one SQLite snapshot."""
     with store.read_snapshot():
-        version_archived = store.is_version_archived()
+        arch_info = store.version_archived_info()
+        version_archived = bool(arch_info["archived"])
+        version_archived_reason: VersionArchiveReason | None = arch_info["reason"]
+        compiled_archived = version_archived and version_archived_reason != "superseded"
         skip_archived_gate_queries = (
-            version_archived and not include_resume_extras and not include_profile
+            compiled_archived and not include_resume_extras and not include_profile
         )
         contract = store.load_contract()
         contract_reopen_required = (
@@ -202,36 +280,19 @@ def load_sequence_snapshot(
         db_profile = store.load_profile() if include_profile else None
         manuscript = store.load_latest_manuscript()
         latest_verdict = None if skip_archived_gate_queries else store.load_latest_review_verdict()
-        if manuscript is not None:
-            ir_sha = manuscript.ir_sha256
-            if skip_archived_gate_queries:
-                effective_wc_ack = (
-                    word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
-                )
-                passing_verdict = None
-                draft_approved = False
-            else:
-                effective_wc_ack = (
-                    word_count_acknowledged
-                    if isinstance(word_count_acknowledged, bool)
-                    else store.is_word_count_acknowledged(ir_sha)
-                )
-                passing_verdict = store.load_passing_verdict_for(ir_sha)
-                draft_approved = store.is_draft_approved_for_compile(ir_sha)
-            compiled = store.is_compiled_for(ir_sha)
-            compiled_deliverables: Mapping[str, str] = (
-                MappingProxyType(store.load_compiled_deliverables(ir_sha))
-                if (compiled or version_archived)
-                else MappingProxyType({})
-            )
-        else:
-            effective_wc_ack = (
-                word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
-            )
-            passing_verdict = None
-            draft_approved = False
-            compiled = False
-            compiled_deliverables = MappingProxyType({})
+        (
+            effective_wc_ack,
+            passing_verdict,
+            draft_approved,
+            compiled,
+            compiled_deliverables,
+        ) = _load_manuscript_flags(
+            store,
+            manuscript,
+            word_count_acknowledged=word_count_acknowledged,
+            skip_archived_gate_queries=skip_archived_gate_queries,
+            compiled_archived=compiled_archived,
+        )
         if include_resume_extras:
             writing_sheet_status: WritingSheetStatus = store.get_writing_sheet_status()
             pending_actions: tuple[PendingAction, ...] = tuple(store.list_pending_tx())
@@ -258,6 +319,7 @@ def load_sequence_snapshot(
         profile_loaded=include_profile,
         use_default_stylometry_profile=use_default_stylometry_profile,
         version_archived=version_archived,
+        version_archived_reason=version_archived_reason,
         contract_reopen_required=contract_reopen_required,
         drafting_reopen_required=drafting_reopen_required,
         plan_approved=plan_approved,
@@ -285,7 +347,7 @@ def derive_phase(
     enforcing every DB-verifiable invariant (prose presence, reviewer-sealed passing verdict,
     student approval, and compile/archive flags).
     """
-    if snapshot.version_archived:
+    if snapshot.is_compiled_archived:
         return Phase.COMPLETE
     if snapshot.contract is None or snapshot.contract_reopen_required:
         return Phase.INGEST_CONTRACT
@@ -311,7 +373,7 @@ def derive_draft_status(
     current_phase: Phase | None = None,
 ) -> str:
     """Derive the canonical student-facing draft lifecycle status from a snapshot."""
-    if snapshot.version_archived:
+    if snapshot.is_compiled_archived:
         return "compiled"
     if not snapshot.drafted_section_ids:
         return "no_draft"

@@ -1225,6 +1225,8 @@ def test_sequence_store_load_profile_upgrades_legacy_standard_and_preserves_othe
     assert skip_micro_writing_sheet(skip_store, actor="student") == "skipped"
     assert skip_store.load_profile() == loaded
 
+    preserve_seq_id, _ = _make_sequence_folder(root, "URB7030", 10)
+    preserve_store = SequenceStore(preserve_seq_id)
     for unchanged_profile in (
         esl_plain_profile(),
         StylometricProfile(
@@ -1279,8 +1281,8 @@ def test_sequence_store_load_profile_upgrades_legacy_standard_and_preserves_othe
             scrubbed_excerpts=("Blended excerpt.",),
         ),
     ):
-        store.save_profile(unchanged_profile, actor="student")
-        assert store.load_profile() == unchanged_profile
+        preserve_store.save_profile(unchanged_profile, actor="student")
+        assert preserve_store.load_profile() == unchanged_profile
 
 
 def test_next_section_slice_injects_preset_ceiling_only_for_preset_modes(

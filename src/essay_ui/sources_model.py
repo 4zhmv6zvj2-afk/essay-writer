@@ -15,6 +15,7 @@ from essay_ui._model_helpers import (
     as_seq as _as_seq,
 )
 from essay_ui._model_helpers import (
+    clean_archive_reason,
     clean_int,
     clean_text,
     dataclass_to_dict,
@@ -32,6 +33,7 @@ from essay_ui._model_helpers import (
 from essay_ui._model_helpers import (
     has_float_value as _has_any_float,
 )
+from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
 from essay_ui.activity_model import ActivityViewPayload
 from essay_ui.activity_text import (
     has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
@@ -96,7 +98,6 @@ _AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
     "plan_audit",
     "discovery_rerank",
 )
-_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
 _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 _MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
 _MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
@@ -133,6 +134,7 @@ class EssayProjectOption:
     version_archived: bool
     status_label: str
     read_only: bool
+    version_archived_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -529,6 +531,7 @@ def _coerce_project(
         version_archived=bool(m.get("version_archived", False)),
         status_label=_str(m.get("status_label")).strip(),
         read_only=bool(m.get("read_only", False)),
+        version_archived_reason=clean_archive_reason(m.get("version_archived_reason")),
     )
 
 
@@ -931,15 +934,6 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
             local_count += 1
 
     return _finalize_audit_summary(lanes_out, hop_count, local_count)
-
-
-def _short_hex_sha(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    cleaned = raw.strip()
-    if _HEX_PREFIX_RE.match(cleaned):
-        return cleaned[:8]
-    return ""
 
 
 def _coerce_nonneg_int(raw: object) -> int | None:

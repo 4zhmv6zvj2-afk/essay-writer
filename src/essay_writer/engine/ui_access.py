@@ -26,6 +26,8 @@ from essay_writer.engine.sequence_eval import (
     SequenceSnapshot,
     derive_phase,
     load_sequence_snapshot,
+    version_archived_readonly_message,
+    version_archived_status_label,
 )
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
@@ -206,10 +208,11 @@ def read_readonly_sequence[T](
 
 def _read_discovered_meta(
     ro_store: SequenceStore,
-) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
+) -> tuple[bool, str | None, str, AssignmentContract | None, ManuscriptIR | None]:
     snap = load_sequence_snapshot(ro_store, include_profile=False)
     return (
         snap.version_archived,
+        snap.version_archived_reason,
         derive_phase(snap).value,
         snap.contract,
         snap.manuscript,
@@ -298,7 +301,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
         if len(found) >= MAX_UI_PROJECTS:
             break
         try:
-            version_archived, phase, contract, ms = read_readonly_sequence(
+            version_archived, version_archived_reason, phase, contract, ms = read_readonly_sequence(
                 cand.seq_id,
                 cand.db_file,
                 _read_discovered_meta,
@@ -312,8 +315,13 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
             title=project_title(ms, contract),
             phase=phase,
             version_archived=bool(version_archived),
-            status_label=("Completed (archived)" if effectively_archived else "Current"),
+            status_label=version_archived_status_label(
+                version_archived=bool(version_archived),
+                version_archived_reason=version_archived_reason,
+                module_archived=cand.mod_archived,
+            ),
             read_only=effectively_archived,
+            version_archived_reason=version_archived_reason,
         )
         found.append(
             DiscoveredProject(
@@ -480,7 +488,7 @@ def validate_writable_essay(
     if snapshot.version_archived:
         raise error_cls(
             "version-archived-readonly",
-            "This completed essay version is archived and read-only.",
+            version_archived_readonly_message(None, snapshot.version_archived_reason),
             version_archived_next_step,
             essay_id=cleaned,
             phase=phase,

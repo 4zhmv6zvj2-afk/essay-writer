@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.mcp.popup_relocalize import (
     LOCALES,
@@ -110,6 +110,15 @@ def generic_empty_message(summary: str, lang: PopupLanguage) -> str:
     return f"{locale_table(lang)['generic_empty_prefix']}{summary}"
 
 
+def _roll_forward_parent_kind(
+    parent_archived: bool,
+    parent_archived_reason: str | None,
+) -> Literal["unarchived", "superseded", "archived"]:
+    if not parent_archived:
+        return "unarchived"
+    return "superseded" if parent_archived_reason == "superseded" else "archived"
+
+
 def roll_forward_popup_copy(
     *,
     lang: PopupLanguage,
@@ -118,12 +127,12 @@ def roll_forward_popup_copy(
     from_docx: bool,
     fresh_start: bool,
     parent_archived: bool,
+    parent_archived_reason: str | None = None,
     target_stage: int,
 ) -> RollForwardPopupCopy:
     rf = locale_table(lang)["roll_forward_copy"]
-    prefix = rf["prefix_archived" if parent_archived else "prefix_unarchived"].format(
-        parent_num=parent_num
-    )
+    parent_kind = _roll_forward_parent_kind(parent_archived, parent_archived_reason)
+    prefix = rf[f"prefix_{parent_kind}"].format(parent_num=parent_num)
     if fresh_start:
         branch = rf["fresh_stage1"] if target_stage == 1 else rf["fresh_stage2"]
         header_tpl = rf["fresh_header"]
@@ -411,20 +420,18 @@ def roll_forward_popup_body(
     target_stage: int,
     fresh_start: bool,
     parent_archived: bool,
+    parent_archived_reason: str | None = None,
     edited_docx_name: str = "",
 ) -> tuple[str, list[str]]:
     loc = locale_table(lang)
     cfg = loc["roll_forward_body"]
     rf = loc["roll_forward_copy"]
+    parent_kind = _roll_forward_parent_kind(parent_archived, parent_archived_reason)
     ctx = {
-        "prefix": rf["prefix_archived" if parent_archived else "prefix_unarchived"].format(
-            parent_num=parent_num
-        ),
+        "prefix": rf[f"prefix_{parent_kind}"].format(parent_num=parent_num),
         "parent_id": parent_id,
         "parent_num": parent_num,
-        "parent_state": cfg[
-            "parent_archived_state" if parent_archived else "parent_unarchived_state"
-        ],
+        "parent_state": cfg[f"parent_{parent_kind}_state"],
         "child_id": child_id,
         "child_num": child_num,
         "target_stage": target_stage,

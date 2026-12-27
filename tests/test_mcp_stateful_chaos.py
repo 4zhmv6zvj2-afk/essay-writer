@@ -283,6 +283,7 @@ class _MCPChaosMachine(RuleBasedStateMachine):
         self.archived_modules: set[str] = set()
         self.frozen_db_digests: dict[str, str] = {}
         self.compiled_versions: set[str] = set()
+        self.superseded_versions: set[str] = set()
         self.staged_txs: dict[str, dict[str, Any]] = {}
         self.resolved_txs: set[str] = set()
         self.backups: dict[str, list[str]] = {}
@@ -302,7 +303,7 @@ class _MCPChaosMachine(RuleBasedStateMachine):
         mod = self.sequences.get(seq_id) or module_code(seq_id)
         if mod in self.archived_modules:
             return True
-        return seq_id in self.compiled_versions
+        return seq_id in self.compiled_versions or seq_id in self.superseded_versions
 
     def _writable_seqs(self) -> list[str]:
         return [sid for sid in self.sequences if not self._is_archived_seq(sid)]
@@ -803,7 +804,11 @@ class _MCPChaosMachine(RuleBasedStateMachine):
         assert res.is_error is False, res
         self.archived_modules.discard(mod)
         for sid, smod in self.sequences.items():
-            if smod == mod and sid not in self.compiled_versions:
+            if (
+                smod == mod
+                and sid not in self.compiled_versions
+                and sid not in self.superseded_versions
+            ):
                 self.frozen_db_digests.pop(sid, None)
 
     @rule(data=st.data())
@@ -853,7 +858,12 @@ class _MCPChaosMachine(RuleBasedStateMachine):
         if ro.load_latest_manuscript() is None:
             return
         mod = self.sequences[parent_id]
-        before_sha = _sha256_file(_db_path(parent_id))
+        previously_archived = {
+            sid
+            for sid, smod in self.sequences.items()
+            if smod == mod and self._is_archived_seq(sid)
+        }
+        before_shas = {sid: _sha256_file(_db_path(sid)) for sid in previously_archived}
         res = dispatch_writer_tool(
             "essay_project",
             {
@@ -890,9 +900,26 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             self.sequences[child_id] = mod
             self.plan_variants[child_id] = self.plan_variants.get(parent_id, 0)
             self.draft_variants[child_id] = self.draft_variants.get(parent_id, 0)
-            if self._is_archived_seq(parent_id):
-                self.frozen_db_digests.setdefault(parent_id, before_sha)
-            assert _sha256_file(_db_path(parent_id)) == before_sha
+            for sid in previously_archived:
+                assert _sha256_file(_db_path(sid)) == before_shas[sid]
+                self.frozen_db_digests.setdefault(sid, before_shas[sid])
+            for sid, smod in list(self.sequences.items()):
+                if smod != mod or sid == child_id or sid in previously_archived:
+                    continue
+                ro_sib = SequenceStore.open_readonly(sid, db_path=_db_path(sid))
+                assert ro_sib.is_version_archived() is True
+                assert ro_sib.version_archived_info()["reason"] == "superseded"
+                self.superseded_versions.add(sid)
+                self.frozen_db_digests[sid] = _sha256_file(_db_path(sid))
+            active_in_mod = [
+                sid
+                for sid, smod in self.sequences.items()
+                if smod == mod
+                and not SequenceStore.open_readonly(
+                    sid, db_path=_db_path(sid)
+                ).is_version_archived()
+            ]
+            assert active_in_mod == [child_id]
 
     @invariant()
     def inv_archived_db_digests_immutable(self) -> None:

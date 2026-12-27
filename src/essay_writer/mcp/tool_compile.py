@@ -28,6 +28,7 @@ from essay_writer.mcp.action_helpers import (
     staged_preview_result,
     wants_stage_preview,
 )
+from essay_writer.mcp.archive_guard import format_compile_preview_summary
 from essay_writer.mcp.common import (
     coerce_bool,
     error_result,
@@ -76,15 +77,24 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
     current_phase = evaluation.phase
     phase = current_phase.value
     if manuscript is None or evaluation.gate_report is None:
+        empty_summary = format_compile_preview_summary(
+            ctx.seq_id,
+            version_archived=snapshot.version_archived,
+            version_archived_reason=snapshot.version_archived_reason,
+            has_manuscript=False,
+        )
         return make_result(
             tool="essay_compile",
             action=ctx.action,
             ok=True,
-            summary="No drafted sections exist yet. Finish drafting before compiling to Word.",
+            summary=empty_summary,
             essay_id=ctx.seq_id,
             phase=phase,
             data={
                 "ready": False,
+                "compiled": False,
+                "version_archived": snapshot.version_archived,
+                "version_archived_reason": snapshot.version_archived_reason,
                 "review_passed": False,
                 "student_approved": False,
                 "draft_status": "no_draft",
@@ -112,7 +122,8 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
 
     student_approved = snapshot.draft_approved_for_compile
     version_archived = snapshot.version_archived
-    compiled = version_archived or snapshot.compiled
+    version_archived_reason = snapshot.version_archived_reason
+    compiled = snapshot.is_compiled_archived or snapshot.compiled
     compiled_deliverables = dict(snapshot.compiled_deliverables) if compiled else {}
     ready = not version_archived and gate_report.passed and review_passed and student_approved
     draft_status = derive_draft_status(
@@ -121,37 +132,17 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         current_phase=current_phase,
     )
 
-    if version_archived:
-        summary = (
-            f"Version {ctx.seq_id} ({gate_report.word_count} words) is finished and archived "
-            "(read-only) so your approved Word file stays protected. Start a new version "
-            "to make changes."
-        )
-    elif ready and compiled:
-        summary = (
-            f"Your final Word essay ({gate_report.word_count} words) is already compiled "
-            "and ready to review and submit."
-        )
-    elif ready:
-        summary = (
-            f"Your essay ({gate_report.word_count} words) passed all required checks, "
-            "independent review, and your approval. Ready to compile the final Word files."
-        )
-    elif not gate_report.passed:
-        summary = (
-            f"Not ready to compile yet: {len(gate_report.blockers)} required check(s) "
-            "must be fixed first."
-        )
-    elif not review_passed:
-        summary = (
-            "All automated checks passed, but independent review has not sealed the current "
-            "draft yet. Run independent review before compiling."
-        )
-    else:
-        summary = (
-            f"Independent review passed ({gate_report.word_count} words). "
-            "Read the draft and approve it before creating your final Word files."
-        )
+    summary = format_compile_preview_summary(
+        ctx.seq_id,
+        word_count=gate_report.word_count,
+        blocker_count=len(gate_report.blockers),
+        version_archived=version_archived,
+        version_archived_reason=version_archived_reason,
+        ready=ready,
+        compiled=compiled,
+        gate_passed=gate_report.passed,
+        review_passed=review_passed,
+    )
 
     return make_result(
         tool="essay_compile",
@@ -164,6 +155,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "ready": ready,
             "compiled": compiled,
             "version_archived": version_archived,
+            "version_archived_reason": version_archived_reason,
             "compiled_deliverables": compiled_deliverables,
             "review_passed": review_passed,
             "student_approved": student_approved,

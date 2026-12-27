@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from typing import Any, Final
@@ -34,6 +35,26 @@ def raw_str(value: object, default: str = "") -> str:
 
 def clean_str(value: object, default: str = "") -> str:
     return strip_control_and_bidi(value) if isinstance(value, str) else default
+
+
+_VALID_ARCHIVE_REASONS: Final[frozenset[str]] = frozenset({"compiled", "superseded"})
+_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
+
+
+def short_hex_sha(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if _HEX_PREFIX_RE.match(cleaned):
+        return cleaned[:8]
+    return ""
+
+
+def clean_archive_reason(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = strip_control_and_bidi(value).strip().lower()
+    return cleaned if cleaned in _VALID_ARCHIVE_REASONS else None
 
 
 def clean_opt_str(value: object) -> str | None:

@@ -1734,21 +1734,31 @@ def test_fresh_start_from_in_progress_unarchived_v1_and_symlink_refusal(
         "Dedicated bus lanes reduce central congestion across peak commuter periods [@S1, p. 4].",
     )
     assert store_v1.is_version_archived() is False
-    v1_hashes = _snapshot_tree_hashes(v1_folder)
+    v1_non_db_hashes = {
+        k: v for k, v in _snapshot_tree_hashes(v1_folder).items() if k != SEQUENCE_DB_NAME
+    }
+    v1_manuscript_before = store_v1.load_latest_manuscript()
 
-    # Fresh start from unarchived in-progress V1 -> V2 at Stage 2.
     r2 = roll_forward_sequence(v1_id, fresh_start=True)
     assert r2["essay_id"] == f"{module}-2"
     assert r2["phase"] == "EVIDENCE_GRAPH"
     assert r2["fresh_start"] is True
-    assert r2["parent_archived"] is False
+    assert r2["parent_archived"] is True
+    assert r2["frozen_versions"] == [v1_id]
     s2 = SequenceStore.open_readonly(r2["essay_id"])
     assert s2.load_contract() == contract
     assert s2.load_evidence() == verified.catalog
     assert s2.load_claim_graph() is None
     assert s2.load_latest_manuscript() is None
     assert s2.get_writing_sheet_status() == "pending"
-    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+    v1_ro = SequenceStore.open_readonly(v1_id)
+    assert v1_ro.is_version_archived() is True
+    assert v1_ro.version_archived_info()["reason"] == "superseded"
+    assert v1_ro.load_latest_manuscript() == v1_manuscript_before
+    assert {
+        k: v for k, v in _snapshot_tree_hashes(v1_folder).items() if k != SEQUENCE_DB_NAME
+    } == v1_non_db_hashes
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
 
     # Symlink refusal still holds on fresh_start=True (existing and dangling child symlinks).
     versions_dir = v1_folder.parent

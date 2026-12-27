@@ -18,14 +18,11 @@ from essay_writer.install.mac_handoff import (
     recommended_mac_handoff_dir,
     sequence_mac_candidates,
 )
+from essay_writer.store.sequence_codecs import format_version_archived_brief
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import say, speak
-from essay_writer.word.docx_primitives import (
-    replace_sequence_token as _replace_token,
-)
-from essay_writer.word.docx_primitives import (
-    rewrite_docx_token,
-)
+from essay_writer.word.docx_primitives import replace_sequence_token as _replace_token
+from essay_writer.word.docx_primitives import rewrite_docx_token
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -753,11 +750,12 @@ def vnext_upload_unassigned(
         return _decline("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
     for num in sequence_numbers(mod):
         try:
-            ro_cand = SequenceStore.open_readonly(sequence_id(mod, num))
-            if ro_cand.exists() and ro_cand.is_version_archived():
+            cand_id = sequence_id(mod, num)
+            arch = SequenceStore.open_readonly(cand_id).version_archived_info()
+            if arch["archived"]:
                 return _decline(
                     "version-archived-readonly",
-                    f"Version {sequence_id(mod, num)} is finished and archived.",
+                    format_version_archived_brief(cand_id, arch["reason"]),
                     next="Pass an active essay_id to upload into a newer version.",
                 )
         except (ValueError, OSError):

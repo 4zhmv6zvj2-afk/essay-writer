@@ -29,7 +29,12 @@ from essay_writer.mcp.confirm_mw import (
     stage_module_delete_action,
     stage_pending_action,
 )
-from essay_writer.mcp.project_discovery import discover_projects as _discover_projects
+from essay_writer.mcp.project_discovery import (
+    discover_projects as _discover_projects,
+)
+from essay_writer.mcp.project_discovery import (
+    format_project_list_summary,
+)
 from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
 from essay_writer.workspace.durable import is_link, refuse_repo_write
 from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
@@ -77,29 +82,7 @@ def _action_list(ctx: _ProjectContext) -> types.CallToolResult:
         )
     module = optional_str(ctx.args, "module")
     projects = _discover_projects(view=view, module=module)
-    current_count = sum(1 for item in projects if item.get("format") == "current")
-    archived_version_count = sum(
-        1
-        for item in projects
-        if item.get("format") == "current" and item.get("version_archived") is True
-    )
-    legacy_count = sum(1 for item in projects if item.get("format") == "previous_version_readonly")
-    if not projects:
-        summary = "No essay projects found yet. Tell me your module code to start a new essay."
-    elif legacy_count > 0 and current_count > 0:
-        summary = (
-            f"Found {len(projects)} essay project(s): {current_count} current and "
-            f"{legacy_count} from a previous version (kept read-only)."
-        )
-    elif legacy_count > 0:
-        summary = f"Found {legacy_count} essay project(s) from a previous version (kept read-only)."
-    elif archived_version_count > 0:
-        summary = (
-            f"Found {current_count} essay project(s) "
-            f"({archived_version_count} completed and archived)."
-        )
-    else:
-        summary = f"Found {current_count} essay project(s)."
+    summary = format_project_list_summary(projects)
     return make_result(
         tool="essay_project",
         action=ctx.action,
@@ -176,6 +159,7 @@ def _action_resume(ctx: _ProjectContext) -> types.CallToolResult:
             "draft_status": snapshot.draft_status,
             "compiled_deliverables": dict(snapshot.compiled_deliverables),
             "version_archived": snapshot.version_archived,
+            "version_archived_reason": snapshot.version_archived_reason,
         },
     )
 

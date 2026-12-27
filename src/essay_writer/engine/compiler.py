@@ -71,6 +71,7 @@ from essay_writer.engine.sequence_eval import (
     SequenceEvaluation,
     evaluate_snapshot,
     load_sequence_snapshot,
+    version_archived_readonly_message,
 )
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.store.sequence_codecs import utc_now_iso
@@ -735,8 +736,7 @@ def verify_ready_for_compile(
     if snapshot.version_archived:
         raise CompileError(
             "version-archived-readonly",
-            f"Version {store.essay_id} is finished and archived so your approved Word file stays protected. "
-            "Start a new version to make changes.",
+            version_archived_readonly_message(store.essay_id, snapshot.version_archived_reason),
         )
 
     manuscript = snapshot.manuscript
