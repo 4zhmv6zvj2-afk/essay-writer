@@ -329,6 +329,27 @@ def format_draft_craft_lines(voice_targets: Mapping[str, Any]) -> tuple[str, ...
     return tuple(lines)
 
 
+def format_commit_status_note(
+    blockers_n: int,
+    polish_highlights: Sequence[GateFinding],
+) -> str:
+    """Format the one-line check status note for ``essay_draft(commit_section)``."""
+    if blockers_n > 0:
+        return f"{blockers_n} required check(s) need fixing before independent review."
+    if polish_highlights:
+        top_tip = " ".join(polish_highlights[0].remediation.split()).rstrip(".")
+        if top_tip:
+            return (
+                f"All required checks passed, with {len(polish_highlights)} "
+                f"optional polish suggestion(s) (top: {top_tip})."
+            )
+        return (
+            f"All required checks passed, with {len(polish_highlights)} "
+            "optional polish suggestion(s)."
+        )
+    return "All required checks passed cleanly."
+
+
 @dataclass(frozen=True)
 class ResumeSnapshot:
     """Crash- and multi-day-safe progress snapshot reconstructed from ``sequence.db``."""

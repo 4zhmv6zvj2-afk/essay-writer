@@ -837,7 +837,6 @@ class TestStudentVoiceSafeProseTightening:
             assert hit.severity == "advisory"
             assert hit.gate_group == "stylometry"
 
-        # Also verify >260-word AI paragraph triggers stylometry-long-wall-paragraph.
         wall_sents = [
             f"Regional depot {idx} tracked daily boarding counts across six rural routes cleanly [@S1]."
             for idx in range(1, 26)
@@ -860,6 +859,11 @@ class TestStudentVoiceSafeProseTightening:
     def test_new_advisories_never_flag_student_authored_or_exempt_sections(self) -> None:
         profile = standard_profile()
         long_student_sentence = " ".join(["word"] * 55) + "."
+        student_dense_sentence = (
+            "Although regional rail fares rose sharply across northern counties, while local "
+            "councils cut evening bus funding, because fuel rebates arrived late, rural shift "
+            "workers kept older petrol cars across winter months."
+        )
         student_units = (
             SentenceUnit(
                 sentence_id="sec-1.p1.s1",
@@ -876,6 +880,16 @@ class TestStudentVoiceSafeProseTightening:
             ),
             SentenceUnit(
                 sentence_id="sec-1.p1.s3",
+                text=student_dense_sentence,
+                origin="student_complete",
+            ),
+            SentenceUnit(
+                sentence_id="sec-1.p1.s4",
+                text=student_dense_sentence,
+                origin="quote",
+            ),
+            SentenceUnit(
+                sentence_id="sec-1.p1.s5",
                 text="The policy was adopted by councils. The bus was funded by grants. The route was tested by planners. The report was written by staff.",
                 origin="student_expanded",
             ),
@@ -915,6 +929,8 @@ class TestStudentVoiceSafeProseTightening:
             "stylometry-meta-signposting",
             "stylometry-long-wall-paragraph",
             "stylometry-passive-cluster",
+            "stylometry-clause-overload",
+            "stylometry-dense-prose-drift",
         }
         flagged = [f for f in findings if f.code in new_codes]
         assert flagged == []

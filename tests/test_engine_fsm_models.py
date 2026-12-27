@@ -34,6 +34,7 @@ from essay_writer.engine.fsm_models import (
     allocate_target_words,
     build_voice_targets,
     canonicalize_seed_notes,
+    format_commit_status_note,
     format_draft_craft_lines,
     humanize_section_id,
     merge_section_ordered,
@@ -329,6 +330,37 @@ def test_format_draft_craft_lines_ceiling_and_plain_first_rules() -> None:
     assert with_ceiling.index("Voice ceiling rules:") < with_ceiling.index(
         "Writing craft & visuals:"
     )
+
+
+def test_format_commit_status_note_variants() -> None:
+    highlight_with_tip = GateFinding(
+        code="stylometry-clause-overload",
+        severity="advisory",
+        gate_group="stylometry",
+        message="Stacked clauses.",
+        remediation="Split stacked clauses into two clear sentences.",
+    )
+    highlight_blank_tip = GateFinding(
+        code="stylometry-clause-overload",
+        severity="advisory",
+        gate_group="stylometry",
+        message="Stacked clauses.",
+        remediation="   ",
+    )
+
+    assert (
+        format_commit_status_note(2, (highlight_with_tip,))
+        == "2 required check(s) need fixing before independent review."
+    )
+    assert format_commit_status_note(0, (highlight_with_tip, highlight_blank_tip)) == (
+        "All required checks passed, with 2 optional polish suggestion(s) "
+        "(top: Split stacked clauses into two clear sentences)."
+    )
+    assert (
+        format_commit_status_note(0, (highlight_blank_tip,))
+        == "All required checks passed, with 1 optional polish suggestion(s)."
+    )
+    assert format_commit_status_note(0, ()) == "All required checks passed cleanly."
 
 
 def test_resume_snapshot_to_dict() -> None:

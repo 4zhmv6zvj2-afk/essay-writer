@@ -340,10 +340,19 @@ META_SIGNPOST_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
-MAX_AI_PARAGRAPH_WORDS: Final[int] = 260
-MAX_AI_SENTENCE_WORDS: Final[int] = 48
+MAX_AI_PARAGRAPH_WORDS: Final[int] = 225
+MAX_AI_SENTENCE_WORDS: Final[int] = 40
 MIN_WORDY_CONSTRUCTIONS_PER_SECTION: Final[int] = 3
 MIN_PASSIVE_CLUSTER_LEN: Final[int] = 4
+
+TRUE_CLAUSE_SUBORDINATORS: Final[frozenset[str]] = frozenset(
+    "although because whereas while unless though whenever wherever whether which whose whom "
+    "whereby provided notwithstanding".split()
+)
+MIN_CLAUSE_OVERLOAD_WORDS: Final[int] = 28
+MIN_CLAUSE_OVERLOAD_COMMA_WORDS: Final[int] = 34
+MIN_DENSE_DRIFT_SENTENCES: Final[int] = 4
+MIN_DENSE_DRIFT_WORDS: Final[int] = 90
 
 GENERIC_FILLER_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(
@@ -379,6 +388,8 @@ POLISH_PRIORITY: Final[dict[str, int]] = {
     "stylometry-wordy-constructions": 52,
     "stylometry-long-wall-paragraph": 50,
     "stylometry-passive-cluster": 48,
+    "stylometry-dense-prose-drift": 46,
+    "stylometry-clause-overload": 44,
 }
 
 LEGACY_STANDARD_METRICS: Final[tuple[float, ...]] = (19.5, 6.8, 1.8, 5.5, 28.0, 0.22, 0.4, 9.0)
