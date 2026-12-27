@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.11 — 2026-12-27
+
+- **Geographic phrase connector and apostrophe matching** (PR #810): updated `camp_cite/proper_nouns.py` so multi-word geographic proper-noun phrase matching normalizes curly apostrophes (`\u2019` to `'`) and applies per-token case rules (`first`, `internal`, `connector`), matching phrases with lowercase connectors and internal capitalization while excluding connector tokens from the protected index set, with regression tests in `tests/camp_cite/test_core_models_and_harvard.py`.
+- **Signed `desktop-compat.json` release manifest** (PR #811): added `tools/generate_desktop_compat.py` to generate deterministic `desktop-compat.json` compatibility manifests for non-prerelease tags, wired generation, `SHA256SUMS` inclusion, Sigstore signing/verification, and build provenance attestation into `.github/workflows/release.yml`, updated `.github/workflows/reproduce.yml` and `tools/release_acceptance.py` to rebuild and verify `desktop-compat.json` when present, updated `.github/workflows/ci.yml` shipped-artifacts path triggers and `docs/gates.md`, and added `tests/test_desktop_compat.py` with `tests/fixtures/desktop_compat_golden.json` and updates to `tests/test_release_proof.py`.
+
 ## 0.20.10 — 2026-12-27
 
 - **Facade cleanup, locator regex deduplication, and country casing coverage** (PR #808):
