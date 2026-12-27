@@ -1388,7 +1388,7 @@ export async function checkDarwinLibraryValidation(executablePath, options = {})
  * @param {string} platform
  * @returns {string}
  */
-function stripWin32VerbatimDrivePrefix(value, platform) {
+export function stripWin32VerbatimDrivePrefix(value, platform) {
   if (platform !== "win32") {
     return value;
   }
@@ -1400,7 +1400,7 @@ function stripWin32VerbatimDrivePrefix(value, platform) {
  * @param {string} platform
  * @returns {boolean}
  */
-function isAbsoluteNonUncPath(value, platform) {
+export function isAbsoluteNonUncPath(value, platform) {
   if (platform === "win32") {
     const stripped = stripWin32VerbatimDrivePrefix(value, platform);
     if (/^[\\/]{2}/.test(stripped)) {
@@ -2808,6 +2808,41 @@ export async function downloadVerifiedWheel(
 }
 
 /**
+ * Verify a file inside an already-confined `0o700` venv directory is a regular non-symlink
+ * file owned by the current user and not world-writable (allowing POSIX `umask 0002` `0o664`/`0o775`).
+ *
+ * @param {string} filePath
+ * @param {{ platform?: string, getuid?: (() => number) | undefined }} [options]
+ * @returns {Promise<DshFsStats | null>}
+ */
+async function statVenvMemberFile(filePath, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
+  /** @type {DshFsStats} */
+  let st;
+  try {
+    st = await lstat(filePath);
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return null;
+  }
+  if (platform !== "win32") {
+    if (typeof getuid === "function" && st.uid !== getuid()) {
+      return null;
+    }
+    if ((st.mode & 0o002) !== 0) {
+      return null;
+    }
+  }
+  return st;
+}
+
+/**
  * @param {string} venvDir
  * @param {string} [platform]
  * @returns {string}
@@ -2896,7 +2931,7 @@ export async function checkVenvReady(venvDir, manifest, requirementsSha256, opti
 
   const pyvenvCfgPath = join(venvDir, "pyvenv.cfg");
   try {
-    const cfgSt = await statConfinedFile(pyvenvCfgPath, { platform, getuid });
+    const cfgSt = await statVenvMemberFile(pyvenvCfgPath, { platform, getuid });
     if (!cfgSt || cfgSt.size <= 0) {
       return { ready: false };
     }
@@ -2916,7 +2951,7 @@ export async function checkVenvReady(venvDir, manifest, requirementsSha256, opti
 
   const consoleScript = getVenvConsoleScriptPath(venvDir, platform);
   try {
-    const scriptSt = await statConfinedFile(consoleScript, { platform, getuid });
+    const scriptSt = await statVenvMemberFile(consoleScript, { platform, getuid });
     if (!scriptSt) {
       return { ready: false };
     }
@@ -3558,8 +3593,16 @@ export async function bootstrapAndLaunch(options = {}) {
               `and automatic private Python 3.12 fallback also failed (${errorMessage(fallbackErr)}).`,
           );
         }
+        const initialSource = python.source;
         python = fallbackPython;
-        await runInstall(python);
+        try {
+          await runInstall(python);
+        } catch (fallbackInstallErr) {
+          throw new Error(
+            `Runtime bootstrap failed with ${initialSource} Python (${errorMessage(installErr)}), ` +
+              `and retry with private Python 3.12 also failed (${errorMessage(fallbackInstallErr)}).`,
+          );
+        }
       }
 
       const readyPayload = {

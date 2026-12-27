@@ -2166,9 +2166,29 @@ test("bootstrapAndLaunch triggers provisionPythonImpl only when findPythonImpl f
 });
 
 test("provisionPrivatePythonWithUv handles Windows 8.3 short paths and verbatim drive prefixes while rejecting escapes and UNC paths", async () => {
+  assert.equal(
+    launcher.stripWin32VerbatimDrivePrefix("\\\\?\\C:\\Users\\student\\py.exe", "win32"),
+    "C:\\Users\\student\\py.exe",
+  );
+  assert.equal(
+    launcher.stripWin32VerbatimDrivePrefix("\\\\?\\UNC\\example\\share\\py.exe", "win32"),
+    "\\\\?\\UNC\\example\\share\\py.exe",
+  );
+  assert.equal(
+    launcher.stripWin32VerbatimDrivePrefix("\\\\?\\C:\\Users\\student\\py.exe", "linux"),
+    "\\\\?\\C:\\Users\\student\\py.exe",
+  );
+  assert.equal(launcher.isAbsoluteNonUncPath("\\\\?\\C:\\Users\\student\\py.exe", "win32"), true);
+  assert.equal(
+    launcher.isAbsoluteNonUncPath("\\\\?\\UNC\\example\\share\\py.exe", "win32"),
+    false,
+  );
+  assert.equal(launcher.isAbsoluteNonUncPath("\\\\example\\share\\py.exe", "win32"), false);
+  assert.equal(launcher.isAbsoluteNonUncPath("//example/share/py.exe", "win32"), false);
+
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-win-shortpath-"));
   try {
-    const home = path.join(dir, "STUDEN~1");
+    const home = path.join(dir, "student~1");
     await mkdir(home, { mode: 0o700 });
     const runtimeRoot = await launcher.ensureConfinedDir(home, [".essay-writer", "dsh-runtime"], {
       platform: "win32",
@@ -2186,21 +2206,21 @@ test("provisionPrivatePythonWithUv handles Windows 8.3 short paths and verbatim 
     const winUvPath = path.join(uvBinDir, "uv.exe");
     await writeFile(winUvPath, "MZ-fake-uv");
 
-    const shortWinPythonDir = "C:\\Users\\STUDEN~1\\.essay-writer\\dsh-runtime\\python";
-    const longWinPythonDir = "C:\\Users\\Student Name\\.essay-writer\\dsh-runtime\\python";
+    const shortWinPythonDir = "C:\\Users\\student~1\\.essay-writer\\dsh-runtime\\python";
+    const longWinPythonDir = "C:\\Users\\student name\\.essay-writer\\dsh-runtime\\python";
     const verbatimFoundPy =
-      "\\\\?\\C:\\Users\\Student Name\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
+      "\\\\?\\C:\\Users\\student name\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
     const expectedNormalizedPy =
-      "C:\\Users\\Student Name\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
+      "C:\\Users\\student name\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
     const shortFoundPy =
-      "C:\\Users\\STUDEN~1\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
+      "C:\\Users\\student~1\\.essay-writer\\dsh-runtime\\python\\cpython-3.12.9-windows-x86_64-none\\python.exe";
 
     const fakeRealpath = (p) => {
       if (p === pythonDir || p === shortWinPythonDir) {
         return `\\\\?\\${longWinPythonDir}`;
       }
-      if (p.includes("STUDEN~1")) {
-        return p.replace("STUDEN~1", "Student Name");
+      if (p.includes("student~1")) {
+        return p.replace("student~1", "student name");
       }
       return p;
     };
@@ -2283,12 +2303,51 @@ test("provisionPrivatePythonWithUv handles Windows 8.3 short paths and verbatim 
     assert.equal(resShort.command, expectedNormalizedPy);
     assert.deepEqual(probedCommands, [expectedNormalizedPy]);
 
-    for (const badPath of [
-      "\\\\?\\UNC\\server\\share\\.essay-writer\\dsh-runtime\\python\\cpython-3.12\\python.exe",
-      "\\\\server\\share\\python.exe",
-      "//server/share/python.exe",
+    for (const preRealpathRejected of [
+      "\\\\?\\UNC\\example\\share\\.essay-writer\\dsh-runtime\\python\\cpython-3.12\\python.exe",
+      "\\\\example\\share\\python.exe",
+      "//example/share/python.exe",
       "cpython-3.12.9-windows-x86_64-none\\python.exe",
-      "\\\\?\\C:\\Users\\Student Name\\.essay-writer\\dsh-runtime\\python-evil\\python.exe",
+    ]) {
+      let realpathCalls = 0;
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "win32",
+            arch: "x64",
+            homeDir: home,
+            runtimeRoot,
+            env: {},
+            realpathImpl: (p) => {
+              realpathCalls += 1;
+              return fakeRealpath(p);
+            },
+            stderrWrite: () => {},
+            spawnImpl: /** @type {any} */ ((cmd, args) => {
+              if (cmd === winUvPath && args[0] === "--version") {
+                return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+              }
+              if (cmd === winUvPath && args[0] === "python" && args[1] === "install") {
+                return makeFakeChild({ code: 0 });
+              }
+              if (cmd === winUvPath && args[0] === "python" && args[1] === "find") {
+                return makeFakeChild({ code: 0, stdout: `${preRealpathRejected}\n` });
+              }
+              return makeFakeChild({ code: 1 });
+            }),
+          }),
+        /outside the confined runtime python directory/i,
+        `expected rejection for ${preRealpathRejected}`,
+      );
+      assert.equal(
+        realpathCalls,
+        0,
+        `UNC/relative path ${preRealpathRejected} must be rejected before calling realpath`,
+      );
+    }
+
+    for (const escapePath of [
+      "\\\\?\\C:\\Users\\student name\\.essay-writer\\dsh-runtime\\python-evil\\python.exe",
       "\\\\?\\C:\\Other\\python.exe",
     ]) {
       await assert.rejects(
@@ -2309,13 +2368,13 @@ test("provisionPrivatePythonWithUv handles Windows 8.3 short paths and verbatim 
                 return makeFakeChild({ code: 0 });
               }
               if (cmd === winUvPath && args[0] === "python" && args[1] === "find") {
-                return makeFakeChild({ code: 0, stdout: `${badPath}\n` });
+                return makeFakeChild({ code: 0, stdout: `${escapePath}\n` });
               }
               return makeFakeChild({ code: 1 });
             }),
           }),
         /outside the confined runtime python directory/i,
-        `expected rejection for ${badPath}`,
+        `expected rejection for ${escapePath}`,
       );
     }
 
@@ -2712,6 +2771,81 @@ test("bootstrapAndLaunch cleans partial venv and falls back once to managed Pyth
     assert.equal(sanityCode, 0);
     assert.equal(sanityFallbackProvisionCalls, 1);
     assert.equal(sanityAttempts, 2);
+
+    const home4 = path.join(dir, "home4");
+    await mkdir(home4, { mode: 0o700 });
+    const runtimeRoot4 = path.join(home4, ".essay-writer", "dsh-runtime");
+    let doubleFailProvisionCalls = 0;
+    let doubleFailVenvCalls = 0;
+    await assert.rejects(
+      () =>
+        launcher.bootstrapAndLaunch({
+          argv: [],
+          pkgRoot,
+          homeDir: home4,
+          platform: "darwin",
+          arch: "arm64",
+          env: {},
+          findPythonImpl: async () => ({
+            command: sysPy,
+            prefixArgs: [],
+            executable: sysPy,
+            version: [3, 14, 0],
+            source: "system",
+          }),
+          provisionPythonImpl: async () => {
+            doubleFailProvisionCalls += 1;
+            return {
+              command: managedPy,
+              prefixArgs: [],
+              executable: managedPy,
+              version: [3, 12, 9],
+              source: "managed",
+            };
+          },
+          fetchImpl: /** @type {any} */ (async () =>
+            new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 })),
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (args.includes("venv")) {
+              doubleFailVenvCalls += 1;
+              const venvDir = args[args.length - 1];
+              const venvBin = path.join(venvDir, "bin");
+              const base = cmd === managedPy ? managedPy : sysPy;
+              const baseHome = cmd === managedPy ? managedPyHome : sysPyHome;
+              const child = new EventEmitter();
+              child.stdout = new EventEmitter();
+              child.stderr = new EventEmitter();
+              child.kill = () => true;
+              mkdir(venvBin, { recursive: true })
+                .then(() => symlink(base, path.join(venvBin, "python")))
+                .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${baseHome}\n`, "utf8"))
+                .then(() => child.emit("close", 0, null));
+              return child;
+            }
+            if (args.includes("pip")) {
+              if (doubleFailVenvCalls === 1) {
+                return makeFakeChild({ code: 1, stderr: "system pip ssl failure" });
+              }
+              return makeFakeChild({ code: 1, stderr: "managed pip proxy timeout" });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: () => {},
+        }),
+      (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        assert.match(msg, /system pip ssl failure/);
+        assert.match(msg, /managed pip proxy timeout/);
+        return true;
+      },
+    );
+    assert.equal(doubleFailProvisionCalls, 1);
+    assert.equal(doubleFailVenvCalls, 2);
+    const doubleFailErrJson = JSON.parse(
+      await readFile(path.join(runtimeRoot4, ".install-error.json"), "utf8"),
+    );
+    assert.match(doubleFailErrJson.message, /system pip ssl failure/);
+    assert.match(doubleFailErrJson.message, /managed pip proxy timeout/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -2814,6 +2948,15 @@ test("checkVenvReady fails closed on malformed/symlinked pyvenv.cfg and missing/
     );
 
     if (process.platform !== "win32") {
+      const umask0002Venv = await createHealthyPosixVenv("umask-0002");
+      await chmod(umask0002Venv, 0o700);
+      await chmod(path.join(umask0002Venv, "pyvenv.cfg"), 0o664);
+      await chmod(path.join(umask0002Venv, "bin", "essay-writer"), 0o775);
+      const okUmask0002 = await launcher.checkVenvReady(umask0002Venv, manifest, reqSha, {
+        platform: "linux",
+      });
+      assert.equal(okUmask0002.ready, true);
+
       const nonExecScript = await createHealthyPosixVenv("non-exec-script");
       await chmod(path.join(nonExecScript, "bin", "essay-writer"), 0o644);
       assert.deepEqual(
@@ -2830,6 +2973,19 @@ test("checkVenvReady fails closed on malformed/symlinked pyvenv.cfg and missing/
         );
       } finally {
         await chmod(path.join(writableCfg, "pyvenv.cfg"), 0o600);
+      }
+
+      const worldWritableScript = await createHealthyPosixVenv("world-writable-script");
+      await chmod(path.join(worldWritableScript, "bin", "essay-writer"), 0o777);
+      try {
+        assert.deepEqual(
+          await launcher.checkVenvReady(worldWritableScript, manifest, reqSha, {
+            platform: "linux",
+          }),
+          { ready: false },
+        );
+      } finally {
+        await chmod(path.join(worldWritableScript, "bin", "essay-writer"), 0o755);
       }
     }
 
