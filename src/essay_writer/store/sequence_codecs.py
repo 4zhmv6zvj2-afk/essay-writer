@@ -268,6 +268,13 @@ def compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) -
     )
 
 
+def format_version_archived_brief(seq_id: str, reason: str | None) -> str:
+    """Return a concise read-only status sentence for compiled vs superseded versions."""
+    if reason == "superseded":
+        return f"Version {seq_id} is a read-only saved version."
+    return f"Version {seq_id} is finished and archived."
+
+
 def sequence_db_path(essay_id: str) -> Path:
     """Return ``work_dir(essay_id) / 'sequence.db'``."""
     return work_dir(essay_id) / SEQUENCE_DB_NAME

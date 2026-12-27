@@ -244,7 +244,12 @@ def test_clone_rolls_forward_without_mutating_v1(
 ) -> None:
     _ws_root, v1_folder = _copy_fixture_essay(tmp_path, monkeypatch)
     v1_db = v1_folder / "sequence.db"
-    v1_bytes_before = v1_db.read_bytes()
+    v1_manuscript_before = SequenceStore.open_readonly(ESSAY_ID).load_latest_manuscript()
+    v1_non_db_before = {
+        p.relative_to(v1_folder).as_posix(): p.read_bytes()
+        for p in sorted(v1_folder.rglob("*"))
+        if p.is_file() and p.name != "sequence.db" and not p.name.endswith(".lock")
+    }
 
     cloned = _structured_ok(
         dispatch_writer_tool(
@@ -259,4 +264,24 @@ def test_clone_rolls_forward_without_mutating_v1(
     assert v2_store.load_contract() is not None
     v2_evidence = v2_store.load_evidence()
     assert v2_evidence is not None and [r.source_id for r in v2_evidence.records] == ["S1"]
-    assert v1_db.read_bytes() == v1_bytes_before
+
+    v1_ro = SequenceStore.open_readonly(ESSAY_ID)
+    assert v1_ro.is_version_archived() is True
+    assert v1_ro.version_archived_info()["reason"] == "superseded"
+    assert v1_ro.load_latest_manuscript() == v1_manuscript_before
+    v1_non_db_after = {
+        p.relative_to(v1_folder).as_posix(): p.read_bytes()
+        for p in sorted(v1_folder.rglob("*"))
+        if p.is_file() and p.name != "sequence.db" and not p.name.endswith(".lock")
+    }
+    assert v1_non_db_after == v1_non_db_before
+
+    v1_bytes_frozen = v1_db.read_bytes()
+    cloned_again = _structured_ok(
+        dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": MODULE, "parent": ESSAY_ID},
+        )
+    )
+    assert cloned_again["essay_id"] == f"{MODULE}-3"
+    assert v1_db.read_bytes() == v1_bytes_frozen

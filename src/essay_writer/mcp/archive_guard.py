@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from essay_writer.engine.fsm import WorkflowGateError
+from essay_writer.engine.sequence_eval import version_archived_readonly_message
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
@@ -141,6 +143,34 @@ def find_archived_version(
     return None, {}, None
 
 
+def resolve_archived_readonly_message(
+    target_id: str,
+    *,
+    reason: str | None = None,
+) -> str:
+    """Return an honest read-only refusal message for ``target_id``, probing reason if omitted."""
+    resolved_reason = reason
+    if resolved_reason is None:
+        try:
+            resolved_reason = SequenceStore.open_readonly(target_id).version_archived_info()[
+                "reason"
+            ]
+        except Exception as exc:
+            if not is_archive_probe_error(exc):
+                raise
+            resolved_reason = None
+    return version_archived_readonly_message(target_id, resolved_reason)
+
+
+def archived_readonly_error(target_id: str, *, reason: str | None = None) -> WorkflowGateError:
+    """Build a ``WorkflowGateError`` for a read-only archived version."""
+    return WorkflowGateError(
+        "version-archived-readonly",
+        resolve_archived_readonly_message(target_id, reason=reason),
+        next_step="Upload your edited Word file or start a new version to make changes.",
+    )
+
+
 def version_archived_refusal_parts(
     matched_seq_id: str,
     archived_info: Mapping[str, Any],
@@ -156,17 +186,8 @@ def version_archived_refusal_parts(
         "format": "current",
         "status_label": "Saved version" if is_superseded else "Completed (archived)",
     }
-    if is_superseded:
-        summary = (
-            f"Version {matched_seq_id} is a read-only saved version because a newer version "
-            "was started. Switch to the current version or start a new version to make changes."
-        )
-        return summary, None, data
-    summary = (
-        f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
-        "Start a new version to make changes."
-    )
-    return summary, "COMPLETE", data
+    summary = version_archived_readonly_message(matched_seq_id, reason)
+    return summary, (None if is_superseded else "COMPLETE"), data
 
 
 def format_roll_forward_outcome_summary(
@@ -232,26 +253,29 @@ def format_roll_forward_outcome_summary(
 def format_compile_preview_summary(
     seq_id: str,
     *,
-    word_count: int,
-    blocker_count: int,
-    version_archived: bool,
-    version_archived_reason: str | None,
-    ready: bool,
-    compiled: bool,
-    gate_passed: bool,
-    review_passed: bool,
+    word_count: int = 0,
+    blocker_count: int = 0,
+    version_archived: bool = False,
+    version_archived_reason: str | None = None,
+    ready: bool = False,
+    compiled: bool = False,
+    gate_passed: bool = False,
+    review_passed: bool = False,
+    has_manuscript: bool = True,
 ) -> str:
     """Format the plain-English summary for ``essay_compile(action='preview')``."""
-    if version_archived and version_archived_reason == "superseded":
-        return (
-            f"Version {seq_id} ({word_count} words) is a read-only saved version because a newer "
-            "version was started. Switch to the current version or start a new version to make changes."
-        )
+    if not has_manuscript:
+        if version_archived:
+            if version_archived_reason == "superseded":
+                return (
+                    f"Version {seq_id} is a read-only saved version with no drafted sections. "
+                    "Switch to the current version or start a new version to make changes."
+                )
+            return version_archived_readonly_message(seq_id, version_archived_reason)
+        return "No drafted sections exist yet. Finish drafting before compiling to Word."
     if version_archived:
-        return (
-            f"Version {seq_id} ({word_count} words) is finished and archived (read-only) so your "
-            "approved Word file stays protected. Start a new version to make changes."
-        )
+        base = version_archived_readonly_message(seq_id, version_archived_reason)
+        return base.replace(f"Version {seq_id} ", f"Version {seq_id} ({word_count} words) ", 1)
     if ready and compiled:
         return (
             f"Your final Word essay ({word_count} words) is already compiled and ready to review "

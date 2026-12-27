@@ -32,7 +32,13 @@ from essay_writer.engine.roll_forward import (
     execute_roll_forward_payload,
     parse_roll_forward_stage,
 )
-from essay_writer.mcp.archive_guard import find_archived_delete_target, is_archive_probe_error
+from essay_writer.mcp.archive_guard import (
+    archived_readonly_error as _archived_readonly_error,
+)
+from essay_writer.mcp.archive_guard import (
+    find_archived_delete_target,
+    is_archive_probe_error,
+)
 from essay_writer.mcp.common import (
     error_result,
     exception_result,
@@ -94,17 +100,6 @@ _PROMOTED_RESULT_KEYS: tuple[str, ...] = (
     "draft_approved_for_compile",
     "ir_sha256",
 )
-
-
-def _archived_readonly_error(target_id: str) -> WorkflowGateError:
-    return WorkflowGateError(
-        "version-archived-readonly",
-        (
-            f"Version {target_id} is finished and archived so your approved Word "
-            "file stays protected. Start a new version to make changes."
-        ),
-        next_step="Upload your edited Word file or start a new version to make changes.",
-    )
 
 
 def execute_confirmed_payload(

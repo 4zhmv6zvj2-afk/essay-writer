@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from typing import Any, Final
@@ -37,6 +38,16 @@ def clean_str(value: object, default: str = "") -> str:
 
 
 _VALID_ARCHIVE_REASONS: Final[frozenset[str]] = frozenset({"compiled", "superseded"})
+_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
+
+
+def short_hex_sha(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if _HEX_PREFIX_RE.match(cleaned):
+        return cleaned[:8]
+    return ""
 
 
 def clean_archive_reason(value: object) -> str | None:

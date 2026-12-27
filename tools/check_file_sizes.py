@@ -49,7 +49,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/decision_model/types.py": 640,
     "src/essay_ui/activity_model.py": 1238,
     "src/essay_ui/evidence_map.py": 592,
-    "src/essay_ui/sources_model.py": 1165,
+    "src/essay_ui/sources_model.py": 1163,
     "src/essay_writer/brief/assignment_gate.py": 1349,
     "src/essay_writer/brief/brief_checks.py": 599,
     "src/essay_writer/brief/cover_spec.py": 1238,
@@ -99,7 +99,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/mcp/tool_intake.py": 570,
     "src/essay_writer/mcp/tool_research.py": 813,
     "src/essay_writer/mcp/tool_system.py": 627,
-    "src/essay_writer/mcp/transactions.py": 687,
+    "src/essay_writer/mcp/transactions.py": 684,
     "src/essay_writer/research/download_state.py": 490,
     "src/essay_writer/research/downloads.py": 1319,
     "src/essay_writer/research/min_sources.py": 617,
@@ -119,7 +119,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/workspace/files.py": 891,
     "src/essay_writer/workspace/paths.py": 1066,
     "src/essay_writer/workspace/sequence_handoff.py": 1207,
-    "src/essay_writer/workspace/vnext_projects.py": 768,
+    "src/essay_writer/workspace/vnext_projects.py": 766,
 }
 
 

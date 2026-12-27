@@ -16,6 +16,7 @@ from essay_writer.store.sequence_db import (
 )
 from essay_writer.workspace.durable import is_link
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     path_has_symlink_from,
     sequence_dir,
     sequence_numbers,
@@ -47,6 +48,9 @@ def freeze_superseded_siblings(
             warnings.append(f"Skipped symlinked version folder for {sib_id}.")
             continue
         if not sib_db.is_file():
+            continue
+        sib_marker = sib_dir / ARCHIVED_NAME
+        if is_link(sib_marker) or sib_marker.exists():
             continue
         try:
             ro_sib = SequenceStore.open_readonly(sib_id, db_path=sib_db)

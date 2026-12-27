@@ -519,31 +519,102 @@ def test_freeze_superseded_siblings_skips_symlinks_safely(
     v1_id, _v1_folder, _ = _seed_active_drafted_v1(
         tmp_path, monkeypatch, module="ONE1006", compile_v1=False
     )
-    v2_dir = sequence_dir("ONE1006", 2)
-    v2_dir.mkdir(parents=True, exist_ok=True)
-    outside_db = tmp_path / "outside.db"
-    SequenceStore("OUTSIDE-1", db_path=outside_db).initialize()
-    (v2_dir / SEQUENCE_DB_NAME).symlink_to(outside_db)
+    outside_dir = tmp_path / "outside-version-dir"
+    outside_dir.mkdir()
+    outside_dir_db = outside_dir / SEQUENCE_DB_NAME
+    SequenceStore("OUTSIDE-DIR-1", db_path=outside_dir_db).initialize()
+    sequence_dir("ONE1006", 2).symlink_to(outside_dir)
 
     v3_dir = sequence_dir("ONE1006", 3)
     v3_dir.mkdir(parents=True, exist_ok=True)
-    SequenceStore("ONE1006-3").initialize()
+    outside_db = tmp_path / "outside.db"
+    SequenceStore("OUTSIDE-1", db_path=outside_db).initialize()
+    (v3_dir / SEQUENCE_DB_NAME).symlink_to(outside_db)
+
+    v4_dir = sequence_dir("ONE1006", 4)
+    v4_dir.mkdir(parents=True, exist_ok=True)
+    SequenceStore("ONE1006-4").initialize()
 
     frozen, warnings = freeze_superseded_siblings(
         "ONE1006",
-        child_num=3,
-        child_id="ONE1006-3",
+        child_num=4,
+        child_id="ONE1006-4",
         ws_root=workspace_root(),
     )
     assert frozen == [v1_id]
-    assert any("ONE1006-2" in w for w in warnings)
+    assert "Skipped symlinked version folder for ONE1006-2." in warnings
+    assert "Skipped symlinked version folder for ONE1006-3." in warnings
     assert SequenceStore.open_readonly(v1_id).version_archived_info()["reason"] == "superseded"
+    assert (
+        SequenceStore.open_readonly("OUTSIDE-DIR-1", db_path=outside_dir_db).is_version_archived()
+        is False
+    )
     assert (
         SequenceStore.open_readonly("OUTSIDE-1", db_path=outside_db).is_version_archived() is False
     )
 
 
-def test_superseded_parent_popup_copy_does_not_claim_finished_essay() -> None:
+def test_freeze_superseded_siblings_skips_legacy_archived_marker_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.roll_forward_freeze import freeze_superseded_siblings
+    from essay_writer.workspace.paths import ARCHIVED_NAME
+
+    v1_id, v1_folder, _ = _seed_active_drafted_v1(
+        tmp_path, monkeypatch, module="ONE1009", compile_v1=False
+    )
+    (v1_folder / ARCHIVED_NAME).write_text('{"archived": true}\n', encoding="utf-8")
+    v1_db_bytes = (v1_folder / SEQUENCE_DB_NAME).read_bytes()
+
+    v2_dir = sequence_dir("ONE1009", 2)
+    v2_dir.mkdir(parents=True, exist_ok=True)
+    SequenceStore("ONE1009-2").initialize()
+
+    frozen, warnings = freeze_superseded_siblings(
+        "ONE1009",
+        child_num=2,
+        child_id="ONE1009-2",
+        ws_root=workspace_root(),
+    )
+    assert frozen == []
+    assert warnings == []
+    assert (v1_folder / SEQUENCE_DB_NAME).read_bytes() == v1_db_bytes
+    assert SequenceStore.open_readonly(v1_id).is_version_archived() is False
+
+
+def test_reset_for_roll_forward_clears_raw_version_archived_reason_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_codecs import VERSION_ARCHIVED_REASON_META_KEY
+
+    v1_id, v1_folder, _ = _seed_active_drafted_v1(
+        tmp_path, monkeypatch, module="ONE1010", compile_v1=False
+    )
+    SequenceStore(v1_id).mark_version_archived(
+        "", actor="system", reason="superseded", superseded_by="ONE1010-2"
+    )
+    assert (
+        SequenceStore.open_readonly(v1_id).get_meta(VERSION_ARCHIVED_REASON_META_KEY)
+        == "superseded"
+    )
+
+    staging_dir = v1_folder.parent / ".2.partial"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging_db = staging_dir / SEQUENCE_DB_NAME
+    staging_db.write_bytes((v1_folder / SEQUENCE_DB_NAME).read_bytes())
+
+    staging_store = SequenceStore("ONE1010-2", db_path=staging_db)
+    staging_store.reset_for_roll_forward("ONE1010-2", target_stage=4, parent_id=v1_id)
+    assert staging_store.is_version_archived() is False
+    assert staging_store.get_meta(VERSION_ARCHIVED_REASON_META_KEY) is None
+
+
+def test_superseded_and_unarchived_parent_popup_copy_and_refusal_surfaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp.transactions import _archived_readonly_error
+    from essay_writer.workspace.vnext_projects import vnext_upload_unassigned
+
     copy = roll_forward_popup_copy(
         lang="en",
         parent_num=1,
@@ -570,6 +641,47 @@ def test_superseded_parent_popup_copy_does_not_claim_finished_essay() -> None:
     )
     assert "finished essay" not in summary.casefold()
     assert any("saved read-only" in ln.casefold() for ln in lines)
+
+    unarch_copy = roll_forward_popup_copy(
+        lang="en",
+        parent_num=1,
+        child_num=2,
+        from_docx=False,
+        fresh_start=False,
+        parent_archived=False,
+        target_stage=4,
+    )
+    assert "read-only saved version" in unarch_copy.lead.casefold()
+    assert "stays untouched" not in unarch_copy.lead.casefold()
+
+    unarch_summary, unarch_lines = roll_forward_popup_body(
+        lang="en",
+        parent_id="ONE1007-1",
+        parent_num=1,
+        child_id="ONE1007-2",
+        child_num=2,
+        target_stage=4,
+        fresh_start=False,
+        parent_archived=False,
+    )
+    assert "read-only saved version" in unarch_summary.casefold()
+    assert any("read-only saved version" in ln.casefold() for ln in unarch_lines)
+
+    v1_id, _v1_folder, _ = _seed_active_drafted_v1(
+        tmp_path, monkeypatch, module="ONE1011", compile_v1=False
+    )
+    roll_forward_sequence(v1_id, target_stage=4)
+
+    tx_err = _archived_readonly_error(v1_id)
+    assert tx_err.code == "version-archived-readonly"
+    assert "read-only saved version" in tx_err.message.casefold()
+    assert "approved word file" not in tx_err.message.casefold()
+
+    upload_res = vnext_upload_unassigned(name="notes.pdf", module="ONE1011")
+    assert upload_res["ok"] is False
+    assert upload_res["refused"] == "version-archived-readonly"
+    assert "read-only saved version" in str(upload_res["reason"]).casefold()
+    assert "finished and archived" not in str(upload_res["reason"]).casefold()
 
 
 def test_roll_forward_freezes_multiple_legacy_active_siblings_and_sanitizes_imported_reason(

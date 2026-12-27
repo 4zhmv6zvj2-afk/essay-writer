@@ -33,6 +33,7 @@ from essay_ui._model_helpers import (
 from essay_ui._model_helpers import (
     has_float_value as _has_any_float,
 )
+from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
 from essay_ui.activity_model import ActivityViewPayload
 from essay_ui.activity_text import (
     has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
@@ -97,7 +98,6 @@ _AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
     "plan_audit",
     "discovery_rerank",
 )
-_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
 _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 _MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
 _MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
@@ -936,12 +936,8 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
     return _finalize_audit_summary(lanes_out, hop_count, local_count)
 
 
-def _short_hex_sha(raw: object) -> str:
-    cleaned = raw.strip() if isinstance(raw, str) else ""
-    return cleaned[:8] if _HEX_PREFIX_RE.match(cleaned) else ""
-
-
-_coerce_nonneg_int = clean_int
+def _coerce_nonneg_int(raw: object) -> int | None:
+    return clean_int(raw)
 
 
 def _coerce_pos_int(raw: object, *, max_value: int = _MAX_PDF_PAGE_NUMBER) -> int | None:

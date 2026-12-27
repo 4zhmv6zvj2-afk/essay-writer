@@ -77,11 +77,11 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
     current_phase = evaluation.phase
     phase = current_phase.value
     if manuscript is None or evaluation.gate_report is None:
-        empty_summary = (
-            f"Version {ctx.seq_id} is a read-only saved version with no drafted sections. "
-            "Switch to the current version or start a new version to make changes."
-            if snapshot.version_archived and snapshot.version_archived_reason == "superseded"
-            else "No drafted sections exist yet. Finish drafting before compiling to Word."
+        empty_summary = format_compile_preview_summary(
+            ctx.seq_id,
+            version_archived=snapshot.version_archived,
+            version_archived_reason=snapshot.version_archived_reason,
+            has_manuscript=False,
         )
         return make_result(
             tool="essay_compile",

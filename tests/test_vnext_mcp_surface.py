@@ -1091,14 +1091,9 @@ def test_vnext_delegated_actions_and_edge_branches(
     seq_id = "URB7010-3"
     sequence_dir("URB7010", 3).mkdir(parents=True, exist_ok=True)
 
-    # essay_project: list, create (preview), clone, archive, unarchive, delete, export, import
     assert dispatch_writer_tool("essay_project", {"action": "list"}).is_error is False
     assert (
         dispatch_writer_tool("essay_project", {"action": "create", "module": "URB7010"}).is_error
-        is False
-    )
-    assert (
-        dispatch_writer_tool("essay_project", {"action": "clone", "module": "URB7010"}).is_error
         is False
     )
 
@@ -1128,6 +1123,17 @@ def test_vnext_delegated_actions_and_edge_branches(
             assert res.structured_content["data"]["tx_id"].startswith("tx-")
             assert res.structured_content["essay_id"] == "URB7010"
             assert "previewFingerprint" not in json.dumps(res.structured_content)
+
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "clone", "module": "URB7010"}).is_error
+        is False
+    )
+    refused_mod_del = dispatch_writer_tool(
+        "essay_project", {"action": "delete", "module": "URB7010"}
+    )
+    assert refused_mod_del.is_error is True
+    assert refused_mod_del.structured_content is not None
+    assert refused_mod_del.structured_content["error_code"] == "version-archived-readonly"
 
     # essay_intake: voice_profile_save preset, voice_profile_clear, upload_file, unknown action
     assert (
