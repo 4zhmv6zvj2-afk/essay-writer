@@ -187,6 +187,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
     issues: list[CheckIssue] = []
     loc = ref.location
     is_legal = looks_like_legal_reference_line(ref.raw)
+
     if not is_legal:
         if ref.has_unparen_year and not ref.has_paren_year:
             issues.append(
@@ -197,6 +198,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Enclose the publication year in parentheses followed by a period in APA 7th, e.g. 'Smith, A. (2023).'.",
                 )
             )
+
         if ref.has_paren_year:
             date_pos_m = REF_DATE_PAREN_RE.search(
                 ref.raw, max(0, len(ref.author_slot))
@@ -210,6 +212,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                         "Place a period after the publication year in APA 7th references, e.g. '(2023).'.",
                     )
                 )
+
         if _SINGLE_QUOTED_TITLE_AFTER_DATE_RE.match(ref.after_date.lstrip(". ")):
             issues.append(
                 issue(
@@ -219,6 +222,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Remove single quotation marks around titles in APA 7th Edition.",
                 )
             )
+
         if UNSW_VOL_LABEL_RE.search(ref.after_date):
             issues.append(
                 issue(
@@ -228,6 +232,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Format journal volume and issue without 'vol.' or 'no.' in APA 7th, e.g. '12(3)'.",
                 )
             )
+
         if _APA_JOURNAL_PP_RE.search(ref.after_date):
             issues.append(
                 issue(
@@ -237,6 +242,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Omit 'p.'/'pp.' before journal article page ranges in APA 7th Edition.",
                 )
             )
+
     if AVAILABLE_AT_RE.search(ref.raw):
         issues.append(
             issue(
@@ -246,6 +252,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove 'Available at:' and provide the direct https://doi.org/... or URL.",
             )
         )
+
     if ACCESSED_RE.search(ref.raw):
         issues.append(
             issue(
@@ -255,6 +262,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove '(Accessed: ...)'; APA 7th only uses 'Retrieved Month Day, Year, from ...' for dynamic pages.",
             )
         )
+
     if BARE_DOI_RE.search(ref.raw):
         issues.append(
             issue(
@@ -264,6 +272,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Format DOIs as full 'https://doi.org/...' URLs in APA 7th.",
             )
         )
+
     if _URL_TRAILING_PERIOD_RE.search(ref.raw):
         issues.append(
             issue(
@@ -273,6 +282,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove the trailing period after a DOI or URL in APA 7th Edition.",
             )
         )
+
     if ref.year_raw.strip().casefold().startswith("no date"):
         issues.append(
             issue(
@@ -282,6 +292,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use '(n.d.).' in APA 7th Edition.",
             )
         )
+
     if has_forbidden_ref_author_conj(ref, AUTHOR_AND_RE):
         issues.append(
             issue(
@@ -291,6 +302,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use '&' before the final author in APA 7th references.",
             )
         )
+
     date_m = REF_DATE_PAREN_RE.search(ref.raw)
     if date_m is not None:
         after_date = ref.raw[date_m.end() :].lstrip(". ")
@@ -314,6 +326,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                         "Omit publisher location/city in APA 7th Edition.",
                     )
                 )
+
     if (
         not is_legal
         and ref.raw
@@ -330,6 +343,7 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 severity="warning",
             )
         )
+
     return tuple(issues)
 
 

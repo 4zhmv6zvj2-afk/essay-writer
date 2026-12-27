@@ -119,6 +119,7 @@ def execute_confirmed_payload(
         essay_project_delete_fn if essay_project_delete_fn is not None else vnext_project_delete
     )
     kind = str(payload.get("kind") or "commit_section")
+
     if kind == "commit_section":
         wc_ack = payload.get("word_count_acknowledged")
         res = commit_section(
@@ -134,6 +135,7 @@ def execute_confirmed_payload(
             word_count_acknowledged=wc_ack if isinstance(wc_ack, bool) else None,
         )
         return res.to_dict()
+
     if kind == "approve_plan":
         raw_plan_sha = payload.get("plan_sha256")
         expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
@@ -150,6 +152,7 @@ def execute_confirmed_payload(
                 "Your assignment summary or argument plan changed after this approval preview was created. Review the updated plan and approve again.",
                 next_step="Review the updated plan and request approval again.",
             )
+
         plan_sha = store.approve_plan(actor="student")
         contract = store.load_contract()
         points = (
@@ -165,8 +168,10 @@ def execute_confirmed_payload(
         if points is not None:
             approved_out["recommended_sheet_points"] = points
         return approved_out
+
     if kind == "writing_sheet_import":
         return execute_writing_sheet_import(store, payload, tx_id=tx_id)
+
     if kind == "writing_sheet_skip":
         verify_writing_sheet_plan(
             store, payload, retry_action="skip the writing sheet", tx_id=tx_id
@@ -177,6 +182,7 @@ def execute_confirmed_payload(
             "writing_sheet_status": status,
             "phase": compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
         }
+
     if kind == "approve_draft":
         raw_target = payload.get("ir_sha256")
         expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
@@ -188,6 +194,7 @@ def execute_confirmed_payload(
         expected_evidence_sha = (
             raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
         )
+
         try:
             readiness = verify_ready_for_compile(
                 store,
@@ -206,6 +213,7 @@ def execute_confirmed_payload(
             }:
                 store.discard_pending_tx(tx_id)
             raise
+
         approved_sha = store.approve_draft_for_compile(
             readiness.manuscript.ir_sha256, actor="student"
         )
@@ -216,12 +224,14 @@ def execute_confirmed_payload(
             "ir_sha256": approved_sha,
             "phase": readiness.evaluation.phase_after_draft_approval().value,
         }
+
     if kind == "delete_project":
         module = str(payload["module"])
         where = payload.get("where") if isinstance(payload.get("where"), str) else None
         local_paths = payload.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = payload.get("version") if isinstance(payload.get("version"), str) else None
+
         norm_ver: str | None = None
         if version is not None and version.strip():
             norm_ver = normalize_version_target(module, version)
@@ -232,6 +242,7 @@ def execute_confirmed_payload(
                     f"{version.strip()} is not a valid version for {module}. "
                     f"Give a version such as 1 or {module}-1."
                 )
+
         try:
             archived_target = find_archived_delete_target(module, norm_ver)
         except Exception as exc:
@@ -243,6 +254,7 @@ def execute_confirmed_payload(
             if tx_id and not store.is_version_archived():
                 store.discard_pending_tx(tx_id)
             raise _archived_readonly_error(archived_target)
+
         del_res = run_two_step_action(
             lambda step, fp: delete_fn(
                 module=module,
@@ -258,6 +270,7 @@ def execute_confirmed_payload(
         if del_res.get("ok") is not True:
             raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
         return {"result": del_res}
+
     if kind == "restore_backup":
         if store.is_version_archived():
             raise _archived_readonly_error(store.essay_id)
@@ -274,6 +287,7 @@ def execute_confirmed_payload(
         for tid in prior_tx_ids:
             clear_chat_fallback(tid)
         return {"result": restore_res}
+
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
 
 

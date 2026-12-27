@@ -875,6 +875,7 @@ def copy_deliverable_to_mac(
             )
     except ValueError as exc:
         return _copy_fail(raw_source, str(exc))
+
     anchored_source = path if path.is_absolute() else (Path.cwd() / path)
     if _has_symlink_ancestor(anchored_source):
         return _copy_fail(path, "Symbolic links are not copied.")
@@ -882,11 +883,13 @@ def copy_deliverable_to_mac(
         return _copy_fail(path, "Files on protected volumes are not copied.")
     if is_blocked_handoff_filename(path.name):
         return _copy_fail(path, "Internal or hidden files are not copied.")
+
     if path.is_dir():
         if confine_source_to_workspace:
             return _copy_fail(
                 path, "Provide a single compiled deliverable file rather than a folder."
             )
+
         files = [
             child
             for child in sorted(path.iterdir())
@@ -909,12 +912,14 @@ def copy_deliverable_to_mac(
             )
             for child in files
         ]
+
         return {
             "ok": all(item.get("ok", False) for item in copies) if copies else True,
             "copied": any(item.get("copied") for item in copies),
             "source": str(path),
             "files": copies,
         }
+
     if path.suffix.lower() not in DELIVERABLE_SUFFIXES:
         return _copy_fail(path, "Only a Word .docx or a .zip is copied.")
     if not path.is_file():
@@ -928,6 +933,7 @@ def copy_deliverable_to_mac(
                 )
         except OSError:
             return _copy_fail(path, "That deliverable path is not valid.")
+
     generated = bool(trusted_generated) or _app_generated_deliverable(path)
     folder = _mac_copy_folder(path, mac_dir, mac_dir_fn=mac_dir_fn, seq_dir_fn=seq_dir_fn)
     if folder is None:
@@ -939,6 +945,7 @@ def copy_deliverable_to_mac(
             "residual": MAC_RESIDUAL,
             "next": say(MAC_NOT_MOUNTED_CHAT),
         }
+
     raw_mac = str(mac_dir) if mac_dir is not None else None
     unsafe = _validate_mac_handoff_dir(
         folder,
@@ -947,6 +954,7 @@ def copy_deliverable_to_mac(
     )
     if unsafe is not None:
         return _copy_fail(path, unsafe)
+
     do_remember = remember_fn or remember_mac_deliverable
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -955,6 +963,7 @@ def copy_deliverable_to_mac(
             return _copy_fail(path, "The Mac copy path is a symbolic link.")
         if target.exists() and not target.is_file():
             return _copy_fail(path, "The Mac copy path is a folder.")
+
         if path.resolve() == target.resolve():
             cleared = _clear_delivered(target, generated=generated)
             do_remember(path, target)
@@ -966,6 +975,7 @@ def copy_deliverable_to_mac(
                 "already": True,
                 "quarantine": cleared,
             }
+
         replaced = target.is_file()
         cap = MAX_DELIVERABLE_BYTES if max_bytes is None else max_bytes
         payload, is_private = read_deliverable_with_privacy(
@@ -977,6 +987,7 @@ def copy_deliverable_to_mac(
         cleared = _clear_delivered(target, generated=generated)
     except OSError:
         return _copy_fail(path, "Could not copy the deliverable to the Mac folder.")
+
     do_remember(path, target)
     return {
         "ok": True,

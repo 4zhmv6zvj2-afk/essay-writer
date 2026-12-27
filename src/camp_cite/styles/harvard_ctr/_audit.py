@@ -281,6 +281,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
     issues: list[CheckIssue] = []
     loc = ref.location
     is_legal = looks_like_legal_reference_line(ref.raw) or _is_ctr_roman_case_line(ref.raw)
+
     if not is_legal:
         if ref.has_unparen_year and not ref.has_paren_year:
             issues.append(
@@ -291,6 +292,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Enclose the publication year in parentheses in Harvard (Cite Them Right, UK), e.g. 'Smith, A. (2023)'.",
                 )
             )
+
         if ref.has_paren_year:
             date_pos_m = REF_DATE_PAREN_RE.search(
                 ref.raw, max(0, len(ref.author_slot))
@@ -311,6 +313,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                             "Remove the period after '(Year)' in Harvard (Cite Them Right, UK).",
                         )
                     )
+
         if UNSW_VOL_LABEL_RE.search(ref.after_date):
             issues.append(
                 issue(
@@ -320,6 +323,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Format volume and issue as 'volume(issue)' in Harvard (Cite Them Right, UK).",
                 )
             )
+
         if _ARTICLE_NUMBER_PHRASE_RE.search(ref.after_date):
             issues.append(
                 issue(
@@ -329,6 +333,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Use ', article <number>' instead of ', article number <number>' in Cite Them Right (13th ed.).",
                 )
             )
+
         if _HYPHEN_PAGE_RANGE_RE.search(ref.after_date):
             issues.append(
                 issue(
@@ -338,6 +343,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     "Use an en-dash ('\u2013') in page ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
                 )
             )
+
         after_work = ref.after_date.lstrip(". ")
         after_work = AVAILABLE_AT_RE.split(after_work, maxsplit=1)[0]
         after_work = ACCESSED_RE.sub("", after_work)
@@ -366,6 +372,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                             "Omit publisher city/place of publication in Cite Them Right (13th ed.).",
                         )
                     )
+
     if BARE_DOI_RE.search(ref.raw):
         issues.append(
             issue(
@@ -375,6 +382,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use 'Available at: https://doi.org/...' (without a trailing full stop) in Cite Them Right (13th ed.).",
             )
         )
+
     if _URL_TRAILING_PERIOD_RE.search(ref.raw):
         issues.append(
             issue(
@@ -384,6 +392,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove the trailing full stop after a DOI or URL in Cite Them Right (13th ed.).",
             )
         )
+
     if (
         _BARE_HTTP_URL_RE.search(ref.raw) is not None
         and AVAILABLE_AT_RE.search(ref.raw) is None
@@ -397,6 +406,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Prefix URLs and DOIs with 'Available at:' in Harvard (Cite Them Right, UK).",
             )
         )
+
     if ref.year_raw.strip().casefold().startswith("n.d"):
         issues.append(
             issue(
@@ -406,6 +416,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use '(no date)' in Harvard (Cite Them Right, UK).",
             )
         )
+
     if has_forbidden_ref_author_conj(ref, AUTHOR_AMP_RE):
         issues.append(
             issue(
@@ -415,6 +426,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use 'and' instead of '&' in Harvard (Cite Them Right, UK).",
             )
         )
+
     if RETRIEVED_FROM_RE.search(ref.raw):
         issues.append(
             issue(
@@ -424,6 +436,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
             )
         )
+
     if ref.raw and ref.raw[-1] not in ".?!" and _ENDS_WITH_URL_RE.search(ref.raw) is None:
         issues.append(
             issue(
@@ -434,6 +447,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 severity="warning",
             )
         )
+
     return tuple(issues)
 
 

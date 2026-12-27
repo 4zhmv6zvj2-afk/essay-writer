@@ -511,6 +511,7 @@ def _door_event(
         essay_id = _essay_id(body.get("essay_id"))
     secrets = secret_values(dict(arguments))
     event: OperatorEvent = {"t": "", "tool": name, "phase": phase}
+
     if essay_id:
         event["essay_id"] = essay_id
     module = _essay_id(arguments.get("module"))
@@ -524,6 +525,7 @@ def _door_event(
         stage = _stage_id(body.get("stage"))
     if stage:
         event["stage"] = stage
+
     if error is not None:
         event["ok"] = False
         kind = type(error).__name__
@@ -539,6 +541,7 @@ def _door_event(
         flag = _flag(body, key)
         if flag is not None:
             event[key] = flag
+
     if isinstance(body, dict):
         refused = _gate_code(body.get("refused"))
         if refused:
@@ -546,6 +549,7 @@ def _door_event(
         saved = body.get("saved_pack_state")
         if isinstance(saved, str) and saved.strip() and "/" not in saved and "\\" not in saved:
             event["saved_pack"] = saved.strip()
+
         references = body.get("references")
         if isinstance(references, list):
             event["refs_n"] = len(references)
@@ -559,6 +563,7 @@ def _door_event(
             event["cover_sequence_id"] = cover_fields["cover_sequence_id"]
             event["cover_title_line"] = cover_fields["cover_title_line"]
             event["cover_counted_words"] = cover_fields["cover_counted_words"]
+
         title = _scrubbed(body.get("title"), secrets)
         if title:
             event["title"] = title
@@ -567,6 +572,7 @@ def _door_event(
             reason = _scrubbed(body.get("mid_exit_reason"), secrets)
         if reason:
             event["reason"] = reason
+
     query = _scrubbed(arguments.get("query"), secrets)
     if query:
         event["query"] = query
@@ -592,6 +598,7 @@ def _door_event(
         digest = _sequence_sha(essay_id)
         if digest:
             event["sha256"] = digest
+
     if isinstance(body, dict):
         shell_event = body.get("mid_office")
         shell = body.get("mid_shell")
@@ -610,6 +617,7 @@ def _door_event(
                 stderr = _scrubbed(body.get("mid_stderr"), secrets)
                 if stderr:
                     event["stderr"] = stderr
+
     return event
 
 

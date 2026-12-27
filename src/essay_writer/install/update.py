@@ -795,6 +795,7 @@ def apply_update(
                 "mutating the managed runtime in place."
             ),
         )
+
     check = check_update(fetcher)
     if check.get("ok") is not True:
         return {**check, "updated": False}
@@ -817,6 +818,7 @@ def apply_update(
             ),
             latest=check["latest"],
         )
+
     latest = str(check["latest"])
     wanted = _archive_name(latest)
     assets = {asset["name"]: asset["url"] for asset in check.get("assets") or []}
@@ -834,6 +836,7 @@ def apply_update(
             f"the release has no {SIGSTORE_BUNDLE_NAME} asset",
             latest=latest,
         )
+
     download = downloader or _download
     verify_sig = signature_verifier or _verify_cosign_bundle
     run_pip: Callable[[list[str], Path], dict[str, Any]] = pip_runner or (
@@ -842,6 +845,7 @@ def apply_update(
     run_health = health_runner or subprocess_helpers.installed_health_report
     refresh_antigravity = antigravity_refresher or _refresh_antigravity_plugin
     refresh_dsh = dsh_refresher or _refresh_dsh_plugin
+
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
         folder = Path(temporary).resolve()
         archive = folder / wanted
@@ -856,6 +860,7 @@ def apply_update(
             expected = _sum_for(sums.read_text(encoding="utf-8"), wanted)
         except (UpdateError, OSError, UnicodeDecodeError) as exc:
             return _update_fail(current, check["url"], str(exc), latest=latest)
+
         if expected is None:
             return _update_fail(
                 current, check["url"], f"SHA256SUMS does not list {wanted}", latest=latest
@@ -867,6 +872,7 @@ def apply_update(
                 f"{wanted} did not match its SHA-256",
                 latest=latest,
             )
+
         unpacked = folder / "unpacked"
         try:
             unpacked.mkdir()
@@ -881,6 +887,7 @@ def apply_update(
                 f"the release archive did not unpack: {exc}",
                 latest=latest,
             )
+
         root = _project_root(unpacked)
         if root is None:
             return _update_fail(
@@ -899,10 +906,12 @@ def apply_update(
                 "the release archive is missing hash-pinned requirements",
                 latest=latest,
             )
+
         try:
             commands = host_env.pinned_install_commands(["--upgrade", str(root)])
         except host_env.InstallerUnavailableError as exc:
             return _update_fail(current, check["url"], exc.reason, latest=latest, detail=str(exc))
+
         steps: list[dict[str, Any]] = []
         try:
             with _update_lock():
@@ -914,6 +923,7 @@ def apply_update(
                         reason = "the release install did not finish"
                         if requirements_done:
                             reason += ". The runtime dependencies were installed and were not rolled back."
+
                         windows_file_lock = False
                         if sys.platform == "win32":
                             combined_output = "\n".join(
@@ -933,6 +943,7 @@ def apply_update(
                                     " A running Essay Writer process may still have files open on Windows — "
                                     "quit and reopen Antigravity (or your editor), then retry the update."
                                 )
+
                         extra: dict[str, Any] = {"pip": steps}
                         if windows_file_lock:
                             extra["windows_file_lock"] = True
@@ -940,6 +951,7 @@ def apply_update(
                             extra["environment_changed"] = True
                             extra["rolled_back"] = False
                         return _update_fail(current, check["url"], reason, latest=latest, **extra)
+
                 health = health_read(run_health())
                 installed = health["version"]
                 if health["ok"] is not True or installed != latest:
@@ -956,6 +968,7 @@ def apply_update(
                         rolled_back=False,
                         health=health,
                     )
+
                 antigravity_plugin = refresh_antigravity()
                 if antigravity_plugin is not None and antigravity_plugin.get("ok") is not True:
                     return _update_fail(
@@ -972,6 +985,7 @@ def apply_update(
                         health=health,
                         antigravity_plugin=antigravity_plugin,
                     )
+
                 dsh_plugin = refresh_dsh()
                 if dsh_plugin is not None and dsh_plugin.get("ok") is not True:
                     failed_extra: dict[str, Any] = {
@@ -995,6 +1009,7 @@ def apply_update(
                     )
         except UpdateError as exc:
             return _update_fail(current, check["url"], str(exc), latest=latest)
+
     result: dict[str, Any] = {
         "ok": True,
         "updated": True,

@@ -67,6 +67,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             essay_id=ctx.seq_id,
             phase="INGEST_CONTRACT",
         )
+
     evaluation = evaluate_sequence(ro_store)
     snapshot = evaluation.snapshot
     manuscript = snapshot.manuscript
@@ -90,6 +91,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
                 "blockers": [],
             },
         )
+
     gate_report = evaluation.gate_report
     review_passed = snapshot.review_passed
     current_verdict = snapshot.current_verdict
@@ -106,6 +108,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         if current_verdict is not None
         else []
     )
+
     student_approved = snapshot.draft_approved_for_compile
     version_archived = snapshot.version_archived
     compiled = version_archived or snapshot.compiled
@@ -116,6 +119,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         gate_report=gate_report,
         current_phase=current_phase,
     )
+
     if version_archived:
         summary = (
             f"Version {ctx.seq_id} ({gate_report.word_count} words) is finished and archived "
@@ -147,6 +151,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             f"Independent review passed ({gate_report.word_count} words). "
             "Read the draft and approve it before creating your final Word files."
         )
+
     return make_result(
         tool="essay_compile",
         action=ctx.action,
