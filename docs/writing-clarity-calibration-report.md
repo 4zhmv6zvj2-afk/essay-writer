@@ -52,7 +52,7 @@ To check that advisory readability rules catch tangled or monotone assistant pro
 | --- | ---: | --- | --- |
 | Clean university and student prose (including dense STEM/Law, short-bullet ESL, and published-style prose) | `13` | Zero clarity gate triggers (`0%` false-positive rate) | `0 / 13` triggered (`0.0%` FPR) |
 | Tangled multi-clause walls and dense nominalized blocks | `10` | Advisory highlight (`clause-overload`, `dense-prose-drift`, or `long-wall-paragraph`) | `10 / 10` caught (`100.0%` TPR) |
-| Flat, mechanically uniform sentence runs | `2` | Advisory rhythm warning (`monotone-cadence`) | `2 / 2` caught (`100.0%` TPR) |
+| Flat, mechanically uniform sentence runs | `2` | Advisory rhythm warning (`stylometry-uniform-cadence`) | `2 / 2` caught (`100.0%` TPR) |
 
 ### Threshold design choices
 
