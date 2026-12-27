@@ -22,6 +22,7 @@ from essay_writer.workspace.confirm import (
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import documents_root, workspace_root
 from essay_writer.workspace.voice_profile_presets import (
+    DEFAULT_SAMPLE_CEILING,
     MAX_PROFILE_BYTES,
     PRESETS,
     VALID_MODES,
@@ -77,6 +78,7 @@ _is_reference_entry = is_reference_entry
 _strip_inline_sensitive_tokens = strip_inline_sensitive_tokens
 
 __all__ = [
+    "DEFAULT_SAMPLE_CEILING",
     "MAX_CEILING_RULES",
     "MAX_CEILING_RULE_CHARS",
     "MAX_EXCERPTS",
@@ -93,6 +95,7 @@ __all__ = [
     "VOICE_PROFILE_VERSION",
     "VoicePreset",
     "clear_voice_profile",
+    "collect_voice_sample_inputs",
     "essay_voice_profile",
     "extract_sample_excerpts",
     "load_saved_stylometric_profile",
@@ -127,14 +130,21 @@ def _validate_sample_path(raw: object) -> tuple[Path | None, dict[str, Any] | No
     return validated, None
 
 
+def collect_voice_sample_inputs(
+    sample_paths: Any, sample_text: Any = None
+) -> tuple[list[str], list[list[str]], list[str]] | dict[str, Any]:
+    return collect_sample_inputs(
+        sample_paths, sample_text, validate_path_fn=_validate_sample_path, refuse_fn=_vp_refuse
+    )
+
+
 def _voice_profile_read() -> dict[str, Any]:
     try:
         profile = load_voice_profile()
     except (ValueError, RepoSaveRefused) as exc:
-        return refuse(
-            "voice-profile",
+        return _vp_refuse(
             str(exc) or "Could not read the saved voice profile.",
-            next="Check the workspace folder, then try reading the voice profile again.",
+            "Check the workspace folder, then try reading the voice profile again.",
         )
     return {
         "ok": True,
@@ -303,12 +313,7 @@ def _voice_profile_save(
     file_hashes: list[list[str]] = []
     derived_labels: list[str] = []
     if clean_mode == "sample":
-        collected = collect_sample_inputs(
-            sample_paths,
-            sample_text,
-            validate_path_fn=_validate_sample_path,
-            refuse_fn=_vp_refuse,
-        )
+        collected = collect_voice_sample_inputs(sample_paths, sample_text)
         if isinstance(collected, dict):
             return collected
         extracted_excerpts, file_hashes, derived_labels = collected

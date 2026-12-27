@@ -250,6 +250,18 @@
           "profile": {
             "type": "object"
           },
+          "sample_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "sample_text": {
             "type": "string"
           },

@@ -622,11 +622,17 @@
         "rubric_criteria": {
           "type": "array"
         },
+        "sample_paths": {
+          "type": "array"
+        },
         "sample_text": {
           "type": "string"
         },
         "save_global": {
           "type": "boolean"
+        },
+        "source_labels": {
+          "type": "array"
         },
         "source_path": {
           "type": "string"

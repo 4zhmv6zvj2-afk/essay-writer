@@ -91,6 +91,7 @@ _IGNORED_EVENTS: Final[frozenset[str]] = frozenset(
     {
         "version_archived",
         "profile_saved",
+        "profile_cleared",
         "contract_saved",
         "evidence_saved",
         "claim_graph_saved",
@@ -1027,7 +1028,6 @@ class _TimelineAssembler:
     def synthesize_missing(
         self, *, phase: str, plan_approved: bool, draft_approved: bool, is_compiled: bool
     ) -> None:
-        # Fill in any revision present in the DB that lacked a matching manuscript_saved event.
         for rev, _sha, ts in self.rev_index.meta:
             if rev not in self.seen_draft_revs:
                 self._append_draft_event(rev, ts)

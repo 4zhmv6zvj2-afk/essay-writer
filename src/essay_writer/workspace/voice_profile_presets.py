@@ -77,7 +77,7 @@ PRESETS: dict[str, VoicePreset] = {
     },
 }
 
-_DEFAULT_SAMPLE_CEILING: tuple[str, ...] = (
+DEFAULT_SAMPLE_CEILING: tuple[str, ...] = (
     "Match the vocabulary level and sentence complexity shown in the student style samples.",
     "Keep sentences clear and direct without ornamental inflation or thesaurus-heavy phrasing.",
     "Write grammatically clean, natural English with zero planted errors or artificial mistakes.",
@@ -139,20 +139,20 @@ def _build_stylometric_profile(
     return standard_profile()
 
 
-def _resolve_loaded_stylometric_dict(
+def _resolve_loaded_stylometric_profile(
     raw_stylo: object,
     mode: str,
     preset: str | None,
     excerpts: Sequence[str],
-) -> dict[str, Any]:
+) -> StylometricProfile:
     if mode == "preset":
-        return _build_stylometric_profile(mode, preset, excerpts).to_dict()
+        return _build_stylometric_profile("preset", preset, ())
     if isinstance(raw_stylo, Mapping):
         try:
-            return StylometricProfile.from_dict(raw_stylo).to_dict()
+            return StylometricProfile.from_dict(raw_stylo)
         except (TypeError, ValueError):
             pass
-    return _build_stylometric_profile(mode, preset, excerpts).to_dict()
+    return _build_stylometric_profile(mode, preset, excerpts)
 
 
 def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
@@ -202,9 +202,9 @@ def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         return None
 
-    stylometric_dict = _resolve_loaded_stylometric_dict(
+    stylometric_dict = _resolve_loaded_stylometric_profile(
         data.get("stylometric_profile"), mode, preset, excerpts
-    )
+    ).to_dict()
 
     return {
         "version": version,
@@ -231,24 +231,18 @@ def load_stylometric_profile(
     if loaded is None:
         return standard_profile()
     raw_mode = loaded.get("mode")
+    mode = str(raw_mode or "preset")
     preset_raw = loaded.get("preset")
     preset = preset_raw if isinstance(preset_raw, str) else None
-    if raw_mode == "preset":
-        return _build_stylometric_profile("preset", preset, ())
-    raw_stylo = loaded.get("stylometric_profile")
-    if isinstance(raw_stylo, Mapping):
-        try:
-            return StylometricProfile.from_dict(raw_stylo)
-        except (TypeError, ValueError):
-            pass
-    mode = str(raw_mode or "preset")
     raw_excerpts = loaded.get("excerpts")
     excerpts = (
         [e for e in raw_excerpts if isinstance(e, str) and e.strip()]
         if isinstance(raw_excerpts, Sequence) and not isinstance(raw_excerpts, (str, bytes))
         else []
     )
-    return _build_stylometric_profile(mode, preset, excerpts)
+    return _resolve_loaded_stylometric_profile(
+        loaded.get("stylometric_profile"), mode, preset, excerpts
+    )
 
 
 def load_saved_stylometric_profile() -> StylometricProfile | None:
@@ -291,7 +285,7 @@ def resolve_ceiling_and_excerpts(
         if clean_preset is not None:
             return list(PRESETS[clean_preset]["ceiling"]), cleaned_excerpts
         if cleaned_excerpts:
-            return list(_DEFAULT_SAMPLE_CEILING), cleaned_excerpts
+            return list(DEFAULT_SAMPLE_CEILING), cleaned_excerpts
         return [], cleaned_excerpts
     return clean_ceiling_rules(ceiling), cleaned_excerpts
 
@@ -303,8 +297,14 @@ def save_voice_profile(
     ceiling: list[str] | None = None,
     excerpts: list[str] | None = None,
     source_labels: list[str] | None = None,
+    stylometric_profile: StylometricProfile | None = None,
 ) -> dict[str, Any]:
     """Validate, scrub, bound, and atomically save ``<app_root>/voice-profile.json``."""
+    if stylometric_profile is not None and not isinstance(stylometric_profile, StylometricProfile):
+        raise TypeError(
+            "stylometric_profile must be StylometricProfile or None, "
+            f"got {type(stylometric_profile).__name__}."
+        )
     if not isinstance(mode, str) or mode.strip() not in VALID_MODES:
         raise ValueError(
             f"Unsupported voice profile mode: {mode!r}. Expected 'preset' or 'sample'."
@@ -331,7 +331,10 @@ def save_voice_profile(
     if clean_mode == "sample" and not cleaned_excerpts and not cleaned_ceiling:
         raise ValueError("Sample voice profile requires at least one excerpt or ceiling rule.")
 
-    stylometric = _build_stylometric_profile(clean_mode, clean_preset, cleaned_excerpts)
+    if clean_mode == "sample" and stylometric_profile is not None:
+        stylometric = stylometric_profile
+    else:
+        stylometric = _build_stylometric_profile(clean_mode, clean_preset, cleaned_excerpts)
 
     record: dict[str, Any] = {
         "version": VOICE_PROFILE_VERSION,
@@ -346,6 +349,8 @@ def save_voice_profile(
 
     target = voice_profile_path()
     payload = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    if len(payload.encode("utf-8")) > MAX_PROFILE_BYTES:
+        raise ValueError("Voice profile exceeds the size limit.")
     replace_text(target, payload, mkdir=True)
     return record
 

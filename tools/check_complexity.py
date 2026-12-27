@@ -468,7 +468,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/workspace/vnext_projects.py", "vnext_upload_unassigned"): 27,
     ("src/essay_writer/workspace/voice_profile.py", "_voice_profile_save"): 27,
     ("src/essay_writer/workspace/voice_profile_presets.py", "_validate_loaded_profile"): 31,
-    ("src/essay_writer/workspace/voice_profile_samples.py", "validate_sample_path_raw"): 28,
     ("src/essay_writer/workspace/voice_profile_text.py", "extract_excerpts_from_paragraphs"): 23,
     ("src/essay_writer/workspace/zip_guard.py", "validate_member_name"): 28,
 }

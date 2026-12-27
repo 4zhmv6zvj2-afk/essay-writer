@@ -139,6 +139,35 @@ class SequenceArtifactsMixin(_ops.StoreSessionBase):
             return None
         return refresh_legacy_standard_profile(profile)
 
+    def clear_profile(
+        self,
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> bool:
+        now = _codecs.utc_now_iso()
+        try:
+            with self._write_tx() as conn:
+                _ops.refuse_archived_in_tx(conn, self._db_path)
+                cur = conn.execute("DELETE FROM stylometric_profiles WHERE id = 1")
+                cleared = bool(cur.rowcount)
+                if cleared:
+                    self._insert_provenance(
+                        conn,
+                        event_type="profile_cleared",
+                        actor=actor,
+                        summary=summary or "Cleared stylometric profile",
+                        details={},
+                        created_at=now,
+                    )
+        except PermissionError as exc:
+            if "archived" in str(exc).lower():
+                raise _codecs.ArchivedSequenceError(
+                    str(exc), code="version-archived-readonly"
+                ) from exc
+            raise
+        return cleared
+
     def save_evidence(
         self,
         catalog: EvidenceCatalog,

@@ -15,17 +15,11 @@ from essay_writer.domain.ir import (
     AssignmentContract,
     CoverSpec,
     RubricRow,
-    StylometricProfile,
     WordBand,
     content_sha256,
     normalize_referencing_style,
 )
-from essay_writer.domain.stylometry import (
-    compute_stylometric_profile,
-    esl_plain_profile,
-    recommended_writing_sheet_points,
-    standard_profile,
-)
+from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.compiler import estimate_rendered_word_count
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.mcp.action_helpers import dispatch_tool_action, legacy_result
@@ -47,6 +41,11 @@ from essay_writer.mcp.intake_upload import (
 from essay_writer.mcp.intake_upload import (
     upload_file_to_vnext_folder as _upload_file_to_vnext_folder,
 )
+from essay_writer.mcp.intake_voice import (
+    action_voice_profile_clear,
+    action_voice_profile_read,
+    action_voice_profile_save,
+)
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.min_sources import rate_for_words
 from essay_writer.workspace.files import essay_originals
@@ -54,12 +53,7 @@ from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.vnext_projects import (
     vnext_upload_unassigned as upload_unassigned_file,
 )
-from essay_writer.workspace.voice_profile import (
-    essay_voice_profile,
-    load_stylometric_profile,
-    save_voice_profile,
-    scrub_voice_sample,
-)
+from essay_writer.workspace.voice_profile import essay_voice_profile
 
 
 def _normalize_intake_genre(raw_genre: object) -> str:
@@ -467,102 +461,24 @@ def _action_save_contract(ctx: _IntakeContext) -> types.CallToolResult:
 
 
 def _action_voice_profile_read(ctx: _IntakeContext) -> types.CallToolResult:
-    legacy_res = ctx.essay_voice_profile_fn(action="read")
-    seq_profile = None
-    if ctx.essay_id:
-        ro_store = store_for(ctx.essay_id, ctx.args, read_only=True)
-        if ro_store.exists():
-            seq_profile = ro_store.load_profile()
-    global_profile = load_stylometric_profile()
-    active_profile = seq_profile or global_profile
-    mode_label = active_profile.mode.replace("_", " ")
-    return make_result(
-        tool="essay_intake",
-        action=ctx.action,
-        ok=True,
-        summary=f"Your active writing voice profile is set to {mode_label}.",
-        essay_id=ctx.essay_id,
-        data={
-            "voice_profile": legacy_res,
-            "stylometric_profile": active_profile.to_dict(),
-        },
+    return action_voice_profile_read(
+        ctx.action,
+        ctx.args,
+        ctx.essay_id,
+        essay_voice_profile_fn=ctx.essay_voice_profile_fn,
     )
 
 
 def _action_voice_profile_save(ctx: _IntakeContext) -> types.CallToolResult:
-    raw_profile = ctx.args.get("profile")
-    sample_text = optional_str(ctx.args, "sample_text")
-    preset = optional_str(ctx.args, "preset")
-    mode = optional_str(ctx.args, "mode")
-
-    profile: StylometricProfile
-    if isinstance(raw_profile, Mapping):
-        raw_dict = dict(raw_profile)
-        if isinstance(raw_dict.get("scrubbed_excerpts"), Sequence) and not isinstance(
-            raw_dict.get("scrubbed_excerpts"), (str, bytes)
-        ):
-            raw_dict["scrubbed_excerpts"] = [
-                scrub_voice_sample(str(item))
-                for item in raw_dict["scrubbed_excerpts"]
-                if scrub_voice_sample(str(item))
-            ]
-        profile = StylometricProfile.from_dict(raw_dict)
-    elif sample_text:
-        scrubbed_sample = scrub_voice_sample(sample_text)
-        if scrubbed_sample:
-            profile = compute_stylometric_profile([scrubbed_sample], mode="student_samples")
-        else:
-            profile = standard_profile()
-    elif preset == "esl_plain" or mode == "esl_plain":
-        profile = esl_plain_profile()
-    else:
-        profile = standard_profile()
-
-    legacy_saved: dict[str, Any] | None = None
-    if coerce_bool(ctx.args.get("save_global"), default=True):
-        if sample_text:
-            legacy_saved = save_voice_profile(mode="sample", excerpts=[sample_text])
-        else:
-            legacy_saved = save_voice_profile(
-                mode="preset",
-                preset="esl_plain" if profile.mode == "esl_plain" else "standard",
-            )
-
-    if ctx.essay_id:
-        store = store_for(ctx.essay_id, ctx.args)
-        store.save_profile(profile, actor="student")
-
-    return make_result(
-        tool="essay_intake",
-        action=ctx.action,
-        ok=True,
-        summary="Saved your writing voice baseline so the draft stays natural and consistent.",
-        essay_id=ctx.essay_id,
-        data={
-            "stylometric_profile": profile.to_dict(),
-            "global_voice_profile": legacy_saved,
-        },
-    )
+    return action_voice_profile_save(ctx.action, ctx.args, ctx.essay_id)
 
 
 def _action_voice_profile_clear(ctx: _IntakeContext) -> types.CallToolResult:
-    res = run_two_step_action(
-        lambda step, fp: ctx.essay_voice_profile_fn(
-            action="clear",
-            step=step,
-            previewFingerprint=fp,
-        ),
-        requested_step=optional_str(ctx.args, "step"),
-        auto_save=True,
-    )
-    return legacy_result(
-        "essay_intake",
+    return action_voice_profile_clear(
         ctx.action,
-        res,
-        ok_summary="Cleared your saved writing voice profile.",
-        err_summary="Could not clear the writing voice profile.",
-        err_next_step="Check your voice profile and try clearing again.",
-        essay_id=ctx.essay_id,
+        ctx.args,
+        ctx.essay_id,
+        essay_voice_profile_fn=ctx.essay_voice_profile_fn,
     )
 
 

@@ -177,6 +177,13 @@ def test_build_activity_view_empty_and_early_states() -> None:
                 "created_at": "2026-01-01T09:02:00+00:00",
             },
             {
+                "event_type": "profile_cleared",
+                "actor": "student",
+                "summary": "Cleared profile",
+                "details": {},
+                "created_at": "2026-01-01T09:02:30+00:00",
+            },
+            {
                 "event_type": "version_archived",
                 "actor": "system",
                 "summary": "Archived",
