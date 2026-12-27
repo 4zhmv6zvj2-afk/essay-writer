@@ -295,6 +295,9 @@ jobs:
                 tools/normalize_sdist.py|\
                 tools/reproducible_build.py|\
                 tools/generate_desktop_compat.py|\
+                tools/release_acceptance.py|\
+                tests/test_vnext_stdio_e2e.py|\
+                .github/workflows/ci.yml|\
                 ui/sources/src/styles.css|\
                 tests/snapshots/mcp_schemas.json|\
                 requirements-runtime.txt|\
@@ -579,6 +582,7 @@ jobs:
           import os
           import pathlib
           import shutil
+          import subprocess
           import sys
           import tempfile
           from mcp import ClientSession
@@ -642,83 +646,153 @@ jobs:
           assert checked["checked"] is True, checked
           assert checked["endnote"] == "Harvard", checked
 
+          entry_bin = pathlib.Path(sys.executable).parent / "essay-writer.exe"
+          assert entry_bin.is_file(), f"wheel console script missing: {entry_bin}"
           smoke_home = pathlib.Path(tempfile.mkdtemp(prefix="ew-win-wheel-home-"))
           smoke_ws = pathlib.Path(tempfile.mkdtemp(prefix="ew-win-wheel-ws-"))
+          system_root = (
+              os.environ.get("SystemRoot")
+              or os.environ.get("SYSTEMROOT")
+              or os.environ.get("WINDIR")
+              or r"C:\Windows"
+          )
           smoke_env = {
               k: v
               for k, v in os.environ.items()
-              if k.upper()
-              in {
-                  "PATH",
-                  "SYSTEMROOT",
-                  "WINDIR",
-                  "COMSPEC",
-                  "PATHEXT",
-                  "TEMP",
-                  "TMP",
-                  "VIRTUAL_ENV",
-              }
+              if k.upper() in {"COMSPEC", "PATHEXT", "TEMP", "TMP"}
           }
+          smoke_env["SYSTEMROOT"] = system_root
+          smoke_env["WINDIR"] = system_root
+          smoke_env["PATH"] = f"{system_root}\\System32;{system_root}"
           smoke_env["HOME"] = str(smoke_home)
           smoke_env["USERPROFILE"] = str(smoke_home)
           smoke_env["APPDATA"] = str(smoke_home / "AppData" / "Roaming")
           smoke_env["LOCALAPPDATA"] = str(smoke_home / "AppData" / "Local")
           smoke_env["ESSAY_WRITER_ROOT"] = str(smoke_ws)
+          smoke_env["ESSAY_WRITER_RESOLVERS"] = "off"
           smoke_env["PYTHONUTF8"] = "1"
+
+          def _check_eof_exit() -> None:
+              for label, proc_args in (("writer", []), ("reviewer", ["--reviewer"])):
+                  proc = subprocess.Popen(
+                      [str(entry_bin), *proc_args],
+                      stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      env=smoke_env,
+                  )
+                  try:
+                      assert proc.stdin is not None
+                      proc.stdin.close()
+                      rc = proc.wait(timeout=20)
+                      stderr_text = (
+                          proc.stderr.read().decode("utf-8", errors="replace").strip()
+                          if proc.stderr is not None
+                          else ""
+                      )
+                  except subprocess.TimeoutExpired:
+                      proc.kill()
+                      proc.wait(timeout=5)
+                      raise AssertionError(f"{label} did not exit on stdin EOF")
+                  finally:
+                      for stream in (proc.stdout, proc.stderr):
+                          if stream is not None:
+                              stream.close()
+                  assert rc == 0, f"{label} exited {rc} on stdin EOF: {stderr_text}"
+                  assert proc.poll() == 0
 
           async def _check_default_stdio() -> tuple[list[str], list[str]]:
               writer_params = StdioServerParameters(
-                  command=sys.executable, args=["-m", "essay_writer"], env=smoke_env
+                  command=str(entry_bin), args=[], env=smoke_env
               )
               reviewer_params = StdioServerParameters(
-                  command=sys.executable, args=["-m", "essay_writer", "--reviewer"], env=smoke_env
+                  command=str(entry_bin), args=["--reviewer"], env=smoke_env
               )
-              async with stdio_client(writer_params) as (w_read, w_write):
-                  async with ClientSession(w_read, w_write) as writer:
-                      w_init = await writer.initialize()
-                      assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
-                      w_tools = [t.name for t in (await writer.list_tools()).tools]
-                      assert w_tools == [
-                          "essay_project",
-                          "essay_intake",
-                          "essay_research",
-                          "essay_draft",
-                          "essay_compile",
-                          "essay_system",
-                          "camp_cite",
-                          "essay_ui_sources_state",
-                          "essay_ui_writing_sheet",
-                          "essay_ui_draft_state",
-                          "essay_ui_draft_edit_sentence",
-                          "essay_ui_draft_save_section",
-                          "essay_ui_delete_archived",
-                      ], w_tools
-                      w_resources = (await writer.list_resources()).resources
-                      assert [str(r.uri) for r in w_resources] == [
-                          "ui://essay-writer/sources.html"
-                      ], w_resources
-                      ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
-                      assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
-                      listed = await writer.call_tool("essay_project", {"action": "list"})
-                      assert listed.is_error is False, listed
+              with anyio.fail_after(60):
+                  async with stdio_client(writer_params) as (w_read, w_write):
+                      async with ClientSession(w_read, w_write) as writer:
+                          w_init = await writer.initialize()
+                          assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
+                          w_tools = [t.name for t in (await writer.list_tools()).tools]
+                          assert w_tools == [
+                              "essay_project",
+                              "essay_intake",
+                              "essay_research",
+                              "essay_draft",
+                              "essay_compile",
+                              "essay_system",
+                              "camp_cite",
+                              "essay_ui_sources_state",
+                              "essay_ui_writing_sheet",
+                              "essay_ui_draft_state",
+                              "essay_ui_draft_edit_sentence",
+                              "essay_ui_draft_save_section",
+                              "essay_ui_delete_archived",
+                          ], w_tools
+                          w_resources = (await writer.list_resources()).resources
+                          assert [str(r.uri) for r in w_resources] == [
+                              "ui://essay-writer/sources.html"
+                          ], w_resources
+                          ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
+                          assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
+                          listed = await writer.call_tool("essay_project", {"action": "list"})
+                          assert listed.is_error is False, listed
+                          created = await writer.call_tool(
+                              "essay_project",
+                              {"action": "create", "module": "SMK1001", "direct": True, "number": 1},
+                          )
+                          assert created.is_error is False, created
+                          assert (
+                              created.structured_content
+                              and created.structured_content.get("ok") is True
+                              and created.structured_content.get("essay_id") == "SMK1001-1"
+                          ), created
 
-              async with stdio_client(reviewer_params) as (r_read, r_write):
-                  async with ClientSession(r_read, r_write) as reviewer:
-                      await reviewer.initialize()
-                      r_listed = (await reviewer.list_tools()).tools
-                      r_tools = [t.name for t in r_listed]
-                      assert r_tools == ["essay_review"], r_tools
-                      r_schema = (
-                          getattr(r_listed[0], "input_schema", None)
-                          or getattr(r_listed[0], "inputSchema", None)
-                          or {}
-                      )
-                      r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
-                      assert "ir_sha256" in r_props, r_props
-                      assert "ir_sha256" not in r_schema.get("required", []), r_schema
+              seq_dir = smoke_ws / "Essay-writer" / "SMK1001" / "versions" / "1"
+              assert (seq_dir / "sequence.db").is_file(), f"missing sequence.db in {seq_dir}"
+              sidecars_1 = sorted(p.name for p in seq_dir.glob("sequence.db-*"))
+              assert sidecars_1 == [], f"lingering SQLite sidecars after session 1: {sidecars_1}"
+
+              with anyio.fail_after(60):
+                  async with stdio_client(writer_params) as (w2_read, w2_write):
+                      async with ClientSession(w2_read, w2_write) as writer2:
+                          await writer2.initialize()
+                          listed2 = await writer2.call_tool("essay_project", {"action": "list"})
+                          assert listed2.is_error is False, listed2
+                          projects2 = (listed2.structured_content or {}).get("projects") or []
+                          assert any(p.get("essay_id") == "SMK1001-1" for p in projects2), projects2
+                          resumed = await writer2.call_tool(
+                              "essay_project", {"action": "resume", "essay_id": "SMK1001-1"}
+                          )
+                          assert resumed.is_error is False, resumed
+                          assert (
+                              resumed.structured_content
+                              and resumed.structured_content.get("ok") is True
+                              and resumed.structured_content.get("essay_id") == "SMK1001-1"
+                          ), resumed
+
+              sidecars_2 = sorted(p.name for p in seq_dir.glob("sequence.db-*"))
+              assert sidecars_2 == [], f"lingering SQLite sidecars after session 2: {sidecars_2}"
+
+              with anyio.fail_after(60):
+                  async with stdio_client(reviewer_params) as (r_read, r_write):
+                      async with ClientSession(r_read, r_write) as reviewer:
+                          await reviewer.initialize()
+                          r_listed = (await reviewer.list_tools()).tools
+                          r_tools = [t.name for t in r_listed]
+                          assert r_tools == ["essay_review"], r_tools
+                          r_schema = (
+                              getattr(r_listed[0], "input_schema", None)
+                              or getattr(r_listed[0], "inputSchema", None)
+                              or {}
+                          )
+                          r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
+                          assert "ir_sha256" in r_props, r_props
+                          assert "ir_sha256" not in r_schema.get("required", []), r_schema
               return w_tools, r_tools
 
           try:
+              _check_eof_exit()
               writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
           finally:
               shutil.rmtree(smoke_home, ignore_errors=True)
@@ -806,6 +880,8 @@ jobs:
           import json
           import os
           import pathlib
+          import shutil
+          import subprocess
           import sys
           import tempfile
           from mcp import ClientSession
@@ -870,7 +946,6 @@ jobs:
           assert checked["checked"] is True, checked
           assert checked["endnote"] == "Harvard", checked
 
-          # Live stdio smoke check on installed wheel entry points (default 8-tool servers, no --vnext).
           entry_bin = pathlib.Path(sys.executable).parent / "essay-writer"
           assert entry_bin.is_file(), f"wheel console script missing: {entry_bin}"
           smoke_home = pathlib.Path(tempfile.mkdtemp(prefix="ew-wheel-home-"))
@@ -878,63 +953,146 @@ jobs:
           smoke_env = {
               k: v
               for k, v in os.environ.items()
-              if k in {"PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV"}
+              if k in {"LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP"}
           }
+          smoke_env["PATH"] = "/usr/bin:/bin"
           smoke_env["HOME"] = str(smoke_home)
           smoke_env["ESSAY_WRITER_ROOT"] = str(smoke_ws)
+          smoke_env["ESSAY_WRITER_RESOLVERS"] = "off"
           smoke_env["PYTHONUTF8"] = "1"
+
+          def _check_eof_exit() -> None:
+              for label, proc_args in (("writer", []), ("reviewer", ["--reviewer"])):
+                  proc = subprocess.Popen(
+                      [str(entry_bin), *proc_args],
+                      stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      env=smoke_env,
+                  )
+                  try:
+                      assert proc.stdin is not None
+                      proc.stdin.close()
+                      rc = proc.wait(timeout=15)
+                      stderr_text = (
+                          proc.stderr.read().decode("utf-8", errors="replace").strip()
+                          if proc.stderr is not None
+                          else ""
+                      )
+                  except subprocess.TimeoutExpired:
+                      proc.kill()
+                      proc.wait(timeout=5)
+                      raise AssertionError(f"{label} did not exit on stdin EOF")
+                  finally:
+                      for stream in (proc.stdout, proc.stderr):
+                          if stream is not None:
+                              stream.close()
+                  assert rc == 0, f"{label} exited {rc} on stdin EOF: {stderr_text}"
+                  assert proc.poll() == 0
+                  assert not pathlib.Path(f"/proc/{proc.pid}").exists(), (
+                      f"{label} pid {proc.pid} still present in /proc after exit"
+                  )
+                  try:
+                      os.kill(proc.pid, 0)
+                  except ProcessLookupError:
+                      pass
+                  else:
+                      raise AssertionError(f"{label} pid {proc.pid} still alive after exit")
 
           async def _check_default_stdio() -> tuple[list[str], list[str]]:
               writer_params = StdioServerParameters(command=str(entry_bin), args=[], env=smoke_env)
               reviewer_params = StdioServerParameters(
                   command=str(entry_bin), args=["--reviewer"], env=smoke_env
               )
-              async with stdio_client(writer_params) as (w_read, w_write):
-                  async with ClientSession(w_read, w_write) as writer:
-                      w_init = await writer.initialize()
-                      assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
-                      w_tools = [t.name for t in (await writer.list_tools()).tools]
-                      assert w_tools == [
-                          "essay_project",
-                          "essay_intake",
-                          "essay_research",
-                          "essay_draft",
-                          "essay_compile",
-                          "essay_system",
-                          "camp_cite",
-                          "essay_ui_sources_state",
-                          "essay_ui_writing_sheet",
-                          "essay_ui_draft_state",
-                          "essay_ui_draft_edit_sentence",
-                          "essay_ui_draft_save_section",
-                          "essay_ui_delete_archived",
-                      ], w_tools
-                      w_resources = (await writer.list_resources()).resources
-                      assert [str(r.uri) for r in w_resources] == [
-                          "ui://essay-writer/sources.html"
-                      ], w_resources
-                      ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
-                      assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
-                      listed = await writer.call_tool("essay_project", {"action": "list"})
-                      assert listed.is_error is False, listed
+              with anyio.fail_after(60):
+                  async with stdio_client(writer_params) as (w_read, w_write):
+                      async with ClientSession(w_read, w_write) as writer:
+                          w_init = await writer.initialize()
+                          assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
+                          w_tools = [t.name for t in (await writer.list_tools()).tools]
+                          assert w_tools == [
+                              "essay_project",
+                              "essay_intake",
+                              "essay_research",
+                              "essay_draft",
+                              "essay_compile",
+                              "essay_system",
+                              "camp_cite",
+                              "essay_ui_sources_state",
+                              "essay_ui_writing_sheet",
+                              "essay_ui_draft_state",
+                              "essay_ui_draft_edit_sentence",
+                              "essay_ui_draft_save_section",
+                              "essay_ui_delete_archived",
+                          ], w_tools
+                          w_resources = (await writer.list_resources()).resources
+                          assert [str(r.uri) for r in w_resources] == [
+                              "ui://essay-writer/sources.html"
+                          ], w_resources
+                          ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
+                          assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
+                          listed = await writer.call_tool("essay_project", {"action": "list"})
+                          assert listed.is_error is False, listed
+                          created = await writer.call_tool(
+                              "essay_project",
+                              {"action": "create", "module": "SMK1001", "direct": True, "number": 1},
+                          )
+                          assert created.is_error is False, created
+                          assert (
+                              created.structured_content
+                              and created.structured_content.get("ok") is True
+                              and created.structured_content.get("essay_id") == "SMK1001-1"
+                          ), created
 
-              async with stdio_client(reviewer_params) as (r_read, r_write):
-                  async with ClientSession(r_read, r_write) as reviewer:
-                      await reviewer.initialize()
-                      r_listed = (await reviewer.list_tools()).tools
-                      r_tools = [t.name for t in r_listed]
-                      assert r_tools == ["essay_review"], r_tools
-                      r_schema = (
-                          getattr(r_listed[0], "input_schema", None)
-                          or getattr(r_listed[0], "inputSchema", None)
-                          or {}
-                      )
-                      r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
-                      assert "ir_sha256" in r_props, r_props
-                      assert "ir_sha256" not in r_schema.get("required", []), r_schema
+              seq_dir = smoke_ws / "Essay-writer" / "SMK1001" / "versions" / "1"
+              assert (seq_dir / "sequence.db").is_file(), f"missing sequence.db in {seq_dir}"
+              sidecars_1 = sorted(p.name for p in seq_dir.glob("sequence.db-*"))
+              assert sidecars_1 == [], f"lingering SQLite sidecars after session 1: {sidecars_1}"
+
+              with anyio.fail_after(60):
+                  async with stdio_client(writer_params) as (w2_read, w2_write):
+                      async with ClientSession(w2_read, w2_write) as writer2:
+                          await writer2.initialize()
+                          listed2 = await writer2.call_tool("essay_project", {"action": "list"})
+                          assert listed2.is_error is False, listed2
+                          projects2 = (listed2.structured_content or {}).get("projects") or []
+                          assert any(p.get("essay_id") == "SMK1001-1" for p in projects2), projects2
+                          resumed = await writer2.call_tool(
+                              "essay_project", {"action": "resume", "essay_id": "SMK1001-1"}
+                          )
+                          assert resumed.is_error is False, resumed
+                          assert (
+                              resumed.structured_content
+                              and resumed.structured_content.get("ok") is True
+                              and resumed.structured_content.get("essay_id") == "SMK1001-1"
+                          ), resumed
+
+              sidecars_2 = sorted(p.name for p in seq_dir.glob("sequence.db-*"))
+              assert sidecars_2 == [], f"lingering SQLite sidecars after session 2: {sidecars_2}"
+
+              with anyio.fail_after(60):
+                  async with stdio_client(reviewer_params) as (r_read, r_write):
+                      async with ClientSession(r_read, r_write) as reviewer:
+                          await reviewer.initialize()
+                          r_listed = (await reviewer.list_tools()).tools
+                          r_tools = [t.name for t in r_listed]
+                          assert r_tools == ["essay_review"], r_tools
+                          r_schema = (
+                              getattr(r_listed[0], "input_schema", None)
+                              or getattr(r_listed[0], "inputSchema", None)
+                              or {}
+                          )
+                          r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
+                          assert "ir_sha256" in r_props, r_props
+                          assert "ir_sha256" not in r_schema.get("required", []), r_schema
               return w_tools, r_tools
 
-          writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
+          try:
+              _check_eof_exit()
+              writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
+          finally:
+              shutil.rmtree(smoke_home, ignore_errors=True)
+              shutil.rmtree(smoke_ws, ignore_errors=True)
           print(
               "wheel smoke ok:",
               json.dumps(

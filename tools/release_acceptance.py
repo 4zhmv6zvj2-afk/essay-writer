@@ -33,12 +33,36 @@ import venv
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 DEFAULT_REPO = "4zhmv6zvj2-afk/essay-writer"
 ESSAY_SENTINEL = "The fisheries opening stayed on the page."
 PATH_SENTINEL = "/Users/student/essay.txt"
 OLD_STATE = b'{"kept": 1}\n'
 NEW_STATE = b'{"kept": 2}\n'
+STDIO_SESSION_TIMEOUT = 60.0
+STDIO_EOF_TIMEOUT = 15.0
+REQUIRED_WRITER_CORE_TOOLS = (
+    "essay_project",
+    "essay_intake",
+    "essay_research",
+    "essay_draft",
+    "essay_compile",
+    "essay_system",
+    "camp_cite",
+)
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _is_sha256_hex(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(ch in "0123456789abcdef" for ch in value)
+    )
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -168,7 +192,7 @@ def download_assets(tag: str, repo: str, folder: Path) -> tuple[Path, Path, Path
             print(f"download {url}")
             _download_one(url, folder / compat_name)
         compat_target = folder / compat_name
-        if compat_target.is_symlink() or not compat_target.is_file():
+        if _is_link(compat_target) or not compat_target.is_file():
             fail(f"download left {compat_name} missing or unsafe", code=2)
         compat_digest = hashlib.sha256(compat_target.read_bytes()).hexdigest()
         print(f"  got {compat_name} sha256={compat_digest}")
@@ -216,7 +240,7 @@ def verify_sha256sums(
     folder_resolved = folder.resolve()
     for name, expected in parse_sha256sums(sums_path).items():
         path = folder / name
-        if path.is_symlink() or path.resolve().parent != folder_resolved:
+        if _is_link(path) or path.resolve().parent != folder_resolved:
             fail(f"unsafe SHA256SUMS path for {name}")
         if not path.is_file():
             fail(f"SHA256SUMS names {name}, but that file is missing")
@@ -229,6 +253,147 @@ def verify_sha256sums(
         if required not in checked:
             fail(f"SHA256SUMS did not verify expected asset {required}")
     return checked
+
+
+def verify_desktop_compat(
+    assets_dir: Path,
+    wheel_path: Path,
+    expected_version: str,
+    hashes: dict[str, str],
+) -> dict[str, Any] | None:
+    compat_name = "desktop-compat.json"
+    if compat_name not in hashes:
+        return None
+    if _is_link(assets_dir):
+        fail(f"unsafe assets directory symlink for {compat_name}: {assets_dir}")
+    compat_path = assets_dir / compat_name
+    if (
+        _is_link(compat_path)
+        or compat_path.resolve().parent != assets_dir.resolve()
+        or not compat_path.is_file()
+    ):
+        fail(f"unsafe or missing {compat_name} at {compat_path}")
+    raw_bytes = compat_path.read_bytes()
+    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if actual_sha != hashes[compat_name]:
+        fail(f"{compat_name} digest mismatch: expected {hashes[compat_name]}, got {actual_sha}")
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        fail(f"{compat_name} is not valid UTF-8 JSON: {exc}")
+    if not isinstance(data, dict):
+        fail(f"{compat_name} top-level JSON must be an object")
+    schema_version = data.get("schema_version")
+    if isinstance(schema_version, bool) or schema_version != 1:
+        fail(f"{compat_name} schema_version {schema_version!r} != 1")
+    if data.get("core_version") != expected_version:
+        fail(f"{compat_name} core_version {data.get('core_version')!r} != {expected_version!r}")
+    if data.get("wheel_filename") != wheel_path.name:
+        fail(f"{compat_name} wheel_filename {data.get('wheel_filename')!r} != {wheel_path.name!r}")
+    expected_wheel_sha = hashes.get(wheel_path.name)
+    if expected_wheel_sha is None:
+        fail(f"SHA256SUMS missing wheel hash for {wheel_path.name}")
+    if data.get("wheel_sha256") != expected_wheel_sha:
+        fail(f"{compat_name} wheel_sha256 {data.get('wheel_sha256')!r} != {expected_wheel_sha!r}")
+    inputs = data.get("inputs")
+    if not isinstance(inputs, dict) or not inputs:
+        fail(f"{compat_name} inputs must be a non-empty object")
+    for key, digest in inputs.items():
+        if not isinstance(key, str) or not key or not _is_sha256_hex(digest):
+            fail(f"{compat_name} inputs[{key!r}] is not a valid SHA-256 hex digest")
+    ok(f"desktop-compat.json verified for {expected_version} ({wheel_path.name})")
+    return data
+
+
+def stripped_stdio_env(home: Path, workspace: Path) -> dict[str, str]:
+    env: dict[str, str] = {}
+    if os.name == "nt":
+        system_root = (
+            os.environ.get("SystemRoot")
+            or os.environ.get("SYSTEMROOT")
+            or os.environ.get("WINDIR")
+            or r"C:\Windows"
+        )
+        env["PATH"] = f"{system_root}\\System32;{system_root}"
+        env["SYSTEMROOT"] = system_root
+        env["WINDIR"] = system_root
+        for key in ("COMSPEC", "PATHEXT", "TEMP", "TMP"):
+            val = os.environ.get(key)
+            if val is not None:
+                env[key] = val
+        env["USERPROFILE"] = str(home)
+        env["APPDATA"] = str(home / "AppData" / "Roaming")
+        env["LOCALAPPDATA"] = str(home / "AppData" / "Local")
+    else:
+        env["PATH"] = "/usr/bin:/bin"
+        for key in ("LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP"):
+            val = os.environ.get(key)
+            if val is not None:
+                env[key] = val
+    env["HOME"] = str(home)
+    env["ESSAY_WRITER_ROOT"] = str(workspace)
+    env["ESSAY_WRITER_RESOLVERS"] = "off"
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+def resolve_console_command(*, reviewer: bool = False) -> tuple[str, list[str]]:
+    scripts_dir = Path(sys.executable).parent
+    candidates = (
+        (scripts_dir / "essay-writer.exe", scripts_dir / "essay-writer")
+        if os.name == "nt"
+        else (scripts_dir / "essay-writer",)
+    )
+    extra = ["--reviewer"] if reviewer else []
+    for candidate in candidates:
+        if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
+            return str(candidate), extra
+    return sys.executable, ["-m", "essay_writer", *extra]
+
+
+def check_stdio_eof_exit(env: dict[str, str], *, timeout: float = STDIO_EOF_TIMEOUT) -> None:
+    for label, reviewer in (("writer", False), ("reviewer", True)):
+        command, args = resolve_console_command(reviewer=reviewer)
+        proc = subprocess.Popen(
+            [command, *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            rc = proc.wait(timeout=timeout)
+            stderr_text = (
+                proc.stderr.read().decode("utf-8", errors="replace").strip()
+                if proc.stderr is not None
+                else ""
+            )
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+            fail(f"{label} stdio process did not exit within {timeout}s after stdin EOF")
+        finally:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+        if rc != 0:
+            fail(f"{label} stdio process exited {rc} on stdin EOF: {stderr_text}")
+        if proc.poll() != 0:
+            fail(f"{label} stdio process poll() returned {proc.poll()} after wait()")
+        if os.name != "nt":
+            if Path(f"/proc/{proc.pid}").exists():
+                fail(f"{label} stdio process {proc.pid} still present in /proc after exit")
+            try:
+                os.kill(proc.pid, 0)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                fail(f"{label} stdio process {proc.pid} still alive after exit")
+            else:
+                fail(f"{label} stdio process {proc.pid} still alive after exit")
+    ok("writer and --reviewer exited 0 on stdin EOF with zero orphan processes")
 
 
 def make_venv(path: Path) -> Path:
@@ -320,147 +485,199 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
             shutil.copyfile(path, tracking / path.name)
 
 
-def open_sequence() -> str:
-    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+def _assert_no_sequence_db_sidecars(seq_dir: Path, stage: str) -> None:
+    db_file = seq_dir / "sequence.db"
+    if not db_file.is_file():
+        fail(f"sequence.db missing at {db_file} after {stage}")
+    sidecars = sorted(p.name for p in seq_dir.glob("sequence.db-*"))
+    if sidecars:
+        fail(f"lingering SQLite sidecars after {stage}: {sidecars}")
 
-    res = dispatch_writer_tool(
-        "essay_project",
-        {"action": "create", "module": "MOD1004AA"},
-    )
+
+async def _call_stdio_ok(session: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    res = await session.call_tool(tool, args)
     if res.is_error or not res.structured_content or res.structured_content.get("ok") is not True:
-        fail(f"sequence create failed: {res}")
-    return str(res.structured_content["essay_id"])
+        fail(f"{tool}({args.get('action')}) failed: {res}")
+    return dict(res.structured_content)
 
 
-def _check_vnext_compile_roundtrip(seq: str, expected_paragraph: str) -> Path:
+def _check_vnext_compile_roundtrip(
+    expected_paragraph: str,
+    env: dict[str, str],
+) -> tuple[str, Path]:
+    import anyio
     from docx import Document
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
-    from essay_writer.workspace.paths import work_dir
+    w_cmd, w_args = resolve_console_command(reviewer=False)
+    r_cmd, r_args = resolve_console_command(reviewer=True)
+    writer_params = StdioServerParameters(command=w_cmd, args=w_args, env=env)
+    reviewer_params = StdioServerParameters(command=r_cmd, args=r_args, env=env)
 
-    sources_dir = work_dir(seq) / "sources"
-    sources_dir.mkdir(parents=True, exist_ok=True)
-    source_txt = sources_dir / "smith-2024.txt"
-    source_txt.write_text(
-        "Smith, J. (2024) Maritime Corridors.\n"
-        f"{expected_paragraph}\n"
-        "Narrow straits concentrate shipping risk and insurance costs.\n",
-        encoding="utf-8",
-    )
+    async def _run() -> tuple[str, Path, Path]:
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(writer_params) as (w_read, w_write):
+                async with ClientSession(w_read, w_write) as writer:
+                    w_init = await writer.initialize()
+                    if not w_init.instructions or len(w_init.instructions.encode("utf-8")) >= 6144:
+                        fail("writer initialize instructions missing or oversized")
+                    w_tools = [t.name for t in (await writer.list_tools()).tools]
+                    for required_tool in REQUIRED_WRITER_CORE_TOOLS:
+                        if required_tool not in w_tools:
+                            fail(f"writer missing core tool {required_tool}: {w_tools}")
+                    if "essay_review" in w_tools:
+                        fail(f"writer exposed reviewer tool: {w_tools}")
+                    created = await _call_stdio_ok(
+                        writer,
+                        "essay_project",
+                        {"action": "create", "module": "MOD1004AA"},
+                    )
+                    seq = str(created["essay_id"])
+                    seq_dir = Path(created["data"]["folder"])
+                    sources_dir = seq_dir / "sources"
+                    sources_dir.mkdir(parents=True, exist_ok=True)
+                    (sources_dir / "smith-2024.txt").write_text(
+                        "Smith, J. (2024) Maritime Corridors.\n"
+                        f"{expected_paragraph}\n"
+                        "Narrow straits concentrate shipping risk and insurance costs.\n",
+                        encoding="utf-8",
+                    )
+                    await _call_stdio_ok(
+                        writer,
+                        "essay_intake",
+                        {
+                            "action": "save_contract",
+                            "essay_id": seq,
+                            "question": "How do maritime corridors shape trade resilience?",
+                            "genre": "essay",
+                            "min_words": 15,
+                            "max_words": 400,
+                            "target_words": 80,
+                            "gather_floor": 1,
+                            "required_headings": ["Introduction"],
+                            "rubric_criteria": [
+                                {
+                                    "criterion": "Analysis",
+                                    "weight_percent": 100.0,
+                                    "top_band_description": "Clear, evidence-backed analysis.",
+                                }
+                            ],
+                        },
+                    )
+                    await _call_stdio_ok(
+                        writer,
+                        "essay_research",
+                        {
+                            "action": "save_evidence",
+                            "essay_id": seq,
+                            "records": [
+                                {
+                                    "source_id": "S1",
+                                    "title": "Maritime Corridors",
+                                    "authors": ["Smith, J."],
+                                    "year": "2024",
+                                    "locator": "sources/smith-2024.txt",
+                                    "quotes": [expected_paragraph],
+                                }
+                            ],
+                        },
+                    )
+                    await _call_stdio_ok(
+                        writer,
+                        "essay_research",
+                        {
+                            "action": "save_claim_graph",
+                            "essay_id": seq,
+                            "thesis_or_purpose": "Maritime corridors concentrate trade resilience risk.",
+                            "nodes": [
+                                {
+                                    "claim_id": "c1",
+                                    "section_id": "sec-1",
+                                    "claim_text": "Narrow straits shape coastal trade routes.",
+                                    "rhetorical_move": "argument",
+                                    "evidence_refs": [{"source_id": "S1"}],
+                                }
+                            ],
+                        },
+                    )
+                    await _call_stdio_ok(
+                        writer, "essay_research", {"action": "approve_plan", "essay_id": seq}
+                    )
+                    await _call_stdio_ok(
+                        writer, "essay_draft", {"action": "writing_sheet_skip", "essay_id": seq}
+                    )
+                    await _call_stdio_ok(
+                        writer,
+                        "essay_draft",
+                        {
+                            "action": "commit_section",
+                            "essay_id": seq,
+                            "section_id": "sec-1",
+                            "heading": "Introduction",
+                            "title": "Maritime Corridors and Trade Resilience",
+                            "body_markdown": (
+                                f'As Smith observes, "{expected_paragraph}" [@S1]. '
+                                "Narrow shipping chokepoints elevate insurance costs and delay regional port traffic [@S1]."
+                            ),
+                        },
+                    )
+        _assert_no_sequence_db_sidecars(seq_dir, "writer session 1")
 
-    def _call_w(tool: str, args: dict) -> dict:
-        res = dispatch_writer_tool(tool, args)
-        if (
-            res.is_error
-            or not res.structured_content
-            or res.structured_content.get("ok") is not True
-        ):
-            fail(f"{tool}({args.get('action')}) failed: {res}")
-        return dict(res.structured_content)
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(reviewer_params) as (r_read, r_write):
+                async with ClientSession(r_read, r_write) as reviewer:
+                    await reviewer.initialize()
+                    r_tools = [t.name for t in (await reviewer.list_tools()).tools]
+                    if r_tools != ["essay_review"]:
+                        fail(f"reviewer tool list mismatch: {r_tools}")
+                    inspected = await _call_stdio_ok(
+                        reviewer, "essay_review", {"action": "inspect", "essay_id": seq}
+                    )
+                    verdict = await _call_stdio_ok(
+                        reviewer,
+                        "essay_review",
+                        {
+                            "action": "record_verdict",
+                            "essay_id": seq,
+                            "ir_sha256": inspected["data"]["ir_sha256"],
+                            "passed": True,
+                        },
+                    )
+                    if verdict["data"]["verdict"]["passed"] is not True:
+                        fail(f"reviewer verdict did not pass: {verdict}")
+        _assert_no_sequence_db_sidecars(seq_dir, "reviewer session")
 
-    def _call_r(args: dict) -> dict:
-        res = dispatch_reviewer_tool("essay_review", args)
-        if (
-            res.is_error
-            or not res.structured_content
-            or res.structured_content.get("ok") is not True
-        ):
-            fail(f"essay_review({args.get('action')}) failed: {res}")
-        return dict(res.structured_content)
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(writer_params) as (w2_read, w2_write):
+                async with ClientSession(w2_read, w2_write) as writer2:
+                    await writer2.initialize()
+                    resumed = await _call_stdio_ok(
+                        writer2, "essay_project", {"action": "resume", "essay_id": seq}
+                    )
+                    if resumed.get("essay_id") != seq:
+                        fail(f"writer session 2 resume returned wrong essay_id: {resumed}")
+                    if resumed.get("review_passed_for_current_ir") is not True:
+                        fail(f"writer session 2 did not observe reviewer verdict: {resumed}")
+                    await _call_stdio_ok(
+                        writer2, "essay_compile", {"action": "approve_draft", "essay_id": seq}
+                    )
+                    compiled = await _call_stdio_ok(
+                        writer2, "essay_compile", {"action": "compile", "essay_id": seq}
+                    )
+                    docx_path = Path(compiled["data"]["deliverables"]["docx_path"])
+        _assert_no_sequence_db_sidecars(seq_dir, "writer session 2")
+        return seq, seq_dir, docx_path
 
-    _call_w(
-        "essay_intake",
-        {
-            "action": "save_contract",
-            "essay_id": seq,
-            "question": "How do maritime corridors shape trade resilience?",
-            "genre": "essay",
-            "min_words": 15,
-            "max_words": 400,
-            "target_words": 80,
-            "gather_floor": 1,
-            "required_headings": ["Introduction"],
-            "rubric_criteria": [
-                {
-                    "criterion": "Analysis",
-                    "weight_percent": 100.0,
-                    "top_band_description": "Clear, evidence-backed analysis.",
-                }
-            ],
-        },
-    )
-    _call_w(
-        "essay_research",
-        {
-            "action": "save_evidence",
-            "essay_id": seq,
-            "records": [
-                {
-                    "source_id": "S1",
-                    "title": "Maritime Corridors",
-                    "authors": ["Smith, J."],
-                    "year": "2024",
-                    "locator": "sources/smith-2024.txt",
-                    "quotes": [expected_paragraph],
-                }
-            ],
-        },
-    )
-    _call_w(
-        "essay_research",
-        {
-            "action": "save_claim_graph",
-            "essay_id": seq,
-            "thesis_or_purpose": "Maritime corridors concentrate trade resilience risk.",
-            "nodes": [
-                {
-                    "claim_id": "c1",
-                    "section_id": "sec-1",
-                    "claim_text": "Narrow straits shape coastal trade routes.",
-                    "rhetorical_move": "argument",
-                    "evidence_refs": [{"source_id": "S1"}],
-                }
-            ],
-        },
-    )
-    _call_w("essay_research", {"action": "approve_plan", "essay_id": seq})
-    _call_w("essay_draft", {"action": "writing_sheet_skip", "essay_id": seq})
-    _call_w(
-        "essay_draft",
-        {
-            "action": "commit_section",
-            "essay_id": seq,
-            "section_id": "sec-1",
-            "heading": "Introduction",
-            "title": "Maritime Corridors and Trade Resilience",
-            "body_markdown": (
-                f'As Smith observes, "{expected_paragraph}" [@S1]. '
-                "Narrow shipping chokepoints elevate insurance costs and delay regional port traffic [@S1]."
-            ),
-        },
-    )
-    inspected = _call_r({"action": "inspect", "essay_id": seq})
-    verdict = _call_r(
-        {
-            "action": "record_verdict",
-            "essay_id": seq,
-            "ir_sha256": inspected["data"]["ir_sha256"],
-            "passed": True,
-        }
-    )
-    if verdict["data"]["verdict"]["passed"] is not True:
-        fail(f"reviewer verdict did not pass: {verdict}")
-    _call_w("essay_compile", {"action": "approve_draft", "essay_id": seq})
-    compiled = _call_w("essay_compile", {"action": "compile", "essay_id": seq})
-    path = Path(compiled["data"]["deliverables"]["docx_path"])
+    seq, _seq_dir, path = anyio.run(_run)
     if not path.is_file():
         fail(f"Word file missing at {path}")
     document = Document(str(path))
     full_text = "\n".join(p.text.strip() for p in document.paragraphs if p.text.strip())
     if expected_paragraph not in full_text:
         fail(f"Word document missing {expected_paragraph!r}")
-    ok(f"vNext compiled Word file {path.name} with verified citation and paragraph")
-    return path
+    ok(f"vNext live-stdio compiled Word file {path.name} with restart resume and zero DB sidecars")
+    return seq, path
 
 
 def check_crash(workspace: Path) -> None:
@@ -587,28 +804,40 @@ def check_bundle_and_wipe(workspace: Path) -> None:
     ok("wipe removed incident.jsonl and incident.jsonl.1")
 
 
-def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+def check_upgrade(fixtures: Path, env: dict[str, str], expected_seq: str) -> None:
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
     from essay_writer.workspace.paths import work_dir
 
     legacy_seq = "MOD1004AA-99"
     plant_fixture(legacy_seq, fixtures)
     before_state = (work_dir(legacy_seq) / "state.json").read_bytes()
 
-    listed = dispatch_writer_tool("essay_project", {"action": "list"})
-    if listed.is_error or not listed.structured_content:
-        fail(f"project list failed: {listed}")
-    projects = listed.structured_content.get("projects") or []
+    w_cmd, w_args = resolve_console_command(reviewer=False)
+    writer_params = StdioServerParameters(command=w_cmd, args=w_args, env=env)
+
+    async def _list_projects() -> list[dict[str, Any]]:
+        with anyio.fail_after(STDIO_SESSION_TIMEOUT):
+            async with stdio_client(writer_params) as (w_read, w_write):
+                async with ClientSession(w_read, w_write) as writer:
+                    await writer.initialize()
+                    listed = await _call_stdio_ok(writer, "essay_project", {"action": "list"})
+                    return list(listed.get("projects") or [])
+
+    projects = anyio.run(_list_projects)
     legacy_row = next((p for p in projects if p.get("essay_id") == legacy_seq), None)
     if legacy_row is not None:
         fail(f"non-DB folder should be ignored by essay_project list: {projects}")
+    if not any(p.get("essay_id") == expected_seq for p in projects):
+        fail(f"compiled project {expected_seq} missing from live-stdio list: {projects}")
     if (work_dir(legacy_seq) / "state.json").read_bytes() != before_state:
         fail("non-DB folder state.json was mutated!")
-    ok("non-DB folder ignored by essay_project list and left untouched on disk")
+    ok("non-DB folder ignored by live-stdio essay_project list and left untouched on disk")
 
 
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
-    # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.workspace.paths import workspace_root_lock
 
     if not fixtures.is_dir():
@@ -627,11 +856,16 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     print(f"probe fixtures={fixtures}")
     print(f"probe expected version={version}")
 
-    seq = open_sequence()
-    _check_vnext_compile_roundtrip(seq, "The corridor depends on a narrow strait.")
-    check_crash(workspace)
-    check_bundle_and_wipe(workspace)
-    check_upgrade(fixtures)
+    probe_home = Path(tempfile.mkdtemp(prefix="ew-probe-home-"))
+    try:
+        env = stripped_stdio_env(probe_home, workspace)
+        check_stdio_eof_exit(env)
+        seq, _ = _check_vnext_compile_roundtrip("The corridor depends on a narrow strait.", env)
+        check_crash(workspace)
+        check_bundle_and_wipe(workspace)
+        check_upgrade(fixtures, env, seq)
+    finally:
+        shutil.rmtree(probe_home, ignore_errors=True)
     ok(f"probe complete for {version}")
     return 0
 
@@ -675,6 +909,7 @@ def accept_main(
             assets = root / "assets"
             wheel, sdist, sums = download_assets(tag, repo, assets)
         hashes = verify_sha256sums(assets, sums, expected_names=(wheel.name, sdist.name))
+        verify_desktop_compat(assets, wheel, version, hashes)
         print("verified hashes:")
         for name, digest in sorted(hashes.items()):
             print(f"  {name}  {digest}")

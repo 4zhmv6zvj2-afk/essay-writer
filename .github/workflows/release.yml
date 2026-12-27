@@ -244,6 +244,23 @@ jobs:
           fi
           echo "the sdist->wheel build is byte-identical to the release wheel"
 
+      - name: Run release acceptance on built wheel, sdist, and desktop-compat.json
+        run: |
+          set -euo pipefail
+          python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"
+
+      - name: Run Companion UI browser checks
+        env:
+          ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"
+        run: |
+          set -euo pipefail
+          node --version
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            echo "::error::No Chrome/Chromium binary found on runner PATH"
+            exit 1
+          fi
+          node ui/sources/browser_test.mjs
+
       - name: Verify the GitHub release exists
         run: |
           set -euo pipefail
