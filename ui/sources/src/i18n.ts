@@ -966,10 +966,10 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
     "請檢查你的原句與筆記是否已妥善保留。",
     "请检查你的原句与笔记是否已妥善保留。",
   ],
-  "Writing style differs from your saved voice notes.": [
-    "Writing style differs from your saved voice notes.",
-    "寫作風格與你儲存的個人語氣筆記有差異。",
-    "写作风格与你保存的个人语气笔记有差异。",
+  "Writing clarity or style needs a quick look against your voice baseline.": [
+    "Writing clarity or style needs a quick look against your voice baseline.",
+    "寫作清晰度或風格需要對照你的語氣基準稍作檢查。",
+    "写作清晰度或风格需要对照你的语气基准稍作检查。",
   ],
   "Check that every argument point links to a verified source.": [
     "Check that every argument point links to a verified source.",

@@ -28,19 +28,20 @@ from essay_writer.domain.stylometry_rules import (
     PASSIVE_RE,
     STANDARD_PROFILE_METRICS,
     TRUE_CLAUSE_SUBORDINATORS,
+    StylometricBaselineMetrics,
 )
 
 
-def _profile_metrics(profile: StylometricProfile) -> tuple[float, ...]:
-    return (
-        profile.sentence_len_mean,
-        profile.sentence_len_std,
-        profile.clause_depth_mean,
-        profile.nominalization_rate,
-        profile.discourse_marker_rate,
-        profile.passive_voice_ratio,
-        profile.integral_citation_ratio,
-        profile.long_word_rate,
+def _profile_metrics(profile: StylometricProfile) -> StylometricBaselineMetrics:
+    return StylometricBaselineMetrics(
+        sentence_len_mean=profile.sentence_len_mean,
+        sentence_len_std=profile.sentence_len_std,
+        clause_depth_mean=profile.clause_depth_mean,
+        nominalization_rate=profile.nominalization_rate,
+        discourse_marker_rate=profile.discourse_marker_rate,
+        passive_voice_ratio=profile.passive_voice_ratio,
+        integral_citation_ratio=profile.integral_citation_ratio,
+        long_word_rate=profile.long_word_rate,
     )
 
 
@@ -51,14 +52,14 @@ def refresh_legacy_standard_profile(profile: StylometricProfile) -> StylometricP
     return StylometricProfile(
         mode=profile.mode,
         sample_hashes=profile.sample_hashes,
-        sentence_len_mean=STANDARD_PROFILE_METRICS[0],
-        sentence_len_std=STANDARD_PROFILE_METRICS[1],
-        clause_depth_mean=STANDARD_PROFILE_METRICS[2],
-        nominalization_rate=STANDARD_PROFILE_METRICS[3],
-        discourse_marker_rate=STANDARD_PROFILE_METRICS[4],
-        passive_voice_ratio=STANDARD_PROFILE_METRICS[5],
-        integral_citation_ratio=STANDARD_PROFILE_METRICS[6],
-        long_word_rate=STANDARD_PROFILE_METRICS[7],
+        sentence_len_mean=STANDARD_PROFILE_METRICS.sentence_len_mean,
+        sentence_len_std=STANDARD_PROFILE_METRICS.sentence_len_std,
+        clause_depth_mean=STANDARD_PROFILE_METRICS.clause_depth_mean,
+        nominalization_rate=STANDARD_PROFILE_METRICS.nominalization_rate,
+        discourse_marker_rate=STANDARD_PROFILE_METRICS.discourse_marker_rate,
+        passive_voice_ratio=STANDARD_PROFILE_METRICS.passive_voice_ratio,
+        integral_citation_ratio=STANDARD_PROFILE_METRICS.integral_citation_ratio,
+        long_word_rate=STANDARD_PROFILE_METRICS.long_word_rate,
         scrubbed_excerpts=profile.scrubbed_excerpts,
     )
 

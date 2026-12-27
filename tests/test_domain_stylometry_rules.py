@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from essay_writer.domain import stylometry
+from essay_writer.domain import stylometry, stylometry_clarity
 from essay_writer.domain import stylometry_rules as rules
 
 
@@ -12,21 +12,15 @@ def test_reexport_identity_on_stylometry() -> None:
     expected_aliases = {
         "_AI_DRAFTED_ORIGINS": "AI_DRAFTED_ORIGINS",
         "_CONCLUSION_HEADING_RE": "CONCLUSION_HEADING_RE",
-        "_DIARY_ENTRY_HEADING_RE": "DIARY_ENTRY_HEADING_RE",
         "_DISCOURSE_MARKERS": "DISCOURSE_MARKERS",
         "_EM_DASH_RE": "EM_DASH_RE",
         "_FORMULAIC_OPENERS": "FORMULAIC_OPENERS",
         "_GENERIC_FILLER_PATTERNS": "GENERIC_FILLER_PATTERNS",
         "_INTEGRAL_YEAR_CITE_RE": "INTEGRAL_YEAR_CITE_RE",
-        "_MAX_AI_PARAGRAPH_WORDS": "MAX_AI_PARAGRAPH_WORDS",
-        "_MAX_AI_SENTENCE_WORDS": "MAX_AI_SENTENCE_WORDS",
         "_META_SIGNPOST_RE": "META_SIGNPOST_RE",
-        "_METHODS_HEADING_RE": "METHODS_HEADING_RE",
         "_MILD_DISCOURSE_TRANSITIONS": "MILD_DISCOURSE_TRANSITIONS",
-        "_MIN_PASSIVE_CLUSTER_LEN": "MIN_PASSIVE_CLUSTER_LEN",
         "_MIN_WORDY_CONSTRUCTIONS_PER_SECTION": "MIN_WORDY_CONSTRUCTIONS_PER_SECTION",
         "_NARRATIVE_CITE_COUNT_RE": "NARRATIVE_CITE_COUNT_RE",
-        "_NON_ANALYTICAL_HEADINGS": "NON_ANALYTICAL_HEADINGS",
         "_NOT_X_BUT_Y_RE": "NOT_X_BUT_Y_RE",
         "_PAREN_YEAR_CITE_RE": "PAREN_YEAR_CITE_RE",
         "_PASSIVE_RE": "PASSIVE_RE",
@@ -40,6 +34,40 @@ def test_reexport_identity_on_stylometry() -> None:
     for priv_name, pub_name in expected_aliases.items():
         assert getattr(stylometry, priv_name) is getattr(rules, pub_name)
     assert not hasattr(stylometry, "_RLHF_CRUTCH_PATTERNS")
+
+    moved_to_clarity = {
+        "_DIARY_ENTRY_HEADING_RE": "DIARY_ENTRY_HEADING_RE",
+        "_MAX_AI_PARAGRAPH_WORDS": "MAX_AI_PARAGRAPH_WORDS",
+        "_MAX_AI_SENTENCE_WORDS": "MAX_AI_SENTENCE_WORDS",
+        "_METHODS_HEADING_RE": "METHODS_HEADING_RE",
+        "_MIN_PASSIVE_CLUSTER_LEN": "MIN_PASSIVE_CLUSTER_LEN",
+        "_NON_ANALYTICAL_HEADINGS": "NON_ANALYTICAL_HEADINGS",
+    }
+    for priv_name, pub_name in moved_to_clarity.items():
+        assert not hasattr(stylometry, priv_name)
+        assert getattr(stylometry_clarity, pub_name) is getattr(rules, pub_name)
+
+
+def test_baseline_metrics_named_tuple_contract() -> None:
+    expected_fields = (
+        "sentence_len_mean",
+        "sentence_len_std",
+        "clause_depth_mean",
+        "nominalization_rate",
+        "discourse_marker_rate",
+        "passive_voice_ratio",
+        "integral_citation_ratio",
+        "long_word_rate",
+    )
+    assert rules.StylometricBaselineMetrics._fields == expected_fields
+    assert isinstance(rules.STANDARD_PROFILE_METRICS, rules.StylometricBaselineMetrics)
+    assert isinstance(rules.LEGACY_STANDARD_METRICS, rules.StylometricBaselineMetrics)
+    assert rules.STANDARD_PROFILE_METRICS == (17.5, 7.0, 1.5, 4.2, 22.0, 0.16, 0.4, 7.5)
+    assert rules.LEGACY_STANDARD_METRICS == (19.5, 6.8, 1.8, 5.5, 28.0, 0.22, 0.4, 9.0)
+    assert rules.STANDARD_PROFILE_METRICS.sentence_len_mean == 17.5
+    assert rules.STANDARD_PROFILE_METRICS.long_word_rate == 7.5
+    assert rules.LEGACY_STANDARD_METRICS.sentence_len_mean == 19.5
+    assert rules.LEGACY_STANDARD_METRICS.long_word_rate == 9.0
 
 
 def test_rlhf_crutch_table_invariants_and_patterns() -> None:

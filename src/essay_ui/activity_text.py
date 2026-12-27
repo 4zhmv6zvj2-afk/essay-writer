@@ -51,7 +51,10 @@ _BLOCKER_PREFIX_LABELS: Final[tuple[tuple[str, str], ...]] = (
     ("contract-", "An assignment brief requirement needs attention."),
     ("visual-", "A table or figure needs formatting or citation fixes."),
     ("preservation-", "Check that your own sentences and notes were preserved."),
-    ("stylometry-", "Writing style differs from your saved voice notes."),
+    (
+        "stylometry-",
+        "Writing clarity or style needs a quick look against your voice baseline.",
+    ),
     ("claim-graph-", "Check that every argument point links to a verified source."),
     ("claim_graph-", "Check that every argument point links to a verified source."),
 )
