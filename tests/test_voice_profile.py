@@ -15,6 +15,7 @@ from essay_writer.workspace.voice_profile import (
     VOICE_PROFILE_NAME,
     clear_voice_profile,
     extract_sample_excerpts,
+    load_stylometric_profile,
     load_voice_profile,
     save_voice_profile,
     voice_profile_path,
@@ -65,6 +66,106 @@ def test_presets_define_esl_plain_and_standard() -> None:
     standard_joined = " ".join(standard["ceiling"]).casefold()
     assert "clear" in standard_joined
     assert "ornamental" in standard_joined or "inflation" in standard_joined
+    assert "plain" in standard_joined
+    assert "concrete actors" in standard_joined
+    assert "gloss" in standard_joined
+    assert "plain" in standard["summary"].casefold()
+    for banned in BANNED_DETECTOR_TERMS:
+        assert banned not in standard_joined
+        assert banned not in standard["summary"].casefold()
+
+
+def test_stale_legacy_standard_voice_profile_upgrades_while_sample_mode_preserves_metrics(
+    workspace: Path,
+) -> None:
+    legacy_standard_stylo = {
+        "mode": "standard",
+        "sample_hashes": [],
+        "sentence_len_mean": 19.5,
+        "sentence_len_std": 6.8,
+        "clause_depth_mean": 1.8,
+        "nominalization_rate": 5.5,
+        "discourse_marker_rate": 28.0,
+        "passive_voice_ratio": 0.22,
+        "integral_citation_ratio": 0.4,
+        "long_word_rate": 9.0,
+        "scrubbed_excerpts": [],
+    }
+    stale_preset_payload = {
+        "version": 1,
+        "mode": "preset",
+        "preset": "standard",
+        "ceiling": ["Old standard ceiling rule."],
+        "excerpts": [],
+        "source_labels": [],
+        "updated_at": "2025-11-01T10:00:00+00:00",
+        "stylometric_profile": legacy_standard_stylo,
+    }
+    (workspace / VOICE_PROFILE_NAME).write_text(json.dumps(stale_preset_payload), encoding="utf-8")
+
+    loaded = load_voice_profile()
+    assert loaded is not None
+    assert loaded["ceiling"] == list(PRESETS["standard"]["ceiling"])
+    assert loaded["stylometric_profile"]["sentence_len_mean"] == 17.5
+    assert loaded["stylometric_profile"]["sentence_len_std"] == 7.0
+    assert loaded["stylometric_profile"]["clause_depth_mean"] == 1.5
+    assert loaded["stylometric_profile"]["nominalization_rate"] == 4.2
+    assert loaded["stylometric_profile"]["discourse_marker_rate"] == 22.0
+    assert loaded["stylometric_profile"]["passive_voice_ratio"] == 0.16
+    assert loaded["stylometric_profile"]["integral_citation_ratio"] == 0.4
+    assert loaded["stylometric_profile"]["long_word_rate"] == 7.5
+
+    direct_std = load_stylometric_profile(stale_preset_payload)
+    assert direct_std.mode == "standard"
+    assert direct_std.sentence_len_mean == 17.5
+    assert direct_std.sentence_len_std == 7.0
+    assert direct_std.nominalization_rate == 4.2
+
+    stale_esl_payload = {
+        **stale_preset_payload,
+        "preset": "esl_plain",
+        "stylometric_profile": legacy_standard_stylo,
+    }
+    direct_esl = load_stylometric_profile(stale_esl_payload)
+    assert direct_esl.mode == "esl_plain"
+    assert direct_esl.sentence_len_mean == 15.0
+    assert direct_esl.sentence_len_std == 5.5
+
+    custom_sample_stylo = {
+        "mode": "student_samples",
+        "sample_hashes": ["abcd1234abcd1234"],
+        "sentence_len_mean": 21.4,
+        "sentence_len_std": 4.9,
+        "clause_depth_mean": 2.1,
+        "nominalization_rate": 6.3,
+        "discourse_marker_rate": 14.5,
+        "passive_voice_ratio": 0.19,
+        "integral_citation_ratio": 0.52,
+        "long_word_rate": 8.8,
+        "scrubbed_excerpts": ["Student sample paragraph preserved verbatim."],
+    }
+    sample_payload = {
+        "version": 1,
+        "mode": "sample",
+        "preset": None,
+        "ceiling": ["Match student sample tone."],
+        "excerpts": ["Student sample paragraph preserved verbatim."],
+        "source_labels": ["essay.docx"],
+        "updated_at": "2025-11-01T10:00:00+00:00",
+        "stylometric_profile": custom_sample_stylo,
+    }
+    (workspace / VOICE_PROFILE_NAME).write_text(json.dumps(sample_payload), encoding="utf-8")
+
+    loaded_sample = load_voice_profile()
+    assert loaded_sample is not None
+    assert loaded_sample["stylometric_profile"] == custom_sample_stylo
+
+    direct_sample = load_stylometric_profile(sample_payload)
+    assert direct_sample.mode == "student_samples"
+    assert direct_sample.sentence_len_mean == 21.4
+    assert direct_sample.sentence_len_std == 4.9
+    assert direct_sample.nominalization_rate == 6.3
+    assert direct_sample.sample_hashes == ("abcd1234abcd1234",)
 
 
 def test_preset_save_load_clear_round_trip(workspace: Path) -> None:

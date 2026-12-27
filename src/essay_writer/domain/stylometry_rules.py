@@ -380,3 +380,6 @@ POLISH_PRIORITY: Final[dict[str, int]] = {
     "stylometry-long-wall-paragraph": 50,
     "stylometry-passive-cluster": 48,
 }
+
+LEGACY_STANDARD_METRICS: Final[tuple[float, ...]] = (19.5, 6.8, 1.8, 5.5, 28.0, 0.22, 0.4, 9.0)
+STANDARD_PROFILE_METRICS: Final[tuple[float, ...]] = (17.5, 7.0, 1.5, 4.2, 22.0, 0.16, 0.4, 7.5)

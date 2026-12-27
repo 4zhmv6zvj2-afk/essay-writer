@@ -934,6 +934,10 @@ class TestStudentVoiceSafeProseTightening:
         brief = HostSliceExecutor().draft_section(sec_slice)
         assert "column" in brief and "bar" in brief and "line" in brief
         assert "Writing craft & visuals:" in brief
+        assert "Voice ceiling rules:" not in brief
+        assert "plain-English takeaway" in brief
+        assert "concrete actors" in brief
+        assert "short punchy sentences" in brief
 
 
 class TestSurfaceAndBudgetInvariants:

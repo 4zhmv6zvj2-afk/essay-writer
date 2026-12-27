@@ -1168,3 +1168,200 @@ def test_gates_decorative_citation_and_reflective_diary_guards_with_negatives() 
         dec_rep = run_unified_gates(dec_ms, evidence=_sample_evidence(), profile=standard_profile())
         assert dec_rep.passed is False, bad_text
         assert any(b.code == "citation-decorative" for b in dec_rep.blockers), bad_text
+
+
+def test_sequence_store_load_profile_upgrades_legacy_standard_and_preserves_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.engine.fsm import skip_micro_writing_sheet
+    from essay_writer.engine.roll_forward import roll_forward_sequence
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder = _make_sequence_folder(root, "URB7030", 1)
+    store = SequenceStore(seq_id)
+    store.save_contract(_sample_contract())
+
+    legacy_cjk_standard = StylometricProfile(
+        mode="standard",
+        sample_hashes=("cafebabe00112233",),
+        sentence_len_mean=19.5,
+        sentence_len_std=6.8,
+        clause_depth_mean=1.8,
+        nominalization_rate=5.5,
+        discourse_marker_rate=28.0,
+        passive_voice_ratio=0.22,
+        integral_citation_ratio=0.4,
+        long_word_rate=9.0,
+        scrubbed_excerpts=("中文筆記入庫保留",),
+    )
+    store.save_profile(legacy_cjk_standard, actor="student")
+
+    loaded = store.load_profile()
+    assert loaded is not None
+    assert loaded.mode == "standard"
+    assert loaded.sentence_len_mean == 17.5
+    assert loaded.sentence_len_std == 7.0
+    assert loaded.clause_depth_mean == 1.5
+    assert loaded.nominalization_rate == 4.2
+    assert loaded.discourse_marker_rate == 22.0
+    assert loaded.passive_voice_ratio == 0.16
+    assert loaded.integral_citation_ratio == 0.4
+    assert loaded.long_word_rate == 7.5
+    assert loaded.sample_hashes == ("cafebabe00112233",)
+    assert loaded.scrubbed_excerpts == ("中文筆記入庫保留",)
+
+    ro_store = SequenceStore.open_readonly(seq_id)
+    assert ro_store.load_profile() == loaded
+
+    cloned = roll_forward_sequence(seq_id, fresh_start=True)
+    assert cloned["parent_id"] == seq_id
+    cloned_store = SequenceStore(cloned["essay_id"])
+    assert cloned_store.load_profile() == loaded
+
+    skip_seq_id, _ = _make_sequence_folder(root, "URB7030", 9)
+    skip_store = SequenceStore(skip_seq_id)
+    skip_store.save_profile(legacy_cjk_standard, actor="student")
+    assert skip_micro_writing_sheet(skip_store, actor="student") == "skipped"
+    assert skip_store.load_profile() == loaded
+
+    for unchanged_profile in (
+        esl_plain_profile(),
+        StylometricProfile(
+            mode="standard",
+            sample_hashes=(),
+            sentence_len_mean=20.2,
+            sentence_len_std=6.8,
+            clause_depth_mean=1.8,
+            nominalization_rate=5.5,
+            discourse_marker_rate=28.0,
+            passive_voice_ratio=0.22,
+            integral_citation_ratio=0.4,
+            long_word_rate=9.0,
+        ),
+        StylometricProfile(
+            mode="student_samples",
+            sample_hashes=("0123456789abcdef",),
+            sentence_len_mean=19.5,
+            sentence_len_std=6.8,
+            clause_depth_mean=1.8,
+            nominalization_rate=5.5,
+            discourse_marker_rate=28.0,
+            passive_voice_ratio=0.22,
+            integral_citation_ratio=0.4,
+            long_word_rate=9.0,
+            scrubbed_excerpts=("Uploaded essay sample.",),
+        ),
+        StylometricProfile(
+            mode="writing_sheet",
+            sample_hashes=("fedcba9876543210",),
+            sentence_len_mean=19.5,
+            sentence_len_std=6.8,
+            clause_depth_mean=1.8,
+            nominalization_rate=5.5,
+            discourse_marker_rate=28.0,
+            passive_voice_ratio=0.22,
+            integral_citation_ratio=0.4,
+            long_word_rate=9.0,
+            scrubbed_excerpts=("Writing sheet excerpt.",),
+        ),
+        StylometricProfile(
+            mode="combined",
+            sample_hashes=("0011223344556677",),
+            sentence_len_mean=19.5,
+            sentence_len_std=6.8,
+            clause_depth_mean=1.8,
+            nominalization_rate=5.5,
+            discourse_marker_rate=28.0,
+            passive_voice_ratio=0.22,
+            integral_citation_ratio=0.4,
+            long_word_rate=9.0,
+            scrubbed_excerpts=("Blended excerpt.",),
+        ),
+    ):
+        store.save_profile(unchanged_profile, actor="student")
+        assert store.load_profile() == unchanged_profile
+
+
+def test_next_section_slice_injects_preset_ceiling_only_for_preset_modes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.engine.fsm import HostSliceExecutor, next_section_slice
+    from essay_writer.workspace.voice_profile import PRESETS
+
+    root = setup_workspace(tmp_path, monkeypatch)
+
+    def _make_ready_store(num: int) -> SequenceStore:
+        seq_id, _folder = _make_sequence_folder(root, "URB7031", num)
+        store = SequenceStore(seq_id)
+        store.save_contract(_sample_contract())
+        store.save_evidence(_sample_evidence())
+        store.save_claim_graph(
+            ClaimGraph(
+                thesis_or_purpose="Congestion pricing lowers peak emissions fairly.",
+                nodes=(
+                    ClaimNode(
+                        claim_id="C1",
+                        section_id="sec-intro",
+                        claim_text="Peak pricing shifts short car trips to buses.",
+                        rhetorical_move="argument",
+                        evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+                    ),
+                ),
+            )
+        )
+        store.approve_plan(actor="student")
+        store.set_writing_sheet_status("skipped", actor="student")
+        return store
+
+    default_store = _make_ready_store(1)
+    default_slice = next_section_slice(default_store)
+    assert default_slice.voice_targets["ceiling_rules"] == PRESETS["standard"]["ceiling"]
+    default_brief = HostSliceExecutor().draft_section(default_slice)
+    assert "Voice ceiling rules:" in default_brief
+    assert PRESETS["standard"]["ceiling"][0] in default_brief
+    assert "Writing craft & visuals:" in default_brief
+    assert "plain-English takeaway" in default_brief
+
+    std_store = _make_ready_store(2)
+    std_store.save_profile(standard_profile(), actor="student")
+    std_slice = next_section_slice(std_store)
+    assert std_slice.voice_targets["ceiling_rules"] == PRESETS["standard"]["ceiling"]
+    assert PRESETS["standard"]["ceiling"][0] in HostSliceExecutor().draft_section(std_slice)
+
+    esl_store = _make_ready_store(3)
+    esl_store.save_profile(esl_plain_profile(), actor="student")
+    esl_slice = next_section_slice(esl_store)
+    assert esl_slice.voice_targets["ceiling_rules"] == PRESETS["esl_plain"]["ceiling"]
+    esl_brief = HostSliceExecutor().draft_section(esl_slice)
+    assert "Voice ceiling rules:" in esl_brief
+    assert PRESETS["esl_plain"]["ceiling"][0] in esl_brief
+
+    for idx, non_preset_mode in enumerate(
+        ("student_samples", "writing_sheet", "combined"), start=4
+    ):
+        custom_store = _make_ready_store(idx)
+        custom_store.save_profile(
+            StylometricProfile(
+                mode=non_preset_mode,
+                sample_hashes=("aabbccddeeff0011",),
+                sentence_len_mean=18.2,
+                sentence_len_std=6.1,
+                clause_depth_mean=1.6,
+                nominalization_rate=4.5,
+                discourse_marker_rate=19.0,
+                passive_voice_ratio=0.15,
+                integral_citation_ratio=0.42,
+                long_word_rate=7.0,
+                scrubbed_excerpts=("Student authored prose sample.",),
+            ),
+            actor="student",
+        )
+        custom_slice = next_section_slice(custom_store)
+        assert custom_slice.voice_targets["ceiling_rules"] == ()
+        custom_brief = HostSliceExecutor().draft_section(custom_slice)
+        assert "Voice ceiling rules:" not in custom_brief
+        assert PRESETS["standard"]["ceiling"][0] not in custom_brief
+        assert PRESETS["esl_plain"]["ceiling"][0] not in custom_brief
+        assert "Writing craft & visuals:" in custom_brief

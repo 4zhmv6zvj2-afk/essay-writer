@@ -62,6 +62,7 @@ from essay_writer.domain.stylometry_rules import PASSIVE_RE as _PASSIVE_RE
 from essay_writer.domain.stylometry_rules import POLISH_PRIORITY as _POLISH_PRIORITY
 from essay_writer.domain.stylometry_rules import RLHF_CRUTCH_ANY_RE as _RLHF_CRUTCH_ANY_RE
 from essay_writer.domain.stylometry_rules import RLHF_CRUTCH_RULES as _RLHF_CRUTCH_RULES
+from essay_writer.domain.stylometry_rules import STANDARD_PROFILE_METRICS
 from essay_writer.domain.stylometry_rules import STOPWORDS as _STOPWORDS
 from essay_writer.domain.stylometry_rules import SUBORDINATORS as _SUBORDINATORS
 from essay_writer.domain.stylometry_rules import WORDY_CONSTRUCTION_RE as _WORDY_CONSTRUCTION_RE
@@ -235,15 +236,14 @@ def standard_profile() -> StylometricProfile:
     return StylometricProfile(
         mode="standard",
         sample_hashes=(),
-        sentence_len_mean=19.5,
-        sentence_len_std=6.8,
-        clause_depth_mean=1.8,
-        nominalization_rate=5.5,
-        discourse_marker_rate=28.0,
-        passive_voice_ratio=0.22,
-        integral_citation_ratio=0.4,
-        long_word_rate=9.0,
-        scrubbed_excerpts=(),
+        sentence_len_mean=STANDARD_PROFILE_METRICS[0],
+        sentence_len_std=STANDARD_PROFILE_METRICS[1],
+        clause_depth_mean=STANDARD_PROFILE_METRICS[2],
+        nominalization_rate=STANDARD_PROFILE_METRICS[3],
+        discourse_marker_rate=STANDARD_PROFILE_METRICS[4],
+        passive_voice_ratio=STANDARD_PROFILE_METRICS[5],
+        integral_citation_ratio=STANDARD_PROFILE_METRICS[6],
+        long_word_rate=STANDARD_PROFILE_METRICS[7],
     )
 
 

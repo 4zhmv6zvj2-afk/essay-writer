@@ -61,13 +61,18 @@ PRESETS: dict[str, VoicePreset] = {
     "standard": {
         "id": "standard",
         "label": "Standard academic",
-        "summary": "Clear academic prose without ornamental inflation.",
+        "summary": (
+            "Plain-first, accessible university prose: open complex ideas with a clear takeaway "
+            "before technical detail, use concrete actors and direct verbs, and vary sentence "
+            "rhythm naturally without ornamental inflation."
+        ),
         "ceiling": (
-            "Write clear, direct academic prose without ornamental inflation or thesaurus-heavy phrasing.",
-            "Vary sentence length naturally while keeping every claim easy to follow on a first read.",
-            "Use plain, accurate transitions that show clear logical links between evidence and argument.",
-            "Write grammatically clean, natural English with zero planted errors or stiff cliches.",
-            "State arguments and limitations plainly rather than relying on dramatic rhetoric.",
+            "Write clear, direct university prose without ornamental inflation or thesaurus-heavy phrasing.",
+            "Lead sections and complex concepts with a plain-English takeaway before formal theory, methods, or technical detail.",
+            "Use concrete actors as subjects and direct verbs for actions instead of stacked abstract nouns.",
+            "Vary sentence length naturally between crisp short lines and fuller analytical ones so every claim reads cleanly on a first pass.",
+            "Briefly gloss specialist terms or acronyms on first use, and keep transitions plain and logical.",
+            "Write grammatically clean, natural English with zero planted errors, stiff cliches, or dramatic rhetoric.",
         ),
     },
 }
@@ -134,6 +139,22 @@ def _build_stylometric_profile(
     return standard_profile()
 
 
+def _resolve_loaded_stylometric_dict(
+    raw_stylo: object,
+    mode: str,
+    preset: str | None,
+    excerpts: Sequence[str],
+) -> dict[str, Any]:
+    if mode == "preset":
+        return _build_stylometric_profile(mode, preset, excerpts).to_dict()
+    if isinstance(raw_stylo, Mapping):
+        try:
+            return StylometricProfile.from_dict(raw_stylo).to_dict()
+        except (TypeError, ValueError):
+            pass
+    return _build_stylometric_profile(mode, preset, excerpts).to_dict()
+
+
 def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
@@ -181,15 +202,9 @@ def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         return None
 
-    raw_stylo = data.get("stylometric_profile")
-    stylometric_dict: dict[str, Any]
-    if isinstance(raw_stylo, Mapping):
-        try:
-            stylometric_dict = StylometricProfile.from_dict(raw_stylo).to_dict()
-        except (TypeError, ValueError):
-            stylometric_dict = _build_stylometric_profile(mode, preset, excerpts).to_dict()
-    else:
-        stylometric_dict = _build_stylometric_profile(mode, preset, excerpts).to_dict()
+    stylometric_dict = _resolve_loaded_stylometric_dict(
+        data.get("stylometric_profile"), mode, preset, excerpts
+    )
 
     return {
         "version": version,
@@ -215,15 +230,18 @@ def load_stylometric_profile(
             loaded = None
     if loaded is None:
         return standard_profile()
+    raw_mode = loaded.get("mode")
+    preset_raw = loaded.get("preset")
+    preset = preset_raw if isinstance(preset_raw, str) else None
+    if raw_mode == "preset":
+        return _build_stylometric_profile("preset", preset, ())
     raw_stylo = loaded.get("stylometric_profile")
     if isinstance(raw_stylo, Mapping):
         try:
             return StylometricProfile.from_dict(raw_stylo)
         except (TypeError, ValueError):
             pass
-    mode = str(loaded.get("mode") or "preset")
-    preset_raw = loaded.get("preset")
-    preset = preset_raw if isinstance(preset_raw, str) else None
+    mode = str(raw_mode or "preset")
     raw_excerpts = loaded.get("excerpts")
     excerpts = (
         [e for e in raw_excerpts if isinstance(e, str) and e.strip()]

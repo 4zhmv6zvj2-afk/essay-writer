@@ -259,7 +259,30 @@ def allocate_target_words(
     return max(50, round(total_target * (sec_claims / len(claim_graph.nodes))))
 
 
-def build_voice_targets(profile: StylometricProfile | None) -> Mapping[str, Any]:
+_DRAFT_CRAFT_BULLETS: Final[tuple[str, ...]] = (
+    "- Say the assignment question or scope once in the introduction; avoid restating it in body sections.",
+    "- Pair any cited figure or statistic with its scope or limit once, right where it is introduced.",
+    "- Give each cited paper its own concrete finding or method rather than stacking generic claims.",
+    "- End paragraphs and sections on earned results or synthesis, not hollow meta-signposting.",
+    "- Add a table or native Word chart (`visuals`) only when it clarifies a real cited comparison "
+    "(choose `column` for discrete categories, `bar` for long labels, or `line` for ordered trends).",
+    "- In assistant-drafted prose (never alter student-authored sentences), lead sections and complex "
+    "concepts with a plain-English takeaway or concrete problem before formal theory, methods, or "
+    "technical detail in a sharp university register (never textbook exposition or chatty run-ups), "
+    "and vary paragraph openings and shapes naturally.",
+    "- In assistant-drafted prose, use concrete actors as subjects and plain verbs for actions "
+    "instead of stacked abstract nouns; briefly gloss specialist terms or acronyms on first use.",
+    "- In assistant-drafted prose, avoid tangled multi-clause walls while deliberately mixing short "
+    "punchy sentences with fuller analytical ones so rhythm stays varied and natural without losing "
+    "rubric depth or evidence limits.",
+)
+
+
+def build_voice_targets(
+    profile: StylometricProfile | None,
+    *,
+    ceiling: Sequence[str] = (),
+) -> Mapping[str, Any]:
     """Build the immutable voice-target payload and drafting guidance for a section slice."""
     active = profile if profile is not None else standard_profile()
     low_len = max(6, round(active.sentence_len_mean - max(active.sentence_len_std, 3.0)))
@@ -271,6 +294,7 @@ def build_voice_targets(profile: StylometricProfile | None) -> Mapping[str, Any]
         f"{active.nominalization_rate:.1f}% or lower, avoid repetitive discourse crutches "
         "(Furthermore/Moreover/pivotal/delve/not-X-but-Y), and keep citations in @S# markers only."
     )
+    ceiling_rules = tuple(r.strip() for r in ceiling if isinstance(r, str) and r.strip())
     return MappingProxyType(
         {
             "mode": active.mode,
@@ -283,9 +307,26 @@ def build_voice_targets(profile: StylometricProfile | None) -> Mapping[str, Any]
             "integral_citation_ratio": active.integral_citation_ratio,
             "long_word_rate": active.long_word_rate,
             "scrubbed_excerpts": active.scrubbed_excerpts,
+            "ceiling_rules": ceiling_rules,
             "guidance": guidance,
         }
     )
+
+
+def format_draft_craft_lines(voice_targets: Mapping[str, Any]) -> tuple[str, ...]:
+    """Format optional active voice ceiling rules plus drafting craft and visual bullets."""
+    lines: list[str] = []
+    raw_rules = voice_targets.get("ceiling_rules")
+    if isinstance(raw_rules, Sequence) and not isinstance(raw_rules, (str, bytes)):
+        rules = [r.strip() for r in raw_rules if isinstance(r, str) and r.strip()]
+        if rules:
+            lines.append("")
+            lines.append("Voice ceiling rules:")
+            lines.extend(f"- {rule}" for rule in rules)
+    lines.append("")
+    lines.append("Writing craft & visuals:")
+    lines.extend(_DRAFT_CRAFT_BULLETS)
+    return tuple(lines)
 
 
 @dataclass(frozen=True)
@@ -351,9 +392,10 @@ class SectionSlice:
 
     def to_dict(self) -> dict[str, Any]:
         voice_dict = dict(self.voice_targets)
-        excerpts = voice_dict.get("scrubbed_excerpts")
-        if isinstance(excerpts, tuple):
-            voice_dict["scrubbed_excerpts"] = list(excerpts)
+        for key in ("scrubbed_excerpts", "ceiling_rules"):
+            val = voice_dict.get(key)
+            if isinstance(val, tuple):
+                voice_dict[key] = list(val)
         claims_list: list[dict[str, Any]] = []
         for claim in self.claims:
             c_dict = claim.to_dict()

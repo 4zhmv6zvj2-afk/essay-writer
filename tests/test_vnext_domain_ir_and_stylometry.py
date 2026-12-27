@@ -1345,3 +1345,96 @@ def test_seed_classifier_plain_english_and_gate4_guards_with_negative_controls()
         ["references" + (" " * 50_000) + "x\n" + "---|---" + (" " * 50_000) + "x"]
     )
     assert time.process_time() - t0 < 2.0
+
+
+def test_standard_vs_esl_profiles_and_legacy_standard_refresh() -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.domain.stylometry_clarity import refresh_legacy_standard_profile
+    from essay_writer.domain.stylometry_rules import (
+        LEGACY_STANDARD_METRICS,
+        STANDARD_PROFILE_METRICS,
+    )
+
+    std = standard_profile()
+    esl = esl_plain_profile()
+
+    assert (
+        std.sentence_len_mean,
+        std.sentence_len_std,
+        std.clause_depth_mean,
+        std.nominalization_rate,
+        std.discourse_marker_rate,
+        std.passive_voice_ratio,
+        std.integral_citation_ratio,
+        std.long_word_rate,
+    ) == STANDARD_PROFILE_METRICS
+    assert STANDARD_PROFILE_METRICS == (17.5, 7.0, 1.5, 4.2, 22.0, 0.16, 0.4, 7.5)
+    assert LEGACY_STANDARD_METRICS == (19.5, 6.8, 1.8, 5.5, 28.0, 0.22, 0.4, 9.0)
+    assert (
+        esl.sentence_len_mean,
+        esl.sentence_len_std,
+        esl.clause_depth_mean,
+        esl.nominalization_rate,
+        esl.discourse_marker_rate,
+        esl.passive_voice_ratio,
+        esl.integral_citation_ratio,
+        esl.long_word_rate,
+    ) == (15.0, 5.5, 1.2, 3.0, 18.0, 0.12, 0.35, 5.0)
+    assert std.sentence_len_mean > esl.sentence_len_mean
+    assert std.sentence_len_std > esl.sentence_len_std
+
+    legacy_cjk = StylometricProfile(
+        mode="standard",
+        sample_hashes=("deadbeef12345678",),
+        sentence_len_mean=19.5,
+        sentence_len_std=6.8,
+        clause_depth_mean=1.8,
+        nominalization_rate=5.5,
+        discourse_marker_rate=28.0,
+        passive_voice_ratio=0.22,
+        integral_citation_ratio=0.4,
+        long_word_rate=9.0,
+        scrubbed_excerpts=("香港公屋輪候時間較長",),
+    )
+    upgraded = refresh_legacy_standard_profile(legacy_cjk)
+    assert upgraded.mode == "standard"
+    assert upgraded.sample_hashes == ("deadbeef12345678",)
+    assert upgraded.scrubbed_excerpts == ("香港公屋輪候時間較長",)
+    assert upgraded.sentence_len_mean == 17.5
+    assert upgraded.sentence_len_std == 7.0
+    assert upgraded.clause_depth_mean == 1.5
+    assert upgraded.nominalization_rate == 4.2
+    assert upgraded.discourse_marker_rate == 22.0
+    assert upgraded.passive_voice_ratio == 0.16
+    assert upgraded.integral_citation_ratio == 0.4
+    assert upgraded.long_word_rate == 7.5
+
+    custom_standard = StylometricProfile(
+        mode="standard",
+        sample_hashes=(),
+        sentence_len_mean=20.0,
+        sentence_len_std=6.8,
+        clause_depth_mean=1.8,
+        nominalization_rate=5.5,
+        discourse_marker_rate=28.0,
+        passive_voice_ratio=0.22,
+        integral_citation_ratio=0.4,
+        long_word_rate=9.0,
+    )
+    assert refresh_legacy_standard_profile(custom_standard) is custom_standard
+    assert refresh_legacy_standard_profile(esl) is esl
+
+    for other_mode in ("student_samples", "writing_sheet", "combined"):
+        other = StylometricProfile(
+            mode=other_mode,
+            sample_hashes=("1234567890abcdef",),
+            sentence_len_mean=19.5,
+            sentence_len_std=6.8,
+            clause_depth_mean=1.8,
+            nominalization_rate=5.5,
+            discourse_marker_rate=28.0,
+            passive_voice_ratio=0.22,
+            integral_citation_ratio=0.4,
+            long_word_rate=9.0,
+        )
+        assert refresh_legacy_standard_profile(other) is other
