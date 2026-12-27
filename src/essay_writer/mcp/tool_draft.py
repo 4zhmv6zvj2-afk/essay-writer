@@ -19,6 +19,7 @@ from essay_writer.engine.fsm import (
     require_drafting_stops,
     skip_micro_writing_sheet,
 )
+from essay_writer.engine.fsm_models import format_commit_status_note
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.mcp.action_helpers import (
     dispatch_tool_action,
@@ -323,16 +324,9 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
         summary=diff_summary,
         word_count_acknowledged=wc_ack_opt,
     )
-    blockers_n = len(commit_res.gate_report.blockers)
-    highlights_n = len(commit_res.polish_highlights)
-    if blockers_n > 0:
-        status_note = f"{blockers_n} required check(s) need fixing before independent review."
-    elif highlights_n > 0:
-        status_note = (
-            f"All required checks passed, with {highlights_n} optional polish suggestion(s)."
-        )
-    else:
-        status_note = "All required checks passed cleanly."
+    status_note = format_commit_status_note(
+        len(commit_res.gate_report.blockers), commit_res.polish_highlights
+    )
     summary = (
         f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
         f"{status_note}"

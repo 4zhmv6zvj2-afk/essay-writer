@@ -123,12 +123,31 @@ def test_openers_markers_filler_lexicons_and_thresholds() -> None:
     assert {"about", "their", "which", "would"} <= rules.STOPWORDS
     assert all(word == word.lower() for word in rules.STOPWORDS)
 
-    assert rules.MAX_AI_PARAGRAPH_WORDS == 260
-    assert rules.MAX_AI_SENTENCE_WORDS == 48
+    assert rules.MAX_AI_PARAGRAPH_WORDS == 225
+    assert rules.MAX_AI_SENTENCE_WORDS == 40
     assert rules.MIN_WORDY_CONSTRUCTIONS_PER_SECTION == 3
     assert rules.MIN_PASSIVE_CLUSTER_LEN == 4
 
+    assert len(rules.TRUE_CLAUSE_SUBORDINATORS) == 15
+    assert {"although", "because", "whereas", "which", "notwithstanding"} <= (
+        rules.TRUE_CLAUSE_SUBORDINATORS
+    )
+    assert "that" not in rules.TRUE_CLAUSE_SUBORDINATORS
+    assert "since" not in rules.TRUE_CLAUSE_SUBORDINATORS
+    assert all(word == word.lower() for word in rules.TRUE_CLAUSE_SUBORDINATORS)
+    assert rules.MIN_CLAUSE_OVERLOAD_WORDS == 28
+    assert rules.MIN_CLAUSE_OVERLOAD_COMMA_WORDS == 34
+    assert rules.MIN_DENSE_DRIFT_SENTENCES == 4
+    assert rules.MIN_DENSE_DRIFT_WORDS == 90
+
     assert rules.POLISH_PRIORITY["voice-seed-dropped"] == 100
     assert rules.POLISH_PRIORITY["stylometry-passive-cluster"] == 48
-    assert len(rules.POLISH_PRIORITY) == 12
+    assert rules.POLISH_PRIORITY["stylometry-dense-prose-drift"] == 46
+    assert rules.POLISH_PRIORITY["stylometry-clause-overload"] == 44
+    assert (
+        rules.POLISH_PRIORITY["stylometry-clause-overload"]
+        < rules.POLISH_PRIORITY["stylometry-dense-prose-drift"]
+        < rules.POLISH_PRIORITY["stylometry-passive-cluster"]
+    )
+    assert len(rules.POLISH_PRIORITY) == 14
     assert max(rules.POLISH_PRIORITY.values()) == rules.POLISH_PRIORITY["voice-seed-dropped"]

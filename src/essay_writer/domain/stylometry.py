@@ -24,6 +24,10 @@ from essay_writer.domain.manuscript_codec import (
     mask_bracket_citations,
     split_sentences,
 )
+from essay_writer.domain.stylometry_clarity import (
+    audit_clarity,
+    is_non_analytical_section,
+)
 from essay_writer.domain.stylometry_cleaning import (
     WORD_RE,
     clean_prose_for_metrics,
@@ -37,25 +41,37 @@ from essay_writer.domain.stylometry_cleaning import (
 )
 from essay_writer.domain.stylometry_rules import AI_DRAFTED_ORIGINS as _AI_DRAFTED_ORIGINS
 from essay_writer.domain.stylometry_rules import CONCLUSION_HEADING_RE as _CONCLUSION_HEADING_RE
-from essay_writer.domain.stylometry_rules import DIARY_ENTRY_HEADING_RE as _DIARY_ENTRY_HEADING_RE
+from essay_writer.domain.stylometry_rules import (
+    DIARY_ENTRY_HEADING_RE as _DIARY_ENTRY_HEADING_RE,  # noqa: F401
+)
 from essay_writer.domain.stylometry_rules import DISCOURSE_MARKERS as _DISCOURSE_MARKERS
 from essay_writer.domain.stylometry_rules import EM_DASH_RE as _EM_DASH_RE
 from essay_writer.domain.stylometry_rules import FORMULAIC_OPENERS as _FORMULAIC_OPENERS
 from essay_writer.domain.stylometry_rules import GENERIC_FILLER_PATTERNS as _GENERIC_FILLER_PATTERNS
 from essay_writer.domain.stylometry_rules import INTEGRAL_YEAR_CITE_RE as _INTEGRAL_YEAR_CITE_RE
-from essay_writer.domain.stylometry_rules import MAX_AI_PARAGRAPH_WORDS as _MAX_AI_PARAGRAPH_WORDS
-from essay_writer.domain.stylometry_rules import MAX_AI_SENTENCE_WORDS as _MAX_AI_SENTENCE_WORDS
+from essay_writer.domain.stylometry_rules import (
+    MAX_AI_PARAGRAPH_WORDS as _MAX_AI_PARAGRAPH_WORDS,  # noqa: F401
+)
+from essay_writer.domain.stylometry_rules import (
+    MAX_AI_SENTENCE_WORDS as _MAX_AI_SENTENCE_WORDS,  # noqa: F401
+)
 from essay_writer.domain.stylometry_rules import META_SIGNPOST_RE as _META_SIGNPOST_RE
-from essay_writer.domain.stylometry_rules import METHODS_HEADING_RE as _METHODS_HEADING_RE
+from essay_writer.domain.stylometry_rules import (
+    METHODS_HEADING_RE as _METHODS_HEADING_RE,  # noqa: F401
+)
 from essay_writer.domain.stylometry_rules import (
     MILD_DISCOURSE_TRANSITIONS as _MILD_DISCOURSE_TRANSITIONS,
 )
-from essay_writer.domain.stylometry_rules import MIN_PASSIVE_CLUSTER_LEN as _MIN_PASSIVE_CLUSTER_LEN
+from essay_writer.domain.stylometry_rules import (
+    MIN_PASSIVE_CLUSTER_LEN as _MIN_PASSIVE_CLUSTER_LEN,  # noqa: F401
+)
 from essay_writer.domain.stylometry_rules import (
     MIN_WORDY_CONSTRUCTIONS_PER_SECTION as _MIN_WORDY_CONSTRUCTIONS_PER_SECTION,
 )
 from essay_writer.domain.stylometry_rules import NARRATIVE_CITE_COUNT_RE as _NARRATIVE_CITE_COUNT_RE
-from essay_writer.domain.stylometry_rules import NON_ANALYTICAL_HEADINGS as _NON_ANALYTICAL_HEADINGS
+from essay_writer.domain.stylometry_rules import (
+    NON_ANALYTICAL_HEADINGS as _NON_ANALYTICAL_HEADINGS,  # noqa: F401
+)
 from essay_writer.domain.stylometry_rules import NOT_X_BUT_Y_RE as _NOT_X_BUT_Y_RE
 from essay_writer.domain.stylometry_rules import PAREN_YEAR_CITE_RE as _PAREN_YEAR_CITE_RE
 from essay_writer.domain.stylometry_rules import PASSIVE_RE as _PASSIVE_RE
@@ -376,7 +392,7 @@ def _audit_nominalization_clusters(
     if total_wc < 35 or total_nom < 4:
         return findings
 
-    ceiling = max(profile.nominalization_rate * 1.65, profile.nominalization_rate + 3.5, 8.5)
+    ceiling = max(profile.nominalization_rate * 1.65, profile.nominalization_rate + 3.5, 7.5)
     windows = _sliding_windows(sentences, word_counts, window_words)
     if not windows:
         return findings
@@ -800,15 +816,6 @@ def _audit_opener_symmetry(
     return findings
 
 
-def _is_non_analytical_section(section: SectionIR) -> bool:
-    heading = section.heading.strip().casefold()
-    if not heading:
-        return False
-    return any(tag in heading for tag in _NON_ANALYTICAL_HEADINGS) or bool(
-        _DIARY_ENTRY_HEADING_RE.search(heading)
-    )
-
-
 def is_conclusion_heading(heading: str) -> bool:
     cleaned = heading.strip()
     return bool(cleaned and _CONCLUSION_HEADING_RE.search(cleaned))
@@ -816,11 +823,6 @@ def is_conclusion_heading(heading: str) -> bool:
 
 def _is_conclusion_section(section: SectionIR) -> bool:
     return is_conclusion_heading(section.heading)
-
-
-def _is_methods_section(section: SectionIR) -> bool:
-    heading = section.heading.strip()
-    return bool(heading and _METHODS_HEADING_RE.search(heading))
 
 
 def _audit_wordy_constructions(
@@ -866,7 +868,7 @@ def _audit_meta_signposting(
     clean_texts: Sequence[str],
 ) -> list[GateFinding]:
     """Flag scope/purpose restatements in AI-generated body prose outside non-analytical headings."""
-    if _is_non_analytical_section(section):
+    if is_non_analytical_section(section):
         return []
     hits: list[str] = []
     first_unit: SentenceUnit | None = None
@@ -898,109 +900,13 @@ def _audit_meta_signposting(
     ]
 
 
-def _audit_long_wall_paragraph(
-    section: SectionIR,
-    cleaned_words_by_id: dict[int, tuple[str, list[str]]],
-) -> list[GateFinding]:
-    """Flag AI-generated paragraphs > 260 words or single AI-generated sentences > 48 words."""
-    for para in section.paragraphs:
-        ai_units = [u for u in para if u.origin in _AI_DRAFTED_ORIGINS]
-        if not ai_units:
-            continue
-        para_words = 0
-        longest_unit: SentenceUnit | None = None
-        longest_len = 0
-        for unit in ai_units:
-            cached = cleaned_words_by_id.get(id(unit))
-            wc = (
-                len(cached[1])
-                if cached is not None
-                else len(_tokenize_words(_clean_prose_for_metrics(unit.text)))
-            )
-            para_words += wc
-            if wc > longest_len:
-                longest_len = wc
-                longest_unit = unit
-        if longest_len > _MAX_AI_SENTENCE_WORDS and longest_unit is not None:
-            return [
-                GateFinding(
-                    code="stylometry-long-wall-paragraph",
-                    severity="advisory",
-                    gate_group="stylometry",
-                    section_id=section.section_id,
-                    sentence_id=longest_unit.sentence_id,
-                    message=(
-                        f"Assistant-drafted sentence reaches {longest_len} words "
-                        f"(recommended ceiling {_MAX_AI_SENTENCE_WORDS} words)."
-                    ),
-                    excerpt=longest_unit.text[:180],
-                    remediation="Split the long sentence into two direct sentences so each clause carries one clear idea.",
-                )
-            ]
-        if para_words > _MAX_AI_PARAGRAPH_WORDS:
-            first_ai = ai_units[0]
-            return [
-                GateFinding(
-                    code="stylometry-long-wall-paragraph",
-                    severity="advisory",
-                    gate_group="stylometry",
-                    section_id=section.section_id,
-                    sentence_id=first_ai.sentence_id,
-                    message=(
-                        f"Assistant-drafted paragraph reaches {para_words} words "
-                        f"(recommended ceiling {_MAX_AI_PARAGRAPH_WORDS} words)."
-                    ),
-                    excerpt=first_ai.text[:180],
-                    remediation="Split the dense paragraph into two focused paragraphs at a clear analytical transition.",
-                )
-            ]
-    return []
-
-
-def _audit_passive_cluster(
-    section: SectionIR,
-    cleaned_words_by_id: dict[int, tuple[str, list[str]]],
-) -> list[GateFinding]:
-    """Flag >= 4 contiguous AI-generated passive sentences in one paragraph (skipped in Methods)."""
-    if _is_methods_section(section):
-        return []
-    for para in section.paragraphs:
-        run: list[SentenceUnit] = []
-        for unit in para:
-            if unit.origin not in _AI_DRAFTED_ORIGINS:
-                run = []
-                continue
-            cached = cleaned_words_by_id.get(id(unit))
-            clean = cached[0] if cached is not None else _clean_prose_for_metrics(unit.text)
-            if clean and _PASSIVE_RE.search(clean) is not None:
-                run.append(unit)
-                if len(run) >= _MIN_PASSIVE_CLUSTER_LEN:
-                    return [
-                        GateFinding(
-                            code="stylometry-passive-cluster",
-                            severity="advisory",
-                            gate_group="stylometry",
-                            section_id=section.section_id,
-                            sentence_id=run[0].sentence_id,
-                            message=(
-                                f"{len(run)} consecutive assistant-drafted sentences rely on passive voice."
-                            ),
-                            excerpt=run[0].text[:180],
-                            remediation="Recast some passive clauses with concrete actors and active verbs for clearer argument flow.",
-                        )
-                    ]
-            else:
-                run = []
-    return []
-
-
 def _audit_unsourced_filler(
     section: SectionIR,
     sentences: Sequence[SentenceUnit],
     clean_texts: Sequence[str],
     words_per_sent: Sequence[list[str]],
 ) -> list[GateFinding]:
-    if _is_non_analytical_section(section):
+    if is_non_analytical_section(section):
         return []
 
     findings: list[GateFinding] = []
@@ -1111,8 +1017,7 @@ def audit_stylometry(
             )
         findings.extend(_audit_wordy_constructions(section, sentences, clean_texts))
         findings.extend(_audit_meta_signposting(section, sentences, clean_texts))
-        findings.extend(_audit_long_wall_paragraph(section, cleaned_words_by_id))
-        findings.extend(_audit_passive_cluster(section, cleaned_words_by_id))
+        findings.extend(audit_clarity(section, cleaned_words_by_id, profile))
 
     return findings
 

@@ -93,6 +93,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         )
 
     gate_report = evaluation.gate_report
+    gate_dict = gate_report.to_dict()
     review_passed = snapshot.review_passed
     current_verdict = snapshot.current_verdict
     two_line_check = format_two_line_verification_note(gate_report, current_verdict, evidence)
@@ -170,8 +171,9 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "draft_status": draft_status,
             "ir_sha256": manuscript.ir_sha256,
             "word_count": gate_report.word_count,
-            "blockers": [b.to_dict() for b in gate_report.blockers],
-            "advisories": [a.to_dict() for a in gate_report.advisories],
+            "blockers": gate_dict["blockers"],
+            "advisories": gate_dict["advisories"],
+            "polish_highlights": gate_dict["polish_highlights"],
             "two_line_check": two_line_check,
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
