@@ -1887,6 +1887,7 @@ _OPTIONAL_NULLABLE_LEAVES = frozenset(
         "sentence_id",
         "source_id",
         "target_words",
+        "version_archived_reason",
     }
 )
 _OPTIONAL_EMPTY_LIST_LEAVES = frozenset(

@@ -110,6 +110,24 @@ def generic_empty_message(summary: str, lang: PopupLanguage) -> str:
     return f"{locale_table(lang)['generic_empty_prefix']}{summary}"
 
 
+def _roll_forward_prefix_key(parent_archived: bool, parent_archived_reason: str | None) -> str:
+    if not parent_archived:
+        return "prefix_unarchived"
+    return "prefix_superseded" if parent_archived_reason == "superseded" else "prefix_archived"
+
+
+def _roll_forward_parent_state_key(
+    parent_archived: bool, parent_archived_reason: str | None
+) -> str:
+    if not parent_archived:
+        return "parent_unarchived_state"
+    return (
+        "parent_superseded_state"
+        if parent_archived_reason == "superseded"
+        else "parent_archived_state"
+    )
+
+
 def roll_forward_popup_copy(
     *,
     lang: PopupLanguage,
@@ -118,10 +136,11 @@ def roll_forward_popup_copy(
     from_docx: bool,
     fresh_start: bool,
     parent_archived: bool,
+    parent_archived_reason: str | None = None,
     target_stage: int,
 ) -> RollForwardPopupCopy:
     rf = locale_table(lang)["roll_forward_copy"]
-    prefix = rf["prefix_archived" if parent_archived else "prefix_unarchived"].format(
+    prefix = rf[_roll_forward_prefix_key(parent_archived, parent_archived_reason)].format(
         parent_num=parent_num
     )
     if fresh_start:
@@ -411,19 +430,20 @@ def roll_forward_popup_body(
     target_stage: int,
     fresh_start: bool,
     parent_archived: bool,
+    parent_archived_reason: str | None = None,
     edited_docx_name: str = "",
 ) -> tuple[str, list[str]]:
     loc = locale_table(lang)
     cfg = loc["roll_forward_body"]
     rf = loc["roll_forward_copy"]
     ctx = {
-        "prefix": rf["prefix_archived" if parent_archived else "prefix_unarchived"].format(
+        "prefix": rf[_roll_forward_prefix_key(parent_archived, parent_archived_reason)].format(
             parent_num=parent_num
         ),
         "parent_id": parent_id,
         "parent_num": parent_num,
         "parent_state": cfg[
-            "parent_archived_state" if parent_archived else "parent_unarchived_state"
+            _roll_forward_parent_state_key(parent_archived, parent_archived_reason)
         ],
         "child_id": child_id,
         "child_num": child_num,

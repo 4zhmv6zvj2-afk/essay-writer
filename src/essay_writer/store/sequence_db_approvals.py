@@ -15,36 +15,9 @@ import essay_writer.store.sequence_db_ops as _ops
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, canonical_json
 from essay_writer.store.sequence_db_schema import (
     extract_compiled_deliverable_hashes,
-    lookup_expected_deliverable_sha256,
     resolve_compiled_deliverable_path,
 )
 from essay_writer.workspace.paths import workspace_root
-
-
-def expected_compiled_deliverable_sha256(conn: Any, filename: str) -> str | None:
-    """Return the recorded SHA-256 hex digest for ``filename`` on an active read connection."""
-    compiled_raw = _ops.get_meta_tx(conn, _codecs.COMPILED_IR_META_KEY)
-    latest_ms_sha = _ops.latest_manuscript_sha_tx(conn)
-    compiled_ir = compiled_raw.strip() if compiled_raw is not None else ""
-    if not compiled_ir or (latest_ms_sha is not None and compiled_ir != latest_ms_sha.strip()):
-        return None
-    deliverables_raw = _ops.get_meta_tx(conn, _codecs.COMPILED_DELIVERABLES_META_KEY)
-    if deliverables_raw is None:
-        return None
-    parsed = json.loads(deliverables_raw)
-    if not isinstance(parsed, dict):
-        return None
-    ev_row = conn.execute(
-        "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
-        "ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    ev_json = ev_row[0] if ev_row is not None and isinstance(ev_row[0], str) else None
-    return lookup_expected_deliverable_sha256(
-        parsed,
-        filename,
-        latest_ir_sha256=compiled_ir,
-        compiled_event_details_json=ev_json,
-    )
 
 
 class SequenceApprovalsMixin(_ops.StoreSessionBase):
@@ -356,28 +329,30 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
         )
 
     def is_version_archived(self) -> bool:
-        """Return True when this specific version has been completed and archived read-only."""
         return self.get_meta(_codecs.VERSION_ARCHIVED_META_KEY) == "1"
 
     def version_archived_info(self) -> dict[str, Any]:
-        """Return per-version archive status, UTC timestamp, and sealed IR digest."""
+        """Return per-version archive status, UTC timestamp, sealed IR digest, and reason."""
         with self._read_conn() as conn:
             if conn is None:
-                return {"archived": False, "archived_at": None, "ir_sha256": None}
+                return {"archived": False, "archived_at": None, "ir_sha256": None, "reason": None}
             rows = conn.execute(
-                "SELECT key, value FROM meta WHERE key IN (?, ?, ?)",
+                "SELECT key, value FROM meta WHERE key IN (?, ?, ?, ?)",
                 (
                     _codecs.VERSION_ARCHIVED_META_KEY,
                     _codecs.VERSION_ARCHIVED_AT_META_KEY,
                     _codecs.VERSION_ARCHIVED_IR_META_KEY,
+                    _codecs.VERSION_ARCHIVED_REASON_META_KEY,
                 ),
             ).fetchall()
         found = {str(k): str(v) for k, v in rows}
         archived = found.get(_codecs.VERSION_ARCHIVED_META_KEY) == "1"
+        raw_reason = found.get(_codecs.VERSION_ARCHIVED_REASON_META_KEY)
         return {
             "archived": archived,
             "archived_at": found.get(_codecs.VERSION_ARCHIVED_AT_META_KEY) if archived else None,
             "ir_sha256": found.get(_codecs.VERSION_ARCHIVED_IR_META_KEY) if archived else None,
+            "reason": _ops.normalize_archive_reason(raw_reason) if archived else None,
         }
 
     def _write_archive_seal(
@@ -387,15 +362,20 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
         *,
         now: str,
         actor: str,
+        reason: _codecs.VersionArchiveReason = "compiled",
+        superseded_by: str | None = None,
         compiled_provenance: tuple[str, Mapping[str, Any]] | None,
     ) -> list[str]:
-        pruned_tx_ids = _ops.write_archive_meta_and_prune(conn, target_sha, now=now)
+        pruned_tx_ids = _ops.write_archive_meta_and_prune(conn, target_sha, now=now, reason=reason)
+        ev_summary, ev_details = _ops.build_archive_provenance(
+            self._essay_id, target_sha, now=now, reason=reason, superseded_by=superseded_by
+        )
         self._insert_provenance(
             conn,
             event_type="version_archived",
             actor=actor,
-            summary=f"Archived completed version {self._essay_id}",
-            details={"ir_sha256": target_sha, "archived_at": now},
+            summary=ev_summary,
+            details=ev_details,
             created_at=now,
         )
         if compiled_provenance is not None:
@@ -412,26 +392,35 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
 
     def mark_version_archived(
         self,
-        ir_sha256: str,
+        ir_sha256: str = "",
         *,
         actor: str = "system",
+        reason: _codecs.VersionArchiveReason = "compiled",
+        superseded_by: str | None = None,
         compiled_provenance: tuple[str, Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Atomically mark this completed version archived (read-only) with provenance."""
-        if not isinstance(ir_sha256, str) or not ir_sha256.strip():
-            raise ValueError("ir_sha256 must be a non-empty string.")
-        target_sha = ir_sha256.strip()
+        """Atomically mark this version archived (read-only) with provenance."""
+        target_sha, valid_reason = _ops.validate_archive_args(ir_sha256, reason)
         now = _codecs.utc_now_iso()
         with self._write_tx() as conn:
+            if valid_reason == "superseded" and not target_sha:
+                target_sha = _ops.latest_manuscript_sha_tx(conn) or ""
             pruned_tx_ids = self._write_archive_seal(
                 conn,
                 target_sha,
                 now=now,
                 actor=actor,
+                reason=valid_reason,
+                superseded_by=superseded_by,
                 compiled_provenance=compiled_provenance,
             )
         _ops.clear_pruned_fallbacks(pruned_tx_ids)
-        return {"archived": True, "archived_at": now, "ir_sha256": target_sha}
+        return {
+            "archived": True,
+            "archived_at": now,
+            "ir_sha256": target_sha,
+            "reason": valid_reason,
+        }
 
     def seal_compiled_and_archive(
         self,
@@ -467,9 +456,7 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
         return events
 
     def is_contract_reopen_required(self) -> bool:
-        """Return True when a Stage 1 roll-forward requires re-confirming the contract."""
         return self.get_meta(_codecs.CONTRACT_REOPEN_REQUIRED_META_KEY) == "1"
 
     def is_drafting_reopen_required(self) -> bool:
-        """Return True when a Stage 3 roll-forward requires revisiting drafting/writing sheet."""
         return self.get_meta(_codecs.DRAFTING_REOPEN_REQUIRED_META_KEY) == "1"

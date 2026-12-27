@@ -36,6 +36,16 @@ def clean_str(value: object, default: str = "") -> str:
     return strip_control_and_bidi(value) if isinstance(value, str) else default
 
 
+_VALID_ARCHIVE_REASONS: Final[frozenset[str]] = frozenset({"compiled", "superseded"})
+
+
+def clean_archive_reason(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = strip_control_and_bidi(value).strip().lower()
+    return cleaned if cleaned in _VALID_ARCHIVE_REASONS else None
+
+
 def clean_opt_str(value: object) -> str | None:
     if not isinstance(value, str):
         return None

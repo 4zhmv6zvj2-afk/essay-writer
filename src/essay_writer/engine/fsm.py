@@ -51,6 +51,7 @@ from essay_writer.engine.fsm_models import (
     build_voice_targets,
     canonicalize_seed_notes,
     drafted_section_ids,
+    format_archived_next_action,
     format_draft_craft_lines,
     merge_section_ordered,
     planned_section_ids,
@@ -71,7 +72,7 @@ from essay_writer.engine.sequence_eval import (
     load_sequence_snapshot,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.store.sequence_codecs import utc_now_iso
+from essay_writer.store.sequence_codecs import VersionArchiveReason, utc_now_iso
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import PRESETS, load_saved_stylometric_profile
 
@@ -333,6 +334,7 @@ def _build_next_action_summary(
     draft_approved_for_compile: bool,
     gate_blockers_count: int,
     version_archived: bool = False,
+    version_archived_reason: VersionArchiveReason | None = None,
 ) -> str:
     prefix = ""
     if pending_actions:
@@ -343,6 +345,9 @@ def _build_next_action_summary(
             f"You have {count} unconfirmed {noun} waiting ({first.summary}). "
             "Confirm, tweak, or discard before continuing. "
         )
+
+    if version_archived:
+        return format_archived_next_action(prefix, version_archived_reason)
 
     if current_phase is Phase.INGEST_CONTRACT:
         return prefix + "Add your assignment brief and marking criteria to set the essay contract."
@@ -391,13 +396,6 @@ def _build_next_action_summary(
         return prefix + "All draft sections are saved and checks pass. Run independent review next."
 
     if current_phase is Phase.COMPLETE:
-        if version_archived:
-            return (
-                prefix
-                + "This version is finished, compiled, and archived (read-only) so your approved "
-                "Word file stays protected. Upload your edited Word file or start a new version "
-                "to make changes."
-            )
         return prefix + "Your final Word essay is compiled and ready to review and submit."
 
     return (
@@ -464,6 +462,7 @@ def resume_status(
         draft_approved_for_compile=snapshot.draft_approved_for_compile,
         gate_blockers_count=gate_blockers_count,
         version_archived=snapshot.version_archived,
+        version_archived_reason=snapshot.version_archived_reason,
     )
 
     return ResumeSnapshot(
@@ -484,6 +483,7 @@ def resume_status(
         draft_status=draft_status,
         compiled_deliverables=snapshot.compiled_deliverables,
         version_archived=snapshot.version_archived,
+        version_archived_reason=snapshot.version_archived_reason,
     )
 
 

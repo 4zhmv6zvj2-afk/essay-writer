@@ -129,6 +129,7 @@ class SequenceLifecycleMixin(_ops.StoreSessionBase):
                 _codecs.VERSION_ARCHIVED_META_KEY,
                 _codecs.VERSION_ARCHIVED_AT_META_KEY,
                 _codecs.VERSION_ARCHIVED_IR_META_KEY,
+                _codecs.VERSION_ARCHIVED_REASON_META_KEY,
                 _codecs.COMPILED_IR_META_KEY,
                 _codecs.COMPILED_DELIVERABLES_META_KEY,
                 _codecs.DRAFT_APPROVED_META_KEY,

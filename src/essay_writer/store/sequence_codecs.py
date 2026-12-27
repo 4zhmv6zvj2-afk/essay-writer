@@ -23,11 +23,14 @@ WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
 VERSION_ARCHIVED_META_KEY: Final[str] = "version_archived"
 VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
 VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
+VERSION_ARCHIVED_REASON_META_KEY: Final[str] = "version_archived_reason"
 CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
 DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
 TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
+VersionArchiveReason = Literal["compiled", "superseded"]
+VALID_VERSION_ARCHIVE_REASONS: Final[frozenset[str]] = frozenset({"compiled", "superseded"})
 MAX_TUTOR_COMMENTS: Final[int] = 200
 MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
 MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
@@ -45,6 +48,7 @@ FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
     VERSION_ARCHIVED_META_KEY,
     VERSION_ARCHIVED_AT_META_KEY,
     VERSION_ARCHIVED_IR_META_KEY,
+    VERSION_ARCHIVED_REASON_META_KEY,
     PRE_DRAFT_AUTOSAVE_SHA_KEY,
     WRITING_SHEET_STATUS_META_KEY,
 )

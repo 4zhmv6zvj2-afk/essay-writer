@@ -18,12 +18,16 @@ from essay_writer.store.sequence_codecs import (
     COMPILED_IR_META_KEY,
     DRAFT_APPROVED_META_KEY,
     IR_BOUND_PENDING_ACTIONS,
+    VALID_VERSION_ARCHIVE_REASONS,
     VERSION_ARCHIVED_AT_META_KEY,
     VERSION_ARCHIVED_IR_META_KEY,
     VERSION_ARCHIVED_META_KEY,
+    VERSION_ARCHIVED_REASON_META_KEY,
     ArchivedSequenceError,
+    VersionArchiveReason,
     utc_now_iso,
 )
+from essay_writer.store.sequence_db_schema import lookup_expected_deliverable_sha256
 from essay_writer.workspace.chat_fallback import clear_chat_fallback_markers
 from essay_writer.workspace.durable import is_link
 from essay_writer.workspace.paths import ARCHIVED_NAME, workspace_root
@@ -174,6 +178,32 @@ def fetch_all_provenance(conn: Any, *, limit: int | None = None) -> list[dict[st
     return map_provenance_rows(rows)
 
 
+def expected_compiled_deliverable_sha256(conn: Any, filename: str) -> str | None:
+    """Return the recorded SHA-256 hex digest for ``filename`` on an active read connection."""
+    compiled_raw = get_meta_tx(conn, COMPILED_IR_META_KEY)
+    latest_ms_sha = latest_manuscript_sha_tx(conn)
+    compiled_ir = compiled_raw.strip() if compiled_raw is not None else ""
+    if not compiled_ir or (latest_ms_sha is not None and compiled_ir != latest_ms_sha.strip()):
+        return None
+    deliverables_raw = get_meta_tx(conn, COMPILED_DELIVERABLES_META_KEY)
+    if deliverables_raw is None:
+        return None
+    parsed = json.loads(deliverables_raw)
+    if not isinstance(parsed, dict):
+        return None
+    ev_row = conn.execute(
+        "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
+        "ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    ev_json = ev_row[0] if ev_row is not None and isinstance(ev_row[0], str) else None
+    return lookup_expected_deliverable_sha256(
+        parsed,
+        filename,
+        latest_ir_sha256=compiled_ir,
+        compiled_event_details_json=ev_json,
+    )
+
+
 def prepare_compiled_deliverables(
     deliverables: Mapping[str, str] | None,
     deliverable_hashes: Mapping[str, str] | None,
@@ -252,11 +282,72 @@ def write_compiled_meta(
         delete_meta_tx(conn, COMPILED_DELIVERABLES_META_KEY)
 
 
-def write_archive_meta_and_prune(conn: Any, target_sha: str, *, now: str) -> list[str]:
+def normalize_archive_reason(raw: str | None) -> VersionArchiveReason:
+    """Return canonical archive reason, defaulting legacy missing values to ``compiled``."""
+    return "superseded" if raw == "superseded" else "compiled"
+
+
+def validate_archive_args(ir_sha256: str, reason: str) -> tuple[str, VersionArchiveReason]:
+    """Validate archive seal arguments; compiled seals strictly require a non-empty IR hash."""
+    if not isinstance(reason, str) or reason not in VALID_VERSION_ARCHIVE_REASONS:
+        raise ValueError(
+            f"reason must be one of {sorted(VALID_VERSION_ARCHIVE_REASONS)}, got {reason!r}"
+        )
+    valid_reason: VersionArchiveReason = "superseded" if reason == "superseded" else "compiled"
+    if not isinstance(ir_sha256, str):
+        raise ValueError("ir_sha256 must be a string.")
+    target_sha = ir_sha256.strip()
+    if valid_reason == "compiled" and not target_sha:
+        raise ValueError("ir_sha256 must be a non-empty string.")
+    return target_sha, valid_reason
+
+
+def build_archive_provenance(
+    essay_id: str,
+    target_sha: str,
+    *,
+    now: str,
+    reason: VersionArchiveReason,
+    superseded_by: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Build provenance summary and details for a ``version_archived`` event."""
+    if reason == "superseded":
+        clean_by = (
+            superseded_by.strip()
+            if isinstance(superseded_by, str) and superseded_by.strip()
+            else None
+        )
+        summary = (
+            f"Archived superseded version {essay_id} (superseded by {clean_by})"
+            if clean_by
+            else f"Archived superseded version {essay_id}"
+        )
+        details: dict[str, Any] = {
+            "ir_sha256": target_sha,
+            "archived_at": now,
+            "reason": "superseded",
+        }
+        if clean_by:
+            details["superseded_by"] = clean_by
+        return summary, details
+    return (
+        f"Archived completed version {essay_id}",
+        {"ir_sha256": target_sha, "archived_at": now, "reason": "compiled"},
+    )
+
+
+def write_archive_meta_and_prune(
+    conn: Any,
+    target_sha: str,
+    *,
+    now: str,
+    reason: VersionArchiveReason = "compiled",
+) -> list[str]:
     """Set archive meta keys and prune all ``pending_tx`` rows inside an open tx."""
     set_meta_tx(conn, VERSION_ARCHIVED_META_KEY, "1")
     set_meta_tx(conn, VERSION_ARCHIVED_AT_META_KEY, now)
     set_meta_tx(conn, VERSION_ARCHIVED_IR_META_KEY, target_sha)
+    set_meta_tx(conn, VERSION_ARCHIVED_REASON_META_KEY, reason)
     return prune_pending_tx(conn)
 
 

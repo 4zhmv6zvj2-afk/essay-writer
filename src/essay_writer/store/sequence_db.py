@@ -41,10 +41,7 @@ from essay_writer.store.sequence_codecs import (
 from essay_writer.store.sequence_codecs import (
     sequence_db_path as sequence_db_path,
 )
-from essay_writer.store.sequence_db_approvals import (
-    SequenceApprovalsMixin,
-    expected_compiled_deliverable_sha256,
-)
+from essay_writer.store.sequence_db_approvals import SequenceApprovalsMixin
 from essay_writer.store.sequence_db_artifacts import SequenceArtifactsMixin
 from essay_writer.store.sequence_db_lifecycle import SequenceLifecycleMixin
 from essay_writer.store.sequence_db_manuscripts import SequenceManuscriptsMixin
@@ -177,7 +174,7 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
             configure_readonly=_configure_readonly_pragmas,
             configure_write=_configure_write_pragmas,
         ) as conn:
-            expected_sha = expected_compiled_deliverable_sha256(conn, filename)
+            expected_sha = _ops.expected_compiled_deliverable_sha256(conn, filename)
             if not expected_sha:
                 return False
         actual_sha = stream_sha256_regular_nofollow(file_path, max_bytes=MAX_DELIVERABLE_BYTES)

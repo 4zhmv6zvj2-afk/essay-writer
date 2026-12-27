@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,12 @@ def probe_version_archived(
     ro = SequenceStore.open_readonly(target_id, db_path=db_override)
     if has_version_archive_marker(ro.db_path):
         refuse_absolute_symlink_chain(ro.db_path.parent)
-        return target_id, {"archived": True, "archived_at": None, "ir_sha256": None}
+        return target_id, {
+            "archived": True,
+            "archived_at": None,
+            "ir_sha256": None,
+            "reason": "compiled",
+        }
     if ro.exists() and ro.is_version_archived():
         resolved_id = (ro.get_meta("sequence_id") or target_id) if db_override else target_id
         return resolved_id, ro.version_archived_info()
@@ -133,6 +139,140 @@ def find_archived_version(
                 return None, {}, (cand_id, exc)
 
     return None, {}, None
+
+
+def version_archived_refusal_parts(
+    matched_seq_id: str,
+    archived_info: Mapping[str, Any],
+) -> tuple[str, str | None, dict[str, Any]]:
+    """Return ``(summary, phase, data)`` tailored to compiled vs superseded archived versions."""
+    reason = "superseded" if archived_info.get("reason") == "superseded" else "compiled"
+    is_superseded = reason == "superseded"
+    data: dict[str, Any] = {
+        "read_only": True,
+        "version_archived": True,
+        "version_archived_reason": reason,
+        "archived_at": archived_info.get("archived_at"),
+        "format": "current",
+        "status_label": "Saved version" if is_superseded else "Completed (archived)",
+    }
+    if is_superseded:
+        summary = (
+            f"Version {matched_seq_id} is a read-only saved version because a newer version "
+            "was started. Switch to the current version or start a new version to make changes."
+        )
+        return summary, None, data
+    summary = (
+        f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
+        "Start a new version to make changes."
+    )
+    return summary, "COMPLETE", data
+
+
+def format_roll_forward_outcome_summary(
+    rolled: Mapping[str, Any],
+    *,
+    reopened_module: bool = False,
+) -> str:
+    """Format a plain-English summary after rolling forward to a new essay version."""
+    child_id = str(rolled["essay_id"])
+    parent_id = str(rolled["parent_id"])
+    stage = int(rolled["target_stage"])
+    stage_label = str(rolled["stage_label"])
+    prefix = f"Reopened {rolled['module']} and started " if reopened_module else "Started "
+    frozen = [str(v) for v in (rolled.get("frozen_versions") or ()) if isinstance(v, str) and v]
+    other_frozen = [v for v in frozen if v != parent_id]
+    other_note = (
+        f" Previous active version(s) {', '.join(other_frozen)} are now read-only saved versions."
+        if other_frozen
+        else ""
+    )
+    if rolled.get("fresh_start"):
+        if parent_id in frozen:
+            parent_state = "saved as a read-only version"
+        elif rolled.get("parent_archived"):
+            parent_state = "archived and untouched"
+        else:
+            parent_state = "untouched"
+        return (
+            f"{prefix}{child_id} fresh from {parent_id} at Stage {stage} ({stage_label}), "
+            "keeping your brief, voice profile, research files, and provenance while clearing "
+            f"the old argument plan and draft. {parent_id} stays {parent_state}.{other_note}"
+        )
+    if rolled.get("from_docx"):
+        relinked = int(rolled.get("relinked_citations") or 0)
+        unrec = rolled.get("unrecognized_citations") or []
+        unrec_note = (
+            f" {len(unrec)} hand-typed citation(s) could not be matched automatically and will be "
+            "flagged for you to check."
+            if unrec
+            else ""
+        )
+        parent_clause = (
+            f"{parent_id} is now a read-only saved version."
+            if parent_id in frozen
+            else f"{parent_id} stays archived and untouched."
+        )
+        return (
+            f"{prefix}{child_id} from your edited Word file at Stage {stage} ({stage_label}), "
+            f"re-linking {relinked} verified citation(s). {parent_clause}{other_note}{unrec_note}"
+        )
+    if parent_id in frozen:
+        parent_clause = f"{parent_id} is now a read-only saved version."
+    elif rolled.get("parent_archived"):
+        parent_clause = f"{parent_id} stays archived and untouched."
+    else:
+        parent_clause = f"{parent_id} stays untouched."
+    return (
+        f"{prefix}{child_id} from {parent_id} at Stage {stage} ({stage_label}). "
+        f"{parent_clause}{other_note}"
+    )
+
+
+def format_compile_preview_summary(
+    seq_id: str,
+    *,
+    word_count: int,
+    blocker_count: int,
+    version_archived: bool,
+    version_archived_reason: str | None,
+    ready: bool,
+    compiled: bool,
+    gate_passed: bool,
+    review_passed: bool,
+) -> str:
+    """Format the plain-English summary for ``essay_compile(action='preview')``."""
+    if version_archived and version_archived_reason == "superseded":
+        return (
+            f"Version {seq_id} ({word_count} words) is a read-only saved version because a newer "
+            "version was started. Switch to the current version or start a new version to make changes."
+        )
+    if version_archived:
+        return (
+            f"Version {seq_id} ({word_count} words) is finished and archived (read-only) so your "
+            "approved Word file stays protected. Start a new version to make changes."
+        )
+    if ready and compiled:
+        return (
+            f"Your final Word essay ({word_count} words) is already compiled and ready to review "
+            "and submit."
+        )
+    if ready:
+        return (
+            f"Your essay ({word_count} words) passed all required checks, independent review, "
+            "and your approval. Ready to compile the final Word files."
+        )
+    if not gate_passed:
+        return f"Not ready to compile yet: {blocker_count} required check(s) must be fixed first."
+    if not review_passed:
+        return (
+            "All automated checks passed, but independent review has not sealed the current "
+            "draft yet. Run independent review before compiling."
+        )
+    return (
+        f"Independent review passed ({word_count} words). "
+        "Read the draft and approve it before creating your final Word files."
+    )
 
 
 def find_archived_delete_target(module: str, norm_ver: str | None) -> str | None:

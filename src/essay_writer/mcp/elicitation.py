@@ -202,6 +202,9 @@ def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tupl
             lang=lang,
             target_stage=target_stage if common["fresh_start"] else 4,
             parent_archived=bool(payload.get("parent_archived", True)),
+            parent_archived_reason=_safe_payload_str(
+                payload, "parent_archived_reason", max_chars=32
+            ),
             **common,
         )
         return (
@@ -272,6 +275,8 @@ def build_elicitation_form_params(
 
     if pending.action in ("roll_forward", "reopen_module_roll_forward"):
         if pending.action == "roll_forward":
+            raw_reason = pending.payload.get("parent_archived_reason")
+            parent_reason = raw_reason if isinstance(raw_reason, str) else None
             selected: Any = roll_forward_popup_copy(
                 lang=lang,
                 parent_num=_safe_positive_int(pending.payload.get("parent_num"), 1),
@@ -279,6 +284,7 @@ def build_elicitation_form_params(
                 from_docx=bool(pending.payload.get("from_docx")),
                 fresh_start=pending.payload.get("fresh_start") is True,
                 parent_archived=bool(pending.payload.get("parent_archived", True)),
+                parent_archived_reason=parent_reason,
                 target_stage=_safe_stage(pending.payload.get("target_stage"), (1,), 2),
             )
             head = f"{selected.header}\n\n{selected.lead}"

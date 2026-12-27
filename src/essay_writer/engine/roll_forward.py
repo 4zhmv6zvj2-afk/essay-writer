@@ -29,12 +29,15 @@ from essay_writer.engine.roll_forward_copy import (
     read_regular_file_nofollow,
     refuse_lexical_roll_forward_source,
 )
+from essay_writer.engine.roll_forward_freeze import (
+    build_roll_forward_result,
+    freeze_superseded_siblings,
+)
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
-from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_codecs import VersionArchiveReason
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
@@ -896,63 +899,28 @@ def roll_forward_sequence(
             _remove_staging_tree(staging, ws_root)
             raise
 
-    warnings: list[str] = []
-    try:
-        write_last_saved(module, child_num)
-    except (OSError, ValueError, RuntimeError):
-        warnings.append("Could not update last-saved version pointer.")
+        frozen_versions, freeze_warnings = freeze_superseded_siblings(
+            module,
+            child_num=child_num,
+            child_id=child_id,
+            ws_root=ws_root,
+        )
 
-    child_phase = "unknown"
-    persisted_tutor_comments: list[dict[str, Any]] = list(imported_tutor_comments)
-    try:
-        ro_child = SequenceStore.open_readonly(child_id)
-        try:
-            child_phase = run_readonly_safe(lambda: compute_phase(ro_child).value)
-        except (OSError, ValueError, RuntimeError):
-            warnings.append(f"Could not compute phase for {child_id}.")
-        try:
-            persisted_tutor_comments = run_readonly_safe(ro_child.load_tutor_comments)
-        except (OSError, ValueError, RuntimeError):
-            warnings.append(f"Could not read tutor comments for {child_id}.")
-    except (OSError, ValueError, RuntimeError):
-        warnings.append(f"Could not reopen {child_id} read-only.")
-
-    parent_archived = False
-    try:
-        ro_parent = SequenceStore.open_readonly(parent_id)
-        parent_archived = run_readonly_safe(ro_parent.is_version_archived)
-    except (OSError, ValueError, RuntimeError):
-        warnings.append(f"Could not read archive status for {parent_id}.")
-
-    result: dict[str, Any] = {
-        "parent_id": parent_id,
-        "essay_id": child_id,
-        "module": module,
-        "target_stage": stage,
-        "stage_label": ROLL_FORWARD_STAGE_NAMES[stage],
-        "phase": child_phase,
-        "fresh_start": fresh_start,
-        "from_docx": word_result is not None,
-        "imported_docx_sha256": word_result.docx_sha256 if word_result is not None else None,
-        "relinked_citations": word_result.relinked_citations if word_result is not None else 0,
-        "unrecognized_citations": (
-            list(word_result.unrecognized_citations) if word_result is not None else []
-        ),
-        "stripped_cover_lines": (
-            word_result.stripped_cover_lines if word_result is not None else 0
-        ),
-        "stripped_reference_lines": (
-            word_result.stripped_reference_lines if word_result is not None else 0
-        ),
-        "tutor_comments": persisted_tutor_comments,
-        "tutor_comment_count": len(persisted_tutor_comments),
-        "parent_archived": parent_archived,
-        "warnings": warnings,
-    }
-    if persisted_tutor_comments:
-        result["untrusted"] = True
-        result["untrusted_notice"] = UNTRUSTED_FENCE
-    return result
+    return build_roll_forward_result(
+        module=module,
+        parent_id=parent_id,
+        child_num=child_num,
+        child_id=child_id,
+        stage=stage,
+        stage_label=ROLL_FORWARD_STAGE_NAMES[stage],
+        fresh_start=fresh_start,
+        word_result=word_result,
+        imported_tutor_comments=imported_tutor_comments,
+        frozen_versions=frozen_versions,
+        initial_warnings=freeze_warnings,
+        write_last_saved_fn=write_last_saved,
+        compute_phase_fn=compute_phase,
+    )
 
 
 def _optional_str(args: Mapping[str, Any], key: str) -> str | None:
@@ -1107,6 +1075,7 @@ class RollForwardPlan:
     parent_phase: str
     module_archived: bool
     fresh_start: bool = False
+    parent_archived_reason: VersionArchiveReason | None = None
 
     def build_payload(self, *, kind: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -1120,6 +1089,7 @@ class RollForwardPlan:
             "fresh_start": self.fresh_start,
             "from_docx": self.edited_docx_path is not None,
             "parent_archived": self.parent_archived,
+            "parent_archived_reason": self.parent_archived_reason,
             "edited_docx_path": (
                 str(self.edited_docx_path) if self.edited_docx_path is not None else None
             ),
@@ -1201,7 +1171,9 @@ def prepare_roll_forward_plan(
         raise FileNotFoundError(ro_parent.db_path)
     parent_ms = ro_parent.load_latest_manuscript()
     parent_ir_sha = parent_ms.ir_sha256 if parent_ms is not None else ""
-    parent_archived = ro_parent.is_version_archived()
+    parent_arch_info = ro_parent.version_archived_info()
+    parent_archived = bool(parent_arch_info["archived"])
+    parent_archived_reason: VersionArchiveReason | None = parent_arch_info["reason"]
     parent_phase = compute_phase(ro_parent).value
 
     return RollForwardPlan(
@@ -1220,6 +1192,7 @@ def prepare_roll_forward_plan(
         parent_phase=parent_phase,
         module_archived=is_archived(module),
         fresh_start=fresh_start,
+        parent_archived_reason=parent_archived_reason,
     )
 
 

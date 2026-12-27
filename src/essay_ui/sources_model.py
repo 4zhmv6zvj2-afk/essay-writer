@@ -15,6 +15,7 @@ from essay_ui._model_helpers import (
     as_seq as _as_seq,
 )
 from essay_ui._model_helpers import (
+    clean_archive_reason,
     clean_int,
     clean_text,
     dataclass_to_dict,
@@ -133,6 +134,7 @@ class EssayProjectOption:
     version_archived: bool
     status_label: str
     read_only: bool
+    version_archived_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -529,6 +531,7 @@ def _coerce_project(
         version_archived=bool(m.get("version_archived", False)),
         status_label=_str(m.get("status_label")).strip(),
         read_only=bool(m.get("read_only", False)),
+        version_archived_reason=clean_archive_reason(m.get("version_archived_reason")),
     )
 
 
@@ -934,16 +937,11 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
 
 
 def _short_hex_sha(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    cleaned = raw.strip()
-    if _HEX_PREFIX_RE.match(cleaned):
-        return cleaned[:8]
-    return ""
+    cleaned = raw.strip() if isinstance(raw, str) else ""
+    return cleaned[:8] if _HEX_PREFIX_RE.match(cleaned) else ""
 
 
-def _coerce_nonneg_int(raw: object) -> int | None:
-    return clean_int(raw)
+_coerce_nonneg_int = clean_int
 
 
 def _coerce_pos_int(raw: object, *, max_value: int = _MAX_PDF_PAGE_NUMBER) -> int | None:
