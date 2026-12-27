@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.13 — 2026-12-27
+
+- **Plain-first academic clarity default and voice precedence** (PRs #820, #821, #822): recalibrated the default `standard` voice preset (`mean = 17.5` words, `std = 7.0`, lower clause depth and nominalization) with automatic dual-store migration (`voice-profile.json` and `sequence.db`), mode-scoped ceiling rules that keep uploaded student voice samples and Micro Writing Sheet notes untouched, advisory readability gates (`stylometry-clause-overload`, `stylometry-dense-prose-drift`, profile-scaled long-sentence floor `40w`, paragraph cap `225w`, `7.5%` nominalization floor) plus `polish_highlights` in `preview`, a 25-passage cross-discipline calibration suite (`0%` false-positive rate on clean prose), and aligned plain-first drafting and reviewer guidance. Zero changes to `tests/snapshots/mcp_schemas.json` or `contracts/*`.
+- **Writing clarity calibration report and methodology sync** (PRs #823, #824): published `docs/writing-clarity-calibration-report.md` and synced active clarity constants and five-tier voice precedence into `docs/verification-methodology.md` and `README.md`.
+- **Complexity and docs hygiene** (PRs #818, #819): added downward-only nested-ternary ratchet in `tools/check_complexity.py` and clarified non-blank line counting in file-size docs.
+
 ## 0.20.12 — 2026-12-27
 
 - **Runtime launcher hardening** (PR #815): hardened `src/essay_writer/install/dsh_plugin/assets/launcher.mjs` (with matching type declarations in `tools/dsh-types/dsh-bridge.d.ts` and tests in `tests/dsh_launcher.test.mjs`) with Windows 8.3 short-path and `\\?\` drive-letter normalization via `realpathSync.native` and fail-fast UNC/device-path rejection, Rosetta/32-bit/free-threaded Python probing guards plus a single bounded fallback to private `uv` `0.13.7` Python 3.12 (surfacing both errors if the fallback also fails), hardened `checkVenvReady()` checks requiring valid `pyvenv.cfg` and `essay-writer` / `essay-writer.exe` console scripts while permitting standard Linux `umask 0002` inside the `0o700` venv, orphaned `.staging-*`/`.uv-staging-*` cleanup, retention raised to 2 previous unpinned versions plus `preserveDirNames` and `.pinned` baseline protection, and host-neutral bootstrap error messages.

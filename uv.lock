@@ -391,7 +391,7 @@ wheels = [
 
 [[package]]
 name = "essay-writer"
-version = "0.20.12"
+version = "0.20.13"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
