@@ -90,6 +90,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
 const WHEEL_FILENAME_RE = /^essay_writer-[0-9A-Za-z._-]+-py3-none-any\.whl$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const RUNTIME_VERSION_DIR_RE = /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
+const STAGING_DIR_RE = /^\.(?:uv-)?staging-(\d+)-[0-9a-f]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\u0080-\u009f]/;
 
@@ -1193,7 +1194,7 @@ export async function acquireInstallLock(runtimeRoot, options) {
     if (now >= deadline) {
       throw new Error(
         "Timed out waiting for another Essay Writer runtime bootstrap to finish. " +
-          "Restart DeepSeek Harness or remove ~/.essay-writer/dsh-runtime/.install.lock if no install is running.",
+          "Restart the app or remove ~/.essay-writer/dsh-runtime/.install.lock if no install is running.",
       );
     }
     await sleepFn(pollIntervalMs);
@@ -1383,6 +1384,75 @@ export async function checkDarwinLibraryValidation(executablePath, options = {})
 }
 
 /**
+ * @param {string} value
+ * @param {string} platform
+ * @returns {string}
+ */
+export function stripWin32VerbatimDrivePrefix(value, platform) {
+  if (platform !== "win32") {
+    return value;
+  }
+  return value.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, "");
+}
+
+/**
+ * @param {string} value
+ * @param {string} platform
+ * @returns {boolean}
+ */
+export function isAbsoluteNonUncPath(value, platform) {
+  if (platform === "win32") {
+    const stripped = stripWin32VerbatimDrivePrefix(value, platform);
+    if (/^[\\/]{2}/.test(stripped)) {
+      return false;
+    }
+    return win32Path.isAbsolute(stripped);
+  }
+  return isAbsolute(value);
+}
+
+/**
+ * @param {string} targetPath
+ * @param {string} [platform]
+ * @param {(p: string) => Promise<string> | string} [realpathImpl]
+ * @returns {Promise<string>}
+ */
+async function resolveNativeRealpath(targetPath, platform = process.platform, realpathImpl) {
+  /** @type {string} */
+  let resolved;
+  if (typeof realpathImpl === "function") {
+    resolved = await realpathImpl(targetPath);
+  } else if (typeof realpathSync.native === "function") {
+    resolved = realpathSync.native(targetPath);
+  } else {
+    resolved = await realpath(targetPath);
+  }
+  return stripWin32VerbatimDrivePrefix(resolved, platform);
+}
+
+/**
+ * @param {string} value
+ * @param {string} platform
+ * @returns {string}
+ */
+function normalizeForComparison(value, platform) {
+  const isWin = platform === "win32";
+  const stripped = stripWin32VerbatimDrivePrefix(value, platform);
+  const cleaned = stripTrailingSep(stripped, isWin);
+  return isWin ? cleaned.toLowerCase() : cleaned;
+}
+
+/**
+ * @param {string} a
+ * @param {string} b
+ * @param {string} platform
+ * @returns {boolean}
+ */
+function isSameNormalizedPath(a, b, platform) {
+  return normalizeForComparison(a, platform) === normalizeForComparison(b, platform);
+}
+
+/**
  * Check component-wise whether `targetPath` lies strictly inside `baseDir` (never bare string prefix).
  *
  * @param {string} targetPath
@@ -1392,14 +1462,9 @@ export async function checkDarwinLibraryValidation(executablePath, options = {})
  */
 function isPathInsideDir(targetPath, baseDir, platform) {
   const isWin = platform === "win32";
-  /** @param {string} p */
-  const norm = (p) => {
-    const cleaned = stripTrailingSep(p, isWin);
-    return isWin ? cleaned.toLowerCase() : cleaned;
-  };
   const sep = isWin ? "\\" : "/";
-  const baseNorm = norm(baseDir);
-  const targetNorm = norm(targetPath);
+  const baseNorm = normalizeForComparison(baseDir, platform);
+  const targetNorm = normalizeForComparison(targetPath, platform);
   const baseParts = baseNorm.split(sep).filter(Boolean);
   const targetParts = targetNorm.split(sep).filter(Boolean);
   if (targetParts.length <= baseParts.length) {
@@ -1489,7 +1554,14 @@ async function resolveWindowsTarExe(rawEnv) {
  *
  * @param {string} baseDir
  * @param {boolean} isWin
- * @param {{ requireConfined?: boolean, homeDir?: string, segments?: readonly string[], platform?: string, getuid?: (() => number) | undefined }} [options]
+ * @param {{
+ *   requireConfined?: boolean,
+ *   homeDir?: string,
+ *   segments?: readonly string[],
+ *   platform?: string,
+ *   getuid?: (() => number) | undefined,
+ *   realpathImpl?: (p: string) => Promise<string> | string,
+ * }} [options]
  * @returns {Promise<string[]>}
  */
 async function scanManagedPythonDir(baseDir, isWin, options = {}) {
@@ -1569,7 +1641,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
           continue;
         }
       }
-      realSubDir = await realpath(subDir);
+      realSubDir = await resolveNativeRealpath(subDir, platform, options.realpathImpl);
     } catch {
       continue;
     }
@@ -1587,11 +1659,11 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
           continue;
         }
       }
-      const realPy = await realpath(pyPath);
+      const realPy = await resolveNativeRealpath(pyPath, platform, options.realpathImpl);
       if (!isPathInsideDir(realPy, realSubDir, platform)) {
         continue;
       }
-      matches.push({ minor: Number(m[1]), name, pyPath });
+      matches.push({ minor: Number(m[1]), name, pyPath: isWin ? realPy : pyPath });
     } catch {
       continue;
     }
@@ -1616,6 +1688,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
  *   getuid?: (() => number) | undefined,
+ *   realpathImpl?: (p: string) => Promise<string> | string,
  * }} [options]
  * @returns {Promise<PythonCandidate[]>}
  */
@@ -1668,7 +1741,6 @@ export async function discoverPythonCandidates(options = {}) {
     }
   };
 
-  // 1. Previously launcher-provisioned private Python under ~/.essay-writer/dsh-runtime/python/.
   const managedPaths = await scanManagedPythonDir(
     join(homeDir, ".essay-writer", "dsh-runtime", "python"),
     isWin,
@@ -1678,6 +1750,7 @@ export async function discoverPythonCandidates(options = {}) {
       segments: [".essay-writer", "dsh-runtime", "python"],
       platform,
       getuid: options.getuid,
+      realpathImpl: options.realpathImpl,
     },
   );
   for (const managedPy of managedPaths) {
@@ -1747,6 +1820,7 @@ export async function discoverPythonCandidates(options = {}) {
         segments: [".local", "share", "uv", "python"],
         platform,
         getuid: options.getuid,
+        realpathImpl: options.realpathImpl,
       },
     );
     for (const uvPy of uvUserPaths) {
@@ -1849,11 +1923,33 @@ export function runCapturedProcess(command, args, options) {
 }
 
 /**
- * Probe a single Python candidate for version >= 3.12, `venv`, `ensurepip`, and macOS library validation.
+ * @param {string} platform
+ * @param {string} arch
+ * @param {unknown} rawMachine
+ * @returns {boolean}
+ */
+function isCompatiblePythonMachine(platform, arch, rawMachine) {
+  if (typeof rawMachine !== "string" || !rawMachine.trim()) {
+    return true;
+  }
+  const machine = rawMachine.trim().toLowerCase();
+  if (platform === "darwin" && arch === "arm64") {
+    return machine !== "x86_64" && machine !== "i386";
+  }
+  if (platform === "win32" && arch === "x64") {
+    return machine !== "x86" && machine !== "i386" && machine !== "i686";
+  }
+  return true;
+}
+
+/**
+ * Probe a single Python candidate for version >= 3.12, `venv`, `ensurepip`, architecture,
+ * GIL compatibility, and macOS library validation.
  *
  * @param {PythonCandidate} cand
  * @param {{
  *   platform: string,
+ *   arch: string,
  *   cwd?: string,
  *   bootstrapEnv: Record<string, string>,
  *   probeTimeoutMs: number,
@@ -1864,8 +1960,9 @@ export function runCapturedProcess(command, args, options) {
  */
 async function probePythonCandidate(cand, options) {
   const probeCode =
-    "import json, sys, venv, ensurepip; " +
-    "print(json.dumps({'version': list(sys.version_info[:3]), 'executable': sys.executable}))";
+    "import json, platform, sys, venv, ensurepip; " +
+    "print(json.dumps({'version': list(sys.version_info[:3]), 'executable': sys.executable, " +
+    "'machine': platform.machine(), 'gil_enabled': getattr(sys, '_is_gil_enabled', lambda: True)()}))";
   const res = await runCapturedProcess(
     cand.command,
     [...cand.prefixArgs, "-P", "-c", probeCode],
@@ -1894,6 +1991,12 @@ async function probePythonCandidate(cand, options) {
       parsed.executable.trim() &&
       (parsed.version[0] > 3 || (parsed.version[0] === 3 && parsed.version[1] >= MIN_PYTHON_MINOR))
     ) {
+      if (parsed.gil_enabled === false) {
+        return null;
+      }
+      if (!isCompatiblePythonMachine(options.platform, options.arch, parsed.machine)) {
+        return null;
+      }
       const executable = parsed.executable.trim();
       const cs = await options.codesignCheck(executable, {
         platform: options.platform,
@@ -1925,6 +2028,7 @@ async function probePythonCandidate(cand, options) {
  *
  * @param {{
  *   platform?: string,
+ *   arch?: string,
  *   homeDir?: string,
  *   execPath?: string,
  *   cwd?: string,
@@ -1934,11 +2038,13 @@ async function probePythonCandidate(cand, options) {
  *   spawnImpl?: typeof spawn,
  *   probeTimeoutMs?: number,
  *   codesignCheck?: CodesignCheckFn,
+ *   realpathImpl?: (p: string) => Promise<string> | string,
  * }} [options]
  * @returns {Promise<SuitablePython>}
  */
 export async function findSuitablePython(options = {}) {
   const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
   const candidates = await discoverPythonCandidates(options);
   const bootstrapEnv = buildBootstrapEnv(options.env ?? process.env, platform);
   const probeTimeoutMs = options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
@@ -1947,6 +2053,7 @@ export async function findSuitablePython(options = {}) {
   for (const cand of candidates) {
     const probed = await probePythonCandidate(cand, {
       platform,
+      arch,
       cwd: options.cwd,
       bootstrapEnv,
       probeTimeoutMs,
@@ -1960,7 +2067,7 @@ export async function findSuitablePython(options = {}) {
 
   throw new Error(
     "No suitable Python 3.12+ interpreter (with venv and ensurepip) was found. " +
-      "Install Python 3.12+ or update DeepSeek Harness Desktop to include the bundled Python runtime.",
+      "Install Python 3.12+ or update the host app to include a compatible Python runtime.",
   );
 }
 
@@ -2155,6 +2262,7 @@ async function copySingleBinaryAtomic(srcPath, destDir, destName, platform) {
  *   pipTimeoutMs?: number,
  *   probeTimeoutMs?: number,
  *   codesignCheck?: CodesignCheckFn,
+ *   realpathImpl?: (p: string) => Promise<string> | string,
  *   stderrWrite?: (s: string) => void,
  *   linuxLibDir?: string,
  *   detectMusl?: () => Promise<boolean> | boolean,
@@ -2413,33 +2521,51 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   if (
     !managedPyPath ||
     CONTROL_CHAR_RE.test(managedPyPath) ||
-    !isAbsolute(managedPyPath) ||
-    !isPathInsideDir(managedPyPath, pythonDir, platform)
+    !isAbsoluteNonUncPath(managedPyPath, platform)
   ) {
     throw new Error(
       "uv python find returned an invalid path or a path outside the confined runtime python directory.",
     );
   }
+  const managedPyParent =
+    platform === "win32" ? win32Path.dirname(managedPyPath) : dirname(managedPyPath);
   /** @type {string} */
   let realPythonDir;
   /** @type {string} */
+  let realManagedPyParent;
+  /** @type {string} */
   let realManagedPy;
   try {
-    realPythonDir = await realpath(pythonDir);
-    realManagedPy = await realpath(managedPyPath);
+    realPythonDir = await resolveNativeRealpath(pythonDir, platform, options.realpathImpl);
+    realManagedPyParent = await resolveNativeRealpath(
+      managedPyParent,
+      platform,
+      options.realpathImpl,
+    );
+    realManagedPy = await resolveNativeRealpath(managedPyPath, platform, options.realpathImpl);
   } catch (err) {
-    throw new Error(`Provisioned private Python 3.12 path could not be resolved: ${errorMessage(err)}`);
+    throw new Error(
+      `Provisioned private Python 3.12 path could not be resolved: ${errorMessage(err)}`,
+    );
   }
-  if (!isPathInsideDir(realManagedPy, realPythonDir, platform)) {
+  const parentConfined =
+    isSameNormalizedPath(realManagedPyParent, realPythonDir, platform) ||
+    isPathInsideDir(realManagedPyParent, realPythonDir, platform);
+  if (
+    !isAbsoluteNonUncPath(realManagedPy, platform) ||
+    !parentConfined ||
+    !isPathInsideDir(realManagedPy, realPythonDir, platform)
+  ) {
     throw new Error(
       "Refusing Python path from uv python find outside the confined runtime python directory.",
     );
   }
 
   const probed = await probePythonCandidate(
-    { command: managedPyPath, prefixArgs: [], source: "managed" },
+    { command: realManagedPy, prefixArgs: [], source: "managed" },
     {
       platform,
+      arch,
       cwd,
       bootstrapEnv,
       probeTimeoutMs,
@@ -2682,8 +2808,55 @@ export async function downloadVerifiedWheel(
 }
 
 /**
- * Verify whether an existing `v<version>` runtime has a valid matching `.ready` marker
- * and a live, executable Python binary (self-healing if base Python vanished).
+ * Verify a file inside an already-confined `0o700` venv directory is a regular non-symlink
+ * file owned by the current user and not world-writable (allowing POSIX `umask 0002` `0o664`/`0o775`).
+ *
+ * @param {string} filePath
+ * @param {{ platform?: string, getuid?: (() => number) | undefined }} [options]
+ * @returns {Promise<DshFsStats | null>}
+ */
+async function statVenvMemberFile(filePath, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
+  /** @type {DshFsStats} */
+  let st;
+  try {
+    st = await lstat(filePath);
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return null;
+  }
+  if (platform !== "win32") {
+    if (typeof getuid === "function" && st.uid !== getuid()) {
+      return null;
+    }
+    if ((st.mode & 0o002) !== 0) {
+      return null;
+    }
+  }
+  return st;
+}
+
+/**
+ * @param {string} venvDir
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function getVenvConsoleScriptPath(venvDir, platform = process.platform) {
+  return platform === "win32"
+    ? join(venvDir, "Scripts", "essay-writer.exe")
+    : join(venvDir, "bin", "essay-writer");
+}
+
+/**
+ * Verify whether an existing `v<version>` runtime has a valid matching `.ready` marker,
+ * confined `pyvenv.cfg` pointing to an existing base Python directory, live Python binary,
+ * and confined `essay-writer` console script.
  *
  * @param {string} venvDir
  * @param {RuntimeManifest} manifest
@@ -2743,7 +2916,6 @@ export async function checkVenvReady(venvDir, manifest, requirementsSha256, opti
     return { ready: false };
   }
 
-  // Verify the venv interpreter exists (following intra-venv symlink to detect vanished base Python).
   const venvPython = getVenvPythonPath(venvDir, platform);
   try {
     const pySt = await stat(venvPython);
@@ -2757,20 +2929,34 @@ export async function checkVenvReady(venvDir, manifest, requirementsSha256, opti
     return { ready: false };
   }
 
-  // Also verify `pyvenv.cfg` home directory still exists if present (catches vanished base Python on Windows).
   const pyvenvCfgPath = join(venvDir, "pyvenv.cfg");
   try {
-    const cfgSt = await lstat(pyvenvCfgPath);
-    if (cfgSt.isFile() && !cfgSt.isSymbolicLink()) {
-      const cfgText = await readFile(pyvenvCfgPath, "utf8");
-      const homeMatch = cfgText.match(/^\s*home\s*=\s*(.+)\s*$/m);
-      if (homeMatch && homeMatch[1]) {
-        const baseHome = homeMatch[1].trim();
-        const baseHomeSt = await stat(baseHome);
-        if (!baseHomeSt.isDirectory()) {
-          return { ready: false };
-        }
-      }
+    const cfgSt = await statVenvMemberFile(pyvenvCfgPath, { platform, getuid });
+    if (!cfgSt || cfgSt.size <= 0) {
+      return { ready: false };
+    }
+    const cfgText = await readFile(pyvenvCfgPath, "utf8");
+    const homeMatch = cfgText.match(/^[ \t]*home[ \t]*=[ \t]*([^\r\n]+)$/m);
+    const baseHome = homeMatch && homeMatch[1] ? homeMatch[1].trim() : "";
+    if (!baseHome || CONTROL_CHAR_RE.test(baseHome)) {
+      return { ready: false };
+    }
+    const baseHomeSt = await stat(baseHome);
+    if (!baseHomeSt.isDirectory()) {
+      return { ready: false };
+    }
+  } catch {
+    return { ready: false };
+  }
+
+  const consoleScript = getVenvConsoleScriptPath(venvDir, platform);
+  try {
+    const scriptSt = await statVenvMemberFile(consoleScript, { platform, getuid });
+    if (!scriptSt) {
+      return { ready: false };
+    }
+    if (platform !== "win32") {
+      await access(consoleScript, fsConstants.X_OK);
     }
   } catch {
     return { ready: false };
@@ -2780,27 +2966,104 @@ export async function checkVenvReady(venvDir, manifest, requirementsSha256, opti
 }
 
 /**
+ * Best-effort cleanup of orphaned `.staging-*` and `.uv-staging-*` directories whose
+ * embedded PID is dead or whose mtime exceeds `LOCK_STALE_MS`. Never follows symlinks.
+ *
+ * @param {string} runtimeRoot
+ * @param {{
+ *   activeStagingName?: string,
+ *   nowFn?: () => number,
+ *   killFn?: (pid: number, signal?: number | string) => boolean,
+ *   staleMs?: number,
+ * }} [options]
+ */
+export async function cleanupOrphanedStagingDirs(runtimeRoot, options = {}) {
+  const activeStagingName = options.activeStagingName || "";
+  const nowFn = options.nowFn || (() => Date.now());
+  const killFn = options.killFn || process.kill;
+  const staleMs = options.staleMs ?? LOCK_STALE_MS;
+  try {
+    const entries = await readdir(runtimeRoot);
+    const now = nowFn();
+    for (const entry of entries) {
+      if (entry === activeStagingName) {
+        continue;
+      }
+      const match = STAGING_DIR_RE.exec(entry);
+      if (!match) {
+        continue;
+      }
+      const pid = Number(match[1]);
+      const fullPath = join(runtimeRoot, entry);
+      /** @type {DshFsStats} */
+      let st;
+      try {
+        st = await lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        continue;
+      }
+      const ageMs = Math.max(0, now - st.mtimeMs);
+      if (!isPidAlive(pid, killFn) || ageMs >= staleMs) {
+        try {
+          await rm(fullPath, { recursive: true, force: true });
+        } catch {
+          // Best-effort: skip EBUSY / EPERM on Windows or active processes.
+        }
+      }
+    }
+  } catch {
+    // Cleanup is strictly best-effort.
+  }
+}
+
+/**
  * Best-effort cleanup of old `v<version>` runtime directories, keeping the current
- * version plus the 1 most recent previous version. Refuses symlinks and skips EBUSY.
+ * version, any preserved/pinned baselines, and the 2 most recent unpinned previous versions.
+ * Refuses symlinks and skips EBUSY.
  *
  * @param {string} runtimeRoot
  * @param {string} currentDirName
- * @param {{ keepPrevious?: number }} [options]
+ * @param {{
+ *   keepPrevious?: number,
+ *   preserveDirNames?: Iterable<string>,
+ *   activeStagingName?: string,
+ *   nowFn?: () => number,
+ *   killFn?: (pid: number, signal?: number | string) => boolean,
+ *   staleMs?: number,
+ * }} [options]
  */
 export async function cleanupOldRuntimeVersions(runtimeRoot, currentDirName, options = {}) {
-  const keepPrevious = options.keepPrevious ?? 1;
+  const keepPrevious = options.keepPrevious ?? 2;
+  const preserveSet = new Set(options.preserveDirNames ? options.preserveDirNames : []);
   try {
     const entries = await readdir(runtimeRoot);
     /** @type {Array<{ name: string, fullPath: string, mtimeMs: number }>} */
     const candidates = [];
     for (const entry of entries) {
-      if (entry === currentDirName || !RUNTIME_VERSION_DIR_RE.test(entry)) {
+      if (
+        entry === currentDirName ||
+        preserveSet.has(entry) ||
+        !RUNTIME_VERSION_DIR_RE.test(entry)
+      ) {
         continue;
       }
       const fullPath = join(runtimeRoot, entry);
       try {
         const st = await lstat(fullPath);
         if (st.isSymbolicLink() || !st.isDirectory()) {
+          continue;
+        }
+        let isPinned = false;
+        try {
+          const pinSt = await lstat(join(fullPath, ".pinned"));
+          isPinned = !pinSt.isSymbolicLink() && pinSt.isFile();
+        } catch {
+          isPinned = false;
+        }
+        if (isPinned) {
           continue;
         }
         candidates.push({ name: entry, fullPath, mtimeMs: st.mtimeMs });
@@ -2819,6 +3082,12 @@ export async function cleanupOldRuntimeVersions(runtimeRoot, currentDirName, opt
   } catch {
     // Cleanup is strictly best-effort.
   }
+  await cleanupOrphanedStagingDirs(runtimeRoot, {
+    activeStagingName: options.activeStagingName,
+    nowFn: options.nowFn,
+    killFn: options.killFn,
+    staleMs: options.staleMs,
+  });
 }
 
 /**
@@ -2903,6 +3172,165 @@ export function launchMcpServer(venvPython, mcpArgs, options = {}) {
       resolvePromise(1);
     });
   });
+}
+
+/**
+ * @param {string} venvDir
+ * @param {string} versionDirName
+ */
+async function removeVenvDirConfined(venvDir, versionDirName) {
+  try {
+    const existingVenv = await lstat(venvDir);
+    if (existingVenv.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic link at runtime path: ${versionDirName}`);
+    }
+    await rm(venvDir, { recursive: true, force: true });
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") {
+      throw err;
+    }
+  }
+}
+
+/**
+ * @param {{
+ *   python: SuitablePython,
+ *   homeDir: string,
+ *   runtimeRoot: string,
+ *   versionDirName: string,
+ *   venvDir: string,
+ *   venvPython: string,
+ *   requirementsPath: string,
+ *   stagedWheelPath: string,
+ *   bootstrapEnv: Record<string, string>,
+ *   platform: string,
+ *   getuid: (() => number) | undefined,
+ *   pipTimeoutMs: number,
+ *   sanityTimeoutMs: number,
+ *   spawnImpl?: typeof spawn,
+ * }} params
+ */
+async function installRuntimeIntoVenv(params) {
+  const {
+    python,
+    homeDir,
+    runtimeRoot,
+    versionDirName,
+    venvDir,
+    venvPython,
+    requirementsPath,
+    stagedWheelPath,
+    bootstrapEnv,
+    platform,
+    getuid,
+    pipTimeoutMs,
+    sanityTimeoutMs,
+    spawnImpl,
+  } = params;
+
+  await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", versionDirName], {
+    create: true,
+    platform,
+    getuid,
+  });
+  if (platform !== "win32") {
+    await chmod(venvDir, 0o700);
+  }
+
+  const venvRes = await runCapturedProcess(
+    python.command,
+    [...python.prefixArgs, "-P", "-m", "venv", venvDir],
+    {
+      cwd: runtimeRoot,
+      env: bootstrapEnv,
+      timeoutMs: pipTimeoutMs,
+      spawnImpl,
+    },
+  );
+  if (venvRes.timedOut || venvRes.code !== 0) {
+    throw new Error(
+      `Failed to create Python virtual environment: ${(venvRes.stderr || venvRes.stdout).trim() || `exit ${venvRes.code}`}`,
+    );
+  }
+
+  if (platform !== "win32") {
+    await chmod(venvDir, 0o700);
+    const postVenvSt = await lstat(venvDir);
+    if (
+      postVenvSt.isSymbolicLink() ||
+      !postVenvSt.isDirectory() ||
+      (typeof getuid === "function" && postVenvSt.uid !== getuid()) ||
+      (postVenvSt.mode & 0o022) !== 0
+    ) {
+      throw new Error("Created runtime virtual environment failed permission/confinement check.");
+    }
+  }
+
+  const depsRes = await runCapturedProcess(
+    venvPython,
+    [
+      "-P",
+      "-m",
+      "pip",
+      "install",
+      "--require-hashes",
+      "--only-binary=:all:",
+      "-r",
+      requirementsPath,
+    ],
+    {
+      cwd: runtimeRoot,
+      env: bootstrapEnv,
+      timeoutMs: pipTimeoutMs,
+      spawnImpl,
+    },
+  );
+  if (depsRes.timedOut || depsRes.code !== 0) {
+    throw new Error(
+      `Failed to install pinned runtime dependencies: ${(depsRes.stderr || depsRes.stdout).trim() || `exit ${depsRes.code}`}`,
+    );
+  }
+
+  const wheelRes = await runCapturedProcess(
+    venvPython,
+    [
+      "-P",
+      "-m",
+      "pip",
+      "install",
+      "--no-deps",
+      "--no-build-isolation",
+      "--only-binary=:all:",
+      stagedWheelPath,
+    ],
+    {
+      cwd: runtimeRoot,
+      env: bootstrapEnv,
+      timeoutMs: pipTimeoutMs,
+      spawnImpl,
+    },
+  );
+  if (wheelRes.timedOut || wheelRes.code !== 0) {
+    throw new Error(
+      `Failed to install Essay Writer wheel: ${(wheelRes.stderr || wheelRes.stdout).trim() || `exit ${wheelRes.code}`}`,
+    );
+  }
+
+  const sanityRes = await runCapturedProcess(
+    venvPython,
+    ["-P", "-c", SANITY_IMPORT_CODE],
+    {
+      cwd: runtimeRoot,
+      env: bootstrapEnv,
+      timeoutMs: sanityTimeoutMs,
+      spawnImpl,
+    },
+  );
+  if (sanityRes.timedOut || sanityRes.code !== 0) {
+    throw new Error(
+      `Installed Essay Writer runtime failed import check: ${(sanityRes.stderr || sanityRes.stdout).trim() || `exit ${sanityRes.code}`}`,
+    );
+  }
 }
 
 /**
@@ -3042,8 +3470,13 @@ export async function bootstrapAndLaunch(options = {}) {
     if (lockedCheck.ready && lockedCheck.venvPython) {
       venvPython = lockedCheck.venvPython;
     } else {
-      // Remove stale error marker before attempting a fresh install.
       await unlink(join(runtimeRoot, ".install-error.json")).catch(() => {});
+
+      await cleanupOrphanedStagingDirs(runtimeRoot, {
+        activeStagingName: stagingName,
+        nowFn,
+        killFn: options.killFn,
+      });
 
       await logBootstrap(
         runtimeRoot,
@@ -3051,28 +3484,33 @@ export async function bootstrapAndLaunch(options = {}) {
         { platform, getuid, stderrWrite: options.stderrWrite },
       );
 
-      // Clean any incomplete/broken `v<version>` folder (refusing symlinks via lstat).
-      try {
-        const existingVenv = await lstat(venvDir);
-        if (existingVenv.isSymbolicLink()) {
-          throw new Error(`Refusing symbolic link at runtime path: ${versionDirName}`);
-        }
-        await rm(venvDir, { recursive: true, force: true });
-      } catch (err) {
-        if (errorCode(err) !== "ENOENT") {
-          throw err;
-        }
-      }
+      await removeVenvDirConfined(venvDir, versionDirName);
 
-      // Discover Python 3.12+ with venv & ensurepip using confined runtimeRoot as cwd.
-      // When no compatible bundled/system Python exists, fall back to hash-pinned uv 0.13.7.
       const findPy = options.findPythonImpl || findSuitablePython;
       const provisionPy = options.provisionPythonImpl || provisionPrivatePythonWithUv;
+      const provisionManagedPython = () =>
+        provisionPy({
+          platform,
+          arch,
+          homeDir,
+          runtimeRoot,
+          cwd: runtimeRoot,
+          env,
+          getuid,
+          fetchImpl: options.fetchImpl,
+          spawnImpl: options.spawnImpl,
+          downloadTimeoutMs: options.downloadTimeoutMs,
+          pipTimeoutMs,
+          probeTimeoutMs: options.probeTimeoutMs,
+          codesignCheck: options.codesignCheck,
+          stderrWrite: options.stderrWrite,
+        });
       /** @type {SuitablePython} */
       let python;
       try {
         python = await findPy({
           platform,
+          arch,
           homeDir,
           execPath,
           cwd: runtimeRoot,
@@ -3090,32 +3528,15 @@ export async function bootstrapAndLaunch(options = {}) {
             `Provisioning private Python 3.12 via pinned uv ${UV_VERSION}...`,
           { platform, getuid, stderrWrite: options.stderrWrite },
         );
-        python = await provisionPy({
-          platform,
-          arch,
-          homeDir,
-          runtimeRoot,
-          cwd: runtimeRoot,
-          env,
-          getuid,
-          fetchImpl: options.fetchImpl,
-          spawnImpl: options.spawnImpl,
-          downloadTimeoutMs: options.downloadTimeoutMs,
-          pipTimeoutMs,
-          probeTimeoutMs: options.probeTimeoutMs,
-          codesignCheck: options.codesignCheck,
-          stderrWrite: options.stderrWrite,
-        });
+        python = await provisionManagedPython();
       }
 
-      // Create same-volume 0o700 staging directory under runtimeRoot.
       stagingDir = await ensureConfinedDir(
         homeDir,
         [".essay-writer", "dsh-runtime", stagingName],
         { create: true, platform, getuid },
       );
 
-      // Download and verify SHA-256 of the pinned wheel.
       const stagedWheelPath = await downloadVerifiedWheel(
         manifest.wheel_url,
         manifest.wheel_sha256,
@@ -3130,117 +3551,60 @@ export async function bootstrapAndLaunch(options = {}) {
       );
 
       const bootstrapEnv = buildBootstrapEnv(env, platform);
-
-      // Pre-create venvDir with strict 0o700 mode before python -m venv runs.
-      await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", versionDirName], {
-        create: true,
-        platform,
-        getuid,
-      });
-      if (platform !== "win32") {
-        await chmod(venvDir, 0o700);
-      }
-
-      // Create venv directly at final path (I15: never rename a Python venv).
-      const venvRes = await runCapturedProcess(
-        python.command,
-        [...python.prefixArgs, "-P", "-m", "venv", venvDir],
-        {
-          cwd: runtimeRoot,
-          env: bootstrapEnv,
-          timeoutMs: pipTimeoutMs,
+      const sanityTimeoutMs = options.sanityTimeoutMs ?? SANITY_IMPORT_TIMEOUT_MS;
+      const runInstall = (/** @type {SuitablePython} */ selectedPython) =>
+        installRuntimeIntoVenv({
+          python: selectedPython,
+          homeDir,
+          runtimeRoot,
+          versionDirName,
+          venvDir,
+          venvPython,
+          requirementsPath,
+          stagedWheelPath,
+          bootstrapEnv,
+          platform,
+          getuid,
+          pipTimeoutMs,
+          sanityTimeoutMs,
           spawnImpl: options.spawnImpl,
-        },
-      );
-      if (venvRes.timedOut || venvRes.code !== 0) {
-        throw new Error(
-          `Failed to create Python virtual environment: ${(venvRes.stderr || venvRes.stdout).trim() || `exit ${venvRes.code}`}`,
-        );
-      }
+        });
 
-      if (platform !== "win32") {
-        await chmod(venvDir, 0o700);
-        const postVenvSt = await lstat(venvDir);
-        if (
-          postVenvSt.isSymbolicLink() ||
-          !postVenvSt.isDirectory() ||
-          (typeof getuid === "function" && postVenvSt.uid !== getuid()) ||
-          (postVenvSt.mode & 0o022) !== 0
-        ) {
-          throw new Error("Created runtime virtual environment failed permission/confinement check.");
+      try {
+        await runInstall(python);
+      } catch (installErr) {
+        if (python.source === "managed") {
+          throw installErr;
+        }
+        await removeVenvDirConfined(venvDir, versionDirName);
+        await logBootstrap(
+          runtimeRoot,
+          `Runtime bootstrap with ${python.source} Python (${python.executable}) failed (${errorMessage(installErr)}). ` +
+            `Provisioning private Python 3.12 via pinned uv ${UV_VERSION}...`,
+          { platform, getuid, stderrWrite: options.stderrWrite },
+        );
+        /** @type {SuitablePython} */
+        let fallbackPython;
+        try {
+          fallbackPython = await provisionManagedPython();
+        } catch (fallbackErr) {
+          throw new Error(
+            `Runtime bootstrap failed with ${python.source} Python (${errorMessage(installErr)}), ` +
+              `and automatic private Python 3.12 fallback also failed (${errorMessage(fallbackErr)}).`,
+          );
+        }
+        const initialSource = python.source;
+        python = fallbackPython;
+        try {
+          await runInstall(python);
+        } catch (fallbackInstallErr) {
+          throw new Error(
+            `Runtime bootstrap failed with ${initialSource} Python (${errorMessage(installErr)}), ` +
+              `and retry with private Python 3.12 also failed (${errorMessage(fallbackInstallErr)}).`,
+          );
         }
       }
 
-      // Install hash-pinned binary runtime dependencies.
-      const depsRes = await runCapturedProcess(
-        venvPython,
-        [
-          "-P",
-          "-m",
-          "pip",
-          "install",
-          "--require-hashes",
-          "--only-binary=:all:",
-          "-r",
-          requirementsPath,
-        ],
-        {
-          cwd: runtimeRoot,
-          env: bootstrapEnv,
-          timeoutMs: pipTimeoutMs,
-          spawnImpl: options.spawnImpl,
-        },
-      );
-      if (depsRes.timedOut || depsRes.code !== 0) {
-        throw new Error(
-          `Failed to install pinned runtime dependencies: ${(depsRes.stderr || depsRes.stdout).trim() || `exit ${depsRes.code}`}`,
-        );
-      }
-
-      // Install verified Essay Writer wheel with zero dependency resolution.
-      const wheelRes = await runCapturedProcess(
-        venvPython,
-        [
-          "-P",
-          "-m",
-          "pip",
-          "install",
-          "--no-deps",
-          "--no-build-isolation",
-          "--only-binary=:all:",
-          stagedWheelPath,
-        ],
-        {
-          cwd: runtimeRoot,
-          env: bootstrapEnv,
-          timeoutMs: pipTimeoutMs,
-          spawnImpl: options.spawnImpl,
-        },
-      );
-      if (wheelRes.timedOut || wheelRes.code !== 0) {
-        throw new Error(
-          `Failed to install Essay Writer wheel: ${(wheelRes.stderr || wheelRes.stdout).trim() || `exit ${wheelRes.code}`}`,
-        );
-      }
-
-      // Sanity check native extensions and MCP server entrypoint before committing `.ready`.
-      const sanityRes = await runCapturedProcess(
-        venvPython,
-        ["-P", "-c", SANITY_IMPORT_CODE],
-        {
-          cwd: runtimeRoot,
-          env: bootstrapEnv,
-          timeoutMs: options.sanityTimeoutMs ?? SANITY_IMPORT_TIMEOUT_MS,
-          spawnImpl: options.spawnImpl,
-        },
-      );
-      if (sanityRes.timedOut || sanityRes.code !== 0) {
-        throw new Error(
-          `Installed Essay Writer runtime failed import check: ${(sanityRes.stderr || sanityRes.stdout).trim() || `exit ${sanityRes.code}`}`,
-        );
-      }
-
-      // Atomically commit `v<version>/.ready`.
       const readyPayload = {
         version: manifest.version,
         wheel_sha256: manifest.wheel_sha256,
@@ -3261,8 +3625,11 @@ export async function bootstrapAndLaunch(options = {}) {
         { platform, getuid, stderrWrite: options.stderrWrite },
       );
 
-      // Best-effort cleanup of older runtime versions while still holding the lock.
-      await cleanupOldRuntimeVersions(runtimeRoot, versionDirName);
+      await cleanupOldRuntimeVersions(runtimeRoot, versionDirName, {
+        activeStagingName: stagingName,
+        nowFn,
+        killFn: options.killFn,
+      });
     }
   } catch (err) {
     const msg = errorMessage(err);
