@@ -19,26 +19,14 @@ uv sync --extra dev
 uv sync --frozen --offline --extra dev
 ```
 
-Run all local verification gates before sending a change (or run the single fast gate `uv run python tools/run_gates.py --allow-dirty`):
+Run the local gates before sending a change:
 
 ```bash
-uv run pytest
-uv run pytest -m contract -q
-uv run ruff check src tests tools
-uv run ruff format --check --force-exclude src tests tools
-uv run mypy src
-uv run python tools/generate_docs.py --check
-uv run python tools/update_prompt_snapshot.py --check
-uv run python tools/update_schema_snapshot.py --check
-uv run python tools/check_compartments.py
-uv run python tools/check_file_sizes.py
-uv run python tools/check_duplicates.py
-uv run python tools/check_dead_code.py
-uv run python tools/check_complexity.py
-uv run python tools/check_repo_hygiene.py
-uv run python tools/pin_audit.py --max-pins 18
-uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term
+uv run python tools/run_gates.py --e2e --allow-dirty   # fast local check (contracts + 5 parallel stdio E2E buckets)
+uv run python tools/run_gates.py --allow-dirty         # full fast gate (static checks + full pytest)
 ```
+
+For the full **"Which test does what?"** table (covering `--full`, Companion UI browser checks, release acceptance, and automatic CI/hook triggers), see [docs/testing.md](docs/testing.md).
 
 When changing anything under `ui/sources/`, also run `npm run typecheck && node build.mjs --check` inside `ui/sources/`.
 
