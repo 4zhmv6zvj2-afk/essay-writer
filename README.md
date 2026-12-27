@@ -290,6 +290,7 @@ Reference docs for contributors:
 - [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md): optional decision & reranker model setup.
 - [docs/verification-methodology.md](docs/verification-methodology.md): end-to-end deterministic, Decision AI, and isolated reviewer verification architecture.
 - [docs/decision-calibration-report.md](docs/decision-calibration-report.md): 5-model-family Decision AI calibration benchmark, rare-event precision, and threshold report.
+- [docs/writing-clarity-calibration-report.md](docs/writing-clarity-calibration-report.md): Writing clarity & readability calibration report (25-passage offline gate calibration, cross-discipline benchmark, and blind cross-family evaluation).
 - [docs/operator-log.md](docs/operator-log.md): debug log, event stream, and internal environment overrides.
 - [docs/runbook.md](docs/runbook.md): five-minute release check, student support bundle, and immutable-release hotfix.
 
