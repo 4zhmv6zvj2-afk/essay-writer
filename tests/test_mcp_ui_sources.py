@@ -1839,3 +1839,209 @@ def test_ui_sources_rejects_invisible_unicode_in_deliverables_and_essay_id(
             expected_hashes={},
         )
         assert deliverables == [], f"Expected invisible char {bad_ch!r} rejected in deliverable"
+
+
+def _json_kind(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "str"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    return type(value).__name__
+
+
+_FREE_KEY_MAP_PATHS = frozenset({"pdf_page_index_map"})
+
+
+def _assert_fixture_shape_matches_live(
+    fixture: Any,
+    live: Any,
+    *,
+    path: str,
+) -> None:
+    if fixture is None or live is None:
+        return
+    f_kind = _json_kind(fixture)
+    l_kind = _json_kind(live)
+    assert f_kind == l_kind, f"{path}: fixture type {f_kind!r} != live type {l_kind!r}"
+    if isinstance(fixture, dict) and isinstance(live, dict):
+        leaf = path.rsplit(".", 1)[-1].split("[", 1)[0]
+        if leaf in _FREE_KEY_MAP_PATHS:
+            for k, v in fixture.items():
+                assert isinstance(k, str), f"{path}[{k!r}]: key must be str"
+                assert isinstance(v, int) and not isinstance(v, bool), (
+                    f"{path}[{k!r}]: value must be int"
+                )
+            return
+        fixture_keys = set(fixture.keys())
+        live_keys = set(live.keys())
+        missing = sorted(live_keys - fixture_keys)
+        extra = sorted(fixture_keys - live_keys)
+        assert not missing and not extra, (
+            f"{path}: key drift against live Python payload (missing={missing}, extra={extra})"
+        )
+        for key in sorted(live_keys):
+            _assert_fixture_shape_matches_live(fixture[key], live[key], path=f"{path}.{key}")
+        return
+    if isinstance(fixture, list) and isinstance(live, list):
+        if fixture and live:
+            for idx, item in enumerate(fixture):
+                _assert_fixture_shape_matches_live(item, live[0], path=f"{path}[{idx}]")
+
+
+@pytest.mark.contract
+def test_browser_harness_fixtures_match_live_ui_payloads_and_schemas(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui.activity_model import (
+        DecisionCheckItem,
+        DecisionCheckPill,
+        DecisionCheckStageSummary,
+    )
+    from essay_ui.sources_model import SourceDecisionVerdicts
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed on PATH")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    harness_path = repo_root / "ui" / "sources" / "browser_test.mjs"
+    proc = subprocess.run(
+        [node, str(harness_path), "--dump-fixtures"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
+    fixtures = json.loads(proc.stdout)
+    assert set(fixtures.keys()) == {
+        "sourcesState",
+        "archivedSourcesState",
+        "emptySourcesState",
+        "writingSheetState",
+        "draftState",
+        "draftStateSec2",
+    }
+
+    empty_ws = setup_workspace(tmp_path / "empty", monkeypatch, isolate_home=True)
+    del empty_ws
+    empty_sources_res = dispatch_writer_tool("essay_ui_sources_state", {})
+    assert empty_sources_res.is_error is False
+    assert isinstance(empty_sources_res.structured_content, dict)
+    live_empty_sources = empty_sources_res.structured_content["data"]
+
+    ws = setup_workspace(tmp_path / "active", monkeypatch, isolate_home=True)
+    essay_id = "DRIFT7010-1"
+    _seed_rich_essay(ws, essay_id, referencing_style="harvard_ctr", with_verdict=True)
+    archived_id = "ARC7020-1"
+    _seed_rich_essay(
+        ws, archived_id, referencing_style="harvard_ctr", with_verdict=True, archive_version=True
+    )
+    store = SequenceStore(essay_id)
+    store.approve_plan(actor="student")
+
+    sources_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    archived_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": archived_id})
+    sheet_res = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": essay_id}
+    )
+    draft_res = dispatch_writer_tool("essay_ui_draft_state", {"essay_id": essay_id})
+
+    for res in (sources_res, archived_res, sheet_res, draft_res):
+        assert res.is_error is False, res
+        assert isinstance(res.structured_content, dict)
+        assert res.structured_content["ok"] is True
+
+    schemas_doc = json.loads(
+        (repo_root / "tests" / "snapshots" / "mcp_schemas.json").read_text(encoding="utf-8")
+    )
+    app_schema_by_name = {
+        entry["name"]: set(entry["output_properties"]) for entry in schemas_doc["writer_app_tools"]
+    }
+    for tool_name, res in (
+        ("essay_ui_sources_state", sources_res),
+        ("essay_ui_writing_sheet", sheet_res),
+        ("essay_ui_draft_state", draft_res),
+    ):
+        assert isinstance(res.structured_content, dict)
+        assert set(res.structured_content.keys()).issubset(app_schema_by_name[tool_name])
+        assert {"tool", "action", "ok", "summary", "data"}.issubset(
+            set(res.structured_content.keys())
+        )
+
+    assert sources_res.structured_content is not None
+    assert archived_res.structured_content is not None
+    assert sheet_res.structured_content is not None
+    assert draft_res.structured_content is not None
+    live_sources = sources_res.structured_content["data"]
+    live_archived_sources = archived_res.structured_content["data"]
+    live_sheet = sheet_res.structured_content["data"]
+    live_draft = draft_res.structured_content["data"]
+
+    _assert_fixture_shape_matches_live(fixtures["sourcesState"], live_sources, path="sourcesState")
+    _assert_fixture_shape_matches_live(
+        fixtures["archivedSourcesState"], live_archived_sources, path="archivedSourcesState"
+    )
+    _assert_fixture_shape_matches_live(
+        fixtures["emptySourcesState"], live_empty_sources, path="emptySourcesState"
+    )
+    _assert_fixture_shape_matches_live(
+        fixtures["writingSheetState"], live_sheet, path="writingSheetState"
+    )
+    _assert_fixture_shape_matches_live(fixtures["draftState"], live_draft, path="draftState")
+    _assert_fixture_shape_matches_live(
+        fixtures["draftStateSec2"], live_draft, path="draftStateSec2"
+    )
+
+    sample_verdicts = SourceDecisionVerdicts(supported=1).to_dict()
+    for idx, src in enumerate(fixtures["sourcesState"]["sources"]):
+        if src.get("decision_verdicts") is not None:
+            _assert_fixture_shape_matches_live(
+                src["decision_verdicts"],
+                sample_verdicts,
+                path=f"sourcesState.sources[{idx}].decision_verdicts",
+            )
+
+    sample_stage = DecisionCheckStageSummary(
+        stage_id="claim_check",
+        title="Claim check",
+        checked_count=1,
+        issue_count=1,
+        pills=(DecisionCheckPill(label="Supported", count=1, tone="ok"),),
+        items=(
+            DecisionCheckItem(
+                status_label="Supported",
+                tone="ok",
+                source_label="Smith (2024)",
+                claim_text="Claim.",
+                source_quote="Quote.",
+                section_label="Intro",
+            ),
+        ),
+    ).to_dict()
+    claim_check_fixture = fixtures["sourcesState"]["activity"]["decision_checks"]["claim_check"]
+    _assert_fixture_shape_matches_live(
+        claim_check_fixture,
+        sample_stage,
+        path="sourcesState.activity.decision_checks.claim_check",
+    )
+
+    mutated = dict(fixtures["sourcesState"])
+    mutated["renamed_phase_field"] = mutated.pop("phase")
+    with pytest.raises(AssertionError, match="key drift"):
+        _assert_fixture_shape_matches_live(mutated, live_sources, path="sourcesState")

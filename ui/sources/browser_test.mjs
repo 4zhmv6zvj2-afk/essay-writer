@@ -138,6 +138,7 @@ function makeFixtures() {
     review_sha_short: "aaaaaaaa",
     empty_reason: null,
     decision_ai_audit: null,
+    ai_use_declaration: null,
     projects: [
       {
         essay_id: "URB7010-1",
@@ -147,6 +148,15 @@ function makeFixtures() {
         version_archived: false,
         status_label: "In progress",
         read_only: false,
+      },
+      {
+        essay_id: "ARC7020-1",
+        module: "ARC7020",
+        title: "Completed Coastal Mobility Review",
+        phase: "COMPILE",
+        version_archived: true,
+        status_label: "Archived",
+        read_only: true,
       },
     ],
     counts: {
@@ -228,6 +238,8 @@ function makeFixtures() {
         summary_localized: "",
         quotes: ["Green canopies lower peak surface temperatures."],
         printed_pages: ["12"],
+        pdf_page_index_map: { "12": 1 },
+        pdf_total_pages: 1,
       },
       {
         source_id: "S2",
@@ -265,6 +277,8 @@ function makeFixtures() {
         summary_localized: "",
         quotes: ["Higher rail access correlates with lower car trips."],
         printed_pages: ["45"],
+        pdf_page_index_map: {},
+        pdf_total_pages: null,
       },
     ],
     activity: {
@@ -474,7 +488,8 @@ function makeFixtures() {
     phase: "VERIFY_AND_REVISE",
     ui_language: "en",
     read_only: false,
-    draft_version: "2",
+    ir_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    draft_version: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     total_word_count: 420,
     selected_section_id: "sec-1",
     selected_section_word_count: 210,
@@ -534,6 +549,8 @@ function makeFixtures() {
                 title: "Urban Heat Mitigation",
                 summary: "Shaded blocks cool by 2-4 C.",
                 excerpt: "Tree canopy lowers peak temperatures by 2-4 C.",
+                pdf_page_index: 1,
+                pdf_total_pages: 1,
               },
             ],
             origin: "assistant",
@@ -569,6 +586,8 @@ function makeFixtures() {
                 title: "Transit Density and Emissions",
                 summary: "Rail corridors reduce car trips.",
                 excerpt: "Higher rail access correlates with lower car trips.",
+                pdf_page_index: null,
+                pdf_total_pages: null,
               },
             ],
             origin: "assistant",
@@ -579,7 +598,145 @@ function makeFixtures() {
     ],
   };
 
-  return { sourcesState, writingSheetState, draftState };
+  const archivedSourcesState = {
+    schema_version: 1,
+    ui_language: "en",
+    active_essay_id: "ARC7020-1",
+    essay_title: "Completed Coastal Mobility Review",
+    essay_question: "How do coastal bus lanes improve commuter reliability?",
+    phase: "COMPILE",
+    referencing_style: "harvard_ctr",
+    referencing_style_label: "Harvard (Cite Them Right)",
+    read_only: true,
+    can_trash_archived: true,
+    trash_scope: "module",
+    trash_state_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    review_passed: true,
+    review_is_current: true,
+    manuscript_revision: 3,
+    manuscript_sha_short: "bbbbbbbb",
+    review_sha_short: "bbbbbbbb",
+    empty_reason: null,
+    decision_ai_audit: null,
+    ai_use_declaration: null,
+    projects: sourcesState.projects,
+    counts: {
+      total: 1,
+      cited: 1,
+      planned: 0,
+      unused: 0,
+      retracted: 0,
+      missing_pdf: 0,
+    },
+    sources: [sourcesState.sources[0]],
+    activity: sourcesState.activity,
+  };
+
+  const emptySourcesState = {
+    schema_version: 1,
+    ui_language: "en",
+    active_essay_id: null,
+    essay_title: "",
+    essay_question: "",
+    phase: "",
+    referencing_style: "",
+    referencing_style_label: "",
+    read_only: false,
+    can_trash_archived: false,
+    trash_scope: "",
+    trash_state_sha256: "",
+    review_passed: null,
+    review_is_current: false,
+    manuscript_revision: null,
+    manuscript_sha_short: "",
+    review_sha_short: "",
+    empty_reason: "No essay projects found yet.",
+    decision_ai_audit: null,
+    ai_use_declaration: null,
+    projects: [],
+    counts: {
+      total: 0,
+      cited: 0,
+      planned: 0,
+      unused: 0,
+      retracted: 0,
+      missing_pdf: 0,
+    },
+    sources: [],
+    activity: null,
+  };
+
+  const draftStateSec2 = {
+    schema_version: 1,
+    active_essay_id: "URB7010-1",
+    essay_title: "Urban Climate Interventions",
+    essay_title_subtitle: "",
+    referencing_style: "harvard_ctr",
+    phase: "VERIFY_AND_REVISE",
+    ui_language: "en",
+    read_only: false,
+    ir_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    draft_version: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    total_word_count: 420,
+    selected_section_id: "sec-2",
+    selected_section_word_count: 210,
+    review_state: "flagged",
+    draft_approved_for_compile: false,
+    total_note_count: 1,
+    reviewer_note_count: 1,
+    decision_note_count: 0,
+    filter_mode: "section",
+    query: "",
+    truncated: false,
+    advisories: [],
+    sections: draftState.sections,
+    paragraphs: [
+      {
+        section_id: "sec-2",
+        section_index: 2,
+        section_heading: "Transit Policy",
+        paragraph_index: 1,
+        sentences: [
+          {
+            section_id: "sec-2",
+            section_index: 2,
+            section_heading: "Transit Policy",
+            sentence_id: "s3",
+            paragraph_index: 1,
+            sentence_index: 1,
+            prose_text:
+              "Dedicated rail and bus corridors curb commuter car dependency across outer rings.",
+            display_text:
+              "Dedicated rail and bus corridors curb commuter car dependency across outer rings (Patel, 2023, p. 45).",
+            citation_summary: "(Patel, 2023, p. 45)",
+            citations: [
+              {
+                source_id: "S2",
+                formatted: "(Patel, 2023, p. 45)",
+                page: "45",
+                title: "Transit Density and Emissions",
+                summary: "Rail corridors reduce car trips.",
+                excerpt: "Higher rail access correlates with lower car trips.",
+                pdf_page_index: null,
+                pdf_total_pages: null,
+              },
+            ],
+            origin: "assistant",
+            notes: [],
+          },
+        ],
+      },
+    ],
+  };
+
+  return {
+    sourcesState,
+    archivedSourcesState,
+    emptySourcesState,
+    writingSheetState,
+    draftState,
+    draftStateSec2,
+  };
 }
 
 function escapeJsonForScript(data) {
@@ -628,7 +785,24 @@ function buildHostHtml(fixtures) {
         const fixtures = JSON.parse(document.getElementById("host-fixtures").textContent);
         let initialized = false;
         let currentTheme = "light";
+        let emptyMode = false;
+        let archivedTrashed = false;
+        let editCounter = 0;
         const cspViolations = [];
+        const toolCalls = [];
+        let liveWritingSheet = JSON.parse(JSON.stringify(fixtures.writingSheetState));
+        let liveDraftSec1 = JSON.parse(JSON.stringify(fixtures.draftState));
+        let liveDraftSec2 = JSON.parse(JSON.stringify(fixtures.draftStateSec2));
+
+        function resetRuntimeState() {
+          emptyMode = false;
+          archivedTrashed = false;
+          editCounter = 0;
+          toolCalls.length = 0;
+          liveWritingSheet = JSON.parse(JSON.stringify(fixtures.writingSheetState));
+          liveDraftSec1 = JSON.parse(JSON.stringify(fixtures.draftState));
+          liveDraftSec2 = JSON.parse(JSON.stringify(fixtures.draftStateSec2));
+        }
 
         frame.addEventListener("load", () => {
           const doc = frame.contentDocument;
@@ -645,23 +819,170 @@ function buildHostHtml(fixtures) {
           }
         }
 
-        function handleToolCall(name, args) {
-          if (name === "essay_ui_sources_state") {
-            return { isError: false, structuredContent: fixtures.sourcesState };
+        function currentProjects() {
+          if (archivedTrashed) {
+            return fixtures.sourcesState.projects.filter((p) => p.essay_id !== "ARC7020-1");
           }
-          if (name === "essay_ui_writing_sheet") {
-            if (args && args.action === "skip") {
+          return fixtures.sourcesState.projects;
+        }
+
+        function handleToolCall(name, args) {
+          const safeArgs = args && typeof args === "object" ? args : {};
+          toolCalls.push({ name, args: safeArgs });
+          if (name === "essay_ui_sources_state") {
+            if (emptyMode) {
+              return { isError: false, structuredContent: fixtures.emptySourcesState };
+            }
+            if (safeArgs.essay_id === "ARC7020-1" && !archivedTrashed) {
               return {
                 isError: false,
-                structuredContent: Object.assign({}, fixtures.writingSheetState, {
-                  writing_sheet_status: "skipped",
+                structuredContent: Object.assign({}, fixtures.archivedSourcesState, {
+                  projects: currentProjects(),
                 }),
               };
             }
-            return { isError: false, structuredContent: fixtures.writingSheetState };
+            return {
+              isError: false,
+              structuredContent: Object.assign({}, fixtures.sourcesState, {
+                projects: currentProjects(),
+              }),
+            };
+          }
+          if (name === "essay_ui_writing_sheet") {
+            if (emptyMode) {
+              return {
+                isError: false,
+                structuredContent: Object.assign({}, fixtures.writingSheetState, {
+                  active_essay_id: null,
+                  essay_title: "",
+                  phase: "",
+                  plan_approved: false,
+                  can_edit: false,
+                  saved_note_count: 0,
+                  total_note_words: 0,
+                  points: [],
+                  empty_reason: "No essay projects found yet.",
+                }),
+              };
+            }
+            if (safeArgs.action === "skip") {
+              liveWritingSheet = Object.assign({}, liveWritingSheet, {
+                writing_sheet_status: "skipped",
+              });
+              return { isError: false, structuredContent: liveWritingSheet };
+            }
+            if (safeArgs.action === "save" || safeArgs.action === "autosave") {
+              const incoming = Array.isArray(safeArgs.notes) ? safeArgs.notes : [];
+              const bySec = new Map(
+                incoming.map((n) => [String(n.section_id || ""), String(n.text || "")]),
+              );
+              let savedCount = 0;
+              let totalWords = 0;
+              const nextPoints = liveWritingSheet.points.map((pt) => {
+                const txt = bySec.has(pt.section_id) ? bySec.get(pt.section_id) : pt.note_text;
+                const wc = txt.trim() ? txt.trim().split(/\s+/).length : 0;
+                if (wc > 0) savedCount += 1;
+                totalWords += wc;
+                return Object.assign({}, pt, { note_text: txt, word_count: wc });
+              });
+              liveWritingSheet = Object.assign({}, liveWritingSheet, {
+                points: nextPoints,
+                saved_note_count: savedCount,
+                total_note_words: totalWords,
+                writing_sheet_status:
+                  safeArgs.action === "save" ? "imported" : liveWritingSheet.writing_sheet_status,
+              });
+              return { isError: false, structuredContent: liveWritingSheet };
+            }
+            return { isError: false, structuredContent: liveWritingSheet };
           }
           if (name === "essay_ui_draft_state") {
-            return { isError: false, structuredContent: fixtures.draftState };
+            if (emptyMode) {
+              return {
+                isError: false,
+                structuredContent: Object.assign({}, fixtures.draftState, {
+                  active_essay_id: null,
+                  essay_title: "",
+                  phase: "",
+                  ir_sha256: "",
+                  draft_version: "",
+                  total_word_count: 0,
+                  selected_section_id: null,
+                  selected_section_word_count: 0,
+                  total_note_count: 0,
+                  reviewer_note_count: 0,
+                  decision_note_count: 0,
+                  sections: [],
+                  paragraphs: [],
+                }),
+              };
+            }
+            if (safeArgs.section_id === "sec-2") {
+              return { isError: false, structuredContent: liveDraftSec2 };
+            }
+            return { isError: false, structuredContent: liveDraftSec1 };
+          }
+          if (name === "essay_ui_draft_edit_sentence") {
+            editCounter += 1;
+            const nextSha = String(editCounter).padStart(64, "c");
+            const targetSec = safeArgs.section_id === "sec-2" ? liveDraftSec2 : liveDraftSec1;
+            const nextParas = targetSec.paragraphs.map((para) =>
+              Object.assign({}, para, {
+                sentences: para.sentences.map((sent) => {
+                  if (sent.sentence_id !== safeArgs.sentence_id) return sent;
+                  const newProse = String(safeArgs.text || sent.prose_text);
+                  const displayText = sent.citation_summary
+                    ? newProse.replace(/\.$/, "") + " " + sent.citation_summary + "."
+                    : newProse;
+                  return Object.assign({}, sent, {
+                    prose_text: newProse,
+                    display_text: displayText,
+                    origin: "student",
+                  });
+                }),
+              }),
+            );
+            const updated = Object.assign({}, targetSec, {
+              ir_sha256: nextSha,
+              draft_version: nextSha,
+              paragraphs: nextParas,
+            });
+            if (safeArgs.section_id === "sec-2") {
+              liveDraftSec2 = updated;
+            } else {
+              liveDraftSec1 = updated;
+            }
+            return { isError: false, structuredContent: updated };
+          }
+          if (name === "essay_ui_delete_archived") {
+            if (
+              safeArgs.essay_id === "ARC7020-1" &&
+              safeArgs.expected_state_sha256 === fixtures.archivedSourcesState.trash_state_sha256
+            ) {
+              archivedTrashed = true;
+              return {
+                isError: false,
+                structuredContent: {
+                  ok: true,
+                  summary: "Moved archived essay ARC7020-1 to the Trash.",
+                  data: {
+                    trashed: true,
+                    canceled: false,
+                    scope: "module",
+                    module: "ARC7020",
+                    essay_id: "ARC7020-1",
+                  },
+                },
+              };
+            }
+            return {
+              isError: true,
+              structuredContent: {
+                ok: false,
+                error_code: "stale-trash-state",
+                summary: "Saved data changed before it could be moved to Trash.",
+              },
+            };
           }
           return { isError: false, structuredContent: {} };
         }
@@ -710,6 +1031,11 @@ function buildHostHtml(fixtures) {
           isInitialized: () => initialized,
           getTheme: () => currentTheme,
           getCspViolations: () => cspViolations.slice(),
+          getToolCalls: () => toolCalls.slice(),
+          setEmptyMode: (flag) => {
+            emptyMode = Boolean(flag);
+          },
+          resetRuntimeState,
           setTheme: (theme) => {
             currentTheme = theme;
             postToFrame({
@@ -1108,6 +1434,190 @@ async function checkWritingSheetSkipFlow(cdp, label) {
   );
 }
 
+async function checkWritingSheetSaveFlow(cdp, label) {
+  const noteText = "Shaded streets cut afternoon surface heat quickly in dense wards.";
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const ta = doc.querySelector('.ws-textarea[data-section-id="sec-1"]');
+      if (!ta) throw new Error("Missing Writing Sheet textarea for sec-1");
+      ta.value = ${JSON.stringify(noteText)};
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await clickInFrame(cdp, ".ws-action-bar .btn-primary");
+  await waitFor(
+    cdp,
+    `${label}: essay_ui_writing_sheet save called with typed note`,
+    `(() => {
+      const calls = window.__uiHost.getToolCalls();
+      return calls.some(
+        (c) =>
+          c.name === "essay_ui_writing_sheet" &&
+          c.args &&
+          c.args.action === "save" &&
+          Array.isArray(c.args.notes) &&
+          c.args.notes.some((n) => n.section_id === "sec-1" && String(n.text || "").includes("Shaded streets"))
+      );
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} (after Writing Sheet save)`);
+}
+
+async function checkDraftEditAndSectionSwitch(cdp, label) {
+  await clickInFrame(cdp, ".draft-sent-inline");
+  await waitFor(
+    cdp,
+    `${label}: Draft drawer opens for sentence edit`,
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer"))`,
+  );
+  await clickInFrame(cdp, "#draft-mode-edit");
+  await waitFor(
+    cdp,
+    `${label}: Edit textarea appears`,
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector(".draft-edit-textarea"))`,
+  );
+  const editedSentence = "Shaded urban canopies cut afternoon street temperatures sharply.";
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const ta = doc.querySelector(".draft-edit-textarea");
+      if (!ta) throw new Error("Missing .draft-edit-textarea");
+      ta.value = ${JSON.stringify(editedSentence)};
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await clickInFrame(cdp, ".draft-edit-footer .btn-primary");
+  await waitFor(
+    cdp,
+    `${label}: essay_ui_draft_edit_sentence persisted and rendered`,
+    `(() => {
+      const calls = window.__uiHost.getToolCalls();
+      const called = calls.some(
+        (c) =>
+          c.name === "essay_ui_draft_edit_sentence" &&
+          c.args &&
+          String(c.args.text || "").includes("Shaded urban canopies")
+      );
+      const doc = document.getElementById("app-frame").contentDocument;
+      const firstSent = doc.querySelector(".draft-sent-inline");
+      return Boolean(called && firstSent && firstSent.textContent.includes("Shaded urban canopies"));
+    })()`,
+  );
+  await pressEscape(cdp);
+  await waitFor(
+    cdp,
+    `${label}: Escape closes Draft drawer after edit`,
+    `!document.getElementById("app-frame").contentDocument.querySelector(".draft-drawer")`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const sel = doc.getElementById("draft-section-select");
+      if (!sel) throw new Error("Missing #draft-section-select");
+      sel.value = "sec-2";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`,
+  );
+  await waitFor(
+    cdp,
+    `${label}: Draft switches to sec-2 via essay_ui_draft_state`,
+    `(() => {
+      const calls = window.__uiHost.getToolCalls();
+      const called = calls.some(
+        (c) => c.name === "essay_ui_draft_state" && c.args && c.args.section_id === "sec-2"
+      );
+      const doc = document.getElementById("app-frame").contentDocument;
+      const body = doc.querySelector(".draft-para-card");
+      return Boolean(called && body && body.textContent.includes("Dedicated rail and bus corridors"));
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} (after Draft section switch)`);
+}
+
+async function checkArchivedTrashFlow(cdp, label) {
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const sel = doc.getElementById("project-select");
+      if (!sel) throw new Error("Missing #project-select");
+      sel.value = "ARC7020";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`,
+  );
+  await waitFor(
+    cdp,
+    `${label}: Archived project loads with Move to Trash button`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector(".btn-trash-archived");
+      return Boolean(btn && btn.getBoundingClientRect().width > 0);
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Archived view]`);
+
+  await clickInFrame(cdp, ".btn-trash-archived");
+  await waitFor(
+    cdp,
+    `${label}: #trash-confirm-strip opens`,
+    `Boolean(document.getElementById("app-frame").contentDocument.getElementById("trash-confirm-strip"))`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Trash confirm strip]`);
+
+  await clickInFrame(cdp, ".btn-trash-confirm");
+  await waitFor(
+    cdp,
+    `${label}: essay_ui_delete_archived called and UI transitions back to URB7010`,
+    `(() => {
+      const calls = window.__uiHost.getToolCalls();
+      const called = calls.some(
+        (c) =>
+          c.name === "essay_ui_delete_archived" &&
+          c.args &&
+          c.args.essay_id === "ARC7020-1" &&
+          /^[0-9a-f]{64}$/.test(String(c.args.expected_state_sha256 || ""))
+      );
+      const doc = document.getElementById("app-frame").contentDocument;
+      const sel = doc.getElementById("project-select");
+      return Boolean(called && sel && sel.value === "URB7010" && !doc.getElementById("trash-confirm-strip"));
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Post-trash]`);
+}
+
+async function checkEmptyStateFlow(cdp, label) {
+  await evalValue(cdp, "window.__uiHost.setEmptyMode(true)");
+  await clickInFrame(cdp, "#refresh-btn");
+  await waitFor(
+    cdp,
+    `${label}: Empty state renders cleanly`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const empty = doc.querySelector(".empty-state");
+      const sel = doc.getElementById("project-select");
+      return Boolean(empty && empty.getBoundingClientRect().height > 0 && sel && sel.disabled);
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Empty state]`);
+
+  await evalValue(cdp, "window.__uiHost.resetRuntimeState()");
+  await clickInFrame(cdp, "#refresh-btn");
+  await waitFor(
+    cdp,
+    `${label}: Active state restored after empty state check`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const sel = doc.getElementById("project-select");
+      return Boolean(sel && !sel.disabled && sel.value === "URB7010");
+    })()`,
+  );
+}
+
 async function checkDraftInlineCitationAndDrawer(cdp, viewport, label) {
   await evalValue(
     cdp,
@@ -1310,9 +1820,14 @@ async function runMatrix(cdp, url) {
 
       await assertTabRendered(cdp, "tab-writing-sheet", ".ws-card", `${label} [Writing Sheet]`);
       await checkWritingSheetSkipFlow(cdp, `${label} [Writing Sheet]`);
+      await checkWritingSheetSaveFlow(cdp, `${label} [Writing Sheet]`);
 
       await assertTabRendered(cdp, "tab-draft", ".draft-para-card", `${label} [Draft]`);
       await checkDraftInlineCitationAndDrawer(cdp, viewport, `${label} [Draft]`);
+      await checkDraftEditAndSectionSwitch(cdp, `${label} [Draft]`);
+
+      await checkArchivedTrashFlow(cdp, `${label} [Archived Trash]`);
+      await checkEmptyStateFlow(cdp, `${label} [Empty State]`);
 
       const cspViolations = await evalValue(cdp, "window.__uiHost.getCspViolations()");
       assert.deepEqual(cspViolations, [], `${label}: CSP violations detected`);
@@ -1361,6 +1876,11 @@ async function removeTempDir(dir) {
 }
 
 async function main() {
+  if (process.argv.includes("--dump-fixtures")) {
+    process.stdout.write(`${JSON.stringify(makeFixtures())}\n`);
+    return;
+  }
+
   const browserBin = findBrowserBinary();
   if (!browserBin) {
     const message = "No Chrome/Chromium binary found (set UI_BROWSER_BIN or install Chrome/Chromium).";

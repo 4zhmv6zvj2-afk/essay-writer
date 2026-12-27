@@ -56,7 +56,16 @@ FAST_STEPS = (
     "pin_audit",
     "pytest",
 )
-FULL_STEPS = FAST_STEPS + ("dsh_node", "js_typecheck", "sdist")
+FULL_STEPS = FAST_STEPS + ("dsh_node", "js_typecheck", "ui_browser", "sdist")
+E2E_BUCKETS = (
+    "lifecycle",
+    "elicitation",
+    "ui_app",
+    "archive_recovery",
+    "student_files",
+)
+E2E_STEPS = ("contract", "e2e")
+E2E_TARGET = "tests/test_vnext_stdio_e2e.py"
 COVERAGE_ARGS = (
     "--cov=essay_writer",
     "--cov=camp_cite",
@@ -154,6 +163,167 @@ def stamp_problems(
     return problems
 
 
+def _parse_only_buckets(raw: str | None) -> tuple[tuple[str, ...] | None, str | None]:
+    if raw is None:
+        return None, None
+    tokens = [part.strip() for part in raw.split(",") if part.strip()]
+    if not tokens:
+        valid = ", ".join(E2E_BUCKETS)
+        return None, f"--only requires at least one bucket name; valid buckets: {valid}"
+    unknown = [tok for tok in tokens if tok not in E2E_BUCKETS]
+    if unknown:
+        valid = ", ".join(E2E_BUCKETS)
+        return None, f"unknown --only bucket(s): {', '.join(unknown)}; valid buckets: {valid}"
+    return tuple(dict.fromkeys(tokens)), None
+
+
+def _verify_stamp_mode(root: Path, target_sha: str, *, as_json: bool, started: float) -> int:
+    resolved_sha = target_sha.strip() or (head(root) or "")
+    if not resolved_sha:
+        return _finish(
+            2,
+            ["could not resolve commit SHA for --verify-stamp"],
+            as_json,
+            "verify-stamp",
+            {},
+            started,
+        )
+    directory = git_dir(root)
+    if directory is None:
+        return _finish(2, ["could not find git dir"], as_json, "verify-stamp", {}, started)
+    stamp_path = directory / STAMP_NAME
+    if not stamp_path.is_file():
+        return _finish(
+            1,
+            ["no gate stamp found; run `python tools/run_gates.py --full` first"],
+            as_json,
+            "verify-stamp",
+            {"stamp": "fail"},
+            started,
+            failed="stamp",
+        )
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return _finish(
+            1,
+            [f"gate stamp could not be read: {exc}"],
+            as_json,
+            "verify-stamp",
+            {"stamp": "fail"},
+            started,
+            failed="stamp",
+        )
+    status, porcelain = command(["git", "status", "--porcelain"], cwd=root)
+    if status != 0:
+        return _finish(
+            2,
+            ["could not read git status", porcelain.rstrip()],
+            as_json,
+            "verify-stamp",
+            {},
+            started,
+        )
+    try:
+        versions = current_versions()
+    except RuntimeError as exc:
+        return _finish(
+            2, [f"could not read tool versions: {exc}"], as_json, "verify-stamp", {}, started
+        )
+    problems = stamp_problems(
+        stamp,
+        head=resolved_sha,
+        dirty=bool(porcelain.strip()),
+        now=now(),
+        versions=versions,
+    )
+    if problems:
+        return _finish(
+            1,
+            problems,
+            as_json,
+            "verify-stamp",
+            {"stamp": "fail"},
+            started,
+            failed="stamp",
+        )
+    return _finish(
+        0,
+        [f"gate stamp valid for {resolved_sha}"],
+        as_json,
+        "verify-stamp",
+        {"stamp": "pass"},
+        started,
+    )
+
+
+def _run_e2e_step(name: str, root: Path, *, buckets: tuple[str, ...] | None) -> tuple[int, str]:
+    if name == "contract":
+        return command(
+            [sys.executable, "-m", "pytest", "-m", "contract", "-q"],
+            cwd=root,
+            env=_child_env(skip_subprocess_lint=True),
+        )
+    e2e_args = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        *_pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None),
+        E2E_TARGET,
+    ]
+    if buckets:
+        expr = " or ".join(f"test_e2e_bucket_{bucket}" for bucket in buckets)
+        e2e_args.extend(["-k", expr])
+    return command(
+        e2e_args,
+        cwd=root,
+        env=_child_env(skip_subprocess_lint=True),
+    )
+
+
+def _run_e2e_mode(
+    root: Path,
+    *,
+    allow_dirty: bool,
+    as_json: bool,
+    buckets: tuple[str, ...] | None,
+    started: float,
+) -> int:
+    status, porcelain = command(["git", "status", "--porcelain"], cwd=root)
+    if status != 0:
+        return _finish(
+            2, ["could not read git status", porcelain.rstrip()], as_json, "e2e", {}, started
+        )
+    dirty = bool(porcelain.strip())
+    if dirty and not allow_dirty:
+        return _finish(
+            1,
+            ["clean fail 0.0s", "git status --porcelain is not empty", porcelain.rstrip()],
+            as_json,
+            "e2e",
+            {"clean": "fail"},
+            started,
+            failed="clean",
+        )
+    results: dict[str, str] = {}
+    for name in E2E_STEPS:
+        step_started = time.perf_counter()
+        code, output = _run_e2e_step(name, root, buckets=buckets)
+        elapsed = time.perf_counter() - step_started
+        state = "pass" if code == 0 else "fail"
+        results[name] = state
+        _say(f"{name} {state} {elapsed:.1f}s", as_json)
+        if code != 0:
+            tail = _tail(output)
+            lines = [tail] if tail else []
+            lines.append(f"gate failed at {name} after {time.perf_counter() - started:.1f}s")
+            return _finish(1, lines, as_json, "e2e", results, started, failed=name, tail=tail)
+    suffix = f" ({','.join(buckets)})" if buckets else ""
+    line = f"gate e2e{suffix} passed in {time.perf_counter() - started:.1f}s"
+    return _finish(0, [line], as_json, "e2e", results, started)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -164,6 +334,24 @@ def main(argv: list[str] | None = None) -> int:
             "(UI browser checks stay CI-only)"
         ),
     )
+    parser.add_argument(
+        "--e2e",
+        action="store_true",
+        help="run contract checks and live-stdio E2E buckets without overwriting the release stamp",
+    )
+    parser.add_argument(
+        "--only",
+        default=None,
+        help=(f"comma-separated E2E buckets to run with --e2e (valid: {', '.join(E2E_BUCKETS)})"),
+    )
+    parser.add_argument(
+        "--verify-stamp",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SHA",
+        help="verify a fresh full gate stamp exists for SHA (defaults to HEAD) and exit",
+    )
     parser.add_argument("--json", action="store_true", help="print the machine-readable result")
     parser.add_argument(
         "--allow-dirty",
@@ -172,16 +360,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     started = time.perf_counter()
-    mode = "full" if args.full else "fast"
+    mode = "e2e" if args.e2e else ("full" if args.full else "fast")
 
     # The package targets 3.12, and an older interpreter still has to refuse
     # before it tries to import a syntax or stdlib feature it does not have.
     if sys.version_info < (3, 12):  # noqa: UP036
         return _finish(2, ["run_gates needs Python 3.12 or newer"], args.json, mode, {}, started)
 
+    if args.full and args.e2e:
+        return _finish(2, ["--full and --e2e cannot be combined"], args.json, mode, {}, started)
+    if args.only is not None and not args.e2e:
+        return _finish(2, ["--only requires --e2e"], args.json, mode, {}, started)
+    selected_buckets, only_error = _parse_only_buckets(args.only)
+    if only_error is not None:
+        return _finish(2, [only_error], args.json, mode, {}, started)
+
     root, root_error = repo_root()
     if root is None:
         return _finish(2, [root_error], args.json, mode, {}, started)
+
+    if args.verify_stamp is not None:
+        return _verify_stamp_mode(root, args.verify_stamp, as_json=args.json, started=started)
+
+    if args.e2e:
+        return _run_e2e_mode(
+            root,
+            allow_dirty=args.allow_dirty,
+            as_json=args.json,
+            buckets=selected_buckets,
+            started=started,
+        )
 
     if args.full and (
         importlib.util.find_spec("coverage") is None
@@ -252,6 +460,8 @@ def _run_step(
         return _run_dsh_node(root)
     if name == "js_typecheck":
         return _run_js_typecheck(root)
+    if name == "ui_browser":
+        return _run_ui_browser(root)
     if name == "sdist":
         return _run_sdist(root)
     if name == "ruff":
@@ -312,6 +522,16 @@ def _run_dsh_node(root: Path) -> tuple[int, str]:
         ["node", "--test", "tests/dsh_bridge.test.mjs", "tests/dsh_launcher.test.mjs"],
         cwd=root,
         env=_child_env(),
+    )
+
+
+def _run_ui_browser(root: Path) -> tuple[int, str]:
+    env = _child_env()
+    env["ESSAY_WRITER_REQUIRE_UI_BROWSER"] = "1"
+    return command(
+        ["node", "ui/sources/browser_test.mjs"],
+        cwd=root,
+        env=env,
     )
 
 
