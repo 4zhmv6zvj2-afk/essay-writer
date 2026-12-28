@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Decision-audit constant cleanup**: removed the unused `CLAIM_MIN_PASSAGE_CHARS` and `PLAN_MIN_EXCERPT_CHARS` floor constants (the live floors are the `400` passage budget in `CLAIM_SHRINK_BUDGETS` and the `300` excerpt budget in `PLAN_SHRINK_BUDGETS`), pruned narrating comments in `plan_audit.py` (ceiling `591 -> 585`), and updated `docs/verification-methodology.md` to describe those floors without naming the deleted constants. No audit behaviour, version, tag, or release change.
+
 ## 0.21.0 — 2026-12-28
 
 - **Camp Cite client form schema v2 (`contracts/camp-cite-schema.json`)**: bumped `schemaVersion` from `1` to `2`, added `"boolean"` to `ALLOWED_FIELD_KINDS` in `tools/check_client_contracts.py`, and exposed 11 additional *Cite Them Right* (13th ed.) / `SourceCard` fields (`translated_title`, `collection_title`, `article_number`, `conference_date`, `ctr_section`, `original_language`, `reprint_note`, `medium`, `recipient`, `description`, `in_text_only`) across matching source types while keeping `desktop-compat.json` runtime inputs unchanged.

@@ -71,7 +71,6 @@ _lookup_page_visual_entry = _multimodal.lookup_page_visual_entry
 _scrub_preceding_sentence = _multimodal.scrub_preceding_sentence
 _status_for_missing_answer = _multimodal.status_for_missing_answer
 
-CLAIM_MIN_PASSAGE_CHARS: Final[int] = 400
 CLAIM_GROUNDING_WALL_CLOCK_SECONDS: Final[float] = 25.0
 REVERSAL_PROMOTION_THRESHOLD: Final[float] = 0.70
 
