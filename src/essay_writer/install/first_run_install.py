@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from essay_writer.install import camp_cite_bin as _camp_cite_bin
 from essay_writer.install import first_run_host, host_env, mac_handoff, subprocess_helpers
 from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import (
@@ -727,6 +728,7 @@ def install_uploaded_copy(
     upload_sha256: str | None = None,
     path_exposer: Callable[[], str | None] | None = None,
     include_user: bool = True,
+    camp_cite_installer: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Unpack an uploaded zip, then install the hash-pinned project.
 
@@ -935,13 +937,8 @@ def install_uploaded_copy(
     unpack_parent = install_folder(dest) if unpacked else None
     expected_version = _project_version(root)
     if pip_runner is None:
-        # The running process still holds the package it started with. Ask a
-        # fresh interpreter what is installed now, so an update that did not
-        # replace the old copy fails loudly instead of reporting success.
         health_check = _health_summary(subprocess_helpers.installed_health_report())
     else:
-        # An injected runner simulates the install, so there is no new package
-        # to probe. Keep the in-process check the caller can fake.
         health_check = install_self_check()
     if not health_check.get("ok"):
         return fail(
@@ -994,6 +991,9 @@ def install_uploaded_copy(
         "prompt_present": prompt_present,
         "writer_command": launch,
         "grok_cli": grok_cli,
+        "camp_cite_cli": _camp_cite_bin.ensure_for_install(
+            installer=camp_cite_installer, skip_network=pip_runner is not None
+        ),
         "mcp": build_mcp,
         "build_mcp": build_mcp,
         "health_check": health_check,

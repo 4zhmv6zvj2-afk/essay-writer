@@ -14,7 +14,11 @@ import zipfile
 from pathlib import Path
 from typing import Any, Final
 
-MAC_SYSTEM_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+from camp_cite._path_security import (
+    MAC_SYSTEM_ROOT_SYMLINK_NAMES as MAC_SYSTEM_ROOT_SYMLINK_NAMES,
+)
+from camp_cite._path_security import first_disallowed_symlink
+
 MAX_DOCX_RELS_BYTES: Final[int] = 1 * 1024 * 1024
 MAX_DOCX_RELS_ENTRIES: Final[int] = 5_000
 MAX_DOCX_REL_TARGET_LEN: Final[int] = 2_048
@@ -78,34 +82,18 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
-def _walk_and_reject_symlinks(start: Path, refusal_cls: type[Exception]) -> None:
-    cur = start
-    while True:
-        is_os_root_link = (
-            cur.is_absolute()
-            and cur.parent == cur.parent.parent
-            and cur.name in MAC_SYSTEM_ROOT_SYMLINK_NAMES
-        )
-        if _is_link(cur) and not is_os_root_link:
-            raise refusal_cls(
-                "symlink-refused",
-                "Linked files or shortcuts cannot be opened or written for safety.",
-                "Move or copy the Word file into a regular folder and try again.",
-            )
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-
-
 def reject_symlink_chain(path: Path, refusal_cls: type[Exception]) -> None:
     """Reject symlinks on ``path``, relative components, and cwd/absolute ancestors.
 
-    Only macOS system root symlinks (``/tmp``, ``/var``, ``/etc``) are exempted;
-    relative directories of the same name (such as ``./tmp``) are always refused.
+    Only OS-managed ancestor links (such as macOS ``/tmp``, ``/var``, ``/etc``)
+    are exempted; relative directories of the same name are always refused.
     """
-    _walk_and_reject_symlinks(path, refusal_cls)
-    if not path.is_absolute():
-        _walk_and_reject_symlinks(Path.cwd(), refusal_cls)
+    if first_disallowed_symlink(path, is_link_fn=_is_link) is not None:
+        raise refusal_cls(
+            "symlink-refused",
+            "Linked files or shortcuts cannot be opened or written for safety.",
+            "Move or copy the Word file into a regular folder and try again.",
+        )
 
 
 def validate_and_normalize_zip_member_name(

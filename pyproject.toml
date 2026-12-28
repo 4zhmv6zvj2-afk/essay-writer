@@ -21,7 +21,7 @@ classifiers = [
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY.md", "LICENSES/*"]
 dependencies = [
   "mcp==2.3.0",
   "pypdfium2==5.15.2",

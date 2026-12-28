@@ -180,6 +180,26 @@ jobs:
           # editable install below needs with --no-build-isolation.
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
+      - name: Cache camp-cite-cli binary
+        if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+      - name: Ensure verified camp-cite-cli binary
+        if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
+        run: |
+          python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(f"Verified camp-cite-cli at {res['path']}")
+          PY
       # Coverage (branch = true) is measured once, on Python 3.15 using native
       # PEP 669 sys.monitoring branch coverage so the number is comparable
       # between runs without 3.12's ctrace fallback overhead. The floor is 83
@@ -268,7 +288,9 @@ jobs:
                 src/essay_writer/install/mac_handoff.py|\
                 src/essay_writer/install/mac_keys_dialog.py|\
                 src/essay_writer/install/quarantine.py|\
+                src/essay_writer/install/camp_cite_bin.py|\
                 src/essay_writer/install/antigravity_plugin.py|\
+                src/camp_cite/styles/harvard_ctr/*|\
                 src/essay_writer/engine/ui_delete_archived.py|\
                 src/essay_writer/workspace/known_paths.py|\
                 src/essay_writer/workspace/vnext_projects.py|\
@@ -430,6 +452,28 @@ jobs:
           # editable install below needs with --no-build-isolation.
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
+      - name: Cache camp-cite-cli binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+      - name: Ensure verified camp-cite-cli binary
+        run: |
+          set -euo pipefail
+          cli_path=$(python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(res["path"])
+          PY
+          )
+          codesign --verify "$cli_path"
+          echo "Verified camp-cite-cli and codesign at $cli_path"
       - name: Pytest
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
@@ -474,6 +518,25 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
+      - name: Cache camp-cite-cli binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+      - name: Ensure verified camp-cite-cli binary
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(f"Verified camp-cite-cli at {res['path']}")
+          PY
       - name: Pytest (standalone packages)
         if: matrix.shard == 1
         env:

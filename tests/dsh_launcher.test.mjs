@@ -3220,3 +3220,70 @@ test("cleanupOldRuntimeVersions defaults to keepPrevious=2, preserves preserveDi
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("prefetchCampCiteCli is fail-soft on offline/errors, never writes stdout, and returns parsed verified status", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-camp-cite-prefetch-"));
+  const stdoutChunks = [];
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = /** @type {any} */ ((chunk) => {
+    stdoutChunks.push(String(chunk));
+    return true;
+  });
+  try {
+    const runtimeRoot = path.join(dir, "runtime");
+    await mkdir(runtimeRoot, { mode: 0o700 });
+    const env = launcher.buildBootstrapEnv({}, "darwin");
+
+    const okResult = await launcher.prefetchCampCiteCli("/fake/python", runtimeRoot, env, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ ((_cmd, args) => {
+        assert.equal(args[0], "-P");
+        assert.equal(args[1], "-c");
+        assert.equal(args[2], launcher.CAMP_CITE_PREFETCH_CODE);
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ ok: true, status: "verified", message: "camp-cite-cli verified" }) + "\n",
+        });
+      }),
+    });
+    assert.equal(okResult.ok, true);
+    assert.equal(okResult.status, "verified");
+
+    let stderrBuf = "";
+    const offlineResult = await launcher.prefetchCampCiteCli("/fake/python", runtimeRoot, env, {
+      platform: "darwin",
+      stderrWrite: (s) => {
+        stderrBuf += s;
+      },
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stdout:
+            JSON.stringify({
+              ok: false,
+              status: "error",
+              message: "Could not download camp-cite-cli v0.1.0: offline",
+            }) + "\n",
+        })),
+    });
+    assert.equal(offlineResult.ok, false);
+    assert.equal(offlineResult.status, "error");
+    assert.match(stderrBuf, /Warning: Could not download camp-cite-cli/);
+
+    let crashStderr = "";
+    const crashResult = await launcher.prefetchCampCiteCli("/fake/python", runtimeRoot, env, {
+      platform: "darwin",
+      stderrWrite: (s) => {
+        crashStderr += s;
+      },
+      spawnImpl: /** @type {any} */ (() => makeFakeChild({ code: 1, stderr: "network error" })),
+    });
+    assert.equal(crashResult.ok, false);
+    assert.equal(crashResult.status, "warning");
+    assert.match(crashStderr, /Startup will continue/);
+    assert.deepEqual(stdoutChunks, [], "prefetchCampCiteCli must never write to stdout");
+  } finally {
+    process.stdout.write = origStdoutWrite;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

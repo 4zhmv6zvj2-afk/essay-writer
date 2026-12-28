@@ -18,6 +18,7 @@ pytestmark = pytest.mark.contract
 ROOT = Path(__file__).parents[1] / "src" / "essay_writer"
 
 ALLOWED = {
+    "install/camp_cite_bin.py": "streamed hash-verified binary download to temp staging file, then atomic replace",
     "install/update.py": "downloaded installer body, not sequence state",
     "install/first_run_install.py": "archive extract into a new tree",
     "_vendor/python_mcp_bootstrap.py": "vendored pin file, not sequence state",

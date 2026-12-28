@@ -28,6 +28,7 @@ from essay_writer.research.resolvers import unpaywall_email
 from essay_writer.research.search import openalex_status
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace import setup_store
+from essay_writer.workspace.camp_cite_kernel import describe_lean_kernel_status
 from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
@@ -308,6 +309,7 @@ def build_health_report(
         "module_examples": list(MODULE_EXAMPLES),
         "programme": PROGRAMME,
         "referencing": referencing_record(),
+        "camp_cite_kernel": describe_lean_kernel_status(),
         "style": STYLE_ID,
         "word": "docx-only",
         "slack": "out",

@@ -31,9 +31,13 @@ from typing import IO, Any, BinaryIO, cast
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.vnext_health import health_read
-from essay_writer.install import first_run_install, host_env, subprocess_helpers
+from essay_writer.install import camp_cite_bin, first_run_install, host_env, subprocess_helpers
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
+from essay_writer.install.release_urls import (
+    GITHUB_RELEASE_ASSET_HOSTS,
+    validate_github_release_asset_url,
+)
 from essay_writer.research import safe_url
 from essay_writer.workspace.durable import (
     harden_private_dir,
@@ -67,13 +71,7 @@ CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 _VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 _PLAIN_VERSION = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 _API_HOSTS = frozenset({"api.github.com", "github.com"})
-_ASSET_HOSTS = frozenset(
-    {
-        "github.com",
-        "release-assets.githubusercontent.com",
-        "objects.githubusercontent.com",
-    }
-)
+_ASSET_HOSTS = GITHUB_RELEASE_ASSET_HOSTS
 
 
 class UpdateError(RuntimeError):
@@ -363,31 +361,11 @@ def _sum_for(text: str, name: str) -> str | None:
 
 def _checked_asset_url(url: str) -> str:
     """An https asset URL on a GitHub release host, or an UpdateError naming the host."""
-    try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port
-    except ValueError:
-        raise UpdateError("the release asset host is not allowed: missing host") from None
-    host = (parts.hostname or "").casefold().rstrip(".")
-    if "@" in parts.netloc:
-        raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
-    if port not in (None, 443):
-        raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
-    if parts.scheme != "https" or host not in _ASSET_HOSTS:
-        raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
-    if host == "github.com":
-        raw_path = parts.path
-        decoded_path = urllib.parse.unquote(raw_path)
-        expected_prefix = f"/{REPO}/releases/download/"
-        for candidate in (raw_path, decoded_path):
-            if (
-                not candidate.startswith(expected_prefix)
-                or "\\" in candidate
-                or "\x00" in candidate
-                or ".." in candidate.split("/")
-            ):
-                raise UpdateError(f"the release asset host is not allowed: {host}")
-    return url
+    return validate_github_release_asset_url(
+        url,
+        expected_path_prefix=f"/{REPO}/releases/download/",
+        host_error=lambda host: UpdateError(f"the release asset host is not allowed: {host}"),
+    )
 
 
 def _download(url: str, path: Path) -> None:
@@ -781,6 +759,7 @@ def apply_update(
     health_runner: Callable[[], dict[str, Any]] | None = None,
     antigravity_refresher: Callable[[], dict[str, Any] | None] | None = None,
     dsh_refresher: Callable[[], dict[str, Any] | None] | None = None,
+    camp_cite_refresher: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
@@ -924,25 +903,14 @@ def apply_update(
                         if requirements_done:
                             reason += ". The runtime dependencies were installed and were not rolled back."
 
-                        windows_file_lock = False
-                        if sys.platform == "win32":
-                            combined_output = "\n".join(
-                                str(report.get(key) or "") for key in ("stderr", "stdout")
-                            ).casefold()
-                            if any(
-                                marker in combined_output
-                                for marker in (
-                                    "winerror 5",
-                                    "winerror 32",
-                                    "access is denied",
-                                    "being used by another process",
-                                )
-                            ):
-                                windows_file_lock = True
-                                reason += (
-                                    " A running Essay Writer process may still have files open on Windows — "
-                                    "quit and reopen Antigravity (or your editor), then retry the update."
-                                )
+                        windows_file_lock = subprocess_helpers.windows_file_lock_in_pip_report(
+                            report
+                        )
+                        if windows_file_lock:
+                            reason += (
+                                " A running Essay Writer process may still have files open on Windows — "
+                                "quit and reopen Antigravity (or your editor), then retry the update."
+                            )
 
                         extra: dict[str, Any] = {"pip": steps}
                         if windows_file_lock:
@@ -1018,6 +986,9 @@ def apply_update(
         "signature_verified": verify_signature,
         "pip": steps,
         "health": health,
+        "camp_cite_cli": camp_cite_bin.ensure_for_update(
+            refresher=camp_cite_refresher, injected=(downloader, pip_runner)
+        ),
         "restart_required": True,
         "url": check["url"],
     }

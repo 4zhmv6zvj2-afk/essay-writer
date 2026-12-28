@@ -73,6 +73,9 @@ export const UV_RELEASES = Object.freeze({
 });
 export const SANITY_IMPORT_CODE =
   "import cryptography.hazmat.bindings._rust, lxml.etree, pydantic_core, pypdfium2, rpds, essay_writer, essay_writer.mcp.server_vnext";
+export const CAMP_CITE_PREFETCH_CODE =
+  "import json; from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli; print(json.dumps(ensure_camp_cite_cli()))";
+export const CAMP_CITE_PREFETCH_TIMEOUT_MS = 60_000;
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
 export const MAX_REDIRECTS = 3;
 export const LOCK_STALE_MS = 15 * 60 * 1000;
@@ -3333,6 +3336,88 @@ async function installRuntimeIntoVenv(params) {
 }
 
 /**
+ * Best-effort, cold-bootstrap-only fail-soft pre-fetch and SHA-256 verification of the
+ * pinned `camp-cite-cli` binary (bounded by a 60s default timeout). Invoked only inside
+ * the cold bootstrap path after the verified venv is created—never on the fast path.
+ * Captures child output to pipes, logs a plain-English warning to stderr/bootstrap.log
+ * if offline, timed out, or unsupported, and never writes to stdout or blocks startup.
+ *
+ * @param {string} venvPython
+ * @param {string} runtimeRoot
+ * @param {Record<string, string>} bootstrapEnv
+ * @param {{
+ *   platform?: string,
+ *   getuid?: (() => number) | undefined,
+ *   spawnImpl?: typeof spawn,
+ *   stderrWrite?: (s: string) => void,
+ *   timeoutMs?: number,
+ * }} [options]
+ * @returns {Promise<{ ok: boolean, status: string, message: string }>}
+ */
+export async function prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
+  const timeoutMs = options.timeoutMs ?? CAMP_CITE_PREFETCH_TIMEOUT_MS;
+  try {
+    const res = await runCapturedProcess(venvPython, ["-P", "-c", CAMP_CITE_PREFETCH_CODE], {
+      cwd: runtimeRoot,
+      env: bootstrapEnv,
+      timeoutMs,
+      spawnImpl: options.spawnImpl,
+    });
+    if (res.timedOut || res.code !== 0) {
+      const detail = res.timedOut
+        ? `timed out after ${Math.round(timeoutMs / 1000)}s`
+        : (res.stderr || res.stdout).trim() || `exit ${res.code}`;
+      const message = `Warning: could not pre-fetch camp-cite-cli (${detail}). Startup will continue.`;
+      await logBootstrap(runtimeRoot, message, {
+        platform,
+        getuid,
+        stderrWrite: options.stderrWrite,
+      });
+      return { ok: false, status: "warning", message };
+    }
+    const lastLine = res.stdout
+      .trim()
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .pop();
+    if (!lastLine) {
+      return { ok: true, status: "verified", message: "camp-cite-cli pre-fetch completed." };
+    }
+    /** @type {unknown} */
+    const parsed = JSON.parse(lastLine);
+    if (isPlainObject(parsed)) {
+      const ok = parsed.ok === true;
+      const status = typeof parsed.status === "string" ? parsed.status : ok ? "verified" : "warning";
+      const message =
+        typeof parsed.message === "string" && parsed.message.trim()
+          ? parsed.message.trim()
+          : ok
+            ? "camp-cite-cli verified."
+            : "camp-cite-cli could not be verified.";
+      if (!ok) {
+        await logBootstrap(runtimeRoot, `Warning: ${message}`, {
+          platform,
+          getuid,
+          stderrWrite: options.stderrWrite,
+        });
+      }
+      return { ok, status, message };
+    }
+    return { ok: false, status: "warning", message: "Unexpected camp-cite-cli pre-fetch output." };
+  } catch (err) {
+    const message = `Warning: camp-cite-cli pre-fetch skipped (${errorMessage(err)}). Startup will continue.`;
+    await logBootstrap(runtimeRoot, message, {
+      platform,
+      getuid,
+      stderrWrite: options.stderrWrite,
+    });
+    return { ok: false, status: "warning", message };
+  }
+}
+
+/**
  * Full verified bootstrap-and-launch workflow.
  * Supports dependency injection for deterministic hermetic tests without weakening any guard.
  *
@@ -3603,6 +3688,13 @@ export async function bootstrapAndLaunch(options = {}) {
           );
         }
       }
+
+      await prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv, {
+        platform,
+        getuid,
+        spawnImpl: options.spawnImpl,
+        stderrWrite: options.stderrWrite,
+      });
 
       const readyPayload = {
         version: manifest.version,
