@@ -878,11 +878,6 @@
           "essay_id"
         ],
         "additionalProperties": true
-      },
-      "meta": {
-        "ui": {
-          "resourceUri": "$UI_SOURCES_URI"
-        }
       }
     },
     {

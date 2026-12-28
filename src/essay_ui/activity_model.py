@@ -26,16 +26,51 @@ from essay_ui._model_helpers import (
     raw_str as _str,
 )
 from essay_ui.activity_text import (
+    CHECK_STAGE_TITLES as _CHECK_STAGE_TITLES,
+)
+from essay_ui.activity_text import (
+    DELIVERABLE_LABELS as _DELIVERABLE_LABELS,
+)
+from essay_ui.activity_text import (
+    DRAFT_CHECK_LABELS as _DRAFT_CHECK_LABELS,
+)
+from essay_ui.activity_text import (
+    EARLY_MILESTONE_EVENTS as _EARLY_MILESTONE_EVENTS,
+)
+from essay_ui.activity_text import (
+    IGNORED_EVENTS as _IGNORED_EVENTS,
+)
+from essay_ui.activity_text import (
     MAX_TEXT_CHARS as _MAX_TEXT_CHARS,
 )
 from essay_ui.activity_text import (
     MAX_TITLE_CHARS as _MAX_TITLE_CHARS,
 )
 from essay_ui.activity_text import (
+    NODE_LABELS as _NODE_LABELS,
+)
+from essay_ui.activity_text import (
+    PLAN_CHECK_LABELS as _PLAN_CHECK_LABELS,
+)
+from essay_ui.activity_text import (
+    ROLE_META as _ROLE_META,
+)
+from essay_ui.activity_text import (
+    SIMPLE_YOU_EVENTS as _SIMPLE_YOU_EVENTS,
+)
+from essay_ui.activity_text import (
+    FlowNodeId,
+    RoleId,
+    Tone,
+)
+from essay_ui.activity_text import (
     humanize_blocker_code as _humanize_blocker_code,
 )
 from essay_ui.activity_text import (
     prettify_section_id as _prettify_section_id,
+)
+from essay_ui.activity_text import (
+    resolve_you_and_writer_statuses as _resolve_you_and_writer_statuses,
 )
 from essay_ui.activity_text import (
     sanitize_filename as _sanitize_filename,
@@ -49,9 +84,6 @@ from essay_ui.activity_text import (
 
 ACTIVITY_VIEW_SCHEMA_VERSION: Final[int] = 1
 
-RoleId = Literal["you", "writer", "fact_check", "reviewer"]
-FlowNodeId = Literal["you", "writer", "fact_check", "reviewer", "final"]
-Tone = Literal["neutral", "info", "ok", "warn", "danger"]
 ChangeSeverity = Literal["blocker", "advisory"]
 ClaimCheckStatus = Literal["Supported", "Advisory", "Needs revision"]
 
@@ -60,82 +92,6 @@ _MAX_CHANGES: Final[int] = 40
 _MAX_CLAIM_CHECKS: Final[int] = 40
 
 _ROLE_ORDER: Final[tuple[RoleId, ...]] = ("you", "writer", "fact_check", "reviewer")
-_ROLE_META: Final[dict[RoleId, tuple[str, str, str]]] = {
-    "you": ("You", "Your notes & approvals", "Final say · Approves plan & draft"),
-    "writer": ("Writer", "Researches & drafts your essay", "Drafts essay · Cannot self-approve"),
-    "fact_check": (
-        "Fact Check",
-        "Checks quotes, page numbers & references against your PDFs (no AI)",
-        "Automatic checks · No AI",
-    ),
-    "reviewer": (
-        "Independent Reviewer",
-        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
-        "Separate checker · Cannot edit",
-    ),
-}
-_NODE_LABELS: Final[dict[FlowNodeId, str]] = {
-    "you": "You",
-    "writer": "Writer",
-    "fact_check": "Fact Check",
-    "reviewer": "Independent Reviewer",
-    "final": "Final Word",
-}
-_DELIVERABLE_LABELS: Final[dict[str, str]] = {
-    "docx_path": "Final essay (.docx)",
-    "findings_path": "Review findings (.docx)",
-    "comments_path": "Comments copy (.docx)",
-    "track_changes_path": "Tracked changes (.docx)",
-}
-_IGNORED_EVENTS: Final[frozenset[str]] = frozenset(
-    {
-        "version_archived",
-        "profile_saved",
-        "profile_cleared",
-        "contract_saved",
-        "evidence_saved",
-        "claim_graph_saved",
-        "word_count_acknowledged",
-        "writing_sheet_status_updated",
-    }
-)
-_SIMPLE_YOU_EVENTS: Final[dict[str, tuple[str, str, str, str, Tone]]] = {
-    "writing_sheet_imported": (
-        "note",
-        "You shared your writing notes",
-        "Your own notes and points were saved for drafting.",
-        "Notes added",
-        "info",
-    ),
-    "writing_sheet_skipped": (
-        "note",
-        "You chose to skip the writing sheet",
-        "Moved straight to drafting with your approved essay plan.",
-        "Skipped",
-        "neutral",
-    ),
-    "tutor_comments_imported": (
-        "note",
-        "You shared tutor feedback",
-        "Tutor comments were saved for the next revision.",
-        "Feedback added",
-        "info",
-    ),
-    "file_uploaded": (
-        "note",
-        "You added a file",
-        "A new file was added to your essay folder.",
-        "File added",
-        "info",
-    ),
-    "rolled_forward": (
-        "roll",
-        "Started a new version from your previous draft",
-        "Created a fresh working version of your essay.",
-        "New version",
-        "info",
-    ),
-}
 
 
 def _nonneg_int(value: object) -> int | None:
@@ -252,25 +208,6 @@ class FinalWordReadiness:
         return dataclass_to_dict(self)
 
 
-_PLAN_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
-    "supports_claim": ("Supported", "ok"),
-    "partial_or_weak": ("Partial match", "warn"),
-    "weak_or_tangential": ("Partial match", "warn"),
-    "not_addressed": ("Not covered", "warn"),
-    "contradicts_claim": ("Contradicts paper", "danger"),
-}
-_DRAFT_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
-    "supported": ("Supported", "ok"),
-    "overclaims": ("Goes further than paper", "warn"),
-    "contradicted": ("Contradicts paper", "danger"),
-    "not_addressed": ("Not covered", "warn"),
-    "uncertain": ("Needs a closer look", "neutral"),
-}
-_CHECK_STAGE_TITLES: Final[dict[str, str]] = {
-    "plan_check": "Plan check",
-    "claim_check": "Claim check",
-    "pdf_page_check": "PDF page check",
-}
 _MAX_CHECK_ITEMS: Final[int] = 40
 _MAX_CHECK_COUNT: Final[int] = 10_000
 
@@ -745,6 +682,7 @@ class _TimelineAssembler:
         self.blocker_revs: set[int] = set()
         self.blocker_shas: set[str] = set()
         self.passed_fc_revs: set[int] = set()
+        self.seen_early_milestones: set[str] = set()
         self.saw_plan_approved = False
         self.saw_draft_approved = False
         self.saw_final_ready = False
@@ -934,6 +872,43 @@ class _TimelineAssembler:
             deliverables=delivs,
         )
 
+    def _emit_simple_provenance(self, ev_type: str, raw_summary: str, ts: str) -> bool:
+        if ev_type in _EARLY_MILESTONE_EVENTS:
+            if ev_type not in self.seen_early_milestones:
+                self.seen_early_milestones.add(ev_type)
+                prefix, kind, sender, recipient, title, summary, status_label, tone = (
+                    _EARLY_MILESTONE_EVENTS[ev_type]
+                )
+                self._emit(
+                    prefix,
+                    kind,
+                    sender,
+                    recipient,
+                    title,
+                    summary=summary,
+                    timestamp=ts,
+                    status_label=status_label,
+                    tone=tone,
+                )
+            return True
+        if ev_type in _SIMPLE_YOU_EVENTS:
+            prefix, title, fallback, status_label, tone = _SIMPLE_YOU_EVENTS[ev_type]
+            self._emit(
+                prefix,
+                "rolled_forward" if ev_type == "rolled_forward" else "student_note",
+                "you",
+                "writer",
+                title,
+                summary=fallback
+                if ev_type == "writing_sheet_skipped"
+                else (raw_summary or fallback),
+                timestamp=ts,
+                status_label=status_label,
+                tone=tone,
+            )
+            return True
+        return False
+
     def process_provenance(self, provenance_events: Sequence[Mapping[str, Any] | object]) -> None:
         for raw_ev in provenance_events:
             if (ev := _as_mapping(raw_ev)) is None:
@@ -944,6 +919,8 @@ class _TimelineAssembler:
             details = _as_mapping(ev.get("details")) or {}
             ts = _sanitize_student_text(ev.get("created_at"), max_chars=48)
             raw_summary = _sanitize_student_text(ev.get("summary"), max_chars=_MAX_TEXT_CHARS)
+            if self._emit_simple_provenance(ev_type, raw_summary, ts):
+                continue
             if ev_type == "plan_approved":
                 self.saw_plan_approved = True
                 self._emit(
@@ -956,21 +933,6 @@ class _TimelineAssembler:
                     timestamp=ts,
                     status_label="Plan approved",
                     tone="ok",
-                )
-            elif ev_type in _SIMPLE_YOU_EVENTS:
-                prefix, title, fallback, status_label, tone = _SIMPLE_YOU_EVENTS[ev_type]
-                self._emit(
-                    prefix,
-                    "rolled_forward" if ev_type == "rolled_forward" else "student_note",
-                    "you",
-                    "writer",
-                    title,
-                    summary=fallback
-                    if ev_type == "writing_sheet_skipped"
-                    else (raw_summary or fallback),
-                    timestamp=ts,
-                    status_label=status_label,
-                    tone=tone,
                 )
             elif ev_type == "manuscript_saved":
                 rev_num = _nonneg_int(details.get("revision")) or self.rev_index.rev_by_sha.get(
@@ -1146,6 +1108,22 @@ def _compute_readiness(
     )
 
 
+def _early_milestone_flags(
+    events: Sequence[ActivityTimelineEvent],
+) -> tuple[bool, bool, bool]:
+    has_brief_saved = False
+    has_plan_drafted = False
+    has_student_note = False
+    for ev in events:
+        if ev.kind == "brief_saved":
+            has_brief_saved = True
+        elif ev.kind == "plan_drafted":
+            has_plan_drafted = True
+        elif ev.sender_role == "you" and ev.kind not in ("plan_approved", "draft_approved"):
+            has_student_note = True
+    return has_brief_saved, has_plan_drafted, has_student_note
+
+
 def _build_edges_and_roles(
     events: list[ActivityTimelineEvent],
     *,
@@ -1172,10 +1150,14 @@ def _build_edges_and_roles(
         if (e.kind == "review_round" and e.recipient_role == "final") or e.kind == "final_ready"
     )
 
-    yw: tuple[str, Tone] = (
-        ("Plan approved", "ok")
-        if plan_approved
-        else (("Notes shared", "info") if you_ids else ("Waiting for plan", "neutral"))
+    has_brief_saved, has_plan_drafted, has_student_note = _early_milestone_flags(events)
+    yw, you_status, writer_status = _resolve_you_and_writer_statuses(
+        plan_approved=plan_approved,
+        draft_approved=draft_approved,
+        latest_draft_number=latest_draft_number,
+        has_brief_saved=has_brief_saved,
+        has_plan_drafted=has_plan_drafted,
+        has_student_note=has_student_note,
     )
     wf: tuple[str, Tone] = (
         (f"Draft {latest_draft_number}", "info")
@@ -1241,16 +1223,8 @@ def _build_edges_and_roles(
 
     # Reflect current approvals only so invalidated historical events never look active.
     role_status: dict[RoleId, tuple[str, Tone]] = {
-        "you": ("Draft approved", "ok")
-        if draft_approved
-        else (
-            ("Plan approved", "ok")
-            if plan_approved
-            else (("Notes added", "info") if counts["you"] > 0 else ("Ready to approve", "neutral"))
-        ),
-        "writer": (f"Draft {latest_draft_number} saved", "info")
-        if latest_draft_number is not None
-        else ("Waiting for plan", "neutral"),
+        "you": you_status,
+        "writer": writer_status,
         "fact_check": ("Issues found", "warn")
         if latest_fc is not None and latest_fc.kind == "fact_check_issues"
         else (

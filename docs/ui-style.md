@@ -6,7 +6,7 @@ This captures the shared **Gallery paper & Prussian ink** visual language and co
 
 - **Design tokens:** [`ui/sources/src/styles.css`](../ui/sources/src/styles.css) (`:root`, `[data-theme="dark"]`, and `:lang(zh-HK)` / `:lang(zh-CN)` serif font hooks). Do not copy hex palettes into docs or outside token blocks; update the CSS variables in one place so light and dark modes stay in sync.
 - **Compiled bundle:** `src/essay_ui/assets/sources.html`, built into a single self-contained HTML file with zero external fonts, CDNs, or network fetches by [`ui/sources/build.mjs`](../ui/sources/build.mjs).
-- **Shared primitives:** Keep the `:root` / `[data-theme="dark"]` token block and core primitives (`.toolbar`, `.tab-btn`, `.btn`, `.btn-text`, `.status-dot`, `.stepper`, `.attention-item`, `.notice-bar`, `.empty-state`) aligned across surfaces.
+- **Shared primitives:** Keep the `:root` / `[data-theme="dark"]` token block and core primitives (`.toolbar`, `.tab-btn`, `.btn`, `.btn-text`, `.status-dot`, `.flow-stage`, `.timeline-list`, `.attention-item`, `.notice-bar`, `.empty-state`) aligned across surfaces.
 
 ## Theme & semantic colours
 
@@ -37,7 +37,9 @@ All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer
 - **Centered content column (`.content`):** `max-width: 1040px` across all tabs (`.toolbar-inner` and `.content` at `1040px`, `.notice-bar` at `min(calc(100% - 36px), 1004px)`). Pane horizontal padding scales `16px` (`<600px`) → `24px` (`>=600px`) → `32px` (`>=900px`).
 - **Tab 1 Progress & review layout:**
   - Essay title, 2-line clamped brief (`More`/`Less` toggle), and referencing style appear **once** on Tab 1 and are not repeated on Tabs 2–4.
-  - Vertical progress stepper (`.stepper`: You → Writer → Fact check → Reviewer → Final Word) with `10px` semantic dots and a `1px` connecting hairline. At `<900px` the stepper stacks cleanly above `.detail-panel` (zero horizontal overflow at `440px`); at `>=900px` `.progress-layout` switches to a two-column grid (`280px` sticky stepper left, `minmax(0, 1fr)` detail right).
+  - A segmented **Flow graph | Timeline** view switcher (`.progress-view-bar`) sits at the top of Tab 1 alongside a subtle hollow Prussian dot + `Live` indicator shown only while active 5-second background polling is running (hidden when completed, read-only, or idle).
+  - **Flow graph (default):** Responsive 5-node workflow stage (`.flow-stage`: You → Writer → Fact check → Reviewer → Final Word) using native `<button>` nodes over decorative `<svg aria-hidden="true">` connectors. Wide (`>=720px`) renders horizontally with a curved ochre (`--ui-flag`) return loop beneath `Reviewer → Writer`; narrow (`<720px`) stacks vertically with a right-side return lane. Active-edge dashed motion (`@keyframes flowDash`) opts in strictly under `@media (prefers-reduced-motion: no-preference)` and stops when completed or read-only.
+  - **Timeline:** Chronological milestone strip (`.timeline-list`) with local tabular `HH:MM` clock timestamps (`Today · HH:MM` / `DD Mon · HH:MM`), role tags, and status dots; stacks above `.detail-panel` at `<900px` and switches to a two-column sticky rail (`320px` left, `minmax(0, 1fr)` detail right) at `>=900px`.
   - Calm reviewer detail uses `2px` `--ui-flag` left-rule `.attention-item` blocks with `Show in draft →` (switches to Tab 4, scrolls to the matched sentence, and flashes `--ui-select-bg` for `1.2s`), plain Reviewer summary, collapsed-by-default `Claim-by-claim check` disclosure, and a Final Word status row.
 - **Notices & toasts:** place `.notice-bar` between the toolbar/read-only strip and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger, `data-kind="ok"` for success). Quiet ephemeral feedback (`Sent to chat`) uses `#toast`.
 
@@ -61,7 +63,7 @@ All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer
 ## Interaction, accessibility & motion
 
 - **Focus rings:** every interactive control uses `outline: 2px solid var(--ui-ring-primary); outline-offset: 2px;` on `:focus-visible` only (no box-shadow rings).
-- **Motion:** `120ms ease-out` transitions for popovers and hover states, a single `400ms` spin on refresh, and a `1.2s` `--ui-select-bg` flash on jump-to-draft. All transitions and animations collapse under `@media (prefers-reduced-motion: reduce)`.
+- **Motion:** `120ms ease-out` transitions for popovers and hover states, a single `400ms` spin on refresh, a `1.2s` `--ui-select-bg` flash on jump-to-draft, and subtle active-edge dash flow (`@keyframes flowDash`, `1.8s linear infinite`) opted in via `@media (prefers-reduced-motion: no-preference)`. All transitions and animations collapse under `@media (prefers-reduced-motion: reduce)`.
 - **ARIA:** `role="tablist"` / `role="tab"` with roving `tabindex` and arrow-key navigation, `role="menu"` / `role="menuitemradio"` / `role="menuitem"` with arrow-key navigation and `Escape` focus restoration in the version picker, `aria-live="polite"` on notices, toasts, and `#sr-live`, and `aria-hidden="true"` on decorative SVGs and dots.
 
 ## Copy & internationalisation

@@ -16,9 +16,11 @@ from essay_ui.activity_model import (
     DecisionChecksSummary,
     DecisionCheckStageSummary,
     FinalWordReadiness,
+    build_activity_view,
+)
+from essay_ui.activity_text import (
     FlowNodeId,
     RoleId,
-    build_activity_view,
 )
 from essay_ui.draft_model import (
     DRAFT_VIEW_SCHEMA_VERSION,
