@@ -30,6 +30,8 @@ EXPECTED_INPUT_KEYS = (
     "openrouter_policy_sha256",
     "i18n_shared_sha256",
     "security_vectors_sha256",
+    "camp_cite_schema_sha256",
+    "client_responses_sha256",
     "runtime_launcher_sha256",
     "runtime_requirements_sha256",
 )
@@ -57,6 +59,8 @@ def _make_fake_repo(root: Path, *, version: str = "1.2.3") -> Path:
         "contracts/openrouter-policy.json": '{"schemaVersion":1}\n',
         "contracts/i18n-shared.json": '{"defaultLang":"en"}\n',
         "contracts/security-vectors.json": '{"urlGuardVectors":{}}\n',
+        "contracts/camp-cite-schema.json": '{"schemaVersion":1}\n',
+        "contracts/client-responses.json": '{"schemaVersion":1}\n',
         "src/essay_writer/install/dsh_plugin/assets/launcher.mjs": "export const ok = true;\n",
         "requirements-runtime.txt": "mcp==2.3.0\n",
         "docs/ui-style.md": sheet["style_guide"],

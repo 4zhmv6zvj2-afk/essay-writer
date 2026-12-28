@@ -124,6 +124,15 @@
         },
         "compiled_deliverables": {
           "type": "object"
+        },
+        "version_archived": {
+          "type": "boolean"
+        },
+        "version_archived_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
