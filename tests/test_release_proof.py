@@ -373,7 +373,7 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
         assert _needs_list(job) == ["build"], name
         checkout = _step(job, "Check out the tagged commit")
         assert CHECKOUT_ACTION in checkout
-        assert "ref: ${{ needs.build.outputs.tag_commit }}" in checkout
+        assert "ref: ${{ inputs.tag || github.event.release.tag_name }}" in checkout
         assert "persist-credentials: false" in checkout
         commit_check = _step(job, "Verify checked-out commit matches build")
         assert "TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}" in commit_check
