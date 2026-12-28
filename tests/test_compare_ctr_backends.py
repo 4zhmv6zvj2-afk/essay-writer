@@ -475,3 +475,192 @@ def test_end_to_end_docx_generation_and_ooxml_audit(tmp_path: Path) -> None:
     assert "DOCX Audit" in md_text
     assert "valid" in md_text.casefold()
     assert "`ready`" in md_text
+
+
+def test_pr2c_narrow_classifiers_and_mutation_guards() -> None:
+    tool = _load_tool()
+
+    py_cb5 = tool.RenderedOutput(
+        text="(Atlas of coastal estuaries, 1998)",
+        runs=(TextRun("(Atlas of coastal estuaries, 1998)"),),
+    )
+    ln_cb5 = tool.RenderedOutput(
+        text="(Atlas of coastal estuaries, 1998)",
+        runs=(
+            TextRun("("),
+            TextRun("Atlas of coastal estuaries", italic=True),
+            TextRun(", 1998)"),
+        ),
+    )
+    assert tool.classify_diff("cite:cb5", py_cb5, ln_cb5).bucket == "old_python_bug"
+
+    py_url_dot = tool.RenderedOutput(
+        text="Forum (no date) Guidance. Available at: https://example.org/p. (Accessed: 1 May 2025).",
+        runs=(
+            TextRun(
+                "Forum (no date) Guidance. Available at: https://example.org/p. (Accessed: 1 May 2025)."
+            ),
+        ),
+    )
+    ln_url_clean = tool.RenderedOutput(
+        text="Forum (no date) Guidance. Available at: https://example.org/p (Accessed: 1 May 2025).",
+        runs=(
+            TextRun(
+                "Forum (no date) Guidance. Available at: https://example.org/p (Accessed: 1 May 2025)."
+            ),
+        ),
+    )
+    assert tool.classify_diff("ref:web_nd", py_url_dot, ln_url_clean).bucket == "old_python_bug"
+
+    py_sm = tool.RenderedOutput(
+        text="Civic Transit Lab [@CivicTransitLab] (2024) 'Update' [X] 21 November.",
+        runs=(TextRun("Civic Transit Lab [@CivicTransitLab] (2024) 'Update' [X] 21 November."),),
+    )
+    ln_sm = tool.RenderedOutput(
+        text="Civic Transit Lab (2024) 'Update' [X] 21 November.",
+        runs=(TextRun("Civic Transit Lab (2024) 'Update' [X] 21 November."),),
+    )
+    assert tool.classify_diff("ref:social_1", py_sm, ln_sm).bucket == "old_python_bug"
+
+    py_eu = tool.RenderedOutput(
+        text="Regulation (EU) 2023/999. Available at: https://example.org/eu/1",
+        runs=(
+            TextRun("Regulation (EU) 2023/999", italic=True),
+            TextRun(". Available at: https://example.org/eu/1"),
+        ),
+    )
+    ln_eu = tool.RenderedOutput(
+        text="'Regulation (EU) 2023/999' (2023). Available at: https://example.org/eu/1",
+        runs=(
+            TextRun("'Regulation (EU) 2023/999' (2023). Available at: https://example.org/eu/1"),
+        ),
+    )
+    assert tool.classify_diff("ref:leg_eu", py_eu, ln_eu).bucket == "old_python_bug"
+
+    py_bce = tool.RenderedOutput(
+        text="(Socrates, 380 BCE, cited in Plato, no date, p. 42)",
+        runs=(TextRun("(Socrates, 380 BCE, cited in Plato, no date, p. 42)"),),
+    )
+    ln_bce = tool.RenderedOutput(
+        text="(Socrates, no date, cited in Plato, no date, p. 42)",
+        runs=(TextRun("(Socrates, no date, cited in Plato, no date, p. 42)"),),
+    )
+    assert (
+        tool.classify_diff("cite:cd3", py_bce, ln_bce).bucket == "expected_refusal_or_needs_input"
+    )
+
+    py_hyphen_ok = tool.RenderedOutput(
+        text="Zhou, M.-L. (2023) 'Commuter equity in post-industrial cities'.",
+        runs=(TextRun("Zhou, M.-L. (2023) 'Commuter equity in post-industrial cities'."),),
+    )
+    ln_hyphen_bug = tool.RenderedOutput(
+        text="Zhou, M.-L. (2023) 'Commuter equity in Post-Industrial cities'.",
+        runs=(TextRun("Zhou, M.-L. (2023) 'Commuter equity in Post-Industrial cities'."),),
+    )
+    assert tool.classify_diff("ref:jour_url", py_hyphen_ok, ln_hyphen_bug).bucket == "adapter_gap"
+
+    py_act_ok = tool.RenderedOutput(
+        text="Climate Action Act 2008, c. 27.",
+        runs=(TextRun("Climate Action Act 2008, c. 27", italic=True), TextRun(".")),
+    )
+    ln_act_bug = tool.RenderedOutput(
+        text="Climate action act 2008, c. 27.",
+        runs=(TextRun("Climate action act 2008, c. 27", italic=True), TextRun(".")),
+    )
+    assert tool.classify_diff("ref:leg", py_act_ok, ln_act_bug).bucket == "adapter_gap"
+
+    py_eu_cluster = tool.RenderedOutput(
+        text="(Clean Transport Act 2022, s. 12; Regulation (EU) 2023/999)",
+        runs=(
+            TextRun("("),
+            TextRun("Clean Transport Act 2022", italic=True),
+            TextRun(", s. 12; "),
+            TextRun("Regulation (EU) 2023/999", italic=True),
+            TextRun(")"),
+        ),
+    )
+    ln_eu_missing_act_italic = tool.RenderedOutput(
+        text="(Clean Transport Act 2022, s. 12; 'Regulation (EU) 2023/999', 2023)",
+        runs=(TextRun("(Clean Transport Act 2022, s. 12; 'Regulation (EU) 2023/999', 2023)"),),
+    )
+    assert (
+        tool.classify_diff("cite:occ_12", py_eu_cluster, ln_eu_missing_act_italic).bucket
+        == "adapter_gap"
+    )
+
+
+def test_execute_plugin_handles_refused_and_needs_input_without_marking_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tool = _load_tool()
+    from camp_cite.model import CheckIssue, DocumentCitationPlan
+    from camp_cite.styles.harvard_ctr import HarvardCtrPlugin as RealPlugin
+
+    loaded = tool.load_fixture_cases(FIXTURE_PATH)
+    edge_refused = next(c for c in loaded if c.case_id == "edge_unsupported_section_g19_18")
+    edge_partial = next(c for c in loaded if c.case_id == "edge_partial_et_al_under_four")
+
+    render_cluster_called = False
+
+    def fake_plan_refused(self: Any, cards: Any, clusters: Any = ()) -> DocumentCitationPlan:
+        return DocumentCitationPlan(
+            style_id="harvard_ctr",
+            cards={c.source_id: c for c in cards},
+            bibliography_order=(),
+            extra={
+                "lean_backend": "lean",
+                "lean_verdict": "refused",
+                "lean_diagnostics": (
+                    CheckIssue(
+                        code="UNSUPPORTED_SECTION",
+                        severity="error",
+                        message="Unsupported CTR section G19.18.",
+                        source_id=cards[0].source_id,
+                    ),
+                ),
+            },
+        )
+
+    def fail_render_cluster(self: Any, cluster: Any, plan: Any) -> Any:
+        nonlocal render_cluster_called
+        render_cluster_called = True
+        raise AssertionError("render_cluster must not be called on refused Lean plans")
+
+    monkeypatch.setattr(RealPlugin, "plan_document", fake_plan_refused)
+    monkeypatch.setattr(RealPlugin, "render_cluster", fail_render_cluster)
+    res_refused = tool._execute_plugin("lean", edge_refused.cards, edge_refused.clusters)
+    assert res_refused.available is True
+    assert res_refused.verdict == "refused"
+    assert res_refused.error_code == "UNSUPPORTED_SECTION"
+    assert render_cluster_called is False
+
+    def fake_plan_needs_input(self: Any, cards: Any, clusters: Any = ()) -> DocumentCitationPlan:
+        return DocumentCitationPlan(
+            style_id="harvard_ctr",
+            cards={c.source_id: c for c in cards},
+            bibliography_order=(),
+            extra={
+                "lean_backend": "lean",
+                "lean_verdict": "needs_input",
+                "lean_diagnostics": (
+                    CheckIssue(
+                        code="PARTIAL_AUTHOR_LIST_ET_AL",
+                        severity="error",
+                        message="Partial author list.",
+                        source_id=cards[0].source_id,
+                    ),
+                ),
+            },
+        )
+
+    def fake_render_cluster(self: Any, cluster: Any, plan: Any) -> Any:
+        from camp_cite.model import RenderedCitation
+
+        return RenderedCitation(inline_runs=(TextRun("(Berg and Holm, 2023)"),))
+
+    monkeypatch.setattr(RealPlugin, "plan_document", fake_plan_needs_input)
+    monkeypatch.setattr(RealPlugin, "render_cluster", fake_render_cluster)
+    res_partial = tool._execute_plugin("lean", edge_partial.cards, edge_partial.clusters)
+    assert res_partial.available is True
+    assert res_partial.verdict == "needs_input"
+    assert res_partial.error_code == "PARTIAL_AUTHOR_LIST_ET_AL"

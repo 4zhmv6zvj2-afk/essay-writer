@@ -995,3 +995,327 @@ def test_live_cli_ctr13_options_special_books_in_press_and_check_missing_fields(
     assert "authors" in missing
     assert "accessed_date" in missing
     assert any("has_et_al=True" in n for n in notes)
+
+
+def test_tokenize_hyphenated_compounds_and_legal_proper_noun_casing() -> None:
+    from camp_cite.styles.harvard_ctr._lean_wire import tokenize_title_for_lean
+
+    hyphen_tokens = tokenize_title_for_lean(
+        "Battery-Electric Ferries and Mixed-Traffic Trade-Offs in Post-Industrial Cities"
+    )
+    by_text = {tok["text"]: tok["kind"] for tok in hyphen_tokens}
+    assert by_text.get("Battery-electric") == "plainWord"
+    assert by_text.get("mixed-traffic") == "plainWord"
+    assert by_text.get("trade-offs") == "plainWord"
+    assert by_text.get("post-industrial") == "plainWord"
+
+    protected_tokens = tokenize_title_for_lean(
+        "COVID-19 Response and UK-Wide Policies in Non-Scotland Regions A-Z"
+    )
+    prot_map = {tok["text"]: tok["kind"] for tok in protected_tokens}
+    assert prot_map.get("COVID-19") in {"acronym", "properNoun"}
+    assert prot_map.get("UK-wide") == "properNoun"
+    assert prot_map.get("non-Scotland") == "properNoun"
+    assert prot_map.get("A-Z") in {"acronym", "properNoun"}
+
+    act_tokens = tokenize_title_for_lean("Climate Action Act 2008", preserve_legal_casing=True)
+    assert [(t["kind"], t["text"]) for t in act_tokens] == [
+        ("properNoun", "Climate"),
+        ("properNoun", "Action"),
+        ("properNoun", "Act"),
+        ("properNoun", "2008"),
+    ]
+
+    case_tokens = tokenize_title_for_lean(
+        "R (Northbridge Council) v Secretary of State for Transport",
+        preserve_legal_casing=True,
+    )
+    assert [(t["kind"], t["text"]) for t in case_tokens] == [
+        ("properNoun", "R"),
+        ("punct", "("),
+        ("properNoun", "Northbridge"),
+        ("properNoun", "Council"),
+        ("punct", ")"),
+        ("plainWord", "v"),
+        ("properNoun", "Secretary"),
+        ("plainWord", "of"),
+        ("properNoun", "State"),
+        ("plainWord", "for"),
+        ("properNoun", "Transport"),
+    ]
+
+    non_legal_tokens = tokenize_title_for_lean(
+        "Climate Action Act 2008", preserve_legal_casing=False
+    )
+    assert non_legal_tokens[1] == {"kind": "plainWord", "text": "Action"}
+    assert non_legal_tokens[2] == {"kind": "plainWord", "text": "Act"}
+
+
+def test_podcast_creator_title_tv_part_label_wiki_g24_7_social_handle_and_bce_warning() -> None:
+    from camp_cite.styles.harvard_ctr._lean_wire import (
+        encode_document_for_lean,
+        resolve_ctr_section,
+    )
+
+    podcast = SourceCard(
+        source_id="POD1",
+        source_type=SourceType.AUDIOVISUAL,
+        other_contributors=(Contributor(family="Farah", given="Leila", role="host"),),
+        published_date=PartialDate(year=2024, month=9, day=18),
+        title="Fare Integration Lessons",
+        container_title="Policy Pulse",
+        genre="Audio podcast episode",
+        url="https://example.org/podcasts/policy-pulse/42",
+        accessed_date=PartialDate(year=2025, month=1, day=22),
+    )
+    tv_ep = SourceCard(
+        source_id="TV1",
+        source_type=SourceType.AUDIOVISUAL,
+        other_contributors=(Contributor(family="Benson", given="Gareth", role="director"),),
+        published_date=PartialDate(year=2024, month=4, day=9),
+        title="Rebuilding the Night Sleeper",
+        container_title="Civic Futures",
+        part_label="Series 2, Episode 4",
+        genre="TV series episode",
+        publisher="Channel Four",
+    )
+    wiki = SourceCard(
+        source_id="WIKI1",
+        source_type=SourceType.WEBPAGE,
+        raw_source_type="wiki",
+        published_date=PartialDate(year=2025),
+        title="Electrification of UK railways",
+        container_title="ExampleWiki",
+        url="https://example.org/wiki/uk-rail-electrification",
+        accessed_date=PartialDate(year=2025, month=2, day=14),
+    )
+    non_wiki_prose = SourceCard(
+        source_id="WEB_PROSE",
+        source_type=SourceType.WEBPAGE,
+        authors=(Contributor(family="Lee", given="Sam"),),
+        published_date=PartialDate(year=2025),
+        title="History of wiki communities in modern education",
+        container_title="Education Portal",
+        url="https://example.org/articles/history-of-wikis",
+        accessed_date=PartialDate(year=2025, month=2, day=14),
+    )
+    social_named = SourceCard(
+        source_id="SM_NAMED",
+        source_type=SourceType.SOCIAL_MEDIA,
+        authors=(Contributor(literal="Civic Transit Lab", is_organisation=True),),
+        handle="@CivicTransitLab",
+        published_date=PartialDate(year=2024, month=11, day=21),
+        title="Metrics update",
+        container_title="X",
+        url="https://example.com/CivicTransitLab/status/9001",
+        accessed_date=PartialDate(year=2025, month=2, day=15),
+    )
+    social_handle_only = SourceCard(
+        source_id="SM_HANDLE",
+        source_type=SourceType.SOCIAL_MEDIA,
+        handle="@RailObserver",
+        published_date=PartialDate(year=2024, month=11, day=21),
+        title="Timetable update",
+        container_title="X",
+        url="https://example.com/RailObserver/status/9002",
+        accessed_date=PartialDate(year=2025, month=2, day=15),
+    )
+    plato = SourceCard(
+        source_id="PLATO1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Plato", is_mononym=True),),
+        published_date=PartialDate(status="no_date"),
+        title="The Republic",
+        publisher="Classic Press",
+    )
+    bce_cluster = CitationCluster(
+        occurrence_id="cl_bce",
+        form="parenthetical",
+        items=(
+            CitationItem(
+                "PLATO1",
+                secondary_of=SecondaryRef(author="Socrates", year="380 BCE"),
+            ),
+        ),
+    )
+
+    assert resolve_ctr_section(wiki) == "G24.7"
+    assert resolve_ctr_section(non_wiki_prose) == "G24.1"
+
+    encoded = encode_document_for_lean(
+        (podcast, tv_ep, wiki, non_wiki_prose, social_named, social_handle_only, plato),
+        (),
+    )
+    recs = {r["id"]: r for r in encoded.document["records"]}
+    assert recs["POD1"]["section"] == "G21.2"
+    assert recs["POD1"]["creators"] == [
+        {"kind": "person", "surname": "Farah", "initials": "L.", "role": "author"}
+    ]
+    pod_title_words = [t["text"] for t in recs["POD1"]["title"]]
+    assert pod_title_words[:2] == ["Policy", "Pulse"]
+    assert "Fare" in pod_title_words
+
+    assert recs["TV1"]["series"] == "Series 2, Episode 4"
+    assert "creators" not in recs["TV1"]
+    assert recs["WIKI1"]["section"] == "G24.7"
+    assert recs["SM_NAMED"]["creators"] == [{"kind": "organisation", "name": "Civic Transit Lab"}]
+    assert recs["SM_HANDLE"]["creators"] == [
+        {"kind": "person", "surname": "@RailObserver", "initials": "", "role": "author"}
+    ]
+
+    encoded_bce = encode_document_for_lean((plato,), (bce_cluster,))
+    assert any(
+        d.code == "UNSUPPORTED_BCE_DATE" and d.severity == "warning" and d.source_id == "PLATO1"
+        for d in encoded_bce.diagnostics
+    )
+
+
+def test_camp_cite_check_accepts_ctr13_org_abbr_quoted_eu_year_and_literal_particle_order() -> None:
+    from camp_cite import TextDraftInput, check
+
+    valid_draft = TextDraftInput(
+        body=(
+            "Policy reviews cite the commission (National Transport Commission (NTC), 2024) "
+            "and EU rules ('Regulation (EU) 2023/999', 2023) alongside European transit studies "
+            "(van der Meer et al., 2023; Zhou, 2023)."
+        ),
+        references="\n".join(
+            [
+                "National Transport Commission (2024) Annual rail assessment. NTC.",
+                "'Regulation (EU) 2023/999' (2023). Available at: https://example.org/eu/reg-2023-999 (Accessed: 4 February 2025).",
+                "van der Meer, H., de Vries, S., Nowak, T. and Okafor, G. (2023) Multimodal networks. Meridian Press.",
+                "Zhou, M.-L. (2023) 'Commuter equity', Urban Mobility Review, 44(2), pp. 70\u201389.",
+            ]
+        ),
+    )
+    rep_ok = check(valid_draft, style_id="harvard_ctr")
+    codes_ok = {iss.code for iss in rep_ok.issues if iss.severity in {"error", "warning"}}
+    assert codes_ok == set()
+    assert rep_ok.verdict == "ready"
+
+    misordered_draft = TextDraftInput(
+        body="Studies agree (van der Meer et al., 2023; Zhou, 2023).",
+        references="\n".join(
+            [
+                "Zhou, M.-L. (2023) 'Commuter equity', Urban Mobility Review, 44(2), pp. 70\u201389.",
+                "van der Meer, H., de Vries, S., Nowak, T. and Okafor, G. (2023) Multimodal networks. Meridian Press.",
+            ]
+        ),
+    )
+    rep_bad = check(misordered_draft, style_id="harvard_ctr")
+    assert "ref-alphabetical-order" in {iss.code for iss in rep_bad.issues}
+
+
+@pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
+def test_live_cli_pr2c_adapter_fixes_and_particle_handling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli_path = _find_live_cli()
+    assert cli_path is not None
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
+    monkeypatch.setenv("CAMP_CITE_ALLOW_UNPINNED_CLI", "1")
+
+    cards = (
+        SourceCard(
+            source_id="HYP1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Boateng", given="Samuel"),),
+            published_date=PartialDate(year=2024),
+            title="Battery-Electric Ferries in Post-Industrial Scotland",
+            container_title="Maritime Letters",
+            volume="9",
+            issue="1",
+            article_number="e2048",
+            doi="10.5555/example.ferry.2048",
+        ),
+        SourceCard(
+            source_id="LEG1",
+            source_type=SourceType.LEGISLATION,
+            published_date=PartialDate(year=2022),
+            title="Clean Transport Act 2022",
+            legal_citation="c. 18",
+            jurisdiction="UK",
+        ),
+        SourceCard(
+            source_id="CASE1",
+            source_type=SourceType.CASE_LAW,
+            published_date=PartialDate(year=2023),
+            title="R (Northbridge Council) v Secretary of State for Transport",
+            legal_citation="[2023] UKSC 99",
+            court="Supreme Court",
+            container_title="BAILII",
+            jurisdiction="UK",
+        ),
+        SourceCard(
+            source_id="POD1",
+            source_type=SourceType.AUDIOVISUAL,
+            other_contributors=(Contributor(family="Farah", given="Leila", role="host"),),
+            published_date=PartialDate(year=2024, month=9, day=18),
+            title="Fare Integration Lessons",
+            container_title="Policy Pulse",
+            genre="Audio podcast episode",
+            url="https://example.org/podcasts/policy-pulse/42",
+            accessed_date=PartialDate(year=2025, month=1, day=22),
+        ),
+        SourceCard(
+            source_id="WIKI1",
+            source_type=SourceType.WEBPAGE,
+            raw_source_type="wiki",
+            published_date=PartialDate(year=2025),
+            title="Electrification of UK railways",
+            container_title="ExampleWiki",
+            url="https://example.org/wiki/uk-rail-electrification",
+            accessed_date=PartialDate(year=2025, month=2, day=14),
+        ),
+        SourceCard(
+            source_id="NDP1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Meer", given="Hendrik", non_dropping_particle="van der"),),
+            published_date=PartialDate(year=2023),
+            title="Mobility networks",
+            publisher="Meridian Press",
+        ),
+        SourceCard(
+            source_id="DP1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Gaulle", given="Charles", dropping_particle="de"),),
+            published_date=PartialDate(year=1954),
+            title="War memoirs",
+            publisher="Civic Press",
+        ),
+    )
+    clusters = (
+        CitationCluster("c_pod", "parenthetical", (CitationItem("POD1"),), 0),
+        CitationCluster("c_leg", "parenthetical", (CitationItem("LEG1"),), 1),
+        CitationCluster("c_case", "parenthetical", (CitationItem("CASE1"),), 2),
+        CitationCluster("c_ndp", "parenthetical", (CitationItem("NDP1"),), 3),
+        CitationCluster("c_dp", "parenthetical", (CitationItem("DP1"),), 4),
+        CitationCluster("c_hyp", "parenthetical", (CitationItem("HYP1"),), 5),
+        CitationCluster("c_wiki", "parenthetical", (CitationItem("WIKI1"),), 6),
+    )
+    plugin = HarvardCtrPlugin(backend="lean")
+    plan = plugin.plan_document(cards, clusters)
+    assert plan.extra["lean_verdict"] == "ready"
+    bib = {e.source_id: e.text for e in plugin.render_bibliography(plan)}
+
+    assert "'Battery-electric ferries in post-industrial Scotland'" in bib["HYP1"]
+    assert bib["LEG1"] == "Clean Transport Act 2022, c. 18."
+    assert bib["CASE1"].startswith(
+        "'R (Northbridge Council) v Secretary of State for Transport' (2023) [2023] UKSC 99. BAILII."
+    )
+    assert bib["POD1"].startswith(
+        "Farah, L. (2024) Policy pulse: fare integration lessons [Podcast]."
+    )
+    assert bib["WIKI1"].startswith(
+        "'Electrification of UK railways' (2025) ExampleWiki. Available at:"
+    )
+    assert bib["NDP1"].startswith("van der Meer, H. (2023)")
+    assert bib["DP1"].startswith("Gaulle, C. de (1954)")
+    assert plugin.render_cluster(clusters[0], plan).inline_text == "(Farah, 2024)"
+    assert plugin.render_cluster(clusters[1], plan).inline_text == "(Clean Transport Act 2022)"
+    assert plugin.render_cluster(clusters[2], plan).inline_text == (
+        "('R (Northbridge Council) v Secretary of State for Transport', 2023)"
+    )
+    assert plugin.render_cluster(clusters[3], plan).inline_text == "(van der Meer, 2023)"
+    assert plugin.render_cluster(clusters[4], plan).inline_text == "(Gaulle, 1954)"
+    assert plan.bibliography_order.index("DP1") < plan.bibliography_order.index("NDP1")

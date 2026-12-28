@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from camp_cite._audit_helpers import build_in_text_check_context
+from camp_cite._audit_helpers import build_in_text_check_context, check_reference_list_order
 from camp_cite._engine_check_parse import _check_in_text_citation as _check_in_text_citation
 from camp_cite._engine_check_parse import (
     _check_reference_formatting as _check_reference_formatting,
@@ -396,26 +396,7 @@ def _check_reference_list_order_and_duplicates(
     *,
     plugin: StylePlugin,
 ) -> list[CheckIssue]:
-    issues: list[CheckIssue] = []
-    prev_ref: ParsedReferenceInfo | None = None
-    prev_key: tuple[Any, ...] | None = None
-    for ref in parsed_refs:
-        cur_key = plugin.reference_sort_key(ref)
-        if prev_key is not None and prev_ref is not None and cur_key < prev_key:
-            issues.append(
-                CheckIssue(
-                    code="ref-alphabetical-order",
-                    severity="error",
-                    message=(
-                        f"{ref.location} ('{ref.author_slot[:40]}') is out of alphabetical order "
-                        f"after '{prev_ref.author_slot[:40]}'."
-                    ),
-                    location=ref.location,
-                    suggestion=f"Sort the References list alphabetically per {plugin.metadata.display_name} rules.",
-                )
-            )
-        prev_ref = ref
-        prev_key = cur_key
+    issues = check_reference_list_order(parsed_refs, plugin)
 
     seen_exact: dict[str, int] = {}
     seen_author_year: dict[tuple[str, str], int] = {}

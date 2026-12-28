@@ -40,6 +40,9 @@ WIRE_MAX_STRING_LEN: Final[int] = 16_384
 _PART_EDITOR_SECTIONS: Final[frozenset[str]] = frozenset(
     {"G1.6", "G1.7b", "G1.10", "G1.14a", "G1.14b", "G8.2"}
 )
+_OTHER_CONTRIBUTOR_CREATOR_SECTIONS: Final[frozenset[str]] = frozenset(
+    {"G21.2", "G22.4", "G22.5", "G22.6", "G22.7"}
+)
 
 
 class LeanWireBoundsError(ValueError):
@@ -350,6 +353,29 @@ def encode_locator_for_lean(locator: Locator | None) -> dict[str, Any] | None:
     return _encode_verbatim_locator(locator.kind, val, end, raw)
 
 
+def _promote_other_contributor_creators(card: SourceCard) -> list[dict[str, Any]]:
+    promoted = [
+        c
+        for c in card.other_contributors
+        if c.role.strip().casefold().replace("-", "_").replace(" ", "_") != "executive_producer"
+    ]
+    chosen = promoted or list(card.other_contributors)
+    return [
+        enc
+        for c in chosen
+        if (enc := encode_contributor_for_lean(c, role_override="author")) is not None
+    ]
+
+
+def _encode_film_directors(card: SourceCard) -> list[dict[str, Any]]:
+    return [
+        enc
+        for c in card.other_contributors
+        if c.role.strip().casefold() == "director"
+        and (enc := encode_contributor_for_lean(c)) is not None
+    ]
+
+
 def resolve_record_creators_and_editors(
     card: SourceCard,
     section: str,
@@ -369,6 +395,8 @@ def resolve_record_creators_and_editors(
     ):
         creators = editors
         editors = []
+    if not creators and section in _OTHER_CONTRIBUTOR_CREATOR_SECTIONS and card.other_contributors:
+        creators = _promote_other_contributor_creators(card)
     if not creators and section.startswith("G26") and card.handle.strip():
         creators = [
             {
@@ -379,14 +407,7 @@ def resolve_record_creators_and_editors(
             }
         ]
     if not editors and section.startswith("G22.3"):
-        directors = [
-            enc
-            for c in card.other_contributors
-            if c.role.strip().casefold() == "director"
-            and (enc := encode_contributor_for_lean(c)) is not None
-        ]
-        if directors:
-            editors = directors
+        editors = _encode_film_directors(card)
     return creators, editors
 
 

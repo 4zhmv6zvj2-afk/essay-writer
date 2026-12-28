@@ -82,10 +82,40 @@ _LEGACY_BARE_DOI_RE = re.compile(r"\bdoi:\s*(10\.\d{4,9}/\S+?)\.?(?=\s|$)", re.I
 _LEGACY_DOI_ACCESSED_RE = re.compile(
     r"(Available at:\s+https://doi\.org/\S+?)\s+\(Accessed:[^)]+\)\.?"
 )
+_LEGACY_URL_TRAILING_DOT_RE = re.compile(r"(https?://\S+?)\.(?=\s+\(Accessed:|\s*$)")
+_LEGACY_SOCIAL_HANDLE_RE = re.compile(r"\s+\[@[^\s\]]{1,60}\](?=\s+\(\d{4})")
 _LEGACY_ARTICLE_NUM_RE = re.compile(r",\s+article number\s+([A-Za-z0-9._-]+)")
 _LEGACY_HYPHEN_PP_RE = re.compile(
     r"\b(pp\.|paras\.)\s+([0-9ivxlcdm]+)-([0-9ivxlcdm]+)\b", re.IGNORECASE
 )
+_SECONDARY_BCE_RE = re.compile(r",\s+\d{1,4}\s+(?:BCE|BC)(?=,\s+cited in\s+)", re.IGNORECASE)
+_FIRST_MENTION_ORG_ABBR_RE = re.compile(r"\s+\([A-Z][A-Z0-9&.\-]{1,15}\)(?=,\s+(?:\d{4}|no date))")
+_CHAPTER_ED_NO_COMMA_RE = re.compile(r"(\bin\s+[^()]+?\(eds?\.?\))\s+")
+_PREPRINT_BRACKET_RE = re.compile(r"\s+\[Preprint\]\.")
+_WIKI_YEAR_COMMA_RE = re.compile(r"^('[^'\n]{2,200}'\s+\(\d{4}[a-z]?\)),(\s+)")
+_UK_CASE_COURT_BEFORE_NEUTRAL_RE = re.compile(
+    r"^('[^'\n]{2,220}')\s+[A-Za-z][A-Za-z ]{2,50},\s+(\[(\d{4})\]\s+[A-Z]{2,10}\s+\d+\.)"
+)
+_FILM_DIRECTED_TAG_RE = re.compile(r"(\s+Directed by\s+[^\[\n]+?)\s+\[Film\]\.")
+_TV_BROADCAST_DAY_MONTH_RE = re.compile(
+    r"\s+\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\.$"
+)
+_CONF_PY_RE = re.compile(
+    r"^(?P<head>.+?\(\d{4}[a-z]?\)\s+'[^'\n]+'),\s+in\s+(?P<proc>[^.\n]+)\.\s+"
+    r"(?P<venue_date>[^.\n]+)\.\s+[^,\n]+,\s+(?P<pages>pp?\.\s+\S+)\.$"
+)
+_CONF_LN_RE = re.compile(
+    r"^(?P<head>.+?\(\d{4}[a-z]?\)\s+'[^'\n]+')\s+\(from\s+(?P<venue_date>[^\n]+?)\),\s+"
+    r"(?P<proc>[^,\n]+),\s+(?P<pages>pp?\.\s+\S+)\.$"
+)
+_EU_LEG_REF_RE = re.compile(
+    r"^(?P<title>(?:Regulation|Directive)\s+\((?:EU|EC|EEC)\)\s+(?P<year>\d{4})/\S+)\.(?P<tail>.*)$"
+)
+_EU_LEG_INTEXT_RE = re.compile(
+    r"(?P<title>(?:Regulation|Directive)\s+\((?:EU|EC|EEC)\)\s+(?P<year>\d{4})/[0-9A-Za-z./-]+)"
+)
+_LEGAL_TITLE_GUARD_RE = re.compile(r"\b(?:Act\s+\d{4}|v\.?\s+[A-Z]|UKSC|EWCA|EWHC)\b")
+_SINGLE_QUOTED_TITLE_INTEXT_RE = re.compile(r"(['])([^'\n;]{3,160})\1(?=,\s+(?:\d{4}|no date))")
 
 
 @dataclass(frozen=True)
@@ -119,6 +149,8 @@ class BackendRunResult:
     year_suffixes: Mapping[str, str] = field(default_factory=dict)
     entries: Mapping[str, RenderedOutput] = field(default_factory=dict)
     citations: Mapping[str, RenderedOutput] = field(default_factory=dict)
+    verdict: str = "ready"
+    diagnostic_codes: tuple[str, ...] = ()
     error: str | None = None
     error_code: str | None = None
 
@@ -368,6 +400,53 @@ def _transform_runs(
     return normalize_runs(out)
 
 
+def _only_anon_book_intext_italic_differs(
+    text: str,
+    py_runs: tuple[TextRun, ...],
+    ln_runs: tuple[TextRun, ...],
+) -> bool:
+    if not (text.startswith("(") and text.endswith(")") and "," in text):
+        return False
+    if any(r.italic for r in py_runs):
+        return False
+    if len(ln_runs) != 3:
+        return False
+    if ln_runs[0] != TextRun("(") or not ln_runs[1].italic:
+        return False
+    return bool(re.fullmatch(r",\s*(?:\d{4}[a-z]?|no date|in press)\)", ln_runs[2].text))
+
+
+def _is_lean_sentence_case_only_diff(py_out: RenderedOutput, ln_out: RenderedOutput) -> bool:
+    if py_out.text == ln_out.text or py_out.text.casefold() != ln_out.text.casefold():
+        return False
+    if _LEGAL_TITLE_GUARD_RE.search(py_out.text) is not None:
+        return False
+    py_chars = _expand_char_styles(py_out.runs)
+    ln_chars = _expand_char_styles(ln_out.runs)
+    if len(py_chars) != len(ln_chars):
+        return False
+    saw_lowered = False
+    for pc, lc in zip(py_chars, ln_chars, strict=True):
+        if pc[1:] != lc[1:]:
+            return False
+        if pc[0] == lc[0]:
+            continue
+        if pc[0].isupper() and lc[0].islower() and pc[0].lower() == lc[0]:
+            saw_lowered = True
+            continue
+        return False
+    return saw_lowered
+
+
+def _is_secondary_bce_wire_limitation(py_out: RenderedOutput, ln_out: RenderedOutput) -> bool:
+    fixed = _SECONDARY_BCE_RE.sub(", no date", py_out.text)
+    if fixed == py_out.text or fixed != ln_out.text:
+        return False
+    return _transform_runs(
+        py_out.runs, lambda s: _SECONDARY_BCE_RE.sub(", no date", s)
+    ) == normalize_runs(ln_out.runs)
+
+
 def _detect_legacy_python_bug(
     py_out: RenderedOutput,
     ln_out: RenderedOutput,
@@ -385,6 +464,10 @@ def _detect_legacy_python_bug(
             ),
         ),
         (
+            "Legacy Python emitted a stray trailing period on URL",
+            lambda s: _LEGACY_URL_TRAILING_DOT_RE.sub(r"\1", s),
+        ),
+        (
             "Legacy Python emitted redundant Accessed date after DOI",
             lambda s: s if "(in press)" in s.casefold() else _LEGACY_DOI_ACCESSED_RE.sub(r"\1", s),
         ),
@@ -396,6 +479,10 @@ def _detect_legacy_python_bug(
             "Legacy Python used ASCII hyphen instead of en-dash in page/paragraph range",
             lambda s: _LEGACY_HYPHEN_PP_RE.sub("\\1 \\2\u2013\\3", s),
         ),
+        (
+            "Legacy Python appended APA-style [@handle] after named social media author (omitted in CTR 13th G26.2)",
+            lambda s: _LEGACY_SOCIAL_HANDLE_RE.sub("", s),
+        ),
     )
     for reason, fn in checks:
         fixed_text = fn(py_out.text)
@@ -405,6 +492,117 @@ def _detect_legacy_python_bug(
             ln_out.runs
         ):
             return reason
+
+    eu_ref = _EU_LEG_REF_RE.fullmatch(py_out.text)
+    if eu_ref is not None:
+        expected_ln = f"'{eu_ref.group('title')}' ({eu_ref.group('year')}).{eu_ref.group('tail')}"
+        if ln_out.text == expected_ln and normalize_runs(ln_out.runs) == (TextRun(expected_ln),):
+            return "Legacy Python italicized EU Regulation/Directive without year instead of CTR 13th G11.2 single quotes + (year)"
+
+    eu_in = _EU_LEG_INTEXT_RE.search(py_out.text)
+    if eu_in is not None and py_out.text.startswith("(") and py_out.text.endswith(")"):
+        rewritten_py = _EU_LEG_INTEXT_RE.sub(r"'\g<title>', \g<year>", py_out.text)
+        if rewritten_py == ln_out.text:
+            rewritten_runs: list[TextRun] = []
+            for run in normalize_runs(py_out.runs):
+                if run.italic and _EU_LEG_INTEXT_RE.fullmatch(run.text):
+                    rewritten_runs.append(
+                        TextRun(
+                            _EU_LEG_INTEXT_RE.sub(r"'\g<title>', \g<year>", run.text),
+                            italic=False,
+                            bold=run.bold,
+                            superscript=run.superscript,
+                            small_caps=run.small_caps,
+                        )
+                    )
+                else:
+                    rewritten_runs.append(run)
+            if normalize_runs(rewritten_runs) == normalize_runs(ln_out.runs):
+                return "Legacy Python italicized EU Regulation/Directive in-text without year instead of CTR 13th G11.2 single quotes + year"
+    return None
+
+
+def _detect_intentional_ctr13_rule(
+    py_out: RenderedOutput,
+    ln_out: RenderedOutput,
+) -> str | None:
+    if _is_lean_sentence_case_only_diff(py_out, ln_out):
+        return (
+            "CTR 13th sentence-case title casing for non-legal work (legacy Python kept Title Case)"
+        )
+
+    org_stripped = _FIRST_MENTION_ORG_ABBR_RE.sub("", ln_out.text)
+    if org_stripped != ln_out.text and org_stripped == py_out.text:
+        if _transform_runs(
+            ln_out.runs, lambda s: _FIRST_MENTION_ORG_ABBR_RE.sub("", s)
+        ) == normalize_runs(py_out.runs):
+            return "CTR 13th Section E first-mention organisation abbreviation in-text"
+
+    preprint_fixed = _PREPRINT_BRACKET_RE.sub(" (preprint).", py_out.text)
+    if preprint_fixed != py_out.text and preprint_fixed == ln_out.text:
+        if _transform_runs(
+            py_out.runs, lambda s: _PREPRINT_BRACKET_RE.sub(" (preprint).", s)
+        ) == normalize_runs(ln_out.runs):
+            return "CTR 13th G2.2 uses '(preprint).' instead of '[Preprint].'"
+
+    wiki_fixed = _WIKI_YEAR_COMMA_RE.sub(r"\1\2", py_out.text)
+    if wiki_fixed != py_out.text and wiki_fixed == ln_out.text:
+        if _transform_runs(
+            py_out.runs, lambda s: _WIKI_YEAR_COMMA_RE.sub(r"\1\2", s)
+        ) == normalize_runs(ln_out.runs):
+            return "CTR 13th G24.7 omits comma after '(year)' before italic wiki title"
+
+    if py_out.text.startswith("(") and py_out.text.endswith(")"):
+        unquoted_ln = _SINGLE_QUOTED_TITLE_INTEXT_RE.sub(r"\2", ln_out.text)
+        if unquoted_ln != ln_out.text and unquoted_ln == py_out.text:
+            if _transform_runs(
+                ln_out.runs, lambda s: _SINGLE_QUOTED_TITLE_INTEXT_RE.sub(r"\2", s)
+            ) == normalize_runs(py_out.runs):
+                return "CTR 13th G24.7 single-quotes creatorless wiki article title in-text"
+
+    chap_fixed = _CHAPTER_ED_NO_COMMA_RE.sub(r"\1, ", py_out.text)
+    if chap_fixed != py_out.text and chap_fixed.casefold() == ln_out.text.casefold():
+        py_it = [r.text.casefold() for r in normalize_runs(py_out.runs) if r.italic]
+        ln_it = [r.text.casefold() for r in normalize_runs(ln_out.runs) if r.italic]
+        if py_it == ln_it and py_it:
+            return "CTR 13th G1.6 chapter '(ed.)/(eds),' comma and verbatim host book title casing"
+
+    case_fixed = _UK_CASE_COURT_BEFORE_NEUTRAL_RE.sub(r"\1 (\3) \2", py_out.text)
+    if case_fixed != py_out.text and case_fixed == ln_out.text:
+        if _transform_runs(
+            py_out.runs, lambda s: _UK_CASE_COURT_BEFORE_NEUTRAL_RE.sub(r"\1 (\3) \2", s)
+        ) == normalize_runs(ln_out.runs):
+            return "CTR 13th G10.13b places '(year)' before UK neutral citation"
+
+    film_fixed = _FILM_DIRECTED_TAG_RE.sub(r"\1. [Feature film].", py_out.text)
+    if film_fixed != py_out.text and film_fixed.casefold() == ln_out.text.casefold():
+        py_it = [r.text.casefold() for r in normalize_runs(py_out.runs) if r.italic]
+        ln_it = [r.text.casefold() for r in normalize_runs(ln_out.runs) if r.italic]
+        if py_it == ln_it and py_it:
+            return "CTR 13th G22.3a film sentence-case title, period after director, and '[Feature film].'"
+
+    tv_stripped = _TV_BROADCAST_DAY_MONTH_RE.sub("", ln_out.text)
+    if tv_stripped != ln_out.text and tv_stripped.casefold() == py_out.text.casefold():
+        py_it = [r.text.casefold() for r in normalize_runs(py_out.runs) if r.italic]
+        ln_it = [r.text.casefold() for r in normalize_runs(ln_out.runs) if r.italic]
+        if py_it == ln_it and py_it:
+            return "CTR 13th G22.1b TV episode sentence-case title and broadcast day/month"
+
+    conf_py = _CONF_PY_RE.fullmatch(py_out.text)
+    conf_ln = _CONF_LN_RE.fullmatch(ln_out.text)
+    if (
+        conf_py is not None
+        and conf_ln is not None
+        and conf_py.group("head") == conf_ln.group("head")
+        and conf_py.group("venue_date") == conf_ln.group("venue_date")
+        and conf_py.group("proc").casefold() == conf_ln.group("proc").casefold()
+        and conf_py.group("pages") == conf_ln.group("pages")
+    ):
+        py_it = [r.text.casefold() for r in normalize_runs(py_out.runs) if r.italic]
+        ln_it = [r.text.casefold() for r in normalize_runs(ln_out.runs) if r.italic]
+        if py_it == ln_it and py_it:
+            return "CTR 13th G3.4 conference proceedings template '(from Venue, Date), *Proceedings*, pp.'"
+
     return None
 
 
@@ -469,6 +667,11 @@ def classify_diff(
                 bucket="intentional_ctr13_rule",
                 reason="CTR 13th et al. italicization rule difference",
             )
+        if _only_anon_book_intext_italic_differs(python_out.text, py_runs, ln_runs):
+            return DiffClassification(
+                bucket="old_python_bug",
+                reason="Legacy Python failed to italicize anonymous standalone book title in-text",
+            )
         return DiffClassification(
             bucket="adapter_gap",
             reason="Italic or formatting run mismatch despite identical plain text",
@@ -480,9 +683,19 @@ def classify_diff(
             reason="CTR 13th year-suffix ordering difference (alphabetical vs first-cited)",
         )
 
+    if _is_secondary_bce_wire_limitation(python_out, lean_out):
+        return DiffClassification(
+            bucket="expected_refusal_or_needs_input",
+            reason="Known camp-cite-lean v0.1.x Nat-year wire limitation: BCE/BC secondary date falls back to 'no date'",
+        )
+
     legacy_reason = _detect_legacy_python_bug(python_out, lean_out)
     if legacy_reason is not None:
         return DiffClassification(bucket="old_python_bug", reason=legacy_reason)
+
+    ctr13_reason = _detect_intentional_ctr13_rule(python_out, lean_out)
+    if ctr13_reason is not None:
+        return DiffClassification(bucket="intentional_ctr13_rule", reason=ctr13_reason)
 
     return DiffClassification(
         bucket="adapter_gap",
@@ -535,6 +748,9 @@ def _execute_plugin(
     try:
         plugin = _instantiate_plugin(backend_name)
         plan = plugin.plan_document(cards, clusters)
+        lean_verdict = str(plan.extra.get("lean_verdict", "ready"))
+        raw_diags = plan.extra.get("lean_diagnostics", ())
+        diag_codes = tuple(str(d.code) for d in raw_diags if hasattr(d, "code") and str(d.code))
         bib_entries = plugin.render_bibliography(plan)
         entries = {
             entry.source_id: RenderedOutput(
@@ -543,12 +759,40 @@ def _execute_plugin(
             )
             for entry in bib_entries
         }
+        if backend_name == "lean" and lean_verdict == "refused":
+            detail = ", ".join(diag_codes) if diag_codes else "refused"
+            return BackendRunResult(
+                backend_name=backend_name,
+                available=True,
+                bibliography_order=tuple(plan.bibliography_order),
+                year_suffixes=dict(plan.year_suffixes),
+                entries=entries,
+                citations={},
+                verdict="refused",
+                diagnostic_codes=diag_codes,
+                error=f"Lean refused ({detail})",
+                error_code=diag_codes[0] if diag_codes else "refused",
+            )
         citations: dict[str, RenderedOutput] = {}
         for cluster in clusters:
             rendered = plugin.render_cluster(cluster, plan)
             citations[cluster.occurrence_id] = RenderedOutput(
                 text=rendered.inline_text,
                 runs=normalize_runs(rendered.inline_runs),
+            )
+        if backend_name == "lean" and lean_verdict == "needs_input":
+            detail = ", ".join(diag_codes) if diag_codes else "needs_input"
+            return BackendRunResult(
+                backend_name=backend_name,
+                available=True,
+                bibliography_order=tuple(plan.bibliography_order),
+                year_suffixes=dict(plan.year_suffixes),
+                entries=entries,
+                citations=citations,
+                verdict="needs_input",
+                diagnostic_codes=diag_codes,
+                error=f"Lean flagged needs_input ({detail})",
+                error_code=diag_codes[0] if diag_codes else "needs_input",
             )
         return BackendRunResult(
             backend_name=backend_name,
@@ -557,6 +801,8 @@ def _execute_plugin(
             year_suffixes=dict(plan.year_suffixes),
             entries=entries,
             citations=citations,
+            verdict=lean_verdict,
+            diagnostic_codes=diag_codes,
         )
     except LeanKernelUnavailableError as exc:
         return BackendRunResult(
@@ -1062,6 +1308,65 @@ def _make_compared_item(
     )
 
 
+def _classify_bibliography_order_diff(
+    case: ComparisonCase,
+    py_res: BackendRunResult,
+    ln_res: BackendRunResult,
+) -> DiffClassification:
+    if set(py_res.bibliography_order) != set(ln_res.bibliography_order):
+        return DiffClassification(
+            bucket="adapter_gap",
+            reason="Bibliography source ID sets differed between Python and Lean",
+        )
+    cards_by_id = {c.source_id: c for c in case.cards}
+    ndp_ids = {
+        sid
+        for sid, card in cards_by_id.items()
+        if card.authors and card.authors[0].non_dropping_particle.strip()
+    }
+    suffixed_ids = set(py_res.year_suffixes) | set(ln_res.year_suffixes)
+
+    def _canonical_seq(order: Sequence[str]) -> list[str]:
+        out: list[str] = []
+        for sid in order:
+            if sid in ndp_ids:
+                continue
+            if sid in suffixed_ids:
+                card = cards_by_id.get(sid)
+                lead = (
+                    card.authors[0].family.casefold()
+                    if (card is not None and card.authors)
+                    else sid
+                )
+                yr = (
+                    str(card.published_date.year)
+                    if (card is not None and card.published_date and card.published_date.year)
+                    else ""
+                )
+                out.append(f"__suffix_grp:{lead}:{yr}")
+            else:
+                out.append(sid)
+        return out
+
+    if _canonical_seq(py_res.bibliography_order) == _canonical_seq(ln_res.bibliography_order):
+        reasons: list[str] = []
+        if suffixed_ids:
+            reasons.append("first-cited year-suffix disambiguation order (CTR 13th Section E/F)")
+        if ndp_ids:
+            reasons.append(
+                "non-dropping surname particle sorted under printed leading word (CTR 13th G1.8 vs legacy CSL sort-only demotion)"
+            )
+        if reasons:
+            return DiffClassification(
+                bucket="intentional_ctr13_rule",
+                reason="Bibliography sort order differed only on " + " and ".join(reasons),
+            )
+    return DiffClassification(
+        bucket="adapter_gap",
+        reason="Bibliography sort order differed between Python and Lean",
+    )
+
+
 def _compare_single_case(
     case: ComparisonCase,
     py_res: BackendRunResult,
@@ -1129,10 +1434,7 @@ def _compare_single_case(
         ln_order_text = ", ".join(ln_res.bibliography_order)
         py_order_out = RenderedOutput(text=py_order_text, runs=(TextRun(py_order_text),))
         ln_order_out = RenderedOutput(text=ln_order_text, runs=(TextRun(ln_order_text),))
-        order_cls = DiffClassification(
-            bucket="adapter_gap",
-            reason="Bibliography sort order differed between Python and Lean",
-        )
+        order_cls = _classify_bibliography_order_diff(case, py_res, ln_res)
         items.append(
             _make_compared_item(
                 case=case,

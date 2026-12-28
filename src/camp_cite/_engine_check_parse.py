@@ -54,6 +54,7 @@ _STATUTE_TAIL_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
 _LEGAL_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:[\[\(（]\s*+(1[5-9]\d{2}|20\d{2})\s*+[\]\)）]|:(1[5-9]\d{2}|20\d{2}):|\b(1[5-9]\d{2}|20\d{2})\b)"
 )
+_TRAILING_PAREN_ABBR_RE: Final[re.Pattern[str]] = re.compile(r"\s++\([a-z0-9&.\-]{2,15}\)$")
 _UNDATED_HINTS: Final[dict[str, str]] = {
     "harvard_ctr": "'(no date)'",
     "harvard_au": "'n.d.,'",
@@ -87,6 +88,19 @@ def _extract_collapsed_extra_years(after_yr: str) -> list[str]:
         else:
             break
     return extra
+
+
+def _find_citation_year_match(working: str) -> re.Match[str] | None:
+    if working.startswith(("'", "\u2018")):
+        for idx in range(2, min(len(working), 260)):
+            if working[idx] in ("'", "\u2019"):
+                nxt = working[idx + 1] if idx + 1 < len(working) else ""
+                if not nxt or nxt in " \t.,;:!?)":
+                    after_quote = _YEAR_TOKEN_RE.search(working, idx + 1)
+                    if after_quote is not None:
+                        return after_quote
+                    break
+    return _YEAR_TOKEN_RE.search(working)
 
 
 def _extract_citations_from_paragraph(
@@ -157,7 +171,7 @@ def _extract_citations_from_paragraph(
                 sec_conn = " ".join(sec_m.group(0).split()).casefold()
                 working = item_clean[sec_m.end() :].strip(" ,")
 
-            yr_m = _YEAR_TOKEN_RE.search(working)
+            yr_m = _find_citation_year_match(working)
             if yr_m is None:
                 if known_yearless_keys:
                     cand_title = _STATUTE_TAIL_LOCATOR_RE.sub("", working).strip(" ,")
@@ -402,8 +416,11 @@ def _check_reference_formatting(
 def _reference_matches_citation(ref: ParsedReferenceInfo, cit: ExtractedCitationInfo) -> bool:
     if not cit.lead_key:
         return False
-    author_match = ref.lead_key == cit.lead_key or (
-        bool(ref.org_acronym) and ref.org_acronym == cit.lead_key
+    cit_key_no_abbr = _TRAILING_PAREN_ABBR_RE.sub("", cit.lead_key)
+    author_match = (
+        ref.lead_key == cit.lead_key
+        or ref.lead_key == cit_key_no_abbr
+        or (bool(ref.org_acronym) and ref.org_acronym == cit.lead_key)
     )
     if not author_match and len(cit.year_norm) >= 4 and cit.year_norm[:4].isdigit():
         # Match statutes/regulations where the citation embedded year was split out (e.g. Equality Act 2010)

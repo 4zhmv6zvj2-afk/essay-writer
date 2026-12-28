@@ -27,7 +27,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/casing.py": 616,
     "src/camp_cite/coerce.py": 1333,
     "src/camp_cite/docx_io.py": 1538,
-    "src/camp_cite/engine.py": 1667,
+    "src/camp_cite/engine.py": 1648,
     "src/camp_cite/names.py": 907,
     "src/camp_cite/styles/_parse_common.py": 1499,
     "src/camp_cite/styles/apa7/_common.py": 593,
