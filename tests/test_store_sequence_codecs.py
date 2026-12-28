@@ -332,20 +332,3 @@ def test_sequence_db_reexport_identity() -> None:
     assert sequence_db.ManuscriptHashMismatchError is ManuscriptHashMismatchError
     assert sequence_db.ArchivedSequenceError is ArchivedSequenceError
     assert sequence_db.sequence_db_path is sequence_db_path
-    assert sequence_db._utc_now_iso is sequence_codecs.utc_now_iso
-    assert sequence_db._empty_gate_blocker_summary is sequence_codecs.empty_gate_blocker_summary
-    assert sequence_db._safe_json_loads is sequence_codecs.safe_json_loads
-    assert sequence_db._summarize_gate_blocker_rows is sequence_codecs.summarize_gate_blocker_rows
-    assert sequence_db._normalize_tutor_comments is sequence_codecs.normalize_tutor_comments
-    assert sequence_db._compute_plan_sha256 is sequence_codecs.compute_plan_sha256
-    assert sequence_db._SCHEMA_SQL is sequence_codecs.SCHEMA_SQL
-    assert sequence_db._FORGED_IMPORT_META_KEYS is sequence_codecs.FORGED_IMPORT_META_KEYS
-    assert sequence_db._PLAN_APPROVED_META_KEY is PLAN_APPROVED_META_KEY
-    assert sequence_db._PRE_DRAFT_AUTOSAVE_SHA_KEY is PRE_DRAFT_AUTOSAVE_SHA_KEY
-    assert sequence_db._DRAFT_APPROVED_META_KEY is DRAFT_APPROVED_META_KEY
-    assert sequence_db._COMPILED_IR_META_KEY is COMPILED_IR_META_KEY
-    assert sequence_db._COMPILED_DELIVERABLES_META_KEY is COMPILED_DELIVERABLES_META_KEY
-    assert sequence_db._WORD_COUNT_ACK_META_KEY is WORD_COUNT_ACK_META_KEY
-    assert sequence_db._VERSION_ARCHIVED_META_KEY is VERSION_ARCHIVED_META_KEY
-    assert sequence_db._VERSION_ARCHIVED_AT_META_KEY is VERSION_ARCHIVED_AT_META_KEY
-    assert sequence_db._VERSION_ARCHIVED_IR_META_KEY is VERSION_ARCHIVED_IR_META_KEY

@@ -1,20 +1,9 @@
 """Cloud-sync-safe single-file SQLite sequence store for essay-writer vNext.
 
-Every essay sequence persists its versioned IR, review verdicts, time-unlimited
-pending transactions, and provenance timeline inside one ``sequence.db`` file
-located in ``work_dir(sequence_id)``.
-
-Cloud-sync safety & durability invariants:
-- Uses ``PRAGMA journal_mode = DELETE`` (never write-ahead logging) so zero
-  sidecar files linger on disk between calls in iCloud Drive, OneDrive, or Dropbox.
-- Uses ``PRAGMA synchronous = FULL``, ``PRAGMA foreign_keys = ON``, and
-  ``PRAGMA busy_timeout = 5000``.
-- Short-lived per-operation lifecycle: acquires ``durable.file_lock``, enforces
-  ``durable.refuse_repo_write`` and symlink rejection on ``sequence.db`` and its
-  parent chain, runs one atomic transaction, commits, and closes immediately.
-- Strict read-only mode (``read_only=True`` / ``open_readonly``) opens SQLite
-  with URI ``?mode=ro`` plus ``PRAGMA query_only = ON`` so read-only inspection
-  on the isolated reviewer seat cannot mutate the database at the SQLite level.
+Each sequence persists its versioned IR, review verdicts, pending transactions,
+and provenance inside ``sequence.db`` using ``PRAGMA journal_mode = DELETE``,
+``PRAGMA synchronous = FULL``, short-lived locked transactions, and strict
+read-only access (``?mode=ro`` + ``PRAGMA query_only = ON``).
 """
 
 from __future__ import annotations
@@ -80,23 +69,6 @@ from essay_writer.workspace.durable import file_lock, is_link, replace_bytes
 SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
-_PLAN_APPROVED_META_KEY = _codecs.PLAN_APPROVED_META_KEY
-_PRE_DRAFT_AUTOSAVE_SHA_KEY = _codecs.PRE_DRAFT_AUTOSAVE_SHA_KEY
-_DRAFT_APPROVED_META_KEY = _codecs.DRAFT_APPROVED_META_KEY
-_COMPILED_IR_META_KEY = _codecs.COMPILED_IR_META_KEY
-_COMPILED_DELIVERABLES_META_KEY = _codecs.COMPILED_DELIVERABLES_META_KEY
-_WORD_COUNT_ACK_META_KEY = _codecs.WORD_COUNT_ACK_META_KEY
-_VERSION_ARCHIVED_META_KEY = _codecs.VERSION_ARCHIVED_META_KEY
-_VERSION_ARCHIVED_AT_META_KEY = _codecs.VERSION_ARCHIVED_AT_META_KEY
-_VERSION_ARCHIVED_IR_META_KEY = _codecs.VERSION_ARCHIVED_IR_META_KEY
-_SCHEMA_SQL = _codecs.SCHEMA_SQL
-_FORGED_IMPORT_META_KEYS = _codecs.FORGED_IMPORT_META_KEYS
-_utc_now_iso = _codecs.utc_now_iso
-_empty_gate_blocker_summary = _codecs.empty_gate_blocker_summary
-_safe_json_loads = _codecs.safe_json_loads
-_summarize_gate_blocker_rows = _codecs.summarize_gate_blocker_rows
-_normalize_tutor_comments = _codecs.normalize_tutor_comments
-_compute_plan_sha256 = _codecs.compute_plan_sha256
 
 
 def _disable_sqlite_triggers(conn: sqlite3.Connection) -> None:
@@ -194,7 +166,7 @@ def sanitize_imported_sequence_db(
         db_path,
         target_essay_id,
         remapped=remapped,
-        forged_meta_keys=_FORGED_IMPORT_META_KEYS,
+        forged_meta_keys=_codecs.FORGED_IMPORT_META_KEYS,
         sqlite_mod=sqlite3,
         configure_write=_configure_write_pragmas,
     )
@@ -263,9 +235,9 @@ class SequenceStore(
             raise RuntimeError("cannot open a write connection inside read_snapshot()")
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        for ddl in _SCHEMA_SQL:
+        for ddl in _codecs.SCHEMA_SQL:
             conn.execute(ddl)
-        now = _utc_now_iso()
+        now = _codecs.utc_now_iso()
         _ops.set_meta_if_missing_tx(conn, "schema_version", str(SCHEMA_VERSION))
         _ops.set_meta_if_missing_tx(conn, "sequence_id", self._essay_id)
         _ops.set_meta_if_missing_tx(conn, "created_at", now)
@@ -278,7 +250,7 @@ class SequenceStore(
             return (
                 read_meta_value_readonly_safe(
                     self._db_path,
-                    _VERSION_ARCHIVED_META_KEY,
+                    _codecs.VERSION_ARCHIVED_META_KEY,
                     sqlite_mod=sqlite3,
                     configure_readonly=_configure_readonly_pragmas,
                     configure_write=_configure_write_pragmas,
@@ -302,7 +274,10 @@ class SequenceStore(
         has_meta = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
         ).fetchone()
-        if has_meta is not None and _ops.get_meta_tx(conn, _VERSION_ARCHIVED_META_KEY) == "1":
+        if (
+            has_meta is not None
+            and _ops.get_meta_tx(conn, _codecs.VERSION_ARCHIVED_META_KEY) == "1"
+        ):
             raise PermissionError("This completed essay version is archived and read-only.")
 
     @contextmanager
@@ -484,7 +459,7 @@ class SequenceStore(
             install_restored_db_bytes(
                 self._db_path,
                 raw,
-                forged_meta_keys=_FORGED_IMPORT_META_KEYS,
+                forged_meta_keys=_codecs.FORGED_IMPORT_META_KEYS,
                 sqlite_mod=sqlite3,
                 configure_write=_configure_write_pragmas,
                 replace_bytes_fn=replace_bytes,

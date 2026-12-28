@@ -32,10 +32,6 @@ from camp_cite.names import (
     split_natural_person_parts,
 )
 
-# ---------------------------------------------------------------------------
-# Security & text sanitization helpers (strictly linear-time regexes)
-# ---------------------------------------------------------------------------
-
 _CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]"
 )
@@ -87,18 +83,12 @@ _CONJUNCTION_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
-# ---------------------------------------------------------------------------
-# Single canonical source-type alias map (never aliases SOCIAL_MEDIA to "post")
-# ---------------------------------------------------------------------------
-
 SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
-    # Journal articles
     "journal_article": SourceType.JOURNAL_ARTICLE,
     "journal-article": SourceType.JOURNAL_ARTICLE,
     "article-journal": SourceType.JOURNAL_ARTICLE,
     "journal": SourceType.JOURNAL_ARTICLE,
     "article": SourceType.JOURNAL_ARTICLE,
-    # Books
     "book": SourceType.BOOK,
     "classic": SourceType.BOOK,
     "monograph": SourceType.BOOK,
@@ -106,23 +96,20 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "edited_book": SourceType.BOOK,
     "reference-book": SourceType.BOOK,
     "reference_book": SourceType.BOOK,
-    # Book chapters
     "book_chapter": SourceType.BOOK_CHAPTER,
     "book-chapter": SourceType.BOOK_CHAPTER,
     "chapter": SourceType.BOOK_CHAPTER,
     "incollection": SourceType.BOOK_CHAPTER,
     "book-section": SourceType.BOOK_CHAPTER,
     "book_section": SourceType.BOOK_CHAPTER,
-    # Reports
     "report": SourceType.REPORT,
     "report-component": SourceType.REPORT,
     "report_component": SourceType.REPORT,
     "working-paper": SourceType.REPORT,
     "working_paper": SourceType.REPORT,
-    # Theses / dissertations
     "thesis": SourceType.THESIS,
     "dissertation": SourceType.THESIS,
-    # Webpages & blogs (CSL "post" and "post-weblog" stay WEBPAGE, never SOCIAL_MEDIA)
+    # CSL "post" and "post-weblog" stay WEBPAGE, never SOCIAL_MEDIA.
     "webpage": SourceType.WEBPAGE,
     "website": SourceType.WEBPAGE,
     "post": SourceType.WEBPAGE,
@@ -132,19 +119,16 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "blog_post": SourceType.WEBPAGE,
     "blog-post": SourceType.WEBPAGE,
     "weblog": SourceType.WEBPAGE,
-    # News & magazine articles
     "news_article": SourceType.NEWS_ARTICLE,
     "news-article": SourceType.NEWS_ARTICLE,
     "article-newspaper": SourceType.NEWS_ARTICLE,
     "newspaper": SourceType.NEWS_ARTICLE,
     "article-magazine": SourceType.NEWS_ARTICLE,
     "magazine": SourceType.NEWS_ARTICLE,
-    # Preprints & unpublished manuscripts
     "preprint": SourceType.PREPRINT,
     "posted-content": SourceType.PREPRINT,
     "posted_content": SourceType.PREPRINT,
     "manuscript": SourceType.PREPRINT,
-    # Conference papers & presentations
     "conference_paper": SourceType.CONFERENCE_PAPER,
     "conference-paper": SourceType.CONFERENCE_PAPER,
     "paper-conference": SourceType.CONFERENCE_PAPER,
@@ -158,12 +142,10 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "poster": SourceType.CONFERENCE_PAPER,
     "keynote": SourceType.CONFERENCE_PAPER,
     "speech": SourceType.CONFERENCE_PAPER,
-    # Datasets
     "dataset": SourceType.DATASET,
     "data_set": SourceType.DATASET,
     "data-set": SourceType.DATASET,
     "data": SourceType.DATASET,
-    # Software, mobile apps, and generative AI / LLMs
     "software": SourceType.SOFTWARE,
     "computer_program": SourceType.SOFTWARE,
     "computer-program": SourceType.SOFTWARE,
@@ -176,7 +158,6 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "llm": SourceType.SOFTWARE,
     "generative_ai": SourceType.SOFTWARE,
     "generative-ai": SourceType.SOFTWARE,
-    # Social media
     "social_media": SourceType.SOCIAL_MEDIA,
     "social-media": SourceType.SOCIAL_MEDIA,
     "social": SourceType.SOCIAL_MEDIA,
@@ -185,7 +166,6 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "tweet": SourceType.SOCIAL_MEDIA,
     "x_post": SourceType.SOCIAL_MEDIA,
     "x-post": SourceType.SOCIAL_MEDIA,
-    # Legislation / statutes
     "legislation": SourceType.LEGISLATION,
     "statute": SourceType.LEGISLATION,
     "act": SourceType.LEGISLATION,
@@ -193,7 +173,6 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "ordinance": SourceType.LEGISLATION,
     "regulation": SourceType.LEGISLATION,
     "treaty": SourceType.LEGISLATION,
-    # Case law
     "case_law": SourceType.CASE_LAW,
     "case-law": SourceType.CASE_LAW,
     "legal_case": SourceType.CASE_LAW,
@@ -201,13 +180,11 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "case": SourceType.CASE_LAW,
     "court_case": SourceType.CASE_LAW,
     "court-case": SourceType.CASE_LAW,
-    # Technical standards
     "standard": SourceType.STANDARD,
     "technical_standard": SourceType.STANDARD,
     "technical-standard": SourceType.STANDARD,
     "iso_standard": SourceType.STANDARD,
     "iso-standard": SourceType.STANDARD,
-    # Audiovisual
     "audiovisual": SourceType.AUDIOVISUAL,
     "motion_picture": SourceType.AUDIOVISUAL,
     "motion-picture": SourceType.AUDIOVISUAL,
@@ -221,7 +198,6 @@ SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
     "tv_programme": SourceType.AUDIOVISUAL,
     "tv-programme": SourceType.AUDIOVISUAL,
     "webinar": SourceType.AUDIOVISUAL,
-    # General fallback
     "other": SourceType.OTHER,
     "": SourceType.OTHER,
 }
@@ -444,11 +420,6 @@ def _is_truthy_flag(value: object) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# Date coercion & projection
-# ---------------------------------------------------------------------------
-
-
 def parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
     """Parse ISO dates, date ranges, circa years, and date statuses into ``PartialDate``."""
     pub = sanitize_text_field(raw_pub, max_len=MAX_DATE_FIELD_LEN)
@@ -641,11 +612,6 @@ def _partial_date_accessed(date: PartialDate | None) -> str:
     if date.year is not None:
         return str(date.year)
     return ""
-
-
-# ---------------------------------------------------------------------------
-# Contributor coercion & projection
-# ---------------------------------------------------------------------------
 
 
 def contributor_to_dict(contributor: Contributor, *, include_role: bool = False) -> dict[str, Any]:
@@ -928,11 +894,6 @@ def contributors_from_raw(
     return tuple(contributors), has_et_al
 
 
-# ---------------------------------------------------------------------------
-# Bidirectional SourceCard <-> Mapping conversion (lossless across all 17 types)
-# ---------------------------------------------------------------------------
-
-
 def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     """Project a ``SourceCard`` into a Harvard-compatible, lossless mapping dict."""
     out: dict[str, Any] = {"source_id": card.source_id}
@@ -1077,7 +1038,6 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     if card.conference_location.strip():
         out["conference_location"] = card.conference_location.strip()
 
-    # Extended handbook fields
     if card.handle.strip():
         out["handle"] = card.handle.strip()
     if card.descriptors:
@@ -1093,7 +1053,6 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     if card.court.strip():
         out["court"] = card.court.strip()
 
-    # Identifiers & retraction
     if card.doi.strip():
         out["doi"] = card.doi.strip()
     if card.url.strip():
@@ -1272,7 +1231,6 @@ def mapping_to_source_card(
     else:
         raw_source_type = ""
 
-    # Dates
     pub_date: PartialDate | None
     if isinstance(source.get("published_date_struct"), (PartialDate, Mapping)):
         pub_date = coerce_partial_date(source.get("published_date_struct"))
@@ -1316,7 +1274,6 @@ def mapping_to_source_card(
     original_date = coerce_partial_date(source.get("original_date"))
     conference_date = coerce_partial_date(source.get("conference_date"))
 
-    # Container, place, report_number aliases
     container = ""
     for alias in ("container", "container_title", "journal"):
         val = sanitize_text_field(clean_scalar(source.get(alias)))
