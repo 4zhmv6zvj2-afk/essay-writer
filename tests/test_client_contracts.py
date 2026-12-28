@@ -20,7 +20,8 @@ import pytest
 
 import camp_cite
 from camp_cite.coerce import mapping_to_source_card, source_card_to_mapping
-from camp_cite.model import PartialDate, SourceCard, SourceType
+from camp_cite.model import CitationCluster, CitationItem, PartialDate, SourceCard, SourceType
+from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
 
 pytestmark = pytest.mark.contract
@@ -64,6 +65,7 @@ EXPECTED_SOURCE_TYPES = [
 ]
 EXPECTED_LIST_FIELDS = frozenset({"authors", "editors", "translators", "descriptors"})
 EXPECTED_URL_FIELDS = frozenset({"url"})
+EXPECTED_BOOL_FIELDS = frozenset({"in_text_only"})
 EXPECTED_TEXT_FIELDS = frozenset(
     {
         "year",
@@ -89,8 +91,34 @@ EXPECTED_TEXT_FIELDS = frozenset(
         "legal_citation",
         "doi",
         "accessed_date",
+        "translated_title",
+        "collection_title",
+        "article_number",
+        "conference_date",
+        "ctr_section",
+        "original_language",
+        "reprint_note",
+        "medium",
+        "recipient",
+        "description",
     }
 )
+SAMPLE_CTR_SECTIONS = {
+    "book": "G1.1",
+    "journal_article": "G2.1",
+    "book_chapter": "G1.6",
+    "report": "G9.1",
+    "webpage": "G24.1",
+    "news_article": "G2.5",
+    "conference_paper": "G3.1",
+    "dataset": "G17.3",
+    "software": "G23.1",
+    "social_media": "G26.1",
+    "legislation": "G10.3a",
+    "case_law": "G10.10",
+    "audiovisual": "G22.1a",
+    "other": "G29",
+}
 
 
 def _load_camp_cite_schema() -> tuple[str, dict[str, Any]]:
@@ -103,16 +131,27 @@ def _load_camp_cite_schema() -> tuple[str, dict[str, Any]]:
     return raw, data
 
 
-def _sample_field_value(field_key: str, kind: str) -> Any:
+def _sample_field_value(field_key: str, kind: str, *, source_type: str = "") -> Any:
+    if kind == "boolean":
+        return False
     if kind == "list":
         if field_key == "descriptors":
             return ["v1"]
         return ["Doe, J."]
     if kind == "url":
         return "https://example.org/item"
+    if field_key == "ctr_section":
+        return SAMPLE_CTR_SECTIONS[source_type]
     overrides = {
         "year": "2024",
         "accessed_date": "2024-05-01",
+        "conference_date": "2024-05-12",
+        "article_number": "e1024",
+        "original_language": "French",
+        "reprint_note": "Reprint 2024",
+        "medium": "Oil on canvas",
+        "recipient": "A. Reader",
+        "description": "Synthetic description",
         "doi": "10.1000/example",
         "handle": "@example",
         "jurisdiction": "UK",
@@ -130,15 +169,17 @@ def test_camp_cite_schema_contract_integrity_and_runtime_parity() -> None:
     raw, contract = _load_camp_cite_schema()
     assert tool.validate_camp_cite_contract(contract, raw_text=raw) == []
 
+    assert contract["schemaVersion"] == 2
     assert contract["styles"] == EXPECTED_STYLES
     assert contract["sourceTypes"] == EXPECTED_SOURCE_TYPES
     assert set(contract["sourceTypes"]) == {t.value for t in SourceType}
     assert set(contract["styles"]) == {s.style_id for s in camp_cite.list_styles()}
 
     fields = contract["fields"]
-    assert len(fields) == 28
+    assert len(fields) == 39
     assert {k for k, v in fields.items() if v["kind"] == "list"} == EXPECTED_LIST_FIELDS
     assert {k for k, v in fields.items() if v["kind"] == "url"} == EXPECTED_URL_FIELDS
+    assert {k for k, v in fields.items() if v["kind"] == "boolean"} == EXPECTED_BOOL_FIELDS
     assert {k for k, v in fields.items() if v["kind"] == "text"} == EXPECTED_TEXT_FIELDS
 
     assert "source_type" not in fields
@@ -158,7 +199,7 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
         st_fields = contract["sourceTypeFields"][st]
         payload: dict[str, Any] = {source_type_key: st}
         for key in st_fields:
-            payload[key] = _sample_field_value(key, fields[key]["kind"])
+            payload[key] = _sample_field_value(key, fields[key]["kind"], source_type=st)
         sample_payloads.append(payload)
 
         card = mapping_to_source_card(payload)
@@ -173,6 +214,12 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
                 assert card.accessed_date == PartialDate(
                     year=2024, month=5, day=1, raw="2024-05-01"
                 )
+            elif key == "conference_date":
+                assert card.conference_date == PartialDate(
+                    year=2024, month=5, day=12, raw="2024-05-12"
+                )
+            elif key == "in_text_only":
+                assert card.in_text_only is False
             else:
                 assert getattr(card, key), f"{st}.{key} did not populate SourceCard.{key}"
 
@@ -188,6 +235,101 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
         assert result.style_id == style_id
         assert len(result.entries) == len(contract["sourceTypes"])
         assert all(entry.text.strip() for entry in result.entries)
+
+
+def test_camp_cite_schema_v2_ctr_in_text_only_and_section_override() -> None:
+    _raw, contract = _load_camp_cite_schema()
+    st_fields = contract["sourceTypeFields"]
+    plugin = HarvardCtrPlugin()
+
+    g32_payload: dict[str, Any] = {
+        "source_type": "other",
+        "authors": ["Smith, Jane"],
+        "year": "2024",
+        "title": "Project feedback",
+        "medium": "email",
+        "recipient": "A. Reader",
+        "in_text_only": True,
+        "ctr_section": "G32",
+    }
+    assert set(g32_payload) - {"source_type"} <= set(st_fields["other"])
+    g32_card = mapping_to_source_card(g32_payload, source_id="G32_1")
+    assert g32_card.in_text_only is True
+    assert g32_card.ctr_section == "G32"
+    assert g32_card.medium == "email"
+    assert g32_card.recipient == "A. Reader"
+    assert dict(g32_card.extra) == {"legacy_year": "2024"}
+
+    g32_cluster = CitationCluster(
+        occurrence_id="cl-g32",
+        form="parenthetical",
+        items=(CitationItem("G32_1"),),
+    )
+    g32_plan = plugin.plan_document((g32_card,), (g32_cluster,))
+    assert g32_plan.extra["lean_verdict"] == "ready"
+    assert plugin.render_cluster(g32_cluster, g32_plan).inline_text == "(Smith, 2024)"
+    assert plugin.render_bibliography(g32_plan) == ()
+    assert camp_cite.generate([g32_payload], style_id="harvard_ctr").entries == ()
+
+    g33_payload: dict[str, Any] = {
+        "source_type": "software",
+        "authors": ["OpenAI"],
+        "year": "2024",
+        "title": "ChatGPT",
+        "recipient": "A. Reader",
+        "description": "Response to query on citation style",
+        "in_text_only": True,
+        "ctr_section": "G33.1",
+    }
+    assert set(g33_payload) - {"source_type"} <= set(st_fields["software"])
+    g33_card = mapping_to_source_card(g33_payload, source_id="G33_1")
+    assert g33_card.in_text_only is True
+    assert g33_card.ctr_section == "G33.1"
+    assert g33_card.recipient == "A. Reader"
+    assert g33_card.description == "Response to query on citation style"
+
+    g33_cluster = CitationCluster(
+        occurrence_id="cl-g33",
+        form="parenthetical",
+        items=(CitationItem("G33_1"),),
+    )
+    g33_plan = plugin.plan_document((g33_card,), (g33_cluster,))
+    assert g33_plan.extra["lean_verdict"] == "ready"
+    assert plugin.render_cluster(g33_cluster, g33_plan).inline_text == "(OpenAI, 2024)"
+    assert plugin.render_bibliography(g33_plan) == ()
+
+    g18_payload: dict[str, Any] = {
+        "source_type": "book",
+        "authors": ["Camus, Albert"],
+        "year": "1942",
+        "title": "L'\u00c9tranger",
+        "translated_title": "The Outsider",
+        "original_language": "French",
+        "publisher": "Gallimard",
+        "ctr_section": "G1.8",
+    }
+    assert set(g18_payload) - {"source_type"} <= set(st_fields["book"])
+    g18_card = mapping_to_source_card(g18_payload, source_id="G18_1")
+    assert g18_card.ctr_section == "G1.8"
+    assert g18_card.original_language == "French"
+    assert g18_card.translated_title == "The Outsider"
+    assert g18_card.in_text_only is False
+    assert dict(g18_card.extra) == {"legacy_year": "1942"}
+
+    g18_cluster = CitationCluster(
+        occurrence_id="cl-g18",
+        form="parenthetical",
+        items=(CitationItem("G18_1"),),
+    )
+    g18_plan = plugin.plan_document((g18_card,), (g18_cluster,))
+    assert g18_plan.extra["lean_verdict"] == "ready"
+    assert plugin.render_cluster(g18_cluster, g18_plan).inline_text == "(Camus, 1942)"
+    g18_bib = plugin.render_bibliography(g18_plan)
+    assert len(g18_bib) == 1
+    assert g18_bib[0].text == "Camus, A. (1942) L'\u00c9tranger. Gallimard."
+    g18_gen = camp_cite.generate([g18_payload], style_id="harvard_ctr")
+    assert len(g18_gen.entries) == 1
+    assert g18_gen.entries[0].text == g18_bib[0].text
 
 
 def _add_field_to_other(contract: dict[str, Any], key: str, kind: str = "text") -> None:
@@ -297,13 +439,18 @@ def _check_camp_cite_contract_full(
             id="unknown_style_id",
         ),
         pytest.param(
-            lambda c: c.__setitem__("schemaVersion", 2),
+            lambda c: c.__setitem__("schemaVersion", 1),
             None,
-            id="wrong_schema_version",
+            id="wrong_schema_version_v1",
+        ),
+        pytest.param(
+            lambda c: c.__setitem__("schemaVersion", 3),
+            None,
+            id="wrong_schema_version_v3",
         ),
         pytest.param(
             lambda _c: None,
-            '{"schemaVersion": 1, "note": "a\u00b7b"}',
+            '{"schemaVersion": 2, "note": "a\u00b7b"}',
             id="middle_dot_in_raw_json",
         ),
     ],

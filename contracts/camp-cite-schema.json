@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "styles": [
     "harvard_ctr",
     "harvard_au",
@@ -32,10 +32,13 @@
     "descriptors": { "kind": "list" },
     "year": { "kind": "text" },
     "title": { "kind": "text" },
+    "translated_title": { "kind": "text" },
     "container_title": { "kind": "text" },
+    "collection_title": { "kind": "text" },
     "volume": { "kind": "text" },
     "issue": { "kind": "text" },
     "pages": { "kind": "text" },
+    "article_number": { "kind": "text" },
     "edition": { "kind": "text" },
     "publisher": { "kind": "text" },
     "publisher_place": { "kind": "text" },
@@ -44,6 +47,7 @@
     "report_number": { "kind": "text" },
     "conference_name": { "kind": "text" },
     "conference_location": { "kind": "text" },
+    "conference_date": { "kind": "text" },
     "version": { "kind": "text" },
     "archive": { "kind": "text" },
     "archive_id": { "kind": "text" },
@@ -51,6 +55,13 @@
     "jurisdiction": { "kind": "text" },
     "court": { "kind": "text" },
     "legal_citation": { "kind": "text" },
+    "ctr_section": { "kind": "text" },
+    "original_language": { "kind": "text" },
+    "reprint_note": { "kind": "text" },
+    "medium": { "kind": "text" },
+    "recipient": { "kind": "text" },
+    "description": { "kind": "text" },
+    "in_text_only": { "kind": "boolean" },
     "doi": { "kind": "text" },
     "url": { "kind": "url" },
     "accessed_date": { "kind": "text" }
@@ -65,7 +76,10 @@
       "issue",
       "pages",
       "doi",
-      "url"
+      "url",
+      "article_number",
+      "translated_title",
+      "ctr_section"
     ],
     "book": [
       "authors",
@@ -77,7 +91,12 @@
       "editors",
       "translators",
       "doi",
-      "url"
+      "url",
+      "collection_title",
+      "translated_title",
+      "original_language",
+      "reprint_note",
+      "ctr_section"
     ],
     "book_chapter": [
       "authors",
@@ -90,7 +109,10 @@
       "publisher",
       "publisher_place",
       "doi",
-      "url"
+      "url",
+      "translated_title",
+      "original_language",
+      "ctr_section"
     ],
     "report": [
       "authors",
@@ -100,7 +122,9 @@
       "report_number",
       "publisher",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "collection_title",
+      "ctr_section"
     ],
     "thesis": [
       "authors",
@@ -117,7 +141,8 @@
       "title",
       "container_title",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "ctr_section"
     ],
     "news_article": [
       "authors",
@@ -126,7 +151,8 @@
       "container_title",
       "pages",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "ctr_section"
     ],
     "preprint": [
       "authors",
@@ -146,7 +172,9 @@
       "pages",
       "publisher",
       "doi",
-      "url"
+      "url",
+      "conference_date",
+      "ctr_section"
     ],
     "dataset": [
       "authors",
@@ -156,7 +184,9 @@
       "publisher",
       "archive",
       "doi",
-      "url"
+      "url",
+      "collection_title",
+      "ctr_section"
     ],
     "software": [
       "authors",
@@ -165,7 +195,11 @@
       "version",
       "publisher",
       "descriptors",
-      "url"
+      "url",
+      "recipient",
+      "description",
+      "in_text_only",
+      "ctr_section"
     ],
     "social_media": [
       "authors",
@@ -175,7 +209,8 @@
       "container_title",
       "descriptors",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "ctr_section"
     ],
     "legislation": [
       "title",
@@ -183,7 +218,9 @@
       "jurisdiction",
       "legal_citation",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "translated_title",
+      "ctr_section"
     ],
     "case_law": [
       "title",
@@ -191,7 +228,9 @@
       "court",
       "jurisdiction",
       "legal_citation",
-      "url"
+      "url",
+      "translated_title",
+      "ctr_section"
     ],
     "standard": [
       "authors",
@@ -210,7 +249,11 @@
       "descriptors",
       "publisher",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "translated_title",
+      "medium",
+      "description",
+      "ctr_section"
     ],
     "other": [
       "authors",
@@ -220,7 +263,15 @@
       "publisher",
       "doi",
       "url",
-      "accessed_date"
+      "accessed_date",
+      "translated_title",
+      "original_language",
+      "reprint_note",
+      "medium",
+      "recipient",
+      "description",
+      "in_text_only",
+      "ctr_section"
     ]
   }
 }
