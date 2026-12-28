@@ -1349,7 +1349,7 @@ def run_comparison(
             (case for case in fixture_cases if case.case_id == "messy_essay_main"),
             fixture_cases[0],
         )
-        if lean_available and is_lean_backend_wired():
+        if lean_runner is None and lean_available and is_lean_backend_wired():
             docx_audits.append(
                 compile_and_audit_docx(
                     main_case,

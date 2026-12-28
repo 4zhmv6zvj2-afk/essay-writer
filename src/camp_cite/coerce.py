@@ -14,6 +14,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
+from camp_cite._coerce_ctr import (
+    apply_extended_and_ctr_fields,
+    extract_ctr_optional_fields,
+)
 from camp_cite.model import (
     Contributor,
     FieldProvenance,
@@ -1038,20 +1042,7 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     if card.conference_location.strip():
         out["conference_location"] = card.conference_location.strip()
 
-    if card.handle.strip():
-        out["handle"] = card.handle.strip()
-    if card.descriptors:
-        out["descriptors"] = list(card.descriptors)
-    if card.translated_title.strip():
-        out["translated_title"] = card.translated_title.strip()
-    if card.part_label.strip():
-        out["part_label"] = card.part_label.strip()
-    if card.jurisdiction.strip():
-        out["jurisdiction"] = card.jurisdiction.strip()
-    if card.legal_citation.strip():
-        out["legal_citation"] = card.legal_citation.strip()
-    if card.court.strip():
-        out["court"] = card.court.strip()
+    apply_extended_and_ctr_fields(card, out)
 
     if card.doi.strip():
         out["doi"] = card.doi.strip()
@@ -1419,6 +1410,12 @@ def mapping_to_source_card(
         jurisdiction=normalize_jurisdiction(clean_scalar(source.get("jurisdiction"))),
         legal_citation=sanitize_text_field(clean_scalar(source.get("legal_citation")), max_len=300),
         court=sanitize_text_field(clean_scalar(source.get("court")), max_len=240),
+        **extract_ctr_optional_fields(
+            source,
+            clean_scalar_fn=clean_scalar,
+            sanitize_fn=sanitize_text_field,
+            is_truthy_fn=_is_truthy_flag,
+        ),
         doi=sanitize_text_field(clean_scalar(source.get("doi")), max_len=240),
         url=sanitize_text_field(clean_scalar(source.get("url")), max_len=500),
         isbn=sanitize_text_field(clean_scalar(source.get("isbn")), max_len=80),
