@@ -366,7 +366,6 @@ def write_track_changes_docx(
 
     emitter = _RevisionEmitter(author=author, date_utc=date_utc or _utc_now_ooxml())
 
-    # Title/header banner
     h1 = _add_heading_paragraph(document, level=1)
     h1_run = h1.add_run(f"{clean_module} — {banner_heading}")
     font(h1_run, 16, bold=True)
@@ -376,7 +375,6 @@ def write_track_changes_docx(
         sub_run = sub_p.add_run(f"Document: {clean_title}")
         font(sub_run, 12, bold=True)
 
-    # Reserve summary paragraph right below banner; fill counts after diffing.
     summary_para = _add_body_paragraph(document)
     note_para = _add_body_paragraph(document)
     note_run = note_para.add_run(
@@ -391,11 +389,9 @@ def write_track_changes_docx(
     changed_paragraphs = 0
     sections_compared = 0
 
-    def _emit_heading_diff(old_h: str, new_h: str) -> None:
+    def _emit_diff(old_text: str, new_text: str, *, heading: bool = False) -> None:
         nonlocal total_ins, total_del, total_unchanged, changed_paragraphs
-        if not old_h and not new_h:
-            return
-        ops, ins_w, del_w, eq_w = _diff_word_ops(old_h, new_h)
+        ops, ins_w, del_w, eq_w = _diff_word_ops(old_text, new_text)
         if not ops:
             return
         total_ins += ins_w
@@ -403,26 +399,27 @@ def write_track_changes_docx(
         total_unchanged += eq_w
         if ins_w or del_w:
             changed_paragraphs += 1
-        h_para = _add_heading_paragraph(document, level=2)
-        emitter.append_ops(h_para, ops, size=14, bold=True)
+        if heading:
+            h_para = _add_heading_paragraph(document, level=2)
+            emitter.append_ops(h_para, ops, size=14, bold=True)
+        else:
+            p_el = _add_body_paragraph(document)
+            emitter.append_ops(p_el, ops, size=12, bold=False)
 
-    def _emit_paragraph_diff(old_p: str, new_p: str) -> None:
-        nonlocal total_ins, total_del, total_unchanged, changed_paragraphs
-        ops, ins_w, del_w, eq_w = _diff_word_ops(old_p, new_p)
-        if not ops:
-            return
-        total_ins += ins_w
-        total_del += del_w
-        total_unchanged += eq_w
-        if ins_w or del_w:
-            changed_paragraphs += 1
-        p_el = _add_body_paragraph(document)
-        emitter.append_ops(p_el, ops, size=12, bold=False)
+    def _emit_section_side(sec: TrackChangesSection, *, inserted: bool) -> None:
+        nonlocal sections_compared
+        sections_compared += 1
+        _emit_diff("" if inserted else sec.heading, sec.heading if inserted else "", heading=True)
+        for para_text in sec.paragraphs:
+            if inserted:
+                _emit_diff("", para_text)
+            else:
+                _emit_diff(para_text, "")
 
     def _emit_matched_section(old_sec: TrackChangesSection, new_sec: TrackChangesSection) -> None:
         nonlocal sections_compared
         sections_compared += 1
-        _emit_heading_diff(old_sec.heading, new_sec.heading)
+        _emit_diff(old_sec.heading, new_sec.heading, heading=True)
         old_keys = [_norm_key(p) for p in old_sec.paragraphs]
         new_keys = [_norm_key(p) for p in new_sec.paragraphs]
         p_matcher = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False)
@@ -431,23 +428,23 @@ def write_track_changes_docx(
                 for old_p, new_p in zip(
                     old_sec.paragraphs[pi1:pi2], new_sec.paragraphs[pj1:pj2], strict=True
                 ):
-                    _emit_paragraph_diff(old_p, new_p)
+                    _emit_diff(old_p, new_p)
             elif p_tag == "delete":
                 for old_p in old_sec.paragraphs[pi1:pi2]:
-                    _emit_paragraph_diff(old_p, "")
+                    _emit_diff(old_p, "")
             elif p_tag == "insert":
                 for new_p in new_sec.paragraphs[pj1:pj2]:
-                    _emit_paragraph_diff("", new_p)
+                    _emit_diff("", new_p)
             elif p_tag == "replace":
                 old_slice = old_sec.paragraphs[pi1:pi2]
                 new_slice = new_sec.paragraphs[pj1:pj2]
                 paired = min(len(old_slice), len(new_slice))
                 for idx in range(paired):
-                    _emit_paragraph_diff(old_slice[idx], new_slice[idx])
+                    _emit_diff(old_slice[idx], new_slice[idx])
                 for old_p in old_slice[paired:]:
-                    _emit_paragraph_diff(old_p, "")
+                    _emit_diff(old_p, "")
                 for new_p in new_slice[paired:]:
-                    _emit_paragraph_diff("", new_p)
+                    _emit_diff("", new_p)
 
     old_sec_keys = [_norm_key(sec.heading) for sec in old_secs]
     new_sec_keys = [_norm_key(sec.heading) for sec in new_secs]
@@ -458,16 +455,10 @@ def write_track_changes_docx(
                 _emit_matched_section(old_sec, new_sec)
         elif tag == "delete":
             for old_sec in old_secs[i1:i2]:
-                sections_compared += 1
-                _emit_heading_diff(old_sec.heading, "")
-                for old_p in old_sec.paragraphs:
-                    _emit_paragraph_diff(old_p, "")
+                _emit_section_side(old_sec, inserted=False)
         elif tag == "insert":
             for new_sec in new_secs[j1:j2]:
-                sections_compared += 1
-                _emit_heading_diff("", new_sec.heading)
-                for new_p in new_sec.paragraphs:
-                    _emit_paragraph_diff("", new_p)
+                _emit_section_side(new_sec, inserted=True)
         elif tag == "replace":
             old_slice = old_secs[i1:i2]
             new_slice = new_secs[j1:j2]
@@ -485,15 +476,9 @@ def write_track_changes_docx(
                     _emit_matched_section(old_slice[0], new_slice[0])
                     continue
             for old_sec in old_slice:
-                sections_compared += 1
-                _emit_heading_diff(old_sec.heading, "")
-                for old_p in old_sec.paragraphs:
-                    _emit_paragraph_diff(old_p, "")
+                _emit_section_side(old_sec, inserted=False)
             for new_sec in new_slice:
-                sections_compared += 1
-                _emit_heading_diff("", new_sec.heading)
-                for new_p in new_sec.paragraphs:
-                    _emit_paragraph_diff("", new_p)
+                _emit_section_side(new_sec, inserted=True)
 
     if total_ins == 0 and total_del == 0:
         summary_text = (

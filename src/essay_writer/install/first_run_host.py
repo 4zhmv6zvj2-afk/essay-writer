@@ -1,9 +1,4 @@
-"""Host config and attach: Grok Build MCP files.
-
-This module owns the launch command written into an MCP entry, the JSON and
-TOML merges, and the enable calls that make an already-open host pick up the
-server. It also carries the MCP template lookup shared with the shells.
-"""
+"""Host config and attach for Grok Build MCP JSON/TOML files."""
 
 from __future__ import annotations
 
@@ -24,7 +19,6 @@ from essay_writer.install.host_env import (
     mcp_template,
     serving_interpreter,
     writer_script,
-    writer_script_candidates,
 )
 from essay_writer.workspace.durable import is_link, replace_text
 
@@ -74,16 +68,8 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_writer_script_candidates = writer_script_candidates
-_has_unsafe_argv_char = has_unsafe_argv_char
-
-
 def mcp_launch_command() -> str:
-    """Absolute path to the essay-writer script or running Python interpreter.
-
-    A host whose PATH omits ~/.local/bin or virtualenv bin directories must
-    still start the server from the command written into the MCP entry.
-    """
+    """Absolute path to the essay-writer script or running Python interpreter."""
     found = shutil.which("essay-writer")
     if found:
         return os.path.abspath(found)
@@ -97,9 +83,9 @@ def _validate_launch_argv(command: object, args: object, label: str) -> tuple[st
     if (
         not isinstance(command, str)
         or not command
-        or _has_unsafe_argv_char(command)
+        or has_unsafe_argv_char(command)
         or not isinstance(args, list)
-        or not all(isinstance(arg, str) and not _has_unsafe_argv_char(arg) for arg in args)
+        or not all(isinstance(arg, str) and not has_unsafe_argv_char(arg) for arg in args)
     ):
         raise ValueError(f"Invalid launch command or arguments for {label}.")
     return command, args
@@ -141,13 +127,7 @@ def expose_writer_on_path(
     search_dirs: list[str] | None = None,
     which: Callable[[str], str | None] | None = None,
 ) -> str | None:
-    """Link the installed script into a directory this shell already searches.
-
-    Production calls with no arguments: it resolves the installed script and
-    walks PATH. Tests pass an explicit script and a temp search directory (or a
-    fake ``which``) so no test writes into the system PATH. Returns the bare
-    name when the link is on a searched directory.
-    """
+    """Link the installed script into a directory on PATH, returning its bare name."""
     finder = which or shutil.which
     if finder("essay-writer"):
         return "essay-writer"
@@ -178,7 +158,7 @@ def expose_writer_on_path(
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Host attach JSON. This is the install, not a student save."""
+    """Write host attach JSON (not a student save)."""
     replace_text(
         path,
         json.dumps(payload, indent=2) + "\n",
@@ -201,16 +181,12 @@ def enable_build_mcp(
     which: Callable[[str], str | None] | None = None,
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Approve one server already written to .grok/config.toml.
-
-    The defaults are the real ``grok`` lookup and ``subprocess.run``. Tests
-    pass a fake ``which`` and runner to exercise enable and refusal branches.
-    """
+    """Approve one server already written to .grok/config.toml."""
     finder = which or shutil.which
     grok = finder("grok")
     if not grok:
         return {"identifier": identifier, "enabled": False, "reason": "grok-cli-missing"}
-    if _has_unsafe_argv_char(grok) or _has_unsafe_argv_char(identifier):
+    if has_unsafe_argv_char(grok) or has_unsafe_argv_char(identifier):
         return {"identifier": identifier, "enabled": False, "reason": "invalid launch argv"}
     run = runner or subprocess.run
     try:
@@ -231,10 +207,7 @@ def enable_build_mcp(
 
 
 def write_bot_share(project: Path, *, reviewer: bool = True) -> Path:
-    """Write the shareable Essay Bot JSON beside the Grok attach file.
-
-    The MCP tables are the same command and args the attach just wrote.
-    """
+    """Write the shareable Essay Bot JSON beside the Grok attach file."""
     grok_dir = Path(project) / ".grok"
     path = grok_dir / BOT_SHARE_NAME
     if is_link(Path(project)) or is_link(grok_dir) or is_link(path):
@@ -284,7 +257,7 @@ _MANAGED_TOML_HEADERS = frozenset({"mcp_servers.essay-writer", "mcp_servers.essa
 
 
 def _strip_toml_comment(line: str) -> str:
-    """Strip a trailing ``#`` comment outside single- or double-quoted TOML strings."""
+    """Strip a trailing ``#`` comment outside quoted TOML strings."""
     in_single = False
     in_double = False
     escaped = False
@@ -312,7 +285,7 @@ def _strip_toml_comment(line: str) -> str:
 
 
 def _normalize_toml_key(raw: str) -> str | None:
-    """Parse a TOML table header key via tomllib for exact quote/dot normalization."""
+    """Normalize a TOML table header key via tomllib."""
     candidate = raw.strip()
     if not candidate:
         return None
@@ -330,7 +303,7 @@ def _normalize_toml_key(raw: str) -> str | None:
 
 
 def _toml_header(line: str) -> tuple[bool, str] | None:
-    """Return ``(is_array_of_tables, normalized_key)`` for a TOML header line, or None."""
+    """Return ``(is_array, normalized_key)`` for a TOML header line, or None."""
     stripped = _strip_toml_comment(line).strip()
     if stripped.startswith("[[") and stripped.endswith("]]"):
         key = _normalize_toml_key(stripped[2:-2])
@@ -374,12 +347,7 @@ def _merge_build_toml(path: Path, reviewer: bool) -> None:
 def resolve_build_config(
     user_config: Path | None = None, *, include_user: bool = True
 ) -> Path | None:
-    """User grok config. Project .grok/config.toml is always written separately.
-
-    ``include_user`` is an explicit policy: production leaves it True, and a
-    test that must not touch the real home passes False. The documented
-    GROK_HOME override still wins over the home fallback.
-    """
+    """Resolve user Grok config path (respecting ``include_user`` and ``GROK_HOME``)."""
     if user_config is not None:
         resolved_user = Path(user_config).expanduser()
         if is_link(resolved_user.parent) or is_link(resolved_user):
@@ -409,12 +377,7 @@ _MAX_CURSOR_MCP_BYTES = 2 * 1024 * 1024
 def resolve_cursor_mcp_config(
     cursor_config: Path | None = None, *, include_user: bool = True
 ) -> Path | None:
-    """User Grok Build Desktop MCP config (~/.cursor/mcp.json), if applicable.
-
-    Returns an explicit path regardless of ``include_user``. Otherwise returns
-    ``~/.cursor/mcp.json`` only when ``include_user`` is True and ``~/.cursor``
-    exists as a non-symlink directory.
-    """
+    """Resolve Grok Build Desktop MCP config (~/.cursor/mcp.json), if applicable."""
     if cursor_config is not None:
         resolved = Path(cursor_config).expanduser()
         if is_link(resolved.parent) or is_link(resolved):
@@ -482,13 +445,7 @@ def attach_build_mcp(
     include_user: bool = True,
     enable: Enable | None = None,
 ) -> dict[str, Any]:
-    """Merge essay-writer into project .grok/config.toml and user host configs.
-
-    Grok Build reads [mcp_servers.<name>] from .grok/config.toml, and Grok
-    Build Desktop reads ~/.cursor/mcp.json when ~/.cursor exists. Reviewer is
-    on by default. ``include_user=False`` keeps the write to the project config
-    only unless explicit user/cursor config paths are supplied.
-    """
+    """Merge essay-writer into project .grok/config.toml and user host configs."""
     project_path = Path(project)
     project_grok = project_path / ".grok"
     project_file = project_grok / "config.toml"

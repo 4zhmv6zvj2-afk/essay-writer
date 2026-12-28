@@ -1,17 +1,6 @@
 """Extended UK Cite Them Right (13th ed.) Harvard source templates.
 
-Covers all 8 extended SourceTypes:
-- ``software`` (Computer programs/software, mobile apps, Generative AI / LLMs)
-- ``social_media`` (G26.2: X/Twitter, Instagram, LinkedIn, TikTok, Facebook, Reddit)
-- ``audiovisual`` (Films, Online videos/YouTube, Podcasts, TV programmes, Webinars)
-- ``legislation`` (UK, HK, CN, AU, US, EU statutes & ordinances)
-- ``case_law`` (UK, HK, CN, AU, US, EU cases & neutral citations)
-- ``conference_paper`` (Published proceedings & unpublished presentations)
-- ``dataset`` (Published datasets & repositories)
-- ``standard`` (BSI, ISO, IEEE, ASTM technical standards)
-
-Strictly one-way DAG: imports only stdlib, ``model``, ``coerce``, ``pages``,
-``_authors``, and ``_common`` (never imports ``_format``, ``_runs``, or ``__init__``).
+Strictly one-way DAG: imports only stdlib, ``model``, ``coerce``, ``pages``, ``_authors``, and ``_common``.
 """
 
 from __future__ import annotations
@@ -230,11 +219,6 @@ def _promote_other_contributors_author(
         chosen = non_ep or list(other)
         return resolve_author_string({**source, "authors": chosen}, style)
     return ""
-
-
-# ---------------------------------------------------------------------------
-# Individual Harvard CTR 13th ed. extended templates
-# ---------------------------------------------------------------------------
 
 
 def _format_software_ctr(
@@ -737,11 +721,6 @@ def format_extended_reference_ctr(
     if stype == SourceType.STANDARD:
         return _format_standard_ctr(source, year=year, style=style)
     return None
-
-
-# ---------------------------------------------------------------------------
-# Run-based in-text citation helpers for CTR 13th ed.
-# ---------------------------------------------------------------------------
 
 
 def ctr_in_text_name_and_year(
