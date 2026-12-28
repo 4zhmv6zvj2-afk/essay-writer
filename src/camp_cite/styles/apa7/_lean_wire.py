@@ -85,19 +85,13 @@ def _build_apa_secondary_record(
                 source_id=host_source_id,
             )
         )
-    if secondary.title.strip():
-        title_tokens = tokenize_title_for_lean(secondary.title)
-    elif creators:
-        title_tokens = [{"kind": "plainWord", "text": "Primary"}]
-    else:
-        title_tokens = []
-    # CampCite.APA7 treats inTextOnly=true as personal communication (APA §8.9),
-    # so synthesized __sec_N records omit inTextOnly and are filtered out in _decode_apa_bibliography.
+    title_tokens = tokenize_title_for_lean(secondary.title) if secondary.title.strip() else []
     rec: dict[str, Any] = {
         "id": sec_id,
         "section": "10.2",
         "date": encoded_date,
         "title": title_tokens,
+        "secondaryOnly": True,
     }
     if creators:
         rec["creators"] = creators

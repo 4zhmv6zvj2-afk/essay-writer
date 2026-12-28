@@ -52,7 +52,11 @@ def _cli_supports_apa7() -> bool:
     try:
         completed = subprocess.run(
             [cli_path],
-            input=b'{"schemaVersion":1,"style":"apa7","records":[],"clusters":[]}',
+            input=(
+                b'{"schemaVersion":1,"style":"apa7","records":['
+                b'{"id":"p","section":"10.2","secondaryOnly":true}'
+                b'],"clusters":[]}'
+            ),
             capture_output=True,
             shell=False,
             timeout=5.0,
@@ -445,6 +449,7 @@ def test_document_encoding_secondary_suppress_author_suffix_and_huge_year() -> N
     assert encoded.document["style"] == "apa7"
     sec_rec = next(r for r in encoded.document["records"] if r["id"].startswith("__sec_"))
     assert "inTextOnly" not in sec_rec
+    assert sec_rec["secondaryOnly"] is True
     assert sec_rec["date"] == {"status": "no_date"}
     wire_item = encoded.document["clusters"][0]["items"][0]
     assert wire_item["suppressAuthor"] is True
@@ -684,3 +689,37 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
     missing, notes = check_missing_fields_apa_lean(SourceCard("bad_case", SourceType.CASE_LAW))
     assert "legal_citation" in missing or "title" in missing
     assert notes
+
+    who20 = SourceCard(
+        "who20",
+        SourceType.REPORT,
+        authors=(Contributor(literal="World Health Organization", is_organisation=True),),
+        published_date=PartialDate(year=2020),
+        title="Global report",
+    )
+    jones22 = SourceCard(
+        "jones22",
+        SourceType.BOOK,
+        authors=(Contributor(family="Jones", given="Bob"),),
+        published_date=PartialDate(year=2022),
+        title="Review book",
+    )
+    sec_mix = CitationCluster(
+        "sec_mix",
+        "parenthetical",
+        (
+            CitationItem(
+                "jones22",
+                secondary_of=SecondaryRef(author="World Health Organization", year="2020"),
+            ),
+            CitationItem("who20"),
+        ),
+    )
+    mix_plan = lean_plugin.plan_document((who20, jones22), (sec_mix,))
+    assert (
+        lean_plugin.render_cluster(sec_mix, mix_plan).inline_text
+        == "(World Health Organization, 2020, as cited in Jones, 2022; World Health Organization, 2020)"
+    )
+    mix_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(mix_plan)}
+    assert mix_bib["who20"] == "World Health Organization. (2020). Global report."
+    assert set(mix_bib) == {"who20", "jones22"}
