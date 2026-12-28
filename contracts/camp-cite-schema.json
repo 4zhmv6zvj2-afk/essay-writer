@@ -1,0 +1,226 @@
+{
+  "schemaVersion": 1,
+  "styles": [
+    "harvard_ctr",
+    "harvard_au",
+    "apa7"
+  ],
+  "sourceTypeKey": "source_type",
+  "sourceTypes": [
+    "journal_article",
+    "book",
+    "book_chapter",
+    "report",
+    "thesis",
+    "webpage",
+    "news_article",
+    "preprint",
+    "conference_paper",
+    "dataset",
+    "software",
+    "social_media",
+    "legislation",
+    "case_law",
+    "standard",
+    "audiovisual",
+    "other"
+  ],
+  "fields": {
+    "authors": { "kind": "list" },
+    "editors": { "kind": "list" },
+    "translators": { "kind": "list" },
+    "descriptors": { "kind": "list" },
+    "year": { "kind": "text" },
+    "title": { "kind": "text" },
+    "container_title": { "kind": "text" },
+    "volume": { "kind": "text" },
+    "issue": { "kind": "text" },
+    "pages": { "kind": "text" },
+    "edition": { "kind": "text" },
+    "publisher": { "kind": "text" },
+    "publisher_place": { "kind": "text" },
+    "institution": { "kind": "text" },
+    "genre": { "kind": "text" },
+    "report_number": { "kind": "text" },
+    "conference_name": { "kind": "text" },
+    "conference_location": { "kind": "text" },
+    "version": { "kind": "text" },
+    "archive": { "kind": "text" },
+    "archive_id": { "kind": "text" },
+    "handle": { "kind": "text" },
+    "jurisdiction": { "kind": "text" },
+    "court": { "kind": "text" },
+    "legal_citation": { "kind": "text" },
+    "doi": { "kind": "text" },
+    "url": { "kind": "url" },
+    "accessed_date": { "kind": "text" }
+  },
+  "sourceTypeFields": {
+    "journal_article": [
+      "authors",
+      "year",
+      "title",
+      "container_title",
+      "volume",
+      "issue",
+      "pages",
+      "doi",
+      "url"
+    ],
+    "book": [
+      "authors",
+      "year",
+      "title",
+      "edition",
+      "publisher",
+      "publisher_place",
+      "editors",
+      "translators",
+      "doi",
+      "url"
+    ],
+    "book_chapter": [
+      "authors",
+      "year",
+      "title",
+      "editors",
+      "container_title",
+      "edition",
+      "pages",
+      "publisher",
+      "publisher_place",
+      "doi",
+      "url"
+    ],
+    "report": [
+      "authors",
+      "year",
+      "title",
+      "institution",
+      "report_number",
+      "publisher",
+      "url",
+      "accessed_date"
+    ],
+    "thesis": [
+      "authors",
+      "year",
+      "title",
+      "genre",
+      "institution",
+      "archive",
+      "url"
+    ],
+    "webpage": [
+      "authors",
+      "year",
+      "title",
+      "container_title",
+      "url",
+      "accessed_date"
+    ],
+    "news_article": [
+      "authors",
+      "year",
+      "title",
+      "container_title",
+      "pages",
+      "url",
+      "accessed_date"
+    ],
+    "preprint": [
+      "authors",
+      "year",
+      "title",
+      "archive",
+      "archive_id",
+      "doi",
+      "url"
+    ],
+    "conference_paper": [
+      "authors",
+      "year",
+      "title",
+      "conference_name",
+      "conference_location",
+      "pages",
+      "publisher",
+      "doi",
+      "url"
+    ],
+    "dataset": [
+      "authors",
+      "year",
+      "title",
+      "version",
+      "publisher",
+      "archive",
+      "doi",
+      "url"
+    ],
+    "software": [
+      "authors",
+      "year",
+      "title",
+      "version",
+      "publisher",
+      "descriptors",
+      "url"
+    ],
+    "social_media": [
+      "authors",
+      "handle",
+      "year",
+      "title",
+      "container_title",
+      "descriptors",
+      "url",
+      "accessed_date"
+    ],
+    "legislation": [
+      "title",
+      "year",
+      "jurisdiction",
+      "legal_citation",
+      "url",
+      "accessed_date"
+    ],
+    "case_law": [
+      "title",
+      "year",
+      "court",
+      "jurisdiction",
+      "legal_citation",
+      "url"
+    ],
+    "standard": [
+      "authors",
+      "year",
+      "title",
+      "report_number",
+      "institution",
+      "publisher",
+      "url"
+    ],
+    "audiovisual": [
+      "authors",
+      "year",
+      "title",
+      "container_title",
+      "descriptors",
+      "publisher",
+      "url",
+      "accessed_date"
+    ],
+    "other": [
+      "authors",
+      "year",
+      "title",
+      "container_title",
+      "publisher",
+      "doi",
+      "url",
+      "accessed_date"
+    ]
+  }
+}

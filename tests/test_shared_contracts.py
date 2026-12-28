@@ -451,6 +451,7 @@ def test_core_docs_list_all_shared_contracts() -> None:
         "openrouter-policy.json",
         "i18n-shared.json",
         "security-vectors.json",
+        "camp-cite-schema.json",
     )
     for rel in ("AGENTS.md", "CODING_STANDARDS.md"):
         text = (REPO / rel).read_text(encoding="utf-8")
