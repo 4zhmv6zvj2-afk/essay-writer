@@ -57,7 +57,7 @@ def _book_card(source_id: str = "B1", **overrides: Any) -> SourceCard:
 
 def test_source_card_new_optional_fields_defaults_and_coerce_round_trip() -> None:
     schema = json.loads((ROOT / "contracts" / "camp-cite-schema.json").read_text(encoding="utf-8"))
-    assert schema["schemaVersion"] == 1
+    assert schema["schemaVersion"] == 2
 
     plain = SourceCard(source_id="MIN1", title="Minimal")
     assert plain.ctr_section == ""
