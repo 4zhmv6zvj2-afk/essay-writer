@@ -87,11 +87,11 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
     ]
     assert [e.source_id for e in harvard_reference_entries(particle_sources)] == [
         "baker",
-        "vdb",
         "brown",
         "clark",
-        "dlc",
         "davis",
+        "dlc",
+        "vdb",
         "vance",
     ]
     assert sort_name({"author": "van der Berg, A."}) == "van der Berg"
@@ -616,14 +616,20 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     assert _italic_chunks(anon_styled.runs) == ["Nature"]
 
     pair = [anon_periodical, book_num_ed]
-    assert harvard_cite(pair, {"source_id": "nat-ed"}) == "(Nature, 2024)"
+    assert harvard_cite(pair, {"source_id": "nat-ed"}) == "('Editorial: AI and peer review', 2024)"
     assert sort_name(anon_periodical) == "Nature"
     assert [e.source_id for e in harvard_reference_entries(pair)] == ["nat-ed", "ed-5"]
 
-    # Non-page in-text locators do not prepend "p."
-    for loc in ("ch. 3", "para. 4", "fig. 2", "sec. 2", "tab. 1", "s. 4"):
+    for loc, expected_loc in (
+        ("ch. 3", "ch. 3"),
+        ("para. 4", "para. 4"),
+        ("fig. 2", "fig. 2"),
+        ("sec. 2", "s. 2"),
+        ("tab. 1", "table 1"),
+        ("s. 4", "s. 4"),
+    ):
         assert harvard_cite(pair, {"source_id": "ed-5", "page": loc}) == (
-            f"(Pears and Shields, 2022, {loc})"
+            f"(Pears and Shields, 2022, {expected_loc})"
         )
 
     _verify_rendered([book_num_ed, thesis, report, translated, preprint, anon_periodical])

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 MANIFEST_PATH = ROOT / "src" / "camp_cite" / "styles" / "harvard_ctr" / "lean_manifest.json"
 
 

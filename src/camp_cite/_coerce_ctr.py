@@ -6,6 +6,71 @@ from collections.abc import Callable, Mapping
 from typing import Any, TypedDict
 
 from camp_cite.model import SourceCard
+from camp_cite.names import (
+    is_generational_suffix,
+    is_initials_only,
+    is_personal_given_token,
+    split_given_suffix,
+    split_natural_person_parts,
+)
+
+
+def _merge_suffix_segments(raw_segs: list[str]) -> list[str]:
+    segs: list[str] = []
+    for seg in raw_segs:
+        if is_generational_suffix(seg) and segs:
+            segs[-1] = f"{segs[-1]}, {seg}"
+        else:
+            segs.append(seg)
+    return segs
+
+
+def _is_given_pair_segment(segment: str) -> bool:
+    given_part, _suf = split_given_suffix(segment)
+    given_part = given_part.rstrip(",").strip()
+    if is_initials_only(given_part):
+        return True
+    tokens = given_part.split()
+    return bool(tokens) and all(is_personal_given_token(tok) for tok in tokens)
+
+
+def _all_natural_full_names(segs: list[str]) -> bool:
+    return all(
+        len(seg.split()) >= 2
+        and not is_initials_only(seg)
+        and split_natural_person_parts(seg) is not None
+        for seg in segs
+    )
+
+
+def split_comma_author_chunk(chunk: str) -> list[str]:
+    """Split a comma-separated author chunk into individual contributor strings."""
+    if "," not in chunk:
+        return [chunk]
+    raw_segs = [seg.strip() for seg in chunk.split(",") if seg.strip()]
+    segs = _merge_suffix_segments(raw_segs)
+    if len(segs) <= 1:
+        return [chunk]
+    if len(segs) >= 4 and len(segs) % 2 == 0:
+        if all(_is_given_pair_segment(segs[idx]) for idx in range(1, len(segs), 2)):
+            return [f"{segs[i]}, {segs[i + 1]}" for i in range(0, len(segs), 2)]
+    if _all_natural_full_names(segs):
+        return segs
+    if len(segs) >= 3 and len(segs) % 2 == 1 and all(len(seg.split()) == 1 for seg in segs):
+        return segs
+    return [chunk]
+
+
+def strip_author_editor_role(text: str, role: str) -> tuple[str, str]:
+    """Strip a trailing ``(ed.)`` / ``(eds)`` marker on an author string and promote role to editor."""
+    if role != "author":
+        return text, role
+    from camp_cite.names import split_trailing_editor_paren
+
+    body, ed_marker = split_trailing_editor_paren(text)
+    if ed_marker and body:
+        return body, "editor"
+    return text, role
 
 
 class CtrOptionalFields(TypedDict):

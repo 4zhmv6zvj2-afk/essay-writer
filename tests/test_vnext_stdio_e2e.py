@@ -85,6 +85,8 @@ def _isolated_stdio_env(
         "COMSPEC",
         "PATHEXT",
         "VIRTUAL_ENV",
+        "CAMP_CITE_CLI_PATH",
+        "CAMP_CITE_CACHE_DIR",
     ):
         val = os.environ.get(key)
         if val is not None:

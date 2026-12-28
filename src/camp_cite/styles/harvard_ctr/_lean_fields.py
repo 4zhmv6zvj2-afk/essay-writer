@@ -9,6 +9,7 @@ from typing import Any, Final
 
 from camp_cite.coerce import normalize_source_type
 from camp_cite.model import Contributor, Locator, PartialDate, SourceCard, SourceType
+from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
 from camp_cite.styles._field_common import EN_DASH, MONTH_NAMES
 from camp_cite.styles._style_common import expand_numeric_page_range
@@ -128,6 +129,16 @@ def _encode_role(role: str) -> str | dict[str, str]:
     return {"custom": clean_field_text(role)}
 
 
+def _resolve_person_surname(contributor: Contributor) -> str:
+    raw_family = clean_field_text(contributor.family)
+    if contributor.given.strip():
+        raw_family = normalize_surname_case(raw_family)
+    ndp = clean_field_text(contributor.non_dropping_particle)
+    if ndp and raw_family and not raw_family.startswith(ndp + " "):
+        return f"{ndp} {raw_family}"
+    return raw_family or ndp or clean_field_text(contributor.literal)
+
+
 def encode_contributor_for_lean(
     contributor: Contributor,
     *,
@@ -151,12 +162,7 @@ def encode_contributor_for_lean(
             return None
         return {"kind": "person", "surname": mononym, "initials": "", "role": _encode_role(role)}
 
-    raw_family = clean_field_text(contributor.family)
-    ndp = clean_field_text(contributor.non_dropping_particle)
-    if ndp and raw_family and not raw_family.startswith(ndp + " "):
-        surname = f"{ndp} {raw_family}"
-    else:
-        surname = raw_family or ndp or clean_field_text(contributor.literal)
+    surname = _resolve_person_surname(contributor)
     if not surname:
         return None
     person: dict[str, Any] = {
@@ -176,7 +182,8 @@ def _format_initials_first_person(contributor: Contributor) -> str:
         return clean_field_text(contributor.literal or contributor.family)
     ndp = clean_field_text(contributor.non_dropping_particle)
     dp = clean_field_text(contributor.dropping_particle)
-    family = clean_field_text(contributor.family or contributor.literal)
+    raw_fam = clean_field_text(contributor.family or contributor.literal)
+    family = normalize_surname_case(raw_fam) if contributor.given.strip() else raw_fam
     parts = [p for p in (dp, ndp, family) if p and not family.startswith(p + " ")]
     surname = " ".join(parts) if parts else family
     if not surname:

@@ -11,7 +11,7 @@ from camp_cite.model import SourceCard, SourceType
 from camp_cite.styles.harvard_ctr._common import has_journal_cue
 
 _FORBIDDEN_CLEAN_TEXT_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]"
 )
 _ADVANCE_ONLINE_STATUSES: Final[frozenset[str]] = frozenset(
     {"in_press", "forthcoming", "advance_online"}
@@ -77,6 +77,8 @@ def _route_book_section(card: SourceCard) -> str:
         return "G1.12"
     if "play" in genre:
         return "G1.14a"
+    if "preprint" in genre:
+        return "G2.2"
     return "G1.1"
 
 
@@ -175,7 +177,11 @@ def _route_case_law_section(card: SourceCard) -> str:
 
 
 def _route_tv_section(card: SourceCard, raw: str, genre: str) -> str:
-    has_ep = bool(card.container_title.strip()) or "episode" in f"{raw} {genre}"
+    container = card.container_title.strip()
+    has_distinct_container = bool(container) and (
+        container.casefold() != card.title.strip().casefold()
+    )
+    has_ep = has_distinct_container or "episode" in f"{raw} {genre}"
     is_stream = bool(card.url.strip()) or "stream" in genre
     if has_ep:
         return "G22.2b" if is_stream else "G22.1b"
@@ -196,7 +202,8 @@ def _route_audiovisual_section(card: SourceCard) -> str:
     if "dvd" in combined or "blu-ray" in combined:
         return "G22.3c"
     if raw in {"tv_episode", "tv_programme", "broadcast"} or any(
-        tok in genre for tok in ("tv", "television", "episode", "broadcast")
+        tok in f"{genre} {card.part_label.casefold()}"
+        for tok in ("tv", "television", "episode", "season", "broadcast")
     ):
         return _route_tv_section(card, raw, genre)
     is_film = raw in {"film", "movie", "motion_picture"} or "film" in genre or "movie" in genre
@@ -257,9 +264,21 @@ def _route_other_section(card: SourceCard) -> str:
         return "G32"
     if "unpublished" in genre:
         return "G29"
-    if card.url.strip() and not card.publisher.strip():
+    if "preprint" in genre:
+        return "G2.2"
+    if card.container_title.strip():
+        if card.editors or (
+            card.publisher.strip()
+            and not card.volume.strip()
+            and not card.issue.strip()
+            and not card.article_number.strip()
+            and not has_journal_cue(card.container_title)
+        ):
+            return "G1.6"
+        return _route_journal_section(card)
+    if card.url.strip() and not card.publisher.strip() and not card.doi.strip():
         return "G24.1" if card.authors else "G24.3"
-    return "G1.1"
+    return _route_book_section(card)
 
 
 def resolve_ctr_section(card: SourceCard) -> str:

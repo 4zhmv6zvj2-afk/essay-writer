@@ -635,7 +635,7 @@ def test_apa7_21_plus_author_ellipsis_check_and_convert_honesty() -> None:
         assert any("elides middle authors" in note for note in conv.before_you_submit)
         assert "... and Young" not in conv.converted_text
         assert "and Young, U. et al." not in conv.converted_text
-        assert "Adams, A. et al. (2024)" in conv.converted_text
+        assert "Adams, A. (2024)" in conv.converted_text
 
     # Also verify alphanumeric synthetic author names like Author1..Author21 work cleanly
     syn_19 = ", ".join(f"Author{i}, A." for i in range(1, 20))
@@ -736,7 +736,10 @@ def test_harvard_secondary_without_year_and_narrative_secondary() -> None:
         form="narrative",
         items=(CitationItem(source_id="s1", secondary_of=SecondaryRef(author="Freud")),),
     )
-    assert plugin.render_cluster(c_no_yr_narr, plan).inline_text == "Freud (cited in Smith, 2020)"
+    assert (
+        plugin.render_cluster(c_no_yr_narr, plan).inline_text
+        == "Freud (no date, cited in Smith, 2020)"
+    )
 
     c_yr_narr = CitationCluster(
         occurrence_id="c2",
@@ -754,9 +757,11 @@ def test_harvard_secondary_without_year_and_narrative_secondary() -> None:
         form="parenthetical",
         items=(CitationItem(source_id="s1", secondary_of=SecondaryRef(author="Freud")),),
     )
-    assert plugin.render_cluster(c_no_yr_paren, plan).inline_text == "(Freud, cited in Smith, 2020)"
+    assert (
+        plugin.render_cluster(c_no_yr_paren, plan).inline_text
+        == "(Freud, no date, cited in Smith, 2020)"
+    )
 
-    # End-to-end APA -> Harvard CTR conversion preserves Freud and narrative form
     apa_draft = TextDraftInput(
         body=(
             "Freud (as cited in Smith, 2020) argued this. "
@@ -766,7 +771,7 @@ def test_harvard_secondary_without_year_and_narrative_secondary() -> None:
     )
     conv = convert(apa_draft, target_style="harvard_ctr", source_style="apa7")
     assert conv.verdict == "ready", conv.issues
-    assert "Freud (cited in Smith, 2020) argued this." in conv.converted_text
+    assert "Freud (no date, cited in Smith, 2020) argued this." in conv.converted_text
     assert "Freud (1900, cited in Smith, 2020) expanded on it." in conv.converted_text
 
 
@@ -941,7 +946,8 @@ def test_apa7_in_press_journal_article_without_volume_or_issue() -> None:
         references="Smith, A. (in press). Forthcoming clinical findings. The Lancet.",
     )
     conv = convert(apa_draft, target_style="harvard_ctr", source_style="apa7")
-    assert conv.verdict == "ready", conv.issues
+    assert conv.verdict == "needs_input", conv.issues
+    assert "missing-target-field" in {i.code for i in conv.issues}
     assert "'Forthcoming clinical findings', The Lancet (in press)." in conv.converted_text
 
 

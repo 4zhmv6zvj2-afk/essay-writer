@@ -61,7 +61,7 @@ def test_no_author_reference_prints_title_first() -> None:
         "pages": "12-18",
     }
 
-    assert reference_list(["pastoral"], [undated]) == [f"{PASTORAL_TITLE} (no date)."]
+    assert reference_list(["pastoral"], [undated]) == [f"{PASTORAL_TITLE} (no date)"]
     assert not reference_list(["pastoral"], [undated])[0].startswith("(no date)")
     assert reference_parts({**undated, "year": "no date"}) == [
         (PASTORAL_TITLE, True),
@@ -105,9 +105,9 @@ def test_okavango_king_and_no_author_title_pass_citation_report(tmp_path: Path) 
     data = render_word(draft, sources, {"module": "PHIL5001HK"})
     refs = _reference_texts(data)
     assert refs == [
-        "A strategic environmental water rights market for Delta reallocation (no date).",
         "King, B.H., Shinn, J.E., Crews, K.A. and Young, K.R. (no date) Fluid waters and rigid livelihoods in the okavango delta of Botswana.",
-        f"{PASTORAL_TITLE} (no date).",
+        f"{PASTORAL_TITLE} (no date)",
+        "A strategic environmental water rights market for Delta reallocation (no date)",
     ]
     assert in_text([{"source_id": "king"}], sources) == "(King et al., no date)"
 
@@ -149,9 +149,9 @@ def test_same_author_same_year_letters_keep_no_date_a_and_b(tmp_path: Path) -> N
     data = render_word(draft, sources, {"module": "PHIL5001HK"})
     refs = _reference_texts(data)
     assert refs == [
-        f"{PASTORAL_TITLE} (no date).",
-        "Smith, A. (no date a) Apples in the basin.",
-        "Smith, A. (no date b) Bananas in the basin.",
+        f"{PASTORAL_TITLE} (no date)",
+        "Smith, A. (no date a) Bananas in the basin.",
+        "Smith, A. (no date b) Apples in the basin.",
     ]
     assert in_text([{"source_id": "smith-a"}], sources, ["smith-a", "smith-b", "pastoral"]) == (
         "(Smith, no date a)"

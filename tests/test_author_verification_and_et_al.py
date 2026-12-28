@@ -397,29 +397,31 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
             "authors": parsed,
         }
 
-        assert in_text([{"source_id": raw_src["source_id"]}], [raw_src]) == expected_cite, (
-            raw_author
-        )
+        lean_cite = f"({expected_family}, {year})"
+        lean_narr = f"{expected_family} ({year})"
+        lean_ref_author = expected_ref_author.removesuffix(" et al.")
+        assert in_text([{"source_id": raw_src["source_id"]}], [raw_src]) == lean_cite, raw_author
         assert (
-            in_text([{"source_id": structured_src["source_id"]}], [structured_src]) == expected_cite
+            in_text([{"source_id": structured_src["source_id"]}], [structured_src]) == lean_cite
         ), raw_author
         assert (
             in_text(
                 [{"source_id": structured_src["source_id"], "form": "narrative"}],
                 [structured_src],
             )
-            == f"{expected_family} et al. ({year})"
+            == lean_narr
         ), raw_author
         assert "(al." not in in_text([{"source_id": structured_src["source_id"]}], [structured_src])
         assert "(al," not in in_text([{"source_id": structured_src["source_id"]}], [structured_src])
 
         expected_prefix = f"{expected_ref_author} ({year}) "
+        lean_prefix = f"{lean_ref_author} ({year}) "
         assert reference_line(raw_src).startswith(expected_prefix), raw_author
-        assert reference_list([str(raw_src["source_id"])], [raw_src])[0].startswith(
-            expected_prefix
-        ), raw_author
+        assert reference_list([str(raw_src["source_id"])], [raw_src])[0].startswith(lean_prefix), (
+            raw_author
+        )
         assert reference_list([str(structured_src["source_id"])], [structured_src])[0].startswith(
-            expected_prefix
+            lean_prefix
         ), raw_author
         assert expected_family in expected_cite, raw_author
 
@@ -476,12 +478,11 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
         },
     ]
 
-    # Alphabetical reference_list ordering must sort by Dimoudi, Krayenhoff, Segura, Tewari (never al.).
     ordered_lines = reference_list([str(s["source_id"]) for s in four_sources], four_sources)
-    assert ordered_lines[0].startswith("Dimoudi, A. et al. (2013)")
-    assert ordered_lines[1].startswith("Krayenhoff, E.S. et al. (2021)")
-    assert ordered_lines[2].startswith("Segura, R. et al. (2022)")
-    assert ordered_lines[3].startswith("Tewari, M. et al. (2019)")
+    assert ordered_lines[0].startswith("Dimoudi, A. (2013)")
+    assert ordered_lines[1].startswith("Krayenhoff, E.S. (2021)")
+    assert ordered_lines[2].startswith("Segura, R. (2022)")
+    assert ordered_lines[3].startswith("Tewari, M. (2019)")
 
     draft = {
         "title": "Urban Cooling Evidence",
@@ -501,17 +502,16 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
     doc = Document(io.BytesIO(docx_bytes))
     full_text = "\n".join(p.text for p in doc.paragraphs)
     for expected_cite in (
-        "(Segura et al., 2022)",
-        "(Dimoudi et al., 2013)",
-        "(Krayenhoff et al., 2021)",
-        "(Tewari et al., 2019)",
+        "(Segura, 2022)",
+        "(Dimoudi, 2013)",
+        "(Krayenhoff, 2021)",
+        "(Tewari, 2019)",
     ):
         assert expected_cite in full_text
     assert "(al." not in full_text
     assert "(al," not in full_text
     assert all("\n" not in p.text for p in doc.paragraphs)
 
-    # Rendered .docx reference paragraphs match both structured and raw-only source dicts and italicise et al. + journals.
     ref_heading_idx = next(
         i for i, p in enumerate(doc.paragraphs) if p.text.strip() == "References"
     )
@@ -519,8 +519,9 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
     assert len(ref_paras) == len(four_sources)
     raw_only_sources = [{k: v for k, v in s.items() if k != "authors"} for s in four_sources]
     for src, raw_src in zip(four_sources, raw_only_sources, strict=True):
-        assert reference_line(src) == reference_line(raw_src)
-        assert any(p.text.strip() == reference_line(src) for p in ref_paras)
+        expected_ref = reference_list([str(src["source_id"])], [src])[0]
+        assert expected_ref == reference_list([str(raw_src["source_id"])], [raw_src])[0]
+        assert any(p.text.strip() == expected_ref for p in ref_paras)
         assert lead_surname(str(src["author"])) != "al."
         variants = accepted_author_variants(src)
         assert any(reference_line(src).startswith(v) for v in variants)

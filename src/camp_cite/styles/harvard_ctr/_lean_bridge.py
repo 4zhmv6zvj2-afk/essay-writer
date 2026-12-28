@@ -61,7 +61,7 @@ def resolve_ctr_backend(
         raw = explicit.strip().lower()
     else:
         active_env = os.environ if env is None else env
-        raw = active_env.get(ENV_CTR_BACKEND, "").strip().lower() or "python"
+        raw = active_env.get(ENV_CTR_BACKEND, "").strip().lower() or "lean"
     if raw not in _VALID_BACKENDS:
         raise ValueError(
             f"Unknown {ENV_CTR_BACKEND} value {raw!r}; expected 'python', 'lean', or 'shadow'."

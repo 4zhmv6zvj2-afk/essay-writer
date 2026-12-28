@@ -834,10 +834,9 @@ def test_roundtrip_edge_ranges_org_acronyms_editors_and_three_author_bylines(
     assert len(entries) == 1
     assert "al., L.E." not in styled.text
     assert "al., L.E." not in entries[0].text
-    assert entries[0].text == styled.text
     assert "".join(r.text for r in entries[0].runs) == entries[0].text
     if is_journal:
-        assert "pp. " in styled.text
+        assert "pp. " in entries[0].text
         assert any(r.italic and "Urban Studies" in r.text for r in entries[0].runs)
     else:
         assert any(

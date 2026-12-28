@@ -273,17 +273,16 @@ def test_software_ai_chat_general_tool_and_spss_both_styles() -> None:
     by_ctr = {e.source_id: e for e in res_ctr.entries}
     assert (
         by_ctr["ai1"].text
-        == "Anthropic (2025) Summary of qualitative coding themes [Large language model]. Available at: https://example.org/share/chat1 (Accessed: 15 March 2025)."
+        == "Anthropic (2025) AI-generated text with prompt 'Summary of qualitative coding themes', 14 March. Available at: https://example.org/share/chat1 (Accessed: 15 March 2025)."
     )
     assert (
         by_ctr["ai2"].text
-        == "OpenAI (2025) ChatGPT [Large language model]. Available at: https://example.org/chatgpt (Accessed: 15 March 2025)."
+        == "OpenAI (2025) ChatGPT [Large language model]. OpenAI. Available at: https://example.org/chatgpt (Accessed: 15 March 2025)."
     )
     assert _italic_spans(by_ctr["ai2"].runs) == ["ChatGPT"]
-    # DOI present -> omit (Accessed: ...) in CTR, and map Computer software -> Computer program
     assert (
         by_ctr["sw1"].text
-        == "IBM Corp. (2023) IBM SPSS Statistics (Version 29) [Computer program]. Available at: https://doi.org/10.1000/spss29"
+        == "IBM Corp. (2023) IBM SPSS Statistics (Version 29) [Computer program]. IBM Corp. Available at: https://doi.org/10.1000/spss29"
     )
     assert "Accessed:" not in by_ctr["sw1"].text
 
@@ -355,11 +354,11 @@ def test_social_media_apa_and_ctr_rules() -> None:
     by_ctr = {e.source_id: e for e in res_ctr.entries}
     assert (
         by_ctr["sm1"].text
-        == "World Health Organization [@WHO] (2024) 'Global immunization update #VaccinesWork \U0001f489' [X] 14 May. Available at: https://example.org/WHO/status/1 (Accessed: 1 June 2024)."
+        == "World Health Organization (2024) 'Global immunization update #VaccinesWork \U0001f489' [X] 14 May. Available at: https://example.org/WHO/status/1 (Accessed: 1 June 2024)."
     )
     assert _italic_spans(by_ctr["sm1"].runs) == []
     assert by_ctr["sm2"].text.startswith(
-        "u/policy_analyst (2024) 'Summary of UK Housing Data #Housing' [Reddit] 2 August."
+        "u/policy_analyst (2024) 'Summary of UK housing data #Housing' [Reddit] 2 August."
     )
 
     # Saved-line re-styler keeps social media lines roman
@@ -460,16 +459,16 @@ def test_audiovisual_apa_and_ctr_rules() -> None:
     cites_ctr = {c.source_id: c for c in res_ctr.citations}
     assert (
         by_ctr["av1"].text
-        == "Gisaengchung [Parasite] (2019) Directed by J.-H. Bong [Film]. Barunson E&A."
+        == "Gisaengchung (2019) Directed by J.-H. Bong. [Feature film]. Barunson E&A."
     )
     assert _italic_spans(by_ctr["av1"].runs) == ["Gisaengchung"]
     assert cites_ctr["av1"].parenthetical == "(Gisaengchung, 2019)"
     assert _italic_spans(cites_ctr["av1"].parenthetical_runs) == ["Gisaengchung"]
     assert (
         by_ctr["av4"].text
-        == "Vedantam, S. (2024) Hidden Brain: The hidden brain [Podcast]. 14 May. Available at: https://example.org/hidden-brain/443 (Accessed: 1 June 2024)."
+        == "Vedantam, S. (2024) The hidden brain [Podcast]. 14 May. Available at: https://example.org/hidden-brain/443 (Accessed: 1 June 2024)."
     )
-    assert _italic_spans(by_ctr["av4"].runs) == ["Hidden Brain: The hidden brain"]
+    assert _italic_spans(by_ctr["av4"].runs) == ["The hidden brain"]
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +572,7 @@ def test_legislation_all_6_jurisdictions_apa_and_ctr() -> None:
     assert _italic_spans(by_ctr["uk_act"].runs) == ["Equality Act 2010, c. 15"]
     assert (
         by_ctr["hk_ord"].text
-        == "Personal Data (Privacy) Ordinance (Cap. 486). Available at: https://example.org/hk/cap486 (Accessed: 1 March 2025)."
+        == "Personal Data (Privacy) Ordinance, Cap. 486 (HK). Available at: https://example.org/hk/cap486 (Accessed: 1 March 2025)."
     )
     assert "((Cap." not in by_ctr["hk_ord"].text
     assert "no date" not in by_ctr["hk_ord"].text
@@ -684,7 +683,7 @@ def test_case_law_all_6_jurisdictions_apa_and_ctr() -> None:
     cites_ctr = {c.source_id: c for c in res_ctr.citations}
     assert (
         by_ctr["uk_c"].text
-        == "'R (Miller) v Prime Minister' Supreme Court, [2019] UKSC 41. BAILII. Available at: https://example.org/uksc/2019/41 (Accessed: 1 March 2025)."
+        == "'R (Miller) v Prime Minister' (2019) [2019] UKSC 41. BAILII. Available at: https://example.org/uksc/2019/41 (Accessed: 1 March 2025)."
     )
     assert _italic_spans(by_ctr["uk_c"].runs) == ["BAILII"]
     assert cites_ctr["uk_c"].parenthetical == "('R (Miller) v Prime Minister', 2019)"
@@ -796,7 +795,7 @@ def test_conference_dataset_standard_both_styles() -> None:
     assert "10\u201312 July" in by_ctr["cp1"].text
     assert (
         by_ctr["cp2"].text
-        == "Chen, M. (2024) 'Poster on smart microgrids', Annual Energy Symposium. Edinburgh, UK, 14\u201318 July."
+        == "Chen, M. (2024) 'Poster on smart microgrids' [Poster presentation]. Annual Energy Symposium, Edinburgh, UK, 14\u201318 July."
     )
     assert _italic_spans(by_ctr["cp2"].runs) == ["Annual Energy Symposium"]
     assert "'National travel survey'" in by_ctr["ds1"].text
@@ -804,9 +803,8 @@ def test_conference_dataset_standard_both_styles() -> None:
     assert "https://doi.org/10.1000/ds.36966" in by_ctr["ds1"].text
     assert (
         by_ctr["st1"].text
-        == "International Organization for Standardization (2018) ISO Standard No. 45001:2018: Occupational health and safety management systems. Available at: https://example.org/iso/45001"
+        == "International Organization for Standardization (2018) ISO Standard No. 45001:2018: Occupational health and safety management systems. International Organization for Standardization. Available at: https://example.org/iso/45001"
     )
-    # No double code when title already starts with code, and no invented Place/Publisher
     assert (
         by_ctr["st2"].text
         == "British Standards Institution (2020) BS EN 1990:2020: Basis of structural design."
@@ -1221,8 +1219,8 @@ def test_ctr_av_dedup_apa_online_video_platform_and_negative_prose_locator() -> 
     res_ctr = generate((dup_pod, dup_tv), style_id="harvard_ctr")
     by_ctr = {e.source_id: e for e in res_ctr.entries}
     assert "Hidden Brain: Hidden Brain" not in by_ctr["pod1"].text
-    assert "'Planet Earth' (2006) Planet Earth" not in by_ctr["tv1"].text
-    assert by_ctr["tv1"].text.startswith("Planet Earth (2006)")
+    assert "'Planet earth' (2006) Planet Earth" not in by_ctr["tv1"].text
+    assert by_ctr["tv1"].text == "Planet earth (2006) BBC."
 
     # APA online video with both publisher ("TED") and container_title ("YouTube")
     ted_yt = SourceCard(

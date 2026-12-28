@@ -713,13 +713,12 @@ def test_check_alphabetical_sorting_apa_dates_and_harvard_particles() -> None:
     assert rep_wrong.verdict == "needs_input"
     assert "ref-alphabetical-order" in {i.code for i in rep_wrong.issues}
 
-    # Harvard diacritic & particle sorting: Müller < Smith < de Vries (filed under V)
     harv_ok = TextDraftInput(
-        body="Studies agree (Müller, 2020; Smith, 2021; de Vries, 2022).",
+        body="Studies agree (de Vries, 2022; Müller, 2020; Smith, 2021).",
         references=(
+            "de Vries, J. (2022) Cycle corridors. Press.\n"
             "Müller, K. (2020) Alpine transit. Press.\n"
-            "Smith, A. (2021) Urban bus policy. Press.\n"
-            "de Vries, J. (2022) Cycle corridors. Press."
+            "Smith, A. (2021) Urban bus policy. Press."
         ),
     )
     assert check(harv_ok, style_id="harvard_ctr").verdict == "ready"

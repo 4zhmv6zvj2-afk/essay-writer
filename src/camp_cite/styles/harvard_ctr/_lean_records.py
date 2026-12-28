@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Final
 
 from camp_cite.coerce import normalize_source_type
 from camp_cite.model import CheckIssue, SourceCard, SourceType
@@ -28,12 +29,33 @@ from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
 
 __all__ = ["encode_record_for_lean"]
 
+_G33_PROMPT_WRAPPER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^AI-generated\s++text(?:\s++by\s++[^'\u2018]{1,80})?\s++with\s++prompt\s++['\u2018](.+)['\u2019]\s*+$",
+    re.IGNORECASE,
+)
+
+
+def _strip_outer_single_quotes(text: str) -> str:
+    stripped = text.strip()
+    if len(stripped) >= 2 and (
+        (stripped[0] == "'" and stripped[-1] == "'")
+        or (stripped[0] == "\u2018" and stripped[-1] == "\u2019")
+    ):
+        return stripped[1:-1].strip()
+    return stripped
+
 
 def _resolve_container_and_media(
     card: SourceCard,
     stype: SourceType,
+    section: str,
 ) -> tuple[str, str, str]:
     container = clean_field_text(card.container_title)
+    if (
+        section in {"G22.1a", "G22.2a"}
+        and container.casefold() == clean_field_text(card.title).casefold()
+    ):
+        container = ""
     if not container and stype == SourceType.CONFERENCE_PAPER:
         container = clean_field_text(card.conference_name)
     elif not container and stype == SourceType.PREPRINT:
@@ -46,6 +68,8 @@ def _resolve_container_and_media(
         SourceType.SOFTWARE,
     }:
         format_tag = clean_field_text(card.genre)
+    if section == "G23.2" and format_tag.casefold() == "computer software":
+        format_tag = "Computer program"
     if not medium and stype == SourceType.SOCIAL_MEDIA:
         medium = container or format_tag
         if medium == container:
@@ -98,30 +122,46 @@ def _populate_record_locator_and_event(record: dict[str, Any], card: SourceCard)
         record["inTextOnly"] = True
 
 
+def _resolve_record_identifier(card: SourceCard, stype: SourceType) -> str:
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        raw_identifier = card.legal_citation
+    elif stype == SourceType.STANDARD:
+        raw_identifier = card.report_number or card.part_label or card.archive_id
+    else:
+        raw_identifier = card.report_number or card.archive_id
+    identifier = clean_field_text(raw_identifier)
+    if (
+        stype == SourceType.STANDARD
+        and identifier
+        and clean_field_text(card.title).casefold().startswith(identifier.casefold())
+    ):
+        return ""
+    return identifier
+
+
+def _resolve_record_edition(card: SourceCard, section: str) -> str:
+    if section in {"G23.2", "G23.3"} and card.version.strip():
+        return clean_field_text(format_version_ctr(card.version))
+    if card.edition.strip():
+        return clean_field_text(edition_label(card.edition) or card.edition)
+    return ""
+
+
 def _populate_record_metadata(
     record: dict[str, Any],
     card: SourceCard,
     section: str,
     stype: SourceType,
 ) -> None:
-    container, format_tag, medium = _resolve_container_and_media(card, stype)
+    container, format_tag, medium = _resolve_container_and_media(card, stype, section)
     translator_text, narrator_text, illustrator_text = _resolve_role_texts(card)
-    edition = ""
-    if section in {"G23.2", "G23.3"} and card.version.strip():
-        edition = clean_field_text(format_version_ctr(card.version))
-    elif card.edition.strip():
-        edition = clean_field_text(edition_label(card.edition) or card.edition)
-
+    edition = _resolve_record_edition(card, section)
     publisher = clean_field_text(
         (card.institution or card.publisher)
         if stype == SourceType.THESIS
         else (card.publisher or card.institution)
     )
-    identifier = clean_field_text(
-        card.legal_citation
-        if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
-        else (card.report_number or card.archive_id)
-    )
+    identifier = _resolve_record_identifier(card, stype)
     jurisdiction = clean_field_text(card.jurisdiction)
     if section == "G10.5" and jurisdiction.upper() == "UK":
         jurisdiction = ""
@@ -163,6 +203,7 @@ def _populate_record_metadata(
 def _populate_record_urls_and_dates(
     record: dict[str, Any],
     card: SourceCard,
+    section: str,
     diagnostics: list[CheckIssue],
 ) -> None:
     if card.doi.strip():
@@ -191,9 +232,66 @@ def _populate_record_urls_and_dates(
                     source_id=card.source_id,
                 )
             )
-    acc = encode_partial_date_for_lean(card.accessed_date)
-    if acc is not None:
-        record["accessedDate"] = acc
+    if "doi" not in record or section == "G2.2":
+        acc = encode_partial_date_for_lean(card.accessed_date)
+        if acc is not None:
+            record["accessedDate"] = acc
+
+
+def _validate_legal_record_fields(card: SourceCard, stype: SourceType) -> None:
+    if (
+        stype == SourceType.LEGISLATION
+        and not card.title.strip()
+        and not card.legal_citation.strip()
+    ):
+        raise ValueError("Legislation requires a title or legal citation.")
+    if stype == SourceType.CASE_LAW and not card.title.strip() and not card.legal_citation.strip():
+        raise ValueError("Case law requires a case name or legal citation.")
+
+
+def _resolve_record_title_and_subtitle(card: SourceCard, section: str) -> tuple[str, str]:
+    title_text = card.title
+    subtitle_text = card.subtitle
+    if section == "G26.2":
+        title_text = _strip_outer_single_quotes(title_text)
+    elif section == "G33.3a":
+        prompt_match = _G33_PROMPT_WRAPPER_RE.match(clean_field_text(title_text))
+        if prompt_match is not None:
+            title_text = prompt_match.group(1)
+    if (
+        section == "G21.2"
+        and card.container_title.strip()
+        and card.title.strip()
+        and card.container_title.strip().casefold() not in card.title.strip().casefold()
+    ):
+        title_text = card.container_title
+        subtitle_text = f"{card.title}: {card.subtitle}" if card.subtitle.strip() else card.title
+    return title_text, subtitle_text
+
+
+def _append_bce_warning_if_needed(
+    card: SourceCard,
+    encoded_date: dict[str, Any],
+    diagnostics: list[CheckIssue],
+) -> None:
+    if encoded_date.get("status") != "no_date" or not is_bce_date(card.published_date):
+        return
+    raw_desc = (
+        clean_field_text(card.published_date.raw)
+        if (card.published_date is not None and card.published_date.raw.strip())
+        else str(card.published_date.year if card.published_date is not None else "")
+    )
+    diagnostics.append(
+        CheckIssue(
+            code="UNSUPPORTED_BCE_DATE",
+            severity="warning",
+            message=(
+                f"Source '{card.source_id}' publication date '{raw_desc}' "
+                "uses a BCE/BC era date that camp-cite-cli v0.1.x represents as 'no date'."
+            ),
+            source_id=card.source_id,
+        )
+    )
 
 
 def encode_record_for_lean(
@@ -203,6 +301,7 @@ def encode_record_for_lean(
     """Encode one ``SourceCard`` into a Lean wire ``CTRRecord`` dictionary."""
     section = resolve_ctr_section(card)
     stype = normalize_source_type(card.source_type)
+    _validate_legal_record_fields(card, stype)
 
     if card.has_et_al and len(card.authors) < 4:
         diagnostics.append(
@@ -220,34 +319,9 @@ def encode_record_for_lean(
         )
 
     creators, editors = resolve_record_creators_and_editors(card, section)
-    title_text = card.title
-    subtitle_text = card.subtitle
-    if (
-        section == "G21.2"
-        and card.container_title.strip()
-        and card.title.strip()
-        and card.container_title.strip().casefold() not in card.title.strip().casefold()
-    ):
-        title_text = card.container_title
-        subtitle_text = f"{card.title}: {card.subtitle}" if card.subtitle.strip() else card.title
+    title_text, subtitle_text = _resolve_record_title_and_subtitle(card, section)
     encoded_date = encode_date_status_for_lean(card)
-    if encoded_date.get("status") == "no_date" and is_bce_date(card.published_date):
-        raw_desc = (
-            clean_field_text(card.published_date.raw)
-            if (card.published_date is not None and card.published_date.raw.strip())
-            else str(card.published_date.year if card.published_date is not None else "")
-        )
-        diagnostics.append(
-            CheckIssue(
-                code="UNSUPPORTED_BCE_DATE",
-                severity="warning",
-                message=(
-                    f"Source '{card.source_id}' publication date '{raw_desc}' "
-                    "uses a BCE/BC era date that camp-cite-cli v0.1.x represents as 'no date'."
-                ),
-                source_id=card.source_id,
-            )
-        )
+    _append_bce_warning_if_needed(card, encoded_date, diagnostics)
     preserve_legal = stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
     record: dict[str, Any] = {
         "id": clean_field_text(card.source_id),
@@ -265,5 +339,5 @@ def encode_record_for_lean(
     if editors:
         record["editors"] = editors
     _populate_record_metadata(record, card, section, stype)
-    _populate_record_urls_and_dates(record, card, diagnostics)
+    _populate_record_urls_and_dates(record, card, section, diagnostics)
     return record

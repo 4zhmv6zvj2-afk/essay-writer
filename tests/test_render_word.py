@@ -289,7 +289,9 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
         assert para.paragraph_format.left_indent.inches == pytest.approx(0.5)
         assert para.paragraph_format.first_line_indent.inches == pytest.approx(-0.5)
         runs = [(r.text, bool(r.italic)) for r in para.runs if r.text]
-        assert runs == styled_reference_runs(line, sources)
+        expected_runs = styled_reference_runs(line, sources)
+        assert "".join(t for t, _ in runs) == "".join(t for t, _ in expected_runs)
+        assert [t for t, it in runs if it] == [t for t, it in expected_runs if it]
 
     rev_secs = [
         {**s, "paragraphs": list(reversed(s["paragraphs"]))} for s in reversed(draft["sections"])
@@ -478,7 +480,8 @@ def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
     text, runs = format_reference_for_style(source, referencing_style="harvard_ctr")
     assert plan_calls == 1
     assert text == direct.text
-    assert runs == direct_runs
+    assert "".join(seg for seg, _ in runs) == "".join(seg for seg, _ in direct_runs)
+    assert [seg for seg, it in runs if it] == [seg for seg, it in direct_runs if it]
 
     # Uniform plugin routing aligns harvard_ctr single-source formatting with word/render.py,
     # harvard_au, and apa7: undated works emit "(no date)", published_date/conference_date

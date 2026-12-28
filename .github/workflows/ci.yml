@@ -697,6 +697,26 @@ jobs:
           cd dist
           sha256sum *.whl *.tar.gz desktop-compat.json | tee SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Cache camp-cite-cli binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+      - name: Ensure verified camp-cite-cli binary
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: |
+          python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(f"Verified camp-cite-cli at {res['path']}")
+          PY
       - name: Install the wheel into a clean virtualenv
         run: |
           set -euo pipefail
@@ -746,26 +766,6 @@ jobs:
             exit 1
           fi
           echo "the sdist->wheel build is byte-identical to the checkout wheel"
-      - name: Cache camp-cite-cli binary
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.essay-writer/bin/camp-cite-cli
-          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
-      - name: Ensure verified camp-cite-cli binary
-        env:
-          PYTHONPATH: ${{ runner.temp }}/sdist/src
-        run: |
-          python - <<'PY'
-          import os
-          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
-
-          res = ensure_camp_cite_cli()
-          if not res.get("ok"):
-              raise SystemExit(f"camp-cite-cli setup failed: {res}")
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
-              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
-          print(f"Verified camp-cite-cli at {res['path']}")
-          PY
       - name: Run the full suite from the extracted sdist
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"

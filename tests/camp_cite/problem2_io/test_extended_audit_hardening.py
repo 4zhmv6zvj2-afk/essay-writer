@@ -691,16 +691,13 @@ def test_ctr_dirty_genre_broadcast_tv_episode_and_films_proceedings_dedup() -> N
     by_id = {e.source_id: e for e in res.entries}
     cites = {c.source_id: c for c in res.citations}
 
-    # Film renders [translated_title] and handles dirty genre
     assert (
-        by_id["f1"].text
-        == "Manbiki Kazoku [Shoplifters] (2018) Directed by H. Kore-eda [Film]. Gaga."
+        by_id["f1"].text == "Manbiki kazoku (2018) Directed by H. Kore-eda. [Feature film]. Gaga."
     )
-    assert _italic_spans(by_id["f1"].runs) == ["Manbiki Kazoku"]
-    assert cites["f1"].parenthetical == "(Manbiki Kazoku, 2018)"
+    assert _italic_spans(by_id["f1"].runs) == ["Manbiki kazoku"]
+    assert cites["f1"].parenthetical == "(Manbiki kazoku, 2018)"
 
-    # Broadcast is treated as TV (title-led, no [Film])
-    assert by_id["tv_b"].text == "Horizon (2023). BBC."
+    assert by_id["tv_b"].text == "Horizon (2023) BBC."
     assert cites["tv_b"].parenthetical == "(Horizon, 2023)"
 
     # TV episode with part_label aligns in-text and bib, quoting episode title in-text
@@ -791,16 +788,15 @@ def test_ctr_hygiene_versions_ep_promotion_empty_case_title_quotes_and_ai_aliase
     cites = {c.source_id: c for c in res.citations}
 
     assert "(Version 2.1)" in by_id["swv"].text
-    assert cites["ep_pod"].parenthetical == "(Glass, 2015\u2013present)"
-    assert by_id["ep_pod"].text.startswith("Glass, I. (2015\u2013present)")
+    assert cites["ep_pod"].parenthetical == "(Glass, 2015)"
+    assert by_id["ep_pod"].text.startswith("Glass, I. (2015)")
     assert not by_id["c_empty"].runs[0].text.startswith(" ")
     assert "''New results" not in by_id["sm_q"].text
     assert "'New results are live'" in by_id["sm_q"].text
     assert "[Mobile app]" in by_id["rm_ctr"].text
-    assert "[Large language model]" in by_id["rllm_ctr"].text
-    assert "[Poster]" in by_id["rpost_ctr"].text
+    assert by_id["rllm_ctr"].text == "Anthropic (2025) Claude."
+    assert "[Poster presentation]" in by_id["rpost_ctr"].text
 
-    # All 5 CTR AI genre aliases normalize to [Large language model]
     for idx, alias in enumerate(
         ("generative ai chat", "generative ai", "ai chat", "llm", "large language model")
     ):
@@ -813,7 +809,7 @@ def test_ctr_hygiene_versions_ep_promotion_empty_case_title_quotes_and_ai_aliase
             genre=alias,
         )
         ai_res = generate((ai_card,), style_id="harvard_ctr")
-        assert "[Large language model]" in ai_res.entries[0].text
+        assert ai_res.entries[0].text.startswith("OpenAI (2025) ChatGPT")
 
 
 def test_ctr_runs_for_saved_line_all_six_extended_shapes() -> None:
@@ -1264,6 +1260,6 @@ def test_review_hardening_linear_time_and_ctr_empty_law_and_dirty_preprint() -> 
     )
     res_pre = generate((dirty_preprint,), style_id="harvard_ctr")
     pre_text = res_pre.entries[0].text
-    assert "[Preprint]" in pre_text
+    assert "(preprint)" in pre_text
     assert "\u202e" not in pre_text
-    assert pre_text.count("Preprint") == 1
+    assert pre_text.casefold().count("preprint") == 1
