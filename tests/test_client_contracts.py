@@ -422,6 +422,20 @@ def test_essay_project_output_schema_extra_declares_version_archived_keys() -> N
     props = spec.output_schema["properties"]
     assert props["version_archived"] == {"type": "boolean"}
     assert props["version_archived_reason"] == {"type": ["string", "null"]}
+    assert props["ui_stage"] == {
+        "type": "string",
+        "enum": ["brief", "research", "plan", "notes", "drafting", "editing", "archived"],
+    }
+
+    _raw, contract = _load_client_responses()
+    assert contract["$defs"]["UiStage"] == {
+        "type": "string",
+        "enum": ["brief", "research", "plan", "notes", "drafting", "editing", "archived"],
+    }
+    resume_schema = contract["responses"]["essay_project:resume"]
+    assert "ui_stage" in resume_schema["x-extra-keys"]
+    assert "ui_stage" in resume_schema["required"]
+    assert resume_schema["properties"]["ui_stage"] == {"$ref": "#/$defs/UiStage"}
 
 
 def test_live_core_handlers_match_client_responses_contract(
@@ -519,9 +533,11 @@ def test_live_core_handlers_match_client_responses_contract(
     seq_id = str(created["essay_id"])
 
     _assert_matches("essay_project:list", handle_project({"action": "list"}))
-    _assert_matches(
+    resumed_brief = _assert_matches(
         "essay_project:resume", handle_project({"action": "resume", "essay_id": seq_id})
     )
+    assert resumed_brief["ui_stage"] == "brief"
+    assert resumed_brief["data"]["resume"]["ui_stage"] == "brief"
     _assert_matches(
         "essay_project:clone:staged",
         handle_project({"action": "clone", "module": "MOD1010", "stage_preview": True}),
@@ -833,6 +849,11 @@ def test_live_core_handlers_match_client_responses_contract(
         "essay_project:archive",
         handle_project({"action": "archive", "module": "MOD1010"}),
     )
+    resumed_archived = _assert_matches(
+        "essay_project:resume", handle_project({"action": "resume", "essay_id": seq_v2})
+    )
+    assert resumed_archived["ui_stage"] == "archived"
+    assert resumed_archived["data"]["resume"]["ui_stage"] == "archived"
     monkeypatch.setattr(ui_delete_archived, "_LAST_DISMISS_MONOTONIC", None)
     monkeypatch.setattr(ui_delete_archived.sys, "platform", "darwin")
     monkeypatch.setattr(ui_delete_archived, "_run_mac_confirm", lambda _plan, _runner: "canceled")
@@ -881,6 +902,9 @@ def test_client_contract_validator_rejects_mutations() -> None:
 
     bool_as_int = tool.validate_instance({"type": "integer"}, True, defs)
     assert bool_as_int, "validator must not treat bool as integer"
+
+    invalid_ui_stage = tool.validate_instance({"$ref": "#/$defs/UiStage"}, "missing_pdfs", defs)
+    assert invalid_ui_stage, "validator must reject non-canonical ui_stage values"
 
     dangling = copy.deepcopy(base_contract)
     dangling["responses"]["essay_system:set_language"]["properties"]["broken"] = {

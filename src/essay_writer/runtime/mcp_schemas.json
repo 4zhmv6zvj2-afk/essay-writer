@@ -133,6 +133,18 @@
             "string",
             "null"
           ]
+        },
+        "ui_stage": {
+          "type": "string",
+          "enum": [
+            "brief",
+            "research",
+            "plan",
+            "notes",
+            "drafting",
+            "editing",
+            "archived"
+          ]
         }
       }
     },

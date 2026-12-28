@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from types import MappingProxyType
+from typing import Any, cast
 
 import pytest
+from helpers import setup_workspace
 
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
     ClaimNode,
     CoverSpec,
+    EvidenceCatalog,
     EvidenceRecord,
     EvidenceSpanRef,
     GateFinding,
@@ -25,12 +29,15 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.engine import fsm, fsm_models
+from essay_writer.engine.fsm import commit_section, resume_status, skip_micro_writing_sheet
 from essay_writer.engine.fsm_models import (
     PHASE_ORDER,
+    UI_STAGES,
     CommitSectionResult,
     Phase,
     ResumeSnapshot,
     SectionSlice,
+    UiStage,
     allocate_target_words,
     build_voice_targets,
     canonicalize_seed_notes,
@@ -44,7 +51,11 @@ from essay_writer.engine.fsm_models import (
     seed_note_matches_section,
 )
 from essay_writer.engine.gates import GateReport
+from essay_writer.engine.sequence_eval import SequenceSnapshot, derive_ui_stage
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.paths import sequence_dir
+from essay_writer.workspace.vnext_projects import archive_module_direct, unarchive_module_direct
 
 
 def _make_contract(
@@ -552,3 +563,271 @@ def test_merge_section_ordered_precedence_and_duplicate_slug_guard() -> None:
         planned_ids=planned,
     )
     assert [sec.section_id for sec in updated[:2]] == ["thermal-performance", "design-limits"]
+
+
+def _make_sequence_snapshot(
+    *,
+    claim_graph: ClaimGraph | None = None,
+    manuscript: ManuscriptIR | None = None,
+    plan_approved: bool = False,
+    writing_sheet_status: Any = "pending",
+    pending_actions: tuple[PendingAction, ...] = (),
+    version_archived: bool = False,
+    version_archived_reason: Any = None,
+) -> SequenceSnapshot:
+    return SequenceSnapshot(
+        essay_id="URB7010-1",
+        db_path=Path("/tmp/sequence.db"),
+        contract=_make_contract(),
+        evidence=EvidenceCatalog(records=(_make_evidence("S1"),)),
+        claim_graph=claim_graph,
+        profile=None,
+        manuscript=manuscript,
+        word_count_acknowledged=False,
+        version_archived=version_archived,
+        version_archived_reason=version_archived_reason,
+        plan_approved=plan_approved,
+        writing_sheet_status=writing_sheet_status,
+        pending_actions=pending_actions,
+    )
+
+
+def test_ui_stages_and_resume_snapshot_default_and_serialization() -> None:
+    assert UI_STAGES == (
+        "brief",
+        "research",
+        "plan",
+        "notes",
+        "drafting",
+        "editing",
+        "archived",
+    )
+    assert "missing_pdfs" not in UI_STAGES
+
+    default_snap = ResumeSnapshot(
+        sequence_id="URB7010-1",
+        current_phase=Phase.INGEST_CONTRACT,
+        completed_phases=(),
+        drafted_section_ids=(),
+        remaining_section_ids=(),
+        pending_actions=(),
+        open_revision_tickets=(),
+        latest_ir_sha256=None,
+        review_passed_for_current_ir=False,
+        recommended_sheet_points=None,
+        next_action_summary="Add brief.",
+    )
+    assert default_snap.ui_stage == "brief"
+    assert default_snap.to_dict()["ui_stage"] == "brief"
+
+    explicit_stage: UiStage = "editing"
+    explicit_snap = ResumeSnapshot(
+        sequence_id="URB7010-1",
+        current_phase=Phase.VERIFY_AND_REVISE,
+        completed_phases=(
+            Phase.INGEST_CONTRACT,
+            Phase.EVIDENCE_GRAPH,
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        ),
+        drafted_section_ids=("sec-1",),
+        remaining_section_ids=(),
+        pending_actions=(),
+        open_revision_tickets=(),
+        latest_ir_sha256=None,
+        review_passed_for_current_ir=False,
+        recommended_sheet_points=3,
+        next_action_summary="Review draft.",
+        ui_stage=explicit_stage,
+    )
+    assert explicit_snap.to_dict()["ui_stage"] == "editing"
+
+
+def test_derive_ui_stage_all_seven_transitions() -> None:
+    graph = ClaimGraph(
+        thesis_or_purpose="Transit pricing cuts peak congestion.",
+        nodes=(_make_claim("c1", "sec-1"),),
+    )
+    pending = PendingAction(
+        tx_id="tx-plan",
+        action="approve_plan",
+        summary="Approve plan",
+        diff_preview="+plan",
+        base_ir_sha256="",
+        payload=MappingProxyType({}),
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    manuscript_with_prose = ManuscriptIR(
+        sequence_id="URB7010-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Transit Pricing",
+        sections=(_make_section("sec-1", "Introduction"),),
+    )
+
+    assert derive_ui_stage(_make_sequence_snapshot(), Phase.INGEST_CONTRACT) == "brief"
+    assert derive_ui_stage(_make_sequence_snapshot(), Phase.EVIDENCE_GRAPH) == "research"
+    assert (
+        derive_ui_stage(_make_sequence_snapshot(claim_graph=graph), Phase.EVIDENCE_GRAPH) == "plan"
+    )
+    assert (
+        derive_ui_stage(_make_sequence_snapshot(pending_actions=(pending,)), Phase.EVIDENCE_GRAPH)
+        == "plan"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(claim_graph=graph, plan_approved=True),
+            Phase.EVIDENCE_GRAPH,
+        )
+        == "notes"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(plan_approved=True, writing_sheet_status="pending"),
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        )
+        == "notes"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(
+                plan_approved=True,
+                writing_sheet_status=cast(Any, "offered"),
+            ),
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        )
+        == "notes"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(plan_approved=True, writing_sheet_status="imported"),
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        )
+        == "drafting"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(plan_approved=True, writing_sheet_status="skipped"),
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        )
+        == "drafting"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(
+                plan_approved=True,
+                writing_sheet_status="pending",
+                manuscript=manuscript_with_prose,
+            ),
+            Phase.MICRO_SHEET_AND_DRAFTING,
+        )
+        == "drafting"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(manuscript=manuscript_with_prose),
+            Phase.VERIFY_AND_REVISE,
+        )
+        == "editing"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(manuscript=manuscript_with_prose),
+            Phase.COMPILE,
+        )
+        == "editing"
+    )
+    assert derive_ui_stage(_make_sequence_snapshot(), Phase.COMPLETE) == "archived"
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(version_archived=True, version_archived_reason="compiled"),
+            Phase.VERIFY_AND_REVISE,
+        )
+        == "archived"
+    )
+    assert (
+        derive_ui_stage(
+            _make_sequence_snapshot(version_archived=True, version_archived_reason="superseded"),
+            Phase.INGEST_CONTRACT,
+        )
+        == "archived"
+    )
+    for phase in PHASE_ORDER:
+        assert derive_ui_stage(_make_sequence_snapshot(), phase, module_archived=True) == "archived"
+
+
+def test_resume_status_ui_stage_end_to_end_and_archived_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7090-1"
+    folder = sequence_dir("URB7090", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "doe-2024.txt").write_text(
+        "Doe, J. (2024) Transit Pricing Study.\nDemand fell during peak hours.\n",
+        encoding="utf-8",
+    )
+
+    store = SequenceStore(seq_id)
+    store.initialize()
+    assert resume_status(store).ui_stage == "brief"
+
+    store.save_contract(_make_contract(target_words=200, required_headings=("Introduction",)))
+    assert resume_status(store).ui_stage == "research"
+
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Transit Pricing Study",
+                    authors=("Doe, Jane",),
+                    year="2024",
+                    locator="sources/doe-2024.txt",
+                    key_findings=("Peak fares cut weekday trips.",),
+                    quotes=("Demand fell during peak hours.",),
+                ),
+            )
+        )
+    )
+    assert resume_status(store).ui_stage == "research"
+
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Transit pricing moderates peak demand.",
+            nodes=(_make_claim("c1", "sec-1"),),
+        )
+    )
+    assert resume_status(store).ui_stage == "plan"
+
+    store.approve_plan(actor="student")
+    assert resume_status(store).ui_stage == "notes"
+
+    skip_micro_writing_sheet(store, actor="student")
+    assert resume_status(store).ui_stage == "drafting"
+
+    commit_section(
+        store,
+        "sec-1",
+        "Introduction",
+        'Peak fares cut weekday trips, and "Demand fell during peak hours." [@S1].',
+        title="Transit Pricing",
+    )
+    assert resume_status(store).ui_stage == "editing"
+
+    archive_res = archive_module_direct("URB7090")
+    assert archive_res["ok"] is True
+    archived_snap = resume_status(store)
+    assert archived_snap.current_phase is Phase.VERIFY_AND_REVISE
+    assert archived_snap.version_archived is False
+    assert archived_snap.ui_stage == "archived"
+
+    unarchive_res = unarchive_module_direct("URB7090")
+    assert unarchive_res["ok"] is True
+    assert resume_status(store).ui_stage == "editing"
+
+    custom_store = SequenceStore("custom_non_sequence", db_path=tmp_path / "custom" / "sequence.db")
+    custom_store.initialize()
+    assert resume_status(custom_store).ui_stage == "brief"
