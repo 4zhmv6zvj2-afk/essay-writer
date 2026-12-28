@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, Final
@@ -30,6 +31,7 @@ from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, saniti
 from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
 
 __all__ = [
+    "LeanOnDemandCache",
     "cluster_signature",
     "decode_lean_plan",
     "decode_rendered_citation",
@@ -39,6 +41,31 @@ __all__ = [
     "plan_lean_subset",
     "render_lean_bibliography",
 ]
+
+
+class LeanOnDemandCache:
+    """Thread-safe per-plan memoization cache and call counter for on-demand cluster renders."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._clusters: dict[tuple[Any, ...], RenderedCitation] = {}
+        self._call_count = 0
+
+    def get(self, sig: tuple[Any, ...]) -> RenderedCitation | None:
+        with self._lock:
+            return self._clusters.get(sig)
+
+    def try_reserve_call(self, limit: int) -> bool:
+        with self._lock:
+            if self._call_count >= limit:
+                return False
+            self._call_count += 1
+            return True
+
+    def put(self, sig: tuple[Any, ...], rendered: RenderedCitation) -> None:
+        with self._lock:
+            self._clusters[sig] = rendered
+
 
 _LEAN_PAREN_DATE_RE: Final[re.Pattern[str]] = re.compile(
     r"\(((?:\d{4}(?:\u2013\d{4})?|no date|in press|forthcoming)(?:\s*+([a-z]))?)\)"
@@ -281,6 +308,12 @@ def decode_lean_plan(
     bib_entries, bib_order, year_suffixes = _decode_bibliography(
         reply.get("bibliography"), card_map
     )
+    probe_ids = frozenset(encoded.probe_cluster_map)
+    base_clusters = tuple(
+        cl
+        for cl in encoded.document.get("clusters", ())
+        if isinstance(cl, Mapping) and cl.get("id") not in probe_ids
+    )
     initial_ids = _detect_initial_disambiguation(card_map, probe_rendered)
     return DocumentCitationPlan(
         style_id=style_id,
@@ -295,6 +328,8 @@ def decode_lean_plan(
             "_lean_bib_entries": MappingProxyType(bib_entries),
             "_lean_clusters_by_id": MappingProxyType(clusters_by_id),
             "_lean_clusters_by_sig": MappingProxyType(clusters_by_sig),
+            "_lean_ondemand_cache": LeanOnDemandCache(),
+            "_lean_base_clusters": base_clusters,
             "_lean_wire_doc": encoded.document,
             "_lean_secondary_counter": encoded.secondary_counter,
         },
@@ -317,6 +352,9 @@ def lookup_lean_cluster(
         hit = by_sig.get(sig)
         if isinstance(hit, RenderedCitation):
             return hit
+    ondemand = plan.extra.get("_lean_ondemand_cache")
+    if isinstance(ondemand, LeanOnDemandCache):
+        return ondemand.get(sig)
     return None
 
 

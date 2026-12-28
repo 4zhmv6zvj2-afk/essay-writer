@@ -16,6 +16,8 @@ from camp_cite.model import (
 )
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
 from camp_cite.styles.harvard_ctr._lean_decode import (
+    LeanOnDemandCache,
+    cluster_signature,
     decode_lean_plan,
     decode_rendered_citation,
     lean_diagnostics_to_missing_fields,
@@ -35,6 +37,7 @@ from camp_cite.styles.harvard_ctr._lean_wire import (
 __all__ = [
     "CtrBackend",
     "ENV_CTR_BACKEND",
+    "MAX_ONDEMAND_CLI_CALLS",
     "attach_shadow_comparison",
     "check_missing_fields_lean",
     "plan_document_lean",
@@ -44,6 +47,7 @@ __all__ = [
 
 CtrBackend = Literal["python", "lean", "shadow"]
 ENV_CTR_BACKEND: Final[str] = "CAMP_CITE_CTR_BACKEND"
+MAX_ONDEMAND_CLI_CALLS: Final[int] = 64
 _VALID_BACKENDS: Final[frozenset[str]] = frozenset({"python", "lean", "shadow"})
 
 
@@ -107,8 +111,20 @@ def render_cluster_lean(
             "Cannot render cluster with Lean backend from a non-Lean DocumentCitationPlan.",
             code="invalid_plan",
         )
+    ondemand_cache = plan.extra.get("_lean_ondemand_cache")
+    if isinstance(ondemand_cache, LeanOnDemandCache):
+        if not ondemand_cache.try_reserve_call(MAX_ONDEMAND_CLI_CALLS):
+            raise LeanWireBoundsError(
+                f"Per-plan on-demand camp-cite-cli call limit ({MAX_ONDEMAND_CLI_CALLS}) exceeded.",
+                code="ONDEMAND_LIMIT_EXCEEDED",
+            )
     records = list(base_doc.get("records", ()))
-    clusters = list(base_doc.get("clusters", ()))
+    raw_base_clusters = plan.extra.get("_lean_base_clusters")
+    base_clusters = (
+        list(raw_base_clusters)
+        if isinstance(raw_base_clusters, Sequence)
+        else list(base_doc.get("clusters", ()))
+    )
     existing_ids = {
         str(rec["id"])
         for rec in records
@@ -128,7 +144,7 @@ def render_cluster_lean(
     request: dict[str, Any] = {
         "schemaVersion": 1,
         "records": records + extra_sec,
-        "clusters": clusters + [wire_cluster],
+        "clusters": base_clusters + [wire_cluster],
         "listAllAuthorsInRefs": bool(base_doc.get("listAllAuthorsInRefs", True)),
         "strictAccessedDate": bool(base_doc.get("strictAccessedDate", False)),
     }
@@ -138,7 +154,10 @@ def render_cluster_lean(
     if isinstance(raw_clusters, Sequence) and not isinstance(raw_clusters, (str, bytes)):
         for entry in raw_clusters:
             if isinstance(entry, Mapping) and entry.get("id") == custom_id:
-                return decode_rendered_citation(entry)
+                rendered = decode_rendered_citation(entry)
+                if isinstance(ondemand_cache, LeanOnDemandCache):
+                    ondemand_cache.put(cluster_signature(cluster), rendered)
+                return rendered
     raise LeanKernelUnavailableError(
         "camp-cite-cli did not return the requested rendered cluster.",
         code="execution_failed",

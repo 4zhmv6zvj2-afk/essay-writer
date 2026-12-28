@@ -417,7 +417,10 @@ def test_secondary_ref_inversion_locators_suppress_author_and_affix_spacing() ->
     }
 
 
-def test_wire_bounds_enforced_before_cli_invocation() -> None:
+def test_wire_bounds_enforced_before_cli_invocation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
     from camp_cite.styles.harvard_ctr._lean_wire import LeanWireBoundsError, validate_wire_bounds
 
     with pytest.raises(LeanWireBoundsError) as str_exc:
@@ -434,6 +437,28 @@ def test_wire_bounds_enforced_before_cli_invocation() -> None:
     with pytest.raises(LeanWireBoundsError) as depth_exc:
         validate_wire_bounds({"x": nested})
     assert depth_exc.value.code == "DEPTH_EXCEEDED"
+
+    oversized_doc = {"records": [{"blob": "a" * 16_000} for _ in range(70)]}
+    with pytest.raises(LeanWireBoundsError) as bytes_exc:
+        validate_wire_bounds(oversized_doc)
+    assert bytes_exc.value.code == "INPUT_TOO_LARGE"
+
+    cli_calls = 0
+
+    def fail_if_called(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        nonlocal cli_calls
+        cli_calls += 1
+        raise AssertionError("camp-cite-cli must not be invoked when wire bounds fail")
+
+    monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fail_if_called)
+    huge_cards = [
+        _book_card(f"H{i}", description="d" * 12_000, title="Title", subtitle="") for i in range(95)
+    ]
+    plugin = HarvardCtrPlugin(backend="lean")
+    with pytest.raises(LeanWireBoundsError) as plan_exc:
+        plugin.plan_document(huge_cards, ())
+    assert plan_exc.value.code == "INPUT_TOO_LARGE"
+    assert cli_calls == 0
 
 
 def test_single_subprocess_plan_render_and_zero_subprocess_subset(
@@ -508,13 +533,11 @@ def test_backend_routing_defaults_fail_closed_and_shadow_mode(
 
     card = _book_card("B1")
 
-    # Default backend MUST remain python (zero Lean binary invoked).
     default_plugin = HarvardCtrPlugin()
     py_plan = default_plugin.plan_document((card,), ())
     assert "lean_backend" not in py_plan.extra
     assert "lean_shadow" not in py_plan.extra
 
-    # Unknown backend fails closed.
     with pytest.raises(ValueError, match="CAMP_CITE_CTR_BACKEND"):
         HarvardCtrPlugin(backend="invalid_backend")
 
@@ -522,12 +545,10 @@ def test_backend_routing_defaults_fail_closed_and_shadow_mode(
     with pytest.raises(ValueError, match="CAMP_CITE_CTR_BACKEND"):
         default_plugin.plan_document((card,), ())
 
-    # Lean backend fails closed when binary is missing.
     monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "lean")
     with pytest.raises(LeanKernelUnavailableError):
         default_plugin.plan_document((card,), ())
 
-    # Shadow backend executes Python authoritatively and records error without breaking callers.
     monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "shadow")
     shadow_plan = default_plugin.plan_document((card,), ())
     assert shadow_plan.bibliography_order == py_plan.bibliography_order
@@ -651,7 +672,6 @@ def test_live_cli_end_to_end_books_chapters_journals_disambiguation_secondary_an
     )
     assert "in G. Evans (ed.), Marine Methods." in bib_by_id["CH1"].text
 
-    # Unsupported section refusal (G19.18)
     unsup = _book_card("U1", ctr_section="G19.18")
     refused_plan = plugin.plan_document((unsup,), ())
     assert refused_plan.extra["lean_verdict"] == "refused"
@@ -743,21 +763,21 @@ def test_decode_all_text_run_styles_and_invalid_url_prewire_diagnostics() -> Non
     assert codes == {"INVALID_DOI", "INVALID_URL"}
 
 
-def test_ondemand_custom_cluster_makes_single_extra_call_and_unknown_source_raises(
+def test_ondemand_custom_cluster_memoized_omits_probes_and_enforces_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
+    from camp_cite.styles.harvard_ctr._lean_wire import LeanWireBoundsError
 
-    calls = 0
+    requests_seen: list[dict[str, Any]] = []
 
     def fake_cli(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        nonlocal calls
-        calls += 1
+        requests_seen.append(request)
         rendered = [
             {
                 "id": cl["id"],
-                "runs": [{"style": "plain", "text": "(Patel, 2024, p. 99)"}],
-                "plain": "(Patel, 2024, p. 99)",
+                "runs": [{"style": "plain", "text": f"(Patel, 2024, call {len(requests_seen)})"}],
+                "plain": f"(Patel, 2024, call {len(requests_seen)})",
             }
             for cl in request["clusters"]
         ]
@@ -775,27 +795,56 @@ def test_ondemand_custom_cluster_makes_single_extra_call_and_unknown_source_rais
         }
 
     monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
+    monkeypatch.setattr(bridge, "MAX_ONDEMAND_CLI_CALLS", 2)
     plugin = HarvardCtrPlugin(backend="lean")
-    plan = plugin.plan_document((_book_card("B1"),), ())
-    assert calls == 1
+    plan = plugin.plan_document((_book_card("B1"), _book_card("B2")), ())
+    assert len(requests_seen) == 1
+    assert len(requests_seen[0]["clusters"]) == 4
 
-    # Unseen custom cluster with locator triggers exactly one on-demand call.
-    custom = CitationCluster(
-        "c-loc",
+    custom_first = CitationCluster(
+        "c-loc-1",
         "parenthetical",
         (CitationItem("B1", locator=Locator("page", "99")),),
     )
-    rendered = plugin.render_cluster(custom, plan)
-    assert rendered.inline_text == "(Patel, 2024, p. 99)"
-    assert calls == 2
+    rendered_first = plugin.render_cluster(custom_first, plan)
+    assert rendered_first.inline_text == "(Patel, 2024, call 2)"
+    assert len(requests_seen) == 2
+    assert len(requests_seen[1]["clusters"]) == 1
+    assert not any(c["id"].startswith("__probe_") for c in requests_seen[1]["clusters"])
 
-    # Unknown source ID raises ValueError without spawning CLI.
+    custom_repeat = CitationCluster(
+        "c-loc-repeat",
+        "parenthetical",
+        (CitationItem("B1", locator=Locator("page", "99")),),
+    )
+    rendered_repeat = plugin.render_cluster(custom_repeat, plan)
+    assert rendered_repeat == rendered_first
+    assert len(requests_seen) == 2
+
+    custom_second = CitationCluster(
+        "c-loc-2",
+        "parenthetical",
+        (CitationItem("B1", locator=Locator("page", "100")),),
+    )
+    assert plugin.render_cluster(custom_second, plan).inline_text == "(Patel, 2024, call 3)"
+    assert len(requests_seen) == 3
+
+    custom_third = CitationCluster(
+        "c-loc-3",
+        "parenthetical",
+        (CitationItem("B1", locator=Locator("page", "101")),),
+    )
+    with pytest.raises(LeanWireBoundsError) as cap_exc:
+        plugin.render_cluster(custom_third, plan)
+    assert cap_exc.value.code == "ONDEMAND_LIMIT_EXCEEDED"
+    assert len(requests_seen) == 3
+
     with pytest.raises(ValueError, match="NOPE"):
         plugin.render_cluster(
             CitationCluster("bad", "parenthetical", (CitationItem("NOPE"),)),
             plan,
         )
-    assert calls == 2
+    assert len(requests_seen) == 3
 
 
 @pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
@@ -877,12 +926,10 @@ def test_live_cli_ctr13_options_special_books_in_press_and_check_missing_fields(
         for d in plan_special.extra["lean_diagnostics"]
     )
 
-    # strict_accessed_date=True escalates missing accessed date to needs_input.
     strict_plugin = HarvardCtrPlugin(backend="lean", strict_accessed_date=True)
     strict_plan = strict_plugin.plan_document((in_press,), ())
     assert strict_plan.extra["lean_verdict"] == "needs_input"
 
-    # check_missing_fields powered by Lean diagnostics flags partial et al. and missing accessed date.
     partial = _book_card(
         "P_ET",
         authors=(Contributor(family="Smith", given="Ada"),),

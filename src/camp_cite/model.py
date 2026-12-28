@@ -234,7 +234,6 @@ class SourceCard:
     jurisdiction: str = ""
     legal_citation: str = ""
     court: str = ""
-    # CTR 13th optional section & media metadata
     ctr_section: str = ""
     original_language: str = ""
     reprint_note: str = ""
