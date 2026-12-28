@@ -453,6 +453,7 @@ def test_core_docs_list_all_shared_contracts() -> None:
         "security-vectors.json",
         "camp-cite-schema.json",
         "client-responses.json",
+        "refusals.json",
     )
     for rel in ("AGENTS.md", "CODING_STANDARDS.md"):
         text = (REPO / rel).read_text(encoding="utf-8")

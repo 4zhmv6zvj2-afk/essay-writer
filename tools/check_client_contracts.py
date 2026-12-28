@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -19,6 +20,14 @@ CAMP_CITE_TOP_KEYS = frozenset(
 FORBIDDEN_CAMP_CITE_FIELDS = frozenset(
     {"source_id", "raw_source_type", "field_provenance", "extra", "retracted", "retraction_doi"}
 )
+REFUSALS_TOP_KEYS = frozenset({"schemaVersion", "supportedLangs", "categories", "refusals"})
+REFUSALS_ENTRY_KEYS = frozenset({"category", "retryable", "messages"})
+REFUSALS_SUPPORTED_LANGS: tuple[str, ...] = ("en", "zh-HK", "zh-CN")
+REFUSALS_CATEGORIES = frozenset(
+    {"blocked", "stale", "validation", "archived", "busy", "io", "internal"}
+)
+REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+FORBIDDEN_TOOL_NAME_RE = re.compile(r"\b(?:essay_[a-z0-9_]+|camp_cite)\b", re.IGNORECASE)
 TYPE_CHECKS: dict[str, Callable[[Any], bool]] = {
     "string": lambda value: isinstance(value, str),
     "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
@@ -335,12 +344,83 @@ def validate_response_envelope(
     return [*errors, *validator.check_value(resp_schema, cursor, f"$.{loc}", frozenset())]
 
 
+def _check_refusal_messages(code: str, messages: Any) -> list[str]:
+    if not isinstance(messages, Mapping) or set(messages) != set(REFUSALS_SUPPORTED_LANGS):
+        return [
+            f"refusals.json: refusals[{code!r}].messages must define {list(REFUSALS_SUPPORTED_LANGS)}"
+        ]
+    errors: list[str] = []
+    for lang in REFUSALS_SUPPORTED_LANGS:
+        val = messages.get(lang)
+        if not isinstance(val, str) or not val or val != val.strip():
+            errors.append(
+                f"refusals.json: refusals[{code!r}].messages[{lang!r}] must be a non-empty trimmed string"
+            )
+            continue
+        if "\u00b7" in val:
+            errors.append(
+                f"refusals.json: refusals[{code!r}].messages[{lang!r}] contains literal U+00B7"
+            )
+        if FORBIDDEN_TOOL_NAME_RE.search(val) is not None:
+            errors.append(
+                f"refusals.json: refusals[{code!r}].messages[{lang!r}] contains internal tool name"
+            )
+    return errors
+
+
+def _check_refusal_entry(code: Any, entry: Any, categories: frozenset[str]) -> list[str]:
+    if not isinstance(code, str) or REFUSAL_CODE_RE.fullmatch(code) is None:
+        return [f"refusals.json: invalid kebab-case refusal code {code!r}"]
+    if not isinstance(entry, Mapping) or set(entry) != REFUSALS_ENTRY_KEYS:
+        return [f"refusals.json: refusals[{code!r}] must have keys {sorted(REFUSALS_ENTRY_KEYS)}"]
+    errors: list[str] = []
+    category = entry.get("category")
+    if not isinstance(category, str) or category not in categories:
+        errors.append(f"refusals.json: refusals[{code!r}].category {category!r} is invalid")
+    if not isinstance(entry.get("retryable"), bool):
+        errors.append(f"refusals.json: refusals[{code!r}].retryable must be a boolean")
+    errors.extend(_check_refusal_messages(code, entry.get("messages")))
+    return errors
+
+
+def validate_refusals_contract(contract: Any, *, raw_text: str | None = None) -> list[str]:
+    """Validate ``contracts/refusals.json`` structure, categories, and localized copy."""
+    errors = _check_root("refusals.json", contract, raw_text)
+    if errors:
+        return errors
+    if set(contract) != REFUSALS_TOP_KEYS:
+        errors.append(f"refusals.json: unexpected top-level keys {sorted(contract)}")
+    if contract.get("supportedLangs") != list(REFUSALS_SUPPORTED_LANGS):
+        errors.append(f"refusals.json: supportedLangs must be {list(REFUSALS_SUPPORTED_LANGS)}")
+    categories = contract.get("categories")
+    if (
+        not _is_str_list(categories, nonempty=True)
+        or len(set(categories)) != len(categories)
+        or set(categories) != REFUSALS_CATEGORIES
+    ):
+        errors.append(
+            f"refusals.json: categories must be a unique list matching {sorted(REFUSALS_CATEGORIES)}"
+        )
+    refusals = contract.get("refusals")
+    if not isinstance(refusals, Mapping) or not refusals:
+        return [*errors, "refusals.json: refusals must be a non-empty object"]
+    allowed_cats = (
+        frozenset(categories)
+        if _is_str_list(categories, nonempty=True) and set(categories) == REFUSALS_CATEGORIES
+        else REFUSALS_CATEGORIES
+    )
+    for code, entry in refusals.items():
+        errors.extend(_check_refusal_entry(code, entry, allowed_cats))
+    return errors
+
+
 def check_contracts(root: Path = REPO) -> list[str]:
     """Validate all client contracts under ``root/contracts/``."""
     errors: list[str] = []
     for rel, validator in (
         ("contracts/camp-cite-schema.json", validate_camp_cite_contract),
         ("contracts/client-responses.json", validate_client_responses_contract),
+        ("contracts/refusals.json", validate_refusals_contract),
     ):
         path = root / rel
         if not path.is_file():
@@ -368,8 +448,10 @@ def main(argv: list[str] | None = None) -> int:
     cr_data = json.loads(
         (args.root / "contracts" / "client-responses.json").read_text(encoding="utf-8")
     )
+    ref_data = json.loads((args.root / "contracts" / "refusals.json").read_text(encoding="utf-8"))
     print(
-        f"client contracts ok (camp-cite-schema + {len(cr_data['responses'])} response contracts)"
+        f"client contracts ok (camp-cite-schema + {len(cr_data['responses'])} response contracts"
+        f" + {len(ref_data['refusals'])} refusals)"
     )
     return 0
 

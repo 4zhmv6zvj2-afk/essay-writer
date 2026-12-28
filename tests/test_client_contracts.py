@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import ast
 import copy
+import errno
 import importlib.util
 import json
+import re
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -24,6 +28,8 @@ pytestmark = pytest.mark.contract
 REPO = Path(__file__).resolve().parents[1]
 CAMP_CITE_SCHEMA_PATH = REPO / "contracts" / "camp-cite-schema.json"
 CLIENT_RESPONSES_PATH = REPO / "contracts" / "client-responses.json"
+REFUSALS_PATH = REPO / "contracts" / "refusals.json"
+REFUSALS_DOC_PATH = REPO / "docs" / "refusals.md"
 CHECK_CLIENT_CONTRACTS_PATH = REPO / "tools" / "check_client_contracts.py"
 
 FORBIDDEN_INTERNAL_FIELDS = frozenset(
@@ -901,3 +907,372 @@ def test_client_contract_validator_rejects_mutations() -> None:
         base_contract,
         raw_text='{"note": "a\u00b7b"}',
     ), "must reject literal U+00B7 middle dots"
+
+
+def _load_refusals_contract() -> tuple[str, dict[str, Any]]:
+    assert REFUSALS_PATH.is_file(), f"missing {REFUSALS_PATH}"
+    raw = REFUSALS_PATH.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    assert isinstance(data, dict)
+    return raw, data
+
+
+def _const_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _call_name(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return ""
+
+
+def _kw_str(node: ast.Call, kw_name: str) -> str | None:
+    for kw in node.keywords:
+        if kw.arg == kw_name:
+            return _const_str(kw.value)
+    return None
+
+
+def _iter_py_trees(folder: Path) -> list[ast.Module]:
+    trees: list[ast.Module] = []
+    for path in sorted(folder.rglob("*.py")):
+        if "_vendor" in path.parts:
+            continue
+        trees.append(ast.parse(path.read_text(encoding="utf-8")))
+    return trees
+
+
+def _collect_mcp_ast_error_codes() -> set[str]:
+    codes: set[str] = set()
+    for tree in _iter_py_trees(REPO / "src" / "essay_writer" / "mcp"):
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node)
+            if name == "error_result":
+                if len(node.args) >= 3 and (val := _const_str(node.args[2])):
+                    codes.add(val)
+                if val := _kw_str(node, "error_code"):
+                    codes.add(val)
+            elif name == "make_result":
+                if val := _kw_str(node, "error_code"):
+                    codes.add(val)
+            elif name == "legacy_result":
+                if val := _kw_str(node, "error_code_fallback"):
+                    codes.add(val)
+            elif name == "_refused_report_result":
+                if val := _kw_str(node, "default_code"):
+                    codes.add(val)
+            elif name == "WorkflowGateError":
+                if node.args and (val := _const_str(node.args[0])):
+                    codes.add(val)
+    common_tree = ast.parse(
+        (REPO / "src" / "essay_writer" / "mcp" / "common.py").read_text(encoding="utf-8")
+    )
+    for node in ast.walk(common_tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "default_next_step_for_code":
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Dict):
+                    for key in sub.keys:
+                        if val := _const_str(key):
+                            codes.add(val)
+    return codes
+
+
+def _collect_engine_and_store_ast_error_codes() -> set[str]:
+    codes: set[str] = set()
+    first_arg_ctors = frozenset(
+        {
+            "WorkflowGateError",
+            "CompileError",
+            "DraftActionError",
+            "WritingSheetActionError",
+            "ArchivedTrashError",
+            "UiActionError",
+            "draft_err",
+            "_err",
+        }
+    )
+    for folder in (
+        REPO / "src" / "essay_writer" / "engine",
+        REPO / "src" / "essay_writer" / "store",
+    ):
+        for tree in _iter_py_trees(folder):
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = _call_name(node)
+                if name in first_arg_ctors:
+                    if node.args and (val := _const_str(node.args[0])):
+                        codes.add(val)
+                    if val := _kw_str(node, "code"):
+                        codes.add(val)
+                elif name == "ArchivedSequenceError":
+                    if val := _kw_str(node, "code"):
+                        codes.add(val)
+                if val := _kw_str(node, "stale_code"):
+                    codes.add(val)
+    return codes
+
+
+def _collect_gate1_ast_codes() -> set[str]:
+    codes: set[str] = set()
+    gates_tree = ast.parse(
+        (REPO / "src" / "essay_writer" / "engine" / "gates.py").read_text(encoding="utf-8")
+    )
+    for node in ast.walk(gates_tree):
+        if isinstance(node, ast.Call) and _call_name(node) in {"_citation_finding", "_add"}:
+            if node.args and (val := _const_str(node.args[0])):
+                codes.add(val)
+            elif node.args and isinstance(node.args[0], ast.Call):
+                for arg in node.args[0].args:
+                    if val := _const_str(arg):
+                        codes.add(val)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_check_writer_marker_scan":
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Dict):
+                    for value_node in sub.values:
+                        if val := _const_str(value_node):
+                            codes.add(val)
+    return codes
+
+
+def _collect_camp_cite_docx_refusal_codes() -> set[str]:
+    codes: set[str] = set()
+    for rel in (
+        "src/camp_cite/_docx_zip_guard.py",
+        "src/camp_cite/_docx_security.py",
+        "src/camp_cite/docx_io.py",
+    ):
+        tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _call_name(node) in {
+                "DocxRefusalError",
+                "refusal_cls",
+            }:
+                if node.args and (val := _const_str(node.args[0])):
+                    codes.add(val)
+    return codes
+
+
+def _collect_camp_cite_convert_refusal_codes() -> set[str]:
+    codes: set[str] = set()
+    engine_tree = ast.parse((REPO / "src" / "camp_cite" / "engine.py").read_text(encoding="utf-8"))
+    for node in ast.walk(engine_tree):
+        if isinstance(node, ast.Call) and _call_name(node) == "_refuse_convert":
+            if val := _kw_str(node, "code"):
+                codes.add(val)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_refuse_unsupported_docx_snapshot":
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Tuple) and len(sub.elts) == 4:
+                    if val := _const_str(sub.elts[1]):
+                        codes.add(val)
+    detect_tree = ast.parse(
+        (REPO / "src" / "camp_cite" / "_engine_convert_detect.py").read_text(encoding="utf-8")
+    )
+    for node in ast.walk(detect_tree):
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple):
+            if len(node.value.elts) == 2 and isinstance(node.value.elts[1], ast.Tuple):
+                inner = node.value.elts[1]
+                if len(inner.elts) == 3 and (val := _const_str(inner.elts[0])):
+                    codes.add(val)
+    return codes
+
+
+def _collect_runtime_branch_error_codes() -> set[str]:
+    from essay_writer.engine.compiler import CompileError
+    from essay_writer.engine.fsm import WorkflowGateError
+    from essay_writer.engine.reviewer import RubricNumericScoreError
+    from essay_writer.engine.roll_forward import RollForwardStageError
+    from essay_writer.mcp.common import format_student_error
+    from essay_writer.mcp.confirm_mw import ConfirmStatus
+    from essay_writer.workspace.durable import RepoSaveRefused
+
+    exceptions: tuple[BaseException, ...] = (
+        RubricNumericScoreError("No numeric marks."),
+        RollForwardStageError("Invalid stage."),
+        WorkflowGateError(
+            "plan-approval-required",
+            "Approve plan first.",
+            next_step="Review and approve the plan first.",
+        ),
+        CompileError("", "Could not compile."),
+        RepoSaveRefused("Not a student save."),
+        FileNotFoundError("missing.txt"),
+        sqlite3.OperationalError("database is locked"),
+        ValueError("bad value"),
+        OSError(errno.ELOOP, "Too many levels of symbolic links"),
+        OSError(errno.EIO, "disk error"),
+        RuntimeError("unexpected"),
+    )
+    codes = {format_student_error(exc)[0] for exc in exceptions}
+    codes.update(
+        f"tx-{status}"
+        for status in get_args(ConfirmStatus)
+        if status not in {"confirmed", "discarded"}
+    )
+    codes.update({"archive", "unarchive", "essay-id", "repo-not-save", "voice-profile"})
+    return codes
+
+
+def test_refusals_contract_validates_via_gate_tool() -> None:
+    tool = _load_tool("_essay_writer_check_client_contracts", CHECK_CLIENT_CONTRACTS_PATH)
+    raw, contract = _load_refusals_contract()
+    assert "\u00b7" not in raw
+    assert tool.validate_refusals_contract(contract, raw_text=raw) == []
+    assert tool.check_contracts(REPO) == []
+    refusal_keys = list(contract["refusals"].keys())
+    assert refusal_keys == sorted(refusal_keys)
+
+    proc = subprocess.run(
+        [sys.executable, str(CHECK_CLIENT_CONTRACTS_PATH)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert "refusals" in proc.stdout
+
+
+def test_refusals_contract_covers_all_core_error_codes() -> None:
+    _raw, contract = _load_refusals_contract()
+    catalog_codes = set(contract["refusals"].keys())
+
+    mcp_codes = _collect_mcp_ast_error_codes()
+    engine_codes = _collect_engine_and_store_ast_error_codes()
+    gate1_codes = _collect_gate1_ast_codes()
+    docx_codes = _collect_camp_cite_docx_refusal_codes()
+    convert_codes = _collect_camp_cite_convert_refusal_codes()
+    runtime_codes = _collect_runtime_branch_error_codes()
+
+    expected_gate1_additions = {
+        "citation-marker-issue",
+        "citation-off-topic-source",
+        "citation-no-evidence-overlap",
+        "citation-number-mismatch",
+    }
+    assert expected_gate1_additions <= gate1_codes
+
+    all_emitted = (
+        mcp_codes | engine_codes | gate1_codes | docx_codes | convert_codes | runtime_codes
+    )
+    missing = sorted(all_emitted - catalog_codes)
+    assert missing == [], f"contracts/refusals.json is missing emitted error_code(s): {missing}"
+
+
+def test_refusals_contract_matches_docs_refusals_md() -> None:
+    _raw, contract = _load_refusals_contract()
+    doc_text = REFUSALS_DOC_PATH.read_text(encoding="utf-8")
+    assert "\u00b7" not in doc_text
+    assert "## vNext MCP" in doc_text
+    vnext_section = doc_text.split("## vNext MCP", 1)[1]
+    documented_codes = set(re.findall(r"`([a-z][a-z0-9-]*)`", vnext_section))
+
+    undocumented = sorted(set(contract["refusals"].keys()) - documented_codes)
+    assert undocumented == [], f"docs/refusals.md vNext section missing code(s): {undocumented}"
+
+
+@pytest.mark.parametrize(
+    ("mutator", "raw_override"),
+    [
+        pytest.param(lambda c: c.__setitem__("schemaVersion", 2), None, id="wrong_schema_version"),
+        pytest.param(
+            lambda c: c.__setitem__("schemaVersion", True), None, id="bool_schema_version"
+        ),
+        pytest.param(lambda c: c.__setitem__("extraKey", True), None, id="unexpected_top_key"),
+        pytest.param(
+            lambda c: c.__setitem__("supportedLangs", ["en", "zh-HK"]),
+            None,
+            id="missing_supported_lang",
+        ),
+        pytest.param(
+            lambda c: c.__setitem__("categories", ["blocked", "stale"]),
+            None,
+            id="missing_categories",
+        ),
+        pytest.param(
+            lambda c: c["categories"].append("custom"),
+            None,
+            id="unknown_category_declared",
+        ),
+        pytest.param(lambda c: c["refusals"].clear(), None, id="empty_refusals"),
+        pytest.param(
+            lambda c: c["refusals"].__setitem__(
+                "Bad_Code",
+                {
+                    "category": "validation",
+                    "retryable": True,
+                    "messages": {"en": "Bad.", "zh-HK": "錯。", "zh-CN": "错。"},
+                },
+            ),
+            None,
+            id="non_kebab_code",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"].__setitem__("next_step", "Try again."),
+            None,
+            id="unexpected_entry_key",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"].__setitem__("category", "fatal"),
+            None,
+            id="unknown_entry_category",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"].__setitem__("retryable", "yes"),
+            None,
+            id="non_bool_retryable",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"]["messages"].pop("zh-CN"),
+            None,
+            id="missing_message_lang",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"]["messages"].__setitem__("en", "   "),
+            None,
+            id="blank_message_string",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"]["messages"].__setitem__("en", " Untrimmed."),
+            None,
+            id="untrimmed_message_string",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"]["messages"].__setitem__(
+                "en", "Run essay_compile again."
+            ),
+            None,
+            id="forbidden_essay_tool_name",
+        ),
+        pytest.param(
+            lambda c: c["refusals"]["invalid-input"]["messages"].__setitem__(
+                "en", "Run camp_cite again."
+            ),
+            None,
+            id="forbidden_camp_cite_tool_name",
+        ),
+        pytest.param(
+            lambda _c: None,
+            '{"schemaVersion": 1, "note": "a\u00b7b"}',
+            id="middle_dot_in_raw_json",
+        ),
+    ],
+)
+def test_refusals_validator_rejects_mutations(
+    mutator: Callable[[dict[str, Any]], Any],
+    raw_override: str | None,
+) -> None:
+    tool = _load_tool("_essay_writer_check_client_contracts", CHECK_CLIENT_CONTRACTS_PATH)
+    _raw, base_contract = _load_refusals_contract()
+    candidate = copy.deepcopy(base_contract)
+    assert tool.validate_refusals_contract(candidate) == []
+    mutator(candidate)
+    assert tool.validate_refusals_contract(candidate, raw_text=raw_override)
