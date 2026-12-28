@@ -93,7 +93,7 @@ def _build_secondary_primary_record(
                 severity="warning",
                 message=(
                     f"Secondary citation primary year '{clean_field_text(secondary.year)}' "
-                    "uses a BCE/BC era date that camp-cite-cli v0.1.x represents as 'no date'."
+                    "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
                 ),
                 source_id=host_source_id,
             )
@@ -246,11 +246,19 @@ def encode_document_for_lean(
     *,
     list_all_authors_in_refs: bool = True,
     strict_accessed_date: bool = False,
+    force_accessed_with_doi: bool = False,
 ) -> EncodedWireDocument:
     """Encode Core ``SourceCard``s and ``CitationCluster``s into a bounded Lean wire document."""
     card_map, cited_ids = collect_cited_cards(cards, clusters)
     diagnostics: list[CheckIssue] = []
-    wire_records = [encode_record_for_lean(card_map[sid], diagnostics) for sid in cited_ids]
+    wire_records = [
+        encode_record_for_lean(
+            card_map[sid],
+            diagnostics,
+            force_accessed_with_doi=force_accessed_with_doi,
+        )
+        for sid in cited_ids
+    ]
     existing_ids: set[str] = {r["id"] for r in wire_records}
     secondary_records: list[dict[str, Any]] = []
     next_secondary_idx = [0]
@@ -299,6 +307,7 @@ def encode_document_for_lean(
         "clusters": wire_clusters,
         "listAllAuthorsInRefs": bool(list_all_authors_in_refs),
         "strictAccessedDate": bool(strict_accessed_date),
+        "forceAccessedWithDoi": bool(force_accessed_with_doi),
     }
     validate_wire_bounds(document)
     return EncodedWireDocument(

@@ -25,6 +25,8 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.registry import get_style
+from camp_cite.styles.base import StylePlugin
+from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 
 _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
 
@@ -240,6 +242,25 @@ def _needs_resolution(card: SourceCard) -> bool:
     )
 
 
+def _resolve_generate_plugin(
+    style_id: str,
+    *,
+    list_all_authors_in_refs: bool,
+    strict_accessed_date: bool,
+    force_accessed_with_doi: bool,
+) -> StylePlugin:
+    plugin = get_style(style_id)
+    if plugin.metadata.style_id == "harvard_ctr" and (
+        not list_all_authors_in_refs or strict_accessed_date or force_accessed_with_doi
+    ):
+        return HarvardCtrPlugin(
+            list_all_authors_in_refs=list_all_authors_in_refs,
+            strict_accessed_date=strict_accessed_date,
+            force_accessed_with_doi=force_accessed_with_doi,
+        )
+    return plugin
+
+
 def generate(
     sources: Sequence[SourceCard | Mapping[str, Any] | str],
     *,
@@ -247,6 +268,9 @@ def generate(
     resolver: MetadataResolver | None = None,
     output_docx: Path | str | None = None,
     overwrite: bool = False,
+    list_all_authors_in_refs: bool = True,
+    strict_accessed_date: bool = False,
+    force_accessed_with_doi: bool = False,
 ) -> GenerateResult:
     """Generate in-text citations and an ordered, styled References list for ``sources``.
 
@@ -254,7 +278,12 @@ def generate(
     Zero inline ``[missing ...]`` placeholders are emitted; missing target-style
     fields are reported in ``before_you_submit``.
     """
-    plugin = get_style(style_id)
+    plugin = _resolve_generate_plugin(
+        style_id,
+        list_all_authors_in_refs=list_all_authors_in_refs,
+        strict_accessed_date=strict_accessed_date,
+        force_accessed_with_doi=force_accessed_with_doi,
+    )
     meta = plugin.metadata
     if not sources:
         raise ValueError("Please provide at least one source to generate references.")

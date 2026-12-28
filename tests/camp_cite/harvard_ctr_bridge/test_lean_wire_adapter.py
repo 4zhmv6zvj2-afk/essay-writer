@@ -1562,3 +1562,251 @@ def test_encode_partial_date_rejects_conflicting_raw_year() -> None:
     assert encode_partial_date_for_lean(PartialDate(year=2024, raw="14 March 2020")) == {
         "year": 2024
     }
+
+
+def test_contributor_suffix_wire_encoding_and_initials_first_formatting() -> None:
+    from camp_cite.styles.harvard_ctr._lean_fields import (
+        encode_contributor_for_lean,
+        join_initials_first_names,
+    )
+
+    with_jr = encode_contributor_for_lean(Contributor(family="Smith", given="John", suffix="Jr."))
+    assert with_jr == {
+        "kind": "person",
+        "surname": "Smith",
+        "initials": "J.",
+        "role": "author",
+        "suffix": "Jr.",
+    }
+
+    with_blank = encode_contributor_for_lean(
+        Contributor(family="Smith", given="John", suffix="   ")
+    )
+    assert with_blank == {
+        "kind": "person",
+        "surname": "Smith",
+        "initials": "J.",
+        "role": "author",
+    }
+
+    mononym_plain = encode_contributor_for_lean(
+        Contributor(family="Plato", literal="Plato", is_mononym=True, suffix=" ")
+    )
+    assert mononym_plain == {
+        "kind": "person",
+        "surname": "Plato",
+        "initials": "",
+        "role": "author",
+    }
+
+    mononym_suffixed = encode_contributor_for_lean(
+        Contributor(family="Pliny", literal="Pliny", is_mononym=True, suffix="II")
+    )
+    assert mononym_suffixed == {
+        "kind": "person",
+        "surname": "Pliny",
+        "initials": "",
+        "role": "author",
+        "suffix": "II",
+    }
+
+    assert (
+        join_initials_first_names(
+            (
+                Contributor(family="King", given="Martin Luther", suffix="Jr."),
+                Contributor(family="Brown", given="Alice", suffix="III"),
+            )
+        )
+        == "M.L. King, Jr. and A. Brown, III"
+    )
+
+
+def test_force_accessed_with_doi_wire_encoding_and_ondemand_propagation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
+    from camp_cite.styles.harvard_ctr._lean_wire import encode_document_for_lean
+
+    doi_card = SourceCard(
+        source_id="DOI1",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Signal clarity",
+        container_title="Marine Review",
+        volume="10",
+        issue="2",
+        pages="12-24",
+        doi="10.5555/example.mr.2024.12",
+        accessed_date=PartialDate(year=2025, month=5, day=12),
+    )
+
+    default_encoded = encode_document_for_lean((doi_card,), ())
+    assert default_encoded.document["forceAccessedWithDoi"] is False
+    assert "accessedDate" not in default_encoded.document["records"][0]
+
+    forced_encoded = encode_document_for_lean((doi_card,), (), force_accessed_with_doi=True)
+    assert forced_encoded.document["forceAccessedWithDoi"] is True
+    assert forced_encoded.document["records"][0]["accessedDate"] == {
+        "year": 2025,
+        "month": 5,
+        "day": 12,
+    }
+
+    seen_requests: list[dict[str, Any]] = []
+
+    def fake_cli(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        seen_requests.append(request)
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel, 2024)"}],
+                    "plain": "(Patel, 2024)",
+                }
+                for cl in request["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "DOI1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024) 'Signal clarity'."}],
+                    "plain": "Patel, R. (2024) 'Signal clarity'.",
+                }
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
+    plugin = HarvardCtrPlugin(force_accessed_with_doi=True)
+    plan = plugin.plan_document((doi_card,), ())
+    plugin.render_cluster(
+        CitationCluster("c-page", "parenthetical", (CitationItem("DOI1", Locator("page", "14")),)),
+        plan,
+    )
+    assert len(seen_requests) == 2
+    assert seen_requests[0]["forceAccessedWithDoi"] is True
+    assert seen_requests[1]["forceAccessedWithDoi"] is True
+
+
+@pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
+def test_live_cli_v020_suffixes_and_all_three_ctr_toggles_end_to_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import camp_cite
+
+    cli_path = _find_live_cli()
+    assert cli_path is not None
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
+    monkeypatch.setenv("CAMP_CITE_ALLOW_UNPINNED_CLI", "1")
+
+    suffixed_book = _book_card(
+        "SUF1",
+        authors=(Contributor(family="Smith", given="John", suffix="Jr."),),
+        translators=(Contributor(family="Brown", given="Alice", suffix="III"),),
+        original_language="French",
+        title="Civic methods",
+        subtitle="",
+        edition="",
+    )
+    doi_with_acc = SourceCard(
+        source_id="DOI_ACC",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Telemetry accuracy",
+        container_title="Marine Review",
+        volume="12",
+        issue="3",
+        pages="10-20",
+        doi="10.5555/example.mr.2024.10",
+        accessed_date=PartialDate(year=2025, month=5, day=12),
+    )
+    doi_no_acc = SourceCard(
+        source_id="DOI_NO_ACC",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Chen", given="Lin"),),
+        published_date=PartialDate(year=2024),
+        title="Sensor drift",
+        container_title="Marine Review",
+        volume="12",
+        issue="4",
+        pages="21-30",
+        doi="10.5555/example.mr.2024.21",
+    )
+    four_authors = _book_card(
+        "FOUR1",
+        authors=(
+            Contributor(family="Alpha", given="Ann"),
+            Contributor(family="Beta", given="Ben"),
+            Contributor(family="Gamma", given="Gail"),
+            Contributor(family="Delta", given="Dan"),
+        ),
+        title="Team methods",
+        subtitle="",
+        edition="",
+    )
+
+    plugin_default = HarvardCtrPlugin()
+    plan_default = plugin_default.plan_document((suffixed_book, doi_with_acc), ())
+    bib_default = {e.source_id: e.text for e in plugin_default.render_bibliography(plan_default)}
+    assert bib_default["SUF1"].startswith("Smith, J., Jr. (2024)")
+    assert "Translated from the French by A. Brown, III." in bib_default["SUF1"]
+    assert "(Accessed:" not in bib_default["DOI_ACC"]
+    assert (
+        plugin_default.render_cluster(
+            CitationCluster("c-suf", "parenthetical", (CitationItem("SUF1"),)),
+            plan_default,
+        ).inline_text
+        == "(Smith, 2024)"
+    )
+
+    plugin_force = HarvardCtrPlugin(force_accessed_with_doi=True)
+    plan_force_acc = plugin_force.plan_document((doi_with_acc,), ())
+    assert plan_force_acc.extra["lean_verdict"] == "ready"
+    assert "(Accessed: 12 May 2025)." in plugin_force.render_bibliography(plan_force_acc)[0].text
+
+    plan_force_warn = plugin_force.plan_document((doi_no_acc,), ())
+    assert plan_force_warn.extra["lean_verdict"] == "ready"
+    assert any(
+        d.code == "MISSING_ACCESSED_DATE" and d.severity == "warning"
+        for d in plan_force_warn.extra["lean_diagnostics"]
+    )
+
+    plugin_force_strict = HarvardCtrPlugin(strict_accessed_date=True, force_accessed_with_doi=True)
+    plan_force_strict = plugin_force_strict.plan_document((doi_no_acc,), ())
+    assert plan_force_strict.extra["lean_verdict"] == "needs_input"
+    assert any(
+        d.code == "MISSING_ACCESSED_DATE" and d.severity == "error"
+        for d in plan_force_strict.extra["lean_diagnostics"]
+    )
+    missing_strict, _notes_strict = plugin_force_strict.check_missing_fields(doi_no_acc)
+    assert "accessed_date" in missing_strict
+
+    gen_toggles = camp_cite.generate(
+        (four_authors, doi_with_acc, doi_no_acc),
+        style_id="harvard_ctr",
+        list_all_authors_in_refs=False,
+        strict_accessed_date=True,
+        force_accessed_with_doi=True,
+    )
+    gen_by_id = {e.source_id: e.text for e in gen_toggles.entries}
+    gen_cits = {c.source_id: c for c in gen_toggles.citations}
+    assert "Alpha, A. et al." in gen_by_id["FOUR1"]
+    assert "(Accessed: 12 May 2025)." in gen_by_id["DOI_ACC"]
+    assert "accessed_date" in gen_cits["DOI_NO_ACC"].missing_fields
+
+    gen_after = camp_cite.generate((four_authors, doi_with_acc), style_id="harvard_ctr")
+    after_by_id = {e.source_id: e.text for e in gen_after.entries}
+    assert "Alpha, A., Beta, B., Gamma, G. and Delta, D." in after_by_id["FOUR1"]
+    assert "(Accessed:" not in after_by_id["DOI_ACC"]
+
+    gen_apa = camp_cite.generate(
+        (four_authors,),
+        style_id="apa7",
+        list_all_authors_in_refs=False,
+        strict_accessed_date=True,
+        force_accessed_with_doi=True,
+    )
+    assert gen_apa.style_id == "apa7"
+    assert len(gen_apa.entries) == 1

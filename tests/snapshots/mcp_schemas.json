@@ -304,6 +304,12 @@
         "file_path": {
           "type": "string"
         },
+        "force_accessed_with_doi": {
+          "type": "boolean"
+        },
+        "list_all_authors_in_refs": {
+          "type": "boolean"
+        },
         "output_docx": {
           "type": "string"
         },
@@ -318,6 +324,9 @@
         },
         "sources": {
           "type": "array"
+        },
+        "strict_accessed_date": {
+          "type": "boolean"
         },
         "style": {
           "type": "string"

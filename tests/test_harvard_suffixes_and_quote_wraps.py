@@ -68,43 +68,28 @@ def _source(author: str, *, year: str = "2024", title: str = "Empirical study") 
 def test_harvard_generational_suffixes_natural_and_inverted() -> None:
     """Natural and inverted suffixed personal names format consistently and cite surname only."""
     cases = [
-        ("John Smith Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("John Smith Jr", "Smith", "Smith, J., Jr", "(Smith, 2024)", "Smith", "Smith, J."),
-        (
-            "Martin Luther King Jr.",
-            "King",
-            "King, M.L., Jr.",
-            "(King, 2024)",
-            "King",
-            "King, M.L.",
-        ),
-        ("John Smith III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("Jane Doe Sr.", "Doe", "Doe, J., Sr.", "(Doe, 2024)", "Doe", "Doe, J."),
-        ("Jane Doe Sr", "Doe", "Doe, J., Sr", "(Doe, 2024)", "Doe", "Doe, J."),
-        ("Robert Miller II", "Miller", "Miller, R., II", "(Miller, 2024)", "Miller", "Miller, R."),
-        ("Robert Miller IV", "Miller", "Miller, R., IV", "(Miller, 2024)", "Miller", "Miller, R."),
-        ("Smith, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("Smith, John, Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("Smith, J. Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("Smith, J., III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("SMITH, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
-        ("John SMITH Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("John Smith Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("John Smith Jr", "Smith", "Smith, J., Jr", "(Smith, 2024)", "Smith"),
+        ("Martin Luther King Jr.", "King", "King, M.L., Jr.", "(King, 2024)", "King"),
+        ("John Smith III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith"),
+        ("Jane Doe Sr.", "Doe", "Doe, J., Sr.", "(Doe, 2024)", "Doe"),
+        ("Jane Doe Sr", "Doe", "Doe, J., Sr", "(Doe, 2024)", "Doe"),
+        ("Robert Miller II", "Miller", "Miller, R., II", "(Miller, 2024)", "Miller"),
+        ("Robert Miller IV", "Miller", "Miller, R., IV", "(Miller, 2024)", "Miller"),
+        ("Smith, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("Smith, John, Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("Smith, J. Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("Smith, J., III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith"),
+        ("SMITH, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("John SMITH Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
         (
             "Johannes van der Berg Jr.",
             "van der Berg",
             "van der Berg, J., Jr.",
             "(van der Berg, 2024)",
             "van der Berg",
-            "van der Berg, J.",
         ),
-        (
-            "Patrick O'Connor Jr.",
-            "O'Connor",
-            "O'Connor, P., Jr.",
-            "(O'Connor, 2024)",
-            "O'Connor",
-            "O'Connor, P.",
-        ),
+        ("Patrick O'Connor Jr.", "O'Connor", "O'Connor, P., Jr.", "(O'Connor, 2024)", "O'Connor"),
     ]
     for (
         raw_author,
@@ -112,18 +97,16 @@ def test_harvard_generational_suffixes_natural_and_inverted() -> None:
         expected_ref_author,
         expected_in_text,
         expected_sort,
-        expected_lean_ref_author,
     ) in cases:
         src = _source(raw_author)
 
         assert harvard_cite([src], [{"source_id": "s1"}]) == expected_in_text, raw_author
         assert short_form(src) == expected_in_text, raw_author
         assert format_harvard_author(raw_author) == expected_ref_author, raw_author
-        assert (
-            format_reference(src).text == f"{expected_lean_ref_author} (2024) Empirical study."
-        ), raw_author
+        assert format_reference(src).text == f"{expected_ref_author} (2024) Empirical study.", (
+            raw_author
+        )
         assert sort_name(src) == expected_sort, raw_author
-        # Formatting must stay idempotent on already-formatted strings.
         assert format_harvard_author(expected_ref_author) == expected_ref_author, raw_author
 
     assert surname("John Smith Jr.") == "Smith"
@@ -211,8 +194,20 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
         "title": "Civil dialogue",
     }
     assert harvard_cite([structured_src], [{"source_id": "s1"}]) == "(King and Doe, 2024)"
-    assert format_reference(structured_src).text == "King, M.L. and Doe, J. (2024) Civil dialogue."
+    assert (
+        format_reference(structured_src).text
+        == "King, M.L., Jr. and Doe, J. (2024) Civil dialogue."
+    )
     assert sort_name(structured_src) == "King"
+
+    third_gen_src = {
+        "source_id": "s2",
+        "authors": [{"family": "Brown", "given": "Alice", "suffix": "III"}],
+        "year": "2024",
+        "title": "Civic inquiry",
+    }
+    assert harvard_cite([third_gen_src], [{"source_id": "s2"}]) == "(Brown, 2024)"
+    assert format_reference(third_gen_src).text == "Brown, A., III (2024) Civic inquiry."
 
 
 def test_harvard_corporate_particles_and_apostrophes_unchanged() -> None:
