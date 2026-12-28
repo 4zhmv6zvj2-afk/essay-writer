@@ -3223,6 +3223,12 @@ test("cleanupOldRuntimeVersions defaults to keepPrevious=2, preserves preserveDi
 
 test("prefetchCampCiteCli is fail-soft on offline/errors, never writes stdout, and returns parsed verified status", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-camp-cite-prefetch-"));
+  const stdoutChunks = [];
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = /** @type {any} */ ((chunk) => {
+    stdoutChunks.push(String(chunk));
+    return true;
+  });
   try {
     const runtimeRoot = path.join(dir, "runtime");
     await mkdir(runtimeRoot, { mode: 0o700 });
@@ -3275,7 +3281,9 @@ test("prefetchCampCiteCli is fail-soft on offline/errors, never writes stdout, a
     assert.equal(crashResult.ok, false);
     assert.equal(crashResult.status, "warning");
     assert.match(crashStderr, /Startup will continue/);
+    assert.deepEqual(stdoutChunks, [], "prefetchCampCiteCli must never write to stdout");
   } finally {
+    process.stdout.write = origStdoutWrite;
     await rm(dir, { recursive: true, force: true });
   }
 });

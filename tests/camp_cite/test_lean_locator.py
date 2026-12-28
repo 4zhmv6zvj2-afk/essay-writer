@@ -299,10 +299,15 @@ def test_run_camp_cite_cli_passes_windows_create_no_window_and_handles_json(
 
 
 def test_camp_cite_locator_has_zero_network_imports() -> None:
-    locator_path = ROOT / "src" / "camp_cite" / "styles" / "harvard_ctr" / "_lean_locator.py"
-    source = locator_path.read_text(encoding="utf-8")
-    for forbidden in ("urllib", "http.client", "socket", "ssl", "httpx", "requests"):
-        assert forbidden not in source
+    checked_paths = (
+        ROOT / "src" / "camp_cite" / "styles" / "harvard_ctr" / "_lean_locator.py",
+        ROOT / "src" / "camp_cite" / "styles" / "harvard_ctr" / "_lean_manifest.py",
+        ROOT / "src" / "camp_cite" / "_path_security.py",
+    )
+    for path in checked_paths:
+        source = path.read_text(encoding="utf-8")
+        for forbidden in ("urllib", "http.client", "socket", "ssl", "httpx", "requests"):
+            assert forbidden not in source, f"{path.name} mentions {forbidden}"
 
 
 def test_camp_cite_bin_atomic_download_verify_quarantine_and_cleanup(
@@ -617,7 +622,10 @@ def test_run_camp_cite_cli_error_and_timeout_paths(
     [
         "http://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/bin",
         "https://github.com:8443/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/bin",
-        "https://user@github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/bin",
+        "https://"
+        + "user"
+        + "@"
+        + "github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/bin",
         "https://evil.example/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/bin",
         "https://github.com/other/repo/releases/download/v0.1.0/bin",
         "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0/../evil",
@@ -703,3 +711,131 @@ def test_install_and_update_hooks_respect_skip_network_and_callbacks() -> None:
     ro_update = camp_cite_bin.ensure_for_update(injected=(object(), None))
     assert "status" in ro_update
     assert "manifest_version" in ro_update
+
+
+def test_camp_cite_bin_handles_filesystem_oserror_and_cleans_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import camp_cite_bin
+
+    payload = b"valid-bytes-for-replace-failure"
+    manifest = _make_manifest_for_bytes(payload)
+    monkeypatch.setattr(camp_cite_bin, "load_lean_manifest", lambda: manifest)
+
+    def fail_replace(_src: Path, _dst: Path) -> None:
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr(camp_cite_bin.durable, "atomic_replace", fail_replace)
+
+    class _OkResp:
+        status = 200
+
+        def read(self) -> bytes:
+            return payload
+
+        def __enter__(self) -> _OkResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    cache_root = tmp_path / "cache"
+    res = camp_cite_bin.ensure_camp_cite_cli(
+        env={"CAMP_CITE_CACHE_DIR": str(cache_root)},
+        sys_platform="darwin",
+        machine="arm64",
+        opener=lambda _u, _m, _t: _OkResp(),
+    )
+    assert res["ok"] is False
+    assert res["reason"] == "install_failed"
+    assert "disk full" in res["message"]
+    assert list((cache_root / "v0.1.0").glob("*.tmp")) == []
+
+
+def test_install_uploaded_copy_and_apply_update_populate_camp_cite_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tarfile
+
+    from essay_writer.install import first_run_install, update
+
+    project_dir = tmp_path / "pkg"
+    project_dir.mkdir()
+    (project_dir / "pyproject.toml").write_text(
+        '[project]\nname = "essay-writer"\nversion = "99.0.0"\n', encoding="utf-8"
+    )
+    (project_dir / "requirements-runtime.txt").write_text("mcp==2.3.0\n", encoding="utf-8")
+    (project_dir / "requirements-build.txt").write_text("setuptools==84.2.1\n", encoding="utf-8")
+    (project_dir / "src" / "essay_writer").mkdir(parents=True)
+
+    monkeypatch.setattr(first_run_install, "_ensure_prompt", lambda _root: True)
+    monkeypatch.setattr(
+        first_run_install,
+        "ensure_grok",
+        lambda **_kw: {"ok": True, "installed": False, "reason": "skipped"},
+    )
+    monkeypatch.setattr(
+        first_run_install,
+        "install_self_check",
+        lambda: {"ok": True, "tool": "essay_health", "alive": True, "tool_count": 7},
+    )
+    monkeypatch.setattr(
+        first_run_install.mac_handoff,
+        "attach_friend_upgrade_fo_card",
+        lambda payload, **_kw: payload,
+    )
+    fake_cli_status = {"ok": True, "status": "verified", "installed": True, "version": "0.1.0"}
+    installed = first_run_install.install_uploaded_copy(
+        project_dir,
+        attach=False,
+        pip_runner=lambda _cmd, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        path_exposer=lambda: None,
+        camp_cite_installer=lambda: fake_cli_status,
+    )
+    assert installed["ok"] is True
+    assert installed["camp_cite_cli"] == fake_cli_status
+
+    archive_path = tmp_path / "essay_writer-99.0.0.tar.gz"
+    with tarfile.open(archive_path, "w:gz") as tf:
+        tf.add(project_dir, arcname="essay_writer-99.0.0")
+    archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    sums_text = f"{archive_sha}  essay_writer-99.0.0.tar.gz\n"
+    monkeypatch.setenv("ESSAY_WRITER_UPDATE_LOCK", str(tmp_path / "update.lock"))
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    monkeypatch.setattr(update, "is_dsh_managed_runtime", lambda: False)
+
+    def fake_dl(url: str, dest: Path) -> None:
+        if url.endswith("SHA256SUMS"):
+            dest.write_text(sums_text, encoding="utf-8")
+        else:
+            dest.write_bytes(archive_path.read_bytes())
+
+    updated = update.apply_update(
+        fetcher=lambda _url: {
+            "tag_name": "v99.0.0",
+            "html_url": "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/tag/v99.0.0",
+            "assets": [
+                {
+                    "name": "essay_writer-99.0.0.tar.gz",
+                    "browser_download_url": "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v99.0.0/essay_writer-99.0.0.tar.gz",
+                },
+                {
+                    "name": "SHA256SUMS",
+                    "browser_download_url": "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v99.0.0/SHA256SUMS",
+                },
+            ],
+        },
+        downloader=fake_dl,
+        pip_runner=lambda _cmd, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: {
+            "ok": True,
+            "alive": True,
+            "version": "99.0.0",
+            "doors": [{"id": "vnext.project"}],
+        },
+        antigravity_refresher=lambda: None,
+        dsh_refresher=lambda: None,
+        camp_cite_refresher=lambda: fake_cli_status,
+    )
+    assert updated["ok"] is True
+    assert updated["camp_cite_cli"] == fake_cli_status

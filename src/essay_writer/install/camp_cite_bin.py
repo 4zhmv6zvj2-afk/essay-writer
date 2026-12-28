@@ -7,22 +7,25 @@ import hashlib
 import hmac
 import os
 import platform
-import stat
 import sys
 import tempfile
 import urllib.error
-import urllib.parse
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from essay_writer.install.quarantine import clear_mac_quarantine
+from essay_writer.install.release_urls import (
+    GITHUB_RELEASE_ASSET_HOSTS,
+    validate_github_release_asset_url,
+)
 from essay_writer.research import safe_url
 from essay_writer.workspace import durable
 from essay_writer.workspace.camp_cite_kernel import (
     describe_lean_kernel_status,
     detect_platform,
     expected_binary_path,
+    hash_regular_file_nofollow,
     load_lean_manifest,
     unsupported_platform_message,
 )
@@ -41,40 +44,21 @@ _DOWNLOAD_SIZE_MARGIN_BYTES = 1024 * 1024
 _STREAM_CHUNK_BYTES = 64 * 1024
 _RELEASE_REPO = "4zhmv6zvj2-afk/camp-cite-lean"
 _RELEASE_PATH_PREFIX = f"/{_RELEASE_REPO}/releases/download/"
-_ASSET_HOSTS = frozenset(
-    {
-        "github.com",
-        "release-assets.githubusercontent.com",
-        "objects.githubusercontent.com",
-    }
-)
+_ASSET_HOSTS = GITHUB_RELEASE_ASSET_HOSTS
 
 Opener = Callable[[str, int, float], Any]
 
 
 def _checked_release_url(url: str) -> str:
-    try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port
-    except ValueError as exc:
-        raise ValueError("camp-cite-cli download URL could not be parsed.") from exc
-    host = (parts.hostname or "").casefold().rstrip(".")
-    if "@" in parts.netloc or port not in (None, 443):
-        raise ValueError(f"camp-cite-cli download URL is not allowed: {host or 'missing host'}")
-    if parts.scheme != "https" or host not in _ASSET_HOSTS:
-        raise ValueError(f"camp-cite-cli download host is not allowed: {host or 'missing host'}")
-    if host == "github.com":
-        raw_path = parts.path
-        decoded = urllib.parse.unquote(raw_path)
-        for candidate in (raw_path, decoded):
-            if (
-                not candidate.startswith(_RELEASE_PATH_PREFIX)
-                or "\\" in candidate
-                or "\x00" in candidate
-                or ".." in candidate.split("/")
-            ):
-                raise ValueError("camp-cite-cli download path is not allowed on github.com.")
-    return url
+    return validate_github_release_asset_url(
+        url,
+        expected_path_prefix=_RELEASE_PATH_PREFIX,
+        host_error=lambda host: ValueError(f"camp-cite-cli download host is not allowed: {host}"),
+        path_error=lambda _host: ValueError(
+            "camp-cite-cli download path is not allowed on github.com."
+        ),
+        parse_error=lambda: ValueError("camp-cite-cli download URL could not be parsed."),
+    )
 
 
 def _default_opener(url: str, max_bytes: int, timeout: float) -> Any:
@@ -104,33 +88,6 @@ def _apply_platform_post_install(target: Path, *, sys_platform: str) -> None:
         clear_mac_quarantine(target)
     elif sys_platform == "win32":
         _clear_windows_zone_identifier(target)
-
-
-def _hash_regular_file(target: Path) -> str | None:
-    if durable.is_link(target):
-        return None
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    try:
-        fd = os.open(target, flags)
-    except OSError:
-        return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        digest = hashlib.sha256()
-        while True:
-            chunk = os.read(fd, _STREAM_CHUNK_BYTES)
-            if not chunk:
-                break
-            digest.update(chunk)
-        return digest.hexdigest()
-    finally:
-        os.close(fd)
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -217,11 +174,21 @@ def _download_and_publish(
     timeout: float,
 ) -> dict[str, Any]:
     max_bytes = byte_size + _DOWNLOAD_SIZE_MARGIN_BYTES
-    fd, staging_name = tempfile.mkstemp(
-        prefix=f".{filename}.",
-        suffix=".tmp",
-        dir=target.parent,
-    )
+    try:
+        fd, staging_name = tempfile.mkstemp(
+            prefix=f".{filename}.",
+            suffix=".tmp",
+            dir=target.parent,
+        )
+    except OSError as exc:
+        return _fail_result(
+            status="error",
+            reason="install_failed",
+            message=f"Could not create staging file for camp-cite-cli {manifest_tag}: {exc}",
+            platform_key=platform_key,
+            version=manifest_version,
+            path=target,
+        )
     staging_path = Path(staging_name)
     replaced = False
     try:
@@ -253,8 +220,6 @@ def _download_and_publish(
                 version=manifest_version,
                 path=target,
             )
-        if plat != "win32":
-            os.chmod(staging_path, _EXECUTABLE_MODE)
         if durable.is_link(target) or has_symlink_ancestor(target):
             return _fail_result(
                 status="unverified",
@@ -264,8 +229,20 @@ def _download_and_publish(
                 version=manifest_version,
                 path=target,
             )
-        durable.atomic_replace(staging_path, target)
-        replaced = True
+        try:
+            if plat != "win32":
+                os.chmod(staging_path, _EXECUTABLE_MODE)
+            durable.atomic_replace(staging_path, target)
+            replaced = True
+        except OSError as exc:
+            return _fail_result(
+                status="error",
+                reason="install_failed",
+                message=f"Could not install camp-cite-cli {manifest_tag} to '{target}': {exc}",
+                platform_key=platform_key,
+                version=manifest_version,
+                path=target,
+            )
         _apply_platform_post_install(target, sys_platform=plat)
         return {
             "ok": True,
@@ -319,7 +296,7 @@ def ensure_camp_cite_cli(
             version=manifest.version,
             path=target,
         )
-    existing_digest = _hash_regular_file(target)
+    existing_digest = hash_regular_file_nofollow(target)
     if existing_digest is not None and hmac.compare_digest(existing_digest, asset.sha256):
         _apply_platform_post_install(target, sys_platform=plat)
         return {

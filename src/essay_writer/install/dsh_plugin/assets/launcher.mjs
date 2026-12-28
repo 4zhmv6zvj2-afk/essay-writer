@@ -3336,9 +3336,11 @@ async function installRuntimeIntoVenv(params) {
 }
 
 /**
- * Best-effort, fail-soft pre-fetch and verification of the pinned `camp-cite-cli` binary.
- * Runs inside the verified venv after cold bootstrap; logs a plain-English warning if offline
- * or unsupported and never writes to stdout or blocks startup.
+ * Best-effort, cold-bootstrap-only fail-soft pre-fetch and SHA-256 verification of the
+ * pinned `camp-cite-cli` binary (bounded by a 60s default timeout). Invoked only inside
+ * the cold bootstrap path after the verified venv is created—never on the fast path.
+ * Captures child output to pipes, logs a plain-English warning to stderr/bootstrap.log
+ * if offline, timed out, or unsupported, and never writes to stdout or blocks startup.
  *
  * @param {string} venvPython
  * @param {string} runtimeRoot

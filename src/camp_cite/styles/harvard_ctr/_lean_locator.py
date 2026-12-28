@@ -12,10 +12,11 @@ import subprocess
 import sys
 import threading
 from collections.abc import Mapping
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from camp_cite._docx_security import _is_link
+from camp_cite._path_security import first_disallowed_symlink
 from camp_cite.styles.harvard_ctr._lean_manifest import (
     ENV_ALLOW_UNPINNED,
     ENV_CACHE_DIR,
@@ -45,6 +46,7 @@ __all__ = [
     "describe_lean_kernel_status",
     "detect_platform",
     "expected_binary_path",
+    "hash_regular_file_nofollow",
     "load_lean_manifest",
     "locate_camp_cite_cli",
     "run_camp_cite_cli",
@@ -55,9 +57,6 @@ __all__ = [
 DEFAULT_TIMEOUT_S = 15.0
 _READ_CHUNK_BYTES = 64 * 1024
 _MAX_CACHE_ENTRIES = 64
-_OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
-_WIN32_ALLOWED_HOME_JUNCTION_NAMES = frozenset({"documents", "desktop", "downloads", "appdata"})
-_ONEDRIVE_ENV_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 
 _CACHE_LOCK = threading.Lock()
 _VERIFIED_HASH_CACHE: dict[tuple[str, int, int, int, int, str], bool] = {}
@@ -69,79 +68,31 @@ def clear_verified_hash_cache() -> None:
         _VERIFIED_HASH_CACHE.clear()
 
 
-def _win32_norm(raw: str) -> str:
-    return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
-
-
-def _is_allowed_os_ancestor_link(
-    path: Path,
-    *,
-    sys_platform: str,
-    env: Mapping[str, str],
-) -> bool:
-    if sys_platform != "win32":
-        return (
-            path.is_absolute()
-            and path.parent == path.parent.parent
-            and path.name in _OS_ROOT_SYMLINK_NAMES
-        )
-    win_p = PureWindowsPath(str(path).replace("/", "\\"))
-    if not win_p.is_absolute():
-        return False
-    p_norm = _win32_norm(str(win_p))
-    for env_key in _ONEDRIVE_ENV_VARS:
-        configured = env.get(env_key, "").strip()
-        if configured and p_norm == _win32_norm(configured):
-            return True
-    try:
-        win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
-    except (OSError, RuntimeError):
-        return False
-    home_norm = _win32_norm(str(win_home))
-    if p_norm == home_norm:
-        return True
-    if win_p.name.casefold() == "users" and win_p.parent == win_p.parent.parent:
-        sys_drive = env.get("SystemDrive", "").strip()
-        allowed_users = {_win32_norm(str(win_home.parent))}
-        if sys_drive:
-            allowed_users.add(_win32_norm(f"{sys_drive}\\Users"))
-        return p_norm in allowed_users
-    if _win32_norm(str(win_p.parent)) == home_norm:
-        folded = win_p.name.casefold()
-        return (
-            folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES
-            or folded == "onedrive"
-            or folded.startswith("onedrive - ")
-        )
-    return False
-
-
 def _refuse_symlink_chain(
     target: Path,
     *,
     sys_platform: str,
     env: Mapping[str, str],
 ) -> None:
-    if _is_link(target):
+    bad = first_disallowed_symlink(
+        target,
+        is_link_fn=_is_link,
+        sys_platform=sys_platform,
+        env=env,
+    )
+    if bad is None:
+        return
+    bad_path, is_leaf = bad
+    if is_leaf:
         raise LeanKernelUnavailableError(
-            f"Refusing camp-cite-cli binary because '{target.name}' is a symbolic link or junction.",
+            f"Refusing camp-cite-cli binary because '{bad_path.name}' is a symbolic link or junction.",
             code="symlink_refused",
         )
-    starts = (target.parent, Path.cwd()) if not target.is_absolute() else (target.parent,)
-    for start in starts:
-        current = start
-        while True:
-            if _is_link(current) and not _is_allowed_os_ancestor_link(
-                current, sys_platform=sys_platform, env=env
-            ):
-                raise LeanKernelUnavailableError(
-                    f"Refusing camp-cite-cli path because ancestor '{current.name or current}' "
-                    "is a symbolic link or junction.",
-                    code="symlink_refused",
-                )
-            if current.parent == current:
-                break
-            current = current.parent
+    raise LeanKernelUnavailableError(
+        f"Refusing camp-cite-cli path because ancestor '{bad_path.name or bad_path}' "
+        "is a symbolic link or junction.",
+        code="symlink_refused",
+    )
 
 
 def _hash_fd(fd: int) -> str:
@@ -152,6 +103,28 @@ def _hash_fd(fd: int) -> str:
             break
         digest.update(chunk)
     return digest.hexdigest()
+
+
+def hash_regular_file_nofollow(target: Path) -> str | None:
+    """Compute SHA-256 of an existing regular non-symlink file via ``O_NOFOLLOW``, or None."""
+    if _is_link(target):
+        return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        fd = os.open(target, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return _hash_fd(fd)
+    finally:
+        os.close(fd)
 
 
 def _resolve_candidate(

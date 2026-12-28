@@ -10,6 +10,7 @@ from camp_cite.styles.harvard_ctr._lean_locator import (
     describe_lean_kernel_status,
     detect_platform,
     expected_binary_path,
+    hash_regular_file_nofollow,
     load_lean_manifest,
     unsupported_platform_message,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "describe_lean_kernel_status",
     "detect_platform",
     "expected_binary_path",
+    "hash_regular_file_nofollow",
     "load_lean_manifest",
     "unsupported_platform_message",
 ]
