@@ -277,7 +277,19 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     clean_env = {
         k: v
         for k, v in os.environ.items()
-        if k in {"PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "HOME"}
+        if k
+        in {
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "HOME",
+            "SystemRoot",
+            "SYSTEMROOT",
+            "WINDIR",
+        }
     }
     cli_path = os.environ.get("CAMP_CITE_CLI_PATH", "").strip() or str(locate_camp_cite_cli())
     clean_env["CAMP_CITE_CLI_PATH"] = cli_path

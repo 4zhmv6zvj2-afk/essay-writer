@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import sys
+import sysconfig
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ __all__ = [
     "detect_platform",
     "expected_binary_path",
     "load_lean_manifest",
+    "resolve_machine",
     "unsupported_platform_message",
 ]
 
@@ -155,13 +157,42 @@ def load_lean_manifest() -> LeanManifest:
     )
 
 
+def resolve_machine(
+    sys_platform: str | None = None,
+    machine: str | None = None,
+    *,
+    sys_version: str | None = None,
+) -> str:
+    """Resolve normalized architecture, falling back on Windows when env vars are stripped."""
+    plat = (sys.platform if sys_platform is None else sys_platform).lower()
+    mach = (platform.machine() if machine is None else machine).strip().lower()
+    if mach or plat != "win32":
+        return mach
+    version_text = (sys.version if sys_version is None else sys_version).lower()
+    if "(amd64)" in version_text:
+        return "amd64"
+    if "(arm64)" in version_text:
+        return "arm64"
+    if "(intel)" in version_text:
+        return "x86"
+    if sys_version is None and os.name == "nt":
+        win_plat = sysconfig.get_platform().lower()
+        if win_plat == "win-amd64":
+            return "amd64"
+        if win_plat == "win-arm64":
+            return "arm64"
+    return ""
+
+
 def detect_platform(
     sys_platform: str | None = None,
     machine: str | None = None,
+    *,
+    sys_version: str | None = None,
 ) -> str | None:
     """Return the pinned asset platform key, or None on unsupported OS/arch."""
     plat = (sys.platform if sys_platform is None else sys_platform).lower()
-    mach = (platform.machine() if machine is None else machine).lower()
+    mach = resolve_machine(sys_platform=plat, machine=machine, sys_version=sys_version)
     if plat == "darwin" and mach in {"arm64", "aarch64"}:
         return "macos-arm64"
     if plat.startswith("linux") and mach in {"x86_64", "amd64"}:
@@ -174,10 +205,12 @@ def detect_platform(
 def unsupported_platform_message(
     sys_platform: str | None = None,
     machine: str | None = None,
+    *,
+    sys_version: str | None = None,
 ) -> str:
     """Plain-English refusal explaining supported platforms and available styles."""
     plat = (sys.platform if sys_platform is None else sys_platform).lower()
-    mach = (platform.machine() if machine is None else machine).lower()
+    mach = resolve_machine(sys_platform=plat, machine=machine, sys_version=sys_version)
     current = (
         f"Intel Mac ({plat}/{mach})" if plat == "darwin" and mach == "x86_64" else f"{plat}/{mach}"
     )
