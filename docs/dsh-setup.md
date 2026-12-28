@@ -26,7 +26,8 @@ Install the published npm package `dsh-essay-writer` directly inside DeepSeek Ha
 
 - **Apple Silicon macOS (`darwin/arm64`) & 64-bit Windows (`win32/x64`, `win32/arm64`) on DeepSeek Harness Desktop:** Automatically discovers a compatible Python 3.12+ interpreter (skipping macOS binaries locked by Hardened Runtime library validation via `codesign`, as well as incompatible-architecture/Rosetta, 32-bit, and free-threaded builds), checking previously provisioned private runtimes under `~/.essay-writer/dsh-runtime/python/`, DeepSeek Harness's bundled runtime, and standard macOS locations (Homebrew, `/usr/local/bin`, Python.org framework, `~/.local/bin`, `~/.local/share/uv/python/`). If no compatible Python 3.12+ is found—including on a brand-new Mac with zero Python installed—or if a discovered system Python fails during install, the launcher automatically falls back once to hash-pinned `uv` `0.13.7` to provision a private Python 3.12 under `~/.essay-writer/dsh-runtime/python/` (set `ESSAY_WRITER_DSH_NO_UV_DOWNLOAD=1` to opt out).
 - **Linux (`linux/x64`, `linux/arm64`):** Uses a system Python 3.12+ interpreter with `venv` support (rejecting incompatible-architecture and free-threaded builds), or on glibc Linux automatically provisions a private Python 3.12 via hash-pinned `uv` `0.13.7` when none is found or a system Python fails during install (musl Linux requires a pre-installed Python 3.12+).
-- **Intel Macs (`darwin/x64`) and 32-bit Windows (`win32/ia32`):** Unsupported by the prebuilt binary wheel lock (`cryptography` in `requirements-runtime.txt`). Use **Option 2: Local Attach** below instead.
+- **Intel Macs (`darwin/x64`):** Not supported. Use Apple Silicon (`darwin/arm64`) or 64-bit Windows/Linux.
+- **32-bit Windows (`win32/ia32`):** Unsupported by the prebuilt binary wheel lock (`cryptography` in `requirements-runtime.txt`). Use **Option 2: Local Attach** below instead.
 
 #### First-run behavior
 
@@ -41,7 +42,7 @@ Update `dsh-essay-writer` through DeepSeek Harness **Plugins** (or `dsh plugin u
 
 ### Option 2: Local Attach (`essay-writer --attach-dsh`)
 
-If you already installed `essay-writer` locally (or are running on Intel macOS / from a source checkout), `essay-writer --attach-dsh` writes a local, self-contained 8-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default).
+If you already installed `essay-writer` locally (or are running from a source checkout), `essay-writer --attach-dsh` writes a local, self-contained 8-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default).
 
 #### Requirements
 
