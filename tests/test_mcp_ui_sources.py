@@ -362,7 +362,7 @@ def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     jsonschema.validate({}, research.input_schema)
 
     draft = by_name["essay_draft"]
-    assert draft.meta == {"ui": {"resourceUri": UI_SOURCES_URI}}
+    assert draft.meta is None
 
     app_tool = by_name["essay_ui_sources_state"]
     assert app_tool.meta == {"ui": {"visibility": ["app"]}}

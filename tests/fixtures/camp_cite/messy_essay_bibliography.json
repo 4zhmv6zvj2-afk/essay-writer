@@ -1,0 +1,597 @@
+{
+  "schema_version": 1,
+  "description": "Purely synthetic, copyright-free messy student-essay bibliography fixture exercising Cite Them Right (13th ed.) Harvard edge cases across all 17 source types.",
+  "sources": [
+    {
+      "source_id": "book_1a",
+      "source_type": "book",
+      "authors": [{"family": "Moreau", "given": "Élodie"}],
+      "published_date": {"year": 2022},
+      "title": "Coastal Rail Planning in Northern Britain",
+      "edition": "2nd",
+      "publisher_place": "London",
+      "publisher": "Northgate Press"
+    },
+    {
+      "source_id": "book_2a",
+      "source_type": "book",
+      "authors": [
+        {"family": "Öberg", "given": "Klara"},
+        {"family": "Byrne", "given": "Liam"}
+      ],
+      "published_date": {"year": 2021},
+      "title": "Regional Freight Logistics: Governance and Capacity",
+      "edition": "3rd edn.",
+      "publisher_place": "Edinburgh",
+      "publisher": "Caledonia Academic"
+    },
+    {
+      "source_id": "book_3a",
+      "source_type": "book",
+      "authors": [
+        {"family": "Rahman", "given": "Nadia"},
+        {"family": "Griffiths", "given": "Owen"},
+        {"family": "Nair", "given": "Priya"}
+      ],
+      "published_date": {"year": 2023},
+      "title": "Civic Infrastructure Financing Across the UK",
+      "publisher_place": "Oxford",
+      "publisher": "Harbour University Press"
+    },
+    {
+      "source_id": "book_4a",
+      "source_type": "book",
+      "authors": [
+        {"family": "Meer", "given": "Hendrik", "non_dropping_particle": "van der"},
+        {"family": "Vries", "given": "Sofia", "non_dropping_particle": "de"},
+        {"family": "Nowak", "given": "Tomasz"},
+        {"family": "Okafor", "given": "Grace"}
+      ],
+      "published_date": {"year": 2023},
+      "title": "Multimodal Mobility Networks in Europe",
+      "publisher_place": "Cambridge",
+      "publisher": "Meridian Press"
+    },
+    {
+      "source_id": "book_ed",
+      "source_type": "book",
+      "editors": [
+        {"family": "Lindqvist", "given": "Hannah"},
+        {"family": "Bell", "given": "Marcus"}
+      ],
+      "published_date": {"year": 2020},
+      "title": "Public Sector Procurement Debates",
+      "publisher_place": "Bristol",
+      "publisher": "Bridgeway Publishing"
+    },
+    {
+      "source_id": "book_trans",
+      "source_type": "book",
+      "authors": [{"family": "Szabó", "given": "Ákos"}],
+      "translators": [{"family": "Lindqvist", "given": "Hannah"}],
+      "published_date": {"year": 2019},
+      "title": "Danube Corridor Urbanism",
+      "publisher": "Danube Press"
+    },
+    {
+      "source_id": "chap_1",
+      "source_type": "book_chapter",
+      "authors": [{"family": "Campbell", "given": "Fiona"}],
+      "editors": [
+        {"family": "Park", "given": "David"},
+        {"family": "Hughes", "given": "Claire"}
+      ],
+      "published_date": {"year": 2022},
+      "title": "Decarbonising Rural Bus Fleets",
+      "container_title": "Handbook of Sustainable Mobility",
+      "publisher_place": "London",
+      "publisher": "Northgate Press",
+      "pages": "45-62",
+      "doi": "10.5555/example.chap.2022",
+      "accessed_date": {"year": 2025, "month": 1, "day": 12}
+    },
+    {
+      "source_id": "jour_doi",
+      "source_type": "journal_article",
+      "authors": [{"family": "Hassan", "given": "Amir"}],
+      "published_date": {"year": 2024},
+      "title": "Impact of NHS and UK COVID-19 Policies on Transit Access in Scotland",
+      "container_title": "Journal of Public Transport Studies",
+      "volume": "18",
+      "issue": "3",
+      "pages": "112-130",
+      "doi": "10.5555/example.nhs.2024"
+    },
+    {
+      "source_id": "jour_url",
+      "source_type": "journal_article",
+      "authors": [{"family": "Zhou", "given": "Mei-Ling"}],
+      "published_date": {"year": 2023},
+      "title": "Commuter Equity in Post-Industrial Cities",
+      "container_title": "Urban Mobility Review",
+      "volume": "44",
+      "issue": "2",
+      "pages": "70-89",
+      "url": "https://example.org/journals/urban-mobility/44-2.",
+      "accessed_date": {"year": 2025, "month": 2, "day": 14}
+    },
+    {
+      "source_id": "jour_inpress",
+      "source_type": "journal_article",
+      "authors": [{"family": "Conti", "given": "Daniela"}],
+      "published_date": {"status": "in_press"},
+      "title": "Automated Timetable Recovery Under Extreme Weather",
+      "container_title": "Transport Systems Quarterly",
+      "doi": "10.5555/example.inpress.2025",
+      "accessed_date": {"year": 2025, "month": 3, "day": 2}
+    },
+    {
+      "source_id": "jour_artnum",
+      "source_type": "journal_article",
+      "authors": [{"family": "Boateng", "given": "Samuel"}],
+      "published_date": {"year": 2024},
+      "title": "Battery-Electric Ferries in Coastal Scotland",
+      "container_title": "Maritime Infrastructure Letters",
+      "volume": "9",
+      "issue": "1",
+      "article_number": "e2048",
+      "doi": "10.5555/example.ferry.2048"
+    },
+    {
+      "source_id": "preprint_1",
+      "source_type": "preprint",
+      "authors": [{"family": "Lindström", "given": "Astrid"}],
+      "published_date": {"year": 2023},
+      "title": "Spatial Demand Modelling for Regional Rail",
+      "container_title": "arXiv",
+      "url": "https://example.org/preprints/2023-019",
+      "accessed_date": {"year": 2025, "month": 1, "day": 18}
+    },
+    {
+      "source_id": "thesis_1",
+      "source_type": "thesis",
+      "authors": [{"family": "Lindström", "given": "Björn"}],
+      "published_date": {"year": 2023},
+      "title": "Intercity Rail Electrification Trade-Offs",
+      "genre": "PhD thesis",
+      "publisher": "University of Northbridge",
+      "url": "https://example.org/theses/lindstrom-2023",
+      "accessed_date": {"year": 2025, "month": 1, "day": 20}
+    },
+    {
+      "source_id": "news_1",
+      "source_type": "news_article",
+      "authors": [{"family": "Lindström", "given": "Clara"}],
+      "published_date": {"year": 2019, "month": 11, "day": 8},
+      "title": "Highland Rail Timetable Overhaul Begins",
+      "container_title": "The Northern Chronicle",
+      "url": "https://example.org/news/highland-rail-2019",
+      "accessed_date": {"year": 2025, "month": 2, "day": 1}
+    },
+    {
+      "source_id": "disamb_a",
+      "source_type": "journal_article",
+      "authors": [{"family": "Méndez", "given": "Óscar"}],
+      "published_date": {"year": 2024},
+      "title": "Carbon Pricing in UK Freight Corridors",
+      "container_title": "Transport Economics Review",
+      "volume": "12",
+      "issue": "1",
+      "pages": "15-31",
+      "doi": "10.5555/example.mendez.2024a"
+    },
+    {
+      "source_id": "disamb_b",
+      "source_type": "book",
+      "authors": [{"family": "Méndez", "given": "Óscar"}],
+      "published_date": {"year": 2024},
+      "title": "Freight Electrification Across Scotland",
+      "publisher": "Caledonia Academic"
+    },
+    {
+      "source_id": "disamb_c",
+      "source_type": "report",
+      "authors": [{"family": "Méndez", "given": "Óscar"}],
+      "published_date": {"year": 2024},
+      "title": "Urban Tram Corridors: A Comparative Audit",
+      "report_number": "UTC-2024-04",
+      "publisher": "Civic Policy Institute"
+    },
+    {
+      "source_id": "org_report",
+      "source_type": "report",
+      "authors": [
+        {
+          "literal": "National Transport Commission",
+          "is_organisation": true,
+          "organisation_abbreviation": "NTC"
+        }
+      ],
+      "published_date": {"year": 2024},
+      "title": "Annual Rail Reliability Assessment",
+      "report_number": "NTC-2024-09",
+      "publisher": "National Transport Commission",
+      "url": "https://example.org/ntc/annual-2024",
+      "accessed_date": {"year": 2025, "month": 2, "day": 10}
+    },
+    {
+      "source_id": "conf_1",
+      "source_type": "conference_paper",
+      "authors": [{"family": "Kapoor", "given": "Rohan"}],
+      "published_date": {"year": 2024},
+      "title": "Adaptive Signalling for Mixed-Traffic Lines",
+      "container_title": "Proceedings of the European Rail Symposium",
+      "conference_location": "Lyon, France",
+      "conference_date": {"year": 2024, "month": 6, "day": 11, "end_day": 13},
+      "publisher_place": "Paris",
+      "publisher": "EuroRail Press",
+      "pages": "201-214"
+    },
+    {
+      "source_id": "std_1",
+      "source_type": "standard",
+      "authors": [{"literal": "British Standards Institution", "is_organisation": true}],
+      "published_date": {"year": 2023},
+      "title": "Railway Platform Accessibility Requirements",
+      "report_number": "BS EN 9901:2023",
+      "publisher": "BSI"
+    },
+    {
+      "source_id": "leg_uk",
+      "source_type": "legislation",
+      "title": "Clean Transport Act 2022",
+      "legal_citation": "c. 18",
+      "jurisdiction": "UK",
+      "published_date": {"year": 2022},
+      "url": "https://example.org/ukpga/2022/18",
+      "accessed_date": {"year": 2025, "month": 2, "day": 3}
+    },
+    {
+      "source_id": "leg_eu",
+      "source_type": "legislation",
+      "title": "Regulation (EU) 2023/999",
+      "jurisdiction": "EU",
+      "published_date": {"year": 2023},
+      "url": "https://example.org/eu/reg-2023-999",
+      "accessed_date": {"year": 2025, "month": 2, "day": 4}
+    },
+    {
+      "source_id": "case_uk",
+      "source_type": "case_law",
+      "title": "R (Northbridge Council) v Secretary of State for Transport",
+      "legal_citation": "[2023] UKSC 99",
+      "court": "Supreme Court",
+      "container_title": "BAILII",
+      "jurisdiction": "UK",
+      "published_date": {"year": 2023},
+      "url": "https://example.org/uksc/2023/99",
+      "accessed_date": {"year": 2025, "month": 2, "day": 5}
+    },
+    {
+      "source_id": "dataset_1",
+      "source_type": "dataset",
+      "authors": [{"literal": "UK Rail Telemetry Archive", "is_organisation": true}],
+      "published_date": {"year": 2023},
+      "title": "Quarterly Station Punctuality Metrics 2018-2023",
+      "archive": "UK Rail Telemetry Archive",
+      "doi": "10.5555/example.data.2023"
+    },
+    {
+      "source_id": "av_film",
+      "source_type": "audiovisual",
+      "other_contributors": [{"family": "Alvarez", "given": "Elena", "role": "director"}],
+      "published_date": {"year": 2021},
+      "title": "Northern Tracks",
+      "genre": "Film",
+      "publisher": "Silverline Pictures"
+    },
+    {
+      "source_id": "av_tv",
+      "source_type": "audiovisual",
+      "other_contributors": [{"family": "Benson", "given": "Gareth", "role": "director"}],
+      "published_date": {"year": 2024, "month": 4, "day": 9},
+      "title": "Rebuilding the Night Sleeper",
+      "container_title": "Civic Futures",
+      "part_label": "Series 2, Episode 4",
+      "genre": "TV series episode",
+      "publisher": "Channel Four"
+    },
+    {
+      "source_id": "av_podcast",
+      "source_type": "audiovisual",
+      "other_contributors": [{"family": "Farah", "given": "Leila", "role": "host"}],
+      "published_date": {"year": 2024, "month": 9, "day": 18},
+      "title": "Fare Integration Lessons",
+      "container_title": "Policy Pulse",
+      "genre": "Audio podcast episode",
+      "publisher": "Civic Media",
+      "url": "https://example.org/podcasts/policy-pulse/42",
+      "accessed_date": {"year": 2025, "month": 1, "day": 22}
+    },
+    {
+      "source_id": "av_video",
+      "source_type": "audiovisual",
+      "authors": [{"literal": "Transit Engineering Lab", "is_organisation": true}],
+      "published_date": {"year": 2024, "month": 10, "day": 5},
+      "title": "How Overhead Catenary Tensioning Works",
+      "genre": "Online video",
+      "container_title": "ExampleVideo",
+      "url": "https://example.com/watch/catenary-2024",
+      "accessed_date": {"year": 2025, "month": 1, "day": 25}
+    },
+    {
+      "source_id": "sw_1",
+      "source_type": "software",
+      "authors": [{"literal": "GridSim Collective", "is_organisation": true}],
+      "published_date": {"year": 2024},
+      "title": "RailFlow Simulator",
+      "version": "3.4",
+      "genre": "Computer program",
+      "url": "https://example.org/software/railflow",
+      "accessed_date": {"year": 2025, "month": 2, "day": 8}
+    },
+    {
+      "source_id": "ai_1",
+      "source_type": "software",
+      "authors": [{"literal": "ExampleAI", "is_organisation": true}],
+      "published_date": {"year": 2025, "month": 2, "day": 10},
+      "title": "ExampleAI response to Alex Student on NHS Scotland rail links",
+      "genre": "Generative AI response"
+    },
+    {
+      "source_id": "web_nd",
+      "source_type": "webpage",
+      "authors": [{"literal": "Scottish Civic Forum", "is_organisation": true}],
+      "published_date": {"status": "no_date"},
+      "title": "Guidance on Rural NHS Clinic Transport",
+      "url": "https://example.org/guidance/scotland-health.",
+      "accessed_date": {"year": 2025, "month": 2, "day": 12}
+    },
+    {
+      "source_id": "blog_1",
+      "source_type": "webpage",
+      "raw_source_type": "blog_post",
+      "authors": [{"family": "Al-Mansoor", "given": "Tariq"}],
+      "published_date": {"year": 2024, "month": 7, "day": 3},
+      "title": "Why Branch Line Timetables Drift",
+      "container_title": "Rail Notes Blog",
+      "url": "https://example.com/blog/branch-line-drift",
+      "accessed_date": {"year": 2025, "month": 2, "day": 13}
+    },
+    {
+      "source_id": "wiki_1",
+      "source_type": "webpage",
+      "raw_source_type": "wiki",
+      "published_date": {"year": 2025},
+      "title": "Electrification of UK railways",
+      "container_title": "ExampleWiki",
+      "url": "https://example.org/wiki/uk-rail-electrification",
+      "accessed_date": {"year": 2025, "month": 2, "day": 14}
+    },
+    {
+      "source_id": "social_1",
+      "source_type": "social_media",
+      "authors": [{"literal": "Civic Transit Lab", "is_organisation": true}],
+      "handle": "@CivicTransitLab",
+      "published_date": {"year": 2024, "month": 11, "day": 21},
+      "title": "Winter timetable resilience metrics are now open #UKRail",
+      "container_title": "X",
+      "url": "https://example.com/CivicTransitLab/status/9001",
+      "accessed_date": {"year": 2025, "month": 2, "day": 15}
+    },
+    {
+      "source_id": "other_1",
+      "source_type": "other",
+      "authors": [{"family": "Harper", "given": "Evelyn"}],
+      "published_date": {"year": 2020},
+      "title": "Oral History Field Notes on Station Closures",
+      "publisher": "Northern Municipal Archive"
+    }
+  ],
+  "clusters": [
+    {
+      "occurrence_id": "occ_01",
+      "form": "parenthetical",
+      "position_index": 0,
+      "items": [
+        {"source_id": "disamb_c"},
+        {"source_id": "book_1a", "locator": {"kind": "page", "value": "14"}}
+      ]
+    },
+    {
+      "occurrence_id": "occ_02",
+      "form": "narrative",
+      "position_index": 1,
+      "items": [{"source_id": "disamb_a", "locator": {"kind": "page", "value": "21"}}]
+    },
+    {
+      "occurrence_id": "occ_03",
+      "form": "parenthetical",
+      "position_index": 2,
+      "items": [{"source_id": "disamb_b"}]
+    },
+    {
+      "occurrence_id": "occ_04",
+      "form": "parenthetical",
+      "position_index": 3,
+      "items": [
+        {"source_id": "book_2a", "locator": {"kind": "chapter", "value": "3"}},
+        {"source_id": "chap_1", "locator": {"kind": "page_range", "value": "45", "end_value": "52"}}
+      ]
+    },
+    {
+      "occurrence_id": "occ_05",
+      "form": "parenthetical",
+      "position_index": 4,
+      "items": [
+        {
+          "source_id": "book_4a",
+          "prefix": "see also",
+          "suffix": "emphasis added",
+          "locator": {"kind": "page", "value": "102"}
+        }
+      ]
+    },
+    {
+      "occurrence_id": "occ_06",
+      "form": "parenthetical",
+      "position_index": 5,
+      "items": [
+        {
+          "source_id": "book_3a",
+          "locator": {"kind": "page", "value": "88"},
+          "secondary_of": {"author": "Vance", "year": "1978"}
+        }
+      ]
+    },
+    {
+      "occurrence_id": "occ_07",
+      "form": "narrative",
+      "position_index": 6,
+      "items": [
+        {
+          "source_id": "book_ed",
+          "locator": {"kind": "page", "value": "19"},
+          "secondary_of": {"author": "Kerr", "year": "1984"}
+        }
+      ]
+    },
+    {
+      "occurrence_id": "occ_08",
+      "form": "parenthetical",
+      "position_index": 7,
+      "suppress_author": true,
+      "items": [{"source_id": "jour_doi", "locator": {"kind": "page", "value": "118"}}]
+    },
+    {
+      "occurrence_id": "occ_09",
+      "form": "parenthetical",
+      "position_index": 8,
+      "items": [
+        {"source_id": "preprint_1"},
+        {"source_id": "thesis_1"},
+        {"source_id": "news_1"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_10",
+      "form": "parenthetical",
+      "position_index": 9,
+      "items": [
+        {"source_id": "jour_url"},
+        {"source_id": "jour_inpress"},
+        {"source_id": "jour_artnum"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_11",
+      "form": "parenthetical",
+      "position_index": 10,
+      "items": [
+        {"source_id": "org_report"},
+        {"source_id": "conf_1"},
+        {"source_id": "std_1"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_12",
+      "form": "parenthetical",
+      "position_index": 11,
+      "items": [
+        {"source_id": "leg_uk", "locator": {"kind": "statute_section", "value": "12"}},
+        {"source_id": "leg_eu"},
+        {"source_id": "case_uk"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_13",
+      "form": "parenthetical",
+      "position_index": 12,
+      "items": [
+        {"source_id": "av_film", "locator": {"kind": "timestamp", "value": "00:14:30"}},
+        {"source_id": "av_tv"},
+        {"source_id": "av_podcast"},
+        {"source_id": "av_video"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_14",
+      "form": "parenthetical",
+      "position_index": 13,
+      "items": [
+        {"source_id": "dataset_1"},
+        {"source_id": "sw_1"},
+        {"source_id": "ai_1"}
+      ]
+    },
+    {
+      "occurrence_id": "occ_15",
+      "form": "parenthetical",
+      "position_index": 14,
+      "items": [
+        {"source_id": "web_nd", "locator": {"kind": "paragraph", "value": "6"}},
+        {"source_id": "blog_1"},
+        {"source_id": "wiki_1"},
+        {"source_id": "social_1"},
+        {"source_id": "book_trans"},
+        {"source_id": "other_1"}
+      ]
+    }
+  ],
+  "edge_cases": [
+    {
+      "case_id": "edge_partial_et_al_under_four",
+      "description": "Partial author list with has_et_al=True and fewer than 4 authors.",
+      "expected_refusal": true,
+      "sources": [
+        {
+          "source_id": "partial_etal",
+          "source_type": "journal_article",
+          "authors": [
+            {"family": "Berg", "given": "Jonas"},
+            {"family": "Holm", "given": "Klara", "et_al": true}
+          ],
+          "has_et_al": true,
+          "published_date": {"year": 2023},
+          "title": "Partial Author List Transit Study",
+          "container_title": "Mobility Research",
+          "volume": "7",
+          "issue": "1",
+          "pages": "1-12"
+        }
+      ],
+      "clusters": [
+        {
+          "occurrence_id": "occ_partial",
+          "form": "parenthetical",
+          "position_index": 0,
+          "items": [{"source_id": "partial_etal"}]
+        }
+      ]
+    },
+    {
+      "case_id": "edge_unsupported_section_g19_18",
+      "description": "Explicitly unsupported Cite Them Right section G19.18.",
+      "expected_refusal": true,
+      "sources": [
+        {
+          "source_id": "unsupported_g19_18",
+          "source_type": "other",
+          "authors": [{"family": "Pendelton", "given": "Arthur"}],
+          "published_date": {"year": 2021},
+          "title": "Archival Cartographic Foil Plate",
+          "publisher": "County Record Office",
+          "extra": {"ctr_section": "G19.18"}
+        }
+      ],
+      "clusters": [
+        {
+          "occurrence_id": "occ_unsupported",
+          "form": "parenthetical",
+          "position_index": 0,
+          "items": [{"source_id": "unsupported_g19_18"}]
+        }
+      ]
+    }
+  ]
+}

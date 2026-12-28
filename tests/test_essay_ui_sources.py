@@ -1613,7 +1613,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert old_copy not in html, (
             f"Old passive/overclaimed phrasing leaked into sources.html: {old_copy}"
         )
-    # Progress & review tab, vertical stepper, and calm reviewer detail tokens
     for token in (
         'role="tablist"',
         "tab-sources",
@@ -1625,7 +1624,11 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Save & start drafting",
         "Citations &amp; sources",
         "Progress &amp; review",
-        "stepper-btn",
+        "flow-node",
+        "flow-loop-btn",
+        "timeline-item-btn",
+        "progress-view-bar",
+        "live-indicator",
         "attention-item",
         "claim-disclosure",
         "detail-panel",
@@ -1705,6 +1708,7 @@ def test_sources_html_bundle_static_invariants() -> None:
     for ui_src in (
         "index.html",
         "main.ts",
+        "progress_views.ts",
         "i18n.ts",
         "styles.css",
         "writing_sheet.ts",
@@ -2542,12 +2546,18 @@ def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contra
     ):
         assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
 
-    # Vertical progress stepper + wide two-column layout (>=900px)
-    assert ".stepper{" in css
+    assert ".flow-stage{" in css
+    assert ".flow-node{" in css
+    assert ".timeline-list{" in css
     assert ".step-dot{" in css
     assert ".step-dot-warn{" in css
+    assert (
+        "@media (prefers-reduced-motion: no-preference)" in css
+        or "prefers-reduced-motion:no-preference" in css
+    )
+    assert re.search(r"@media\s*\(min-width:\s*720px\)", css) is not None
     assert re.search(r"@media\s*\(min-width:\s*900px\)", css) is not None
-    assert "grid-template-columns:280px minmax(0,1fr)" in css
+    assert "grid-template-columns:320px minmax(0,1fr)" in css
     assert ".attention-item{" in css
     assert "border-left:2px solid var(--ui-flag)" in css
 
@@ -3575,10 +3585,12 @@ function runScenario(canMessage) {
 
     (async () => {
       vm.runInNewContext(scriptSrc, sandbox);
-      await waitFor(() => content.querySelector(".stepper") !== null, "vertical stepper rendered");
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "flow graph rendered");
 
-      const steps = content.querySelectorAll(".stepper-btn");
-      assert.equal(steps.length, 5);
+      const nodes = content.querySelectorAll(".flow-node");
+      assert.equal(nodes.length, 5);
+      assert.ok(content.querySelector(".live-indicator") !== null);
+      assert.ok(content.querySelector(".flow-loop-btn") !== null);
       assert.ok(content.textContent.includes("Decision model"));
       assert.ok(content.textContent.includes("Read-only · checked Draft 2"));
       assert.ok(content.textContent.includes("sent back to Writer"));
@@ -3587,12 +3599,20 @@ function runScenario(canMessage) {
       assert.ok(claimDisclosure !== null);
       assert.equal(claimDisclosure.open, false);
 
+      const timelineToggle = content.querySelector('[data-progress-view="timeline"]');
+      assert.ok(timelineToggle !== null);
+      timelineToggle.click();
+      await waitFor(() => content.querySelector(".timeline-list") !== null, "timeline view rendered");
+      assert.ok(content.querySelectorAll(".timeline-item-btn").length >= 1);
+      content.querySelector('[data-progress-view="flow"]').click();
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "flow view restored");
+
       assert.ok(content.querySelector(".essay-header") !== null);
       tabSources.click();
       await waitFor(() => content.querySelector(".source-row") !== null, "sources tab rendered");
       assert.equal(content.querySelector(".essay-header"), null);
       tabProgress.click();
-      await waitFor(() => content.querySelector(".stepper") !== null, "back to progress tab");
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "back to progress tab");
 
       assert.equal(versionPickerWrap.hidden, false);
       assert.ok(versionPickerBtn.textContent.includes("V3"));
@@ -3708,46 +3728,7 @@ function runScenario(canMessage) {
     )
 
 
-def test_compiled_sources_html_tab2_sources_wave2b(tmp_path: Path) -> None:
-    import shutil
-    import subprocess
-
-    from essay_ui import load_sources_html
-
-    html = load_sources_html(env={})
-    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
-    assert style_match is not None
-    css = style_match.group(1)
-
-    for required_css in (
-        ".segmented-control",
-        ".copy-list-btn",
-        ".source-row",
-        ".source-ref-block",
-        "text-indent:-24px",
-        ".proof-popover-failed",
-    ):
-        assert required_css in css, f"Missing Tab 2 Wave 2B CSS: {required_css}"
-    assert re.search(r"@media\s*\(max-width:\s*479px\)", css) is not None
-
-    for removed_css in (
-        ".source-card{",
-        ".pill-cited{",
-        ".pill-planned{",
-        ".pill-unused{",
-        ".card-disclosures{",
-    ):
-        assert removed_css not in css, f"Removed legacy Tab 2 CSS still present: {removed_css}"
-
-    node_bin = shutil.which("node")
-    if node_bin is None:
-        return
-    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
-    assert script_match is not None
-    bundle_js = tmp_path / "tab2_sources_bundle.js"
-    bundle_js.write_text(script_match.group(1), encoding="utf-8")
-
-    harness = r"""
+_VM_DOM_SHELL_JS = r"""
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
@@ -3866,6 +3847,7 @@ for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tab
 const docListeners = new Map();
 const doc = {
   documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  visibilityState: "visible",
   createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
   getElementById: (id) => byId.get(id) || null,
   querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
@@ -3875,7 +3857,51 @@ const doc = {
   dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
 };
 activeDoc = doc;
+"""
 
+
+def test_compiled_sources_html_tab2_sources_wave2b(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        ".segmented-control",
+        ".copy-list-btn",
+        ".source-row",
+        ".source-ref-block",
+        "text-indent:-24px",
+        ".proof-popover-failed",
+    ):
+        assert required_css in css, f"Missing Tab 2 Wave 2B CSS: {required_css}"
+    assert re.search(r"@media\s*\(max-width:\s*479px\)", css) is not None
+
+    for removed_css in (
+        ".source-card{",
+        ".pill-cited{",
+        ".pill-planned{",
+        ".pill-unused{",
+        ".card-disclosures{",
+    ):
+        assert removed_css not in css, f"Removed legacy Tab 2 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab2_sources_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = (
+        _VM_DOM_SHELL_JS
+        + r"""
 const winListeners = new Map();
 const copiedTexts = [];
 const win = {
@@ -4033,6 +4059,7 @@ const waitFor = async (pred, label) => {
   assert.equal(filterRow.querySelector(".copy-list-btn").textContent.includes("Copied"), false);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
+    )
     proc = subprocess.run(
         [node_bin, "-e", harness, str(bundle_js)],
         capture_output=True,
@@ -4042,3 +4069,241 @@ const waitFor = async (pred, label) => {
     assert proc.returncode == 0, (
         f"Tab 2 Sources Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
     )
+
+
+def test_compiled_sources_html_live_polling_guards_and_backoff(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    html = load_sources_html(env={})
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "live_poll_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = (
+        _VM_DOM_SHELL_JS
+        + r"""
+let nextTimerId = 1;
+const scheduledTimers = new Map();
+const fakeSetTimeout = (fn, ms = 0) => {
+  const id = nextTimerId++;
+  scheduledTimers.set(id, { id, fn, ms });
+  return id;
+};
+const fakeClearTimeout = (id) => { scheduledTimers.delete(id); };
+const findPollTimer = () => [...scheduledTimers.values()].find((t) => t.ms >= 5000) || null;
+
+const winListeners = new Map();
+const win = {
+  document: doc, innerWidth: 1040, innerHeight: 900,
+  setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => fakeSetTimeout(cb, 0), cancelAnimationFrame: fakeClearTimeout, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+
+let pollCalls = 0;
+let failNextPoll = false;
+let currentPhase = "VERIFY_AND_REVISE";
+let currentReadOnly = false;
+let currentDraftNum = 1;
+let currentSourceTitle = "Urban Heat Mitigation";
+
+const buildPayload = () => ({
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  phase: currentPhase, referencing_style: "harvard_ctr", referencing_style_label: "Harvard (Cite Them Right, UK)",
+  read_only: currentReadOnly, projects: [
+    { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: currentPhase, version_archived: currentReadOnly, status_label: currentReadOnly ? "Archived" : "Current", read_only: currentReadOnly },
+  ],
+  counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
+  sources: [
+    {
+      source_id: "S1", status: "cited", retracted: false, missing_pdf: false,
+      title: currentSourceTitle, short_citation: "Smith (2024)", journal: "Urban Studies",
+      formatted_reference: "Smith, A. (2024) Urban Studies.", key_findings: [],
+      draft_citations: [], draft_sections: [], planned_claims: [], review_notes: [],
+      verification_status: "reviewed_supported", quotes: [], printed_pages: [],
+    },
+  ],
+  activity: {
+    schema_version: 1, ui_language: "en", latest_draft_number: currentDraftNum, review_round_count: 0,
+    roles: [
+      { role_id: "you", label: "You", status_label: "Plan approved", tone: "ok", step_count: 1 },
+      { role_id: "writer", label: "Writer", status_label: `Draft ${currentDraftNum} saved`, tone: "info", step_count: currentDraftNum },
+      { role_id: "fact_check", label: "Fact Check", status_label: "Waiting for draft", tone: "neutral", step_count: 0 },
+      { role_id: "reviewer", label: "Reviewer", status_label: "Waiting for checks", tone: "neutral", step_count: 0 },
+    ],
+    flow_edges: [],
+    events: [
+      { event_id: `ev-d${currentDraftNum}`, kind: "draft_saved", sender_role: "writer", recipient_role: "fact_check", title: `Draft ${currentDraftNum} saved`, timestamp: "2026-01-15T10:00:00Z", status_label: `Draft ${currentDraftNum}`, tone: "info", draft_is_current: false, updated_sections: [], requested_changes: [], claim_checks: [], fact_check_items: [], deliverables: [] },
+    ],
+    readiness: { is_ready: currentPhase === "COMPLETE", headline: "Drafting", detail: "", status_label: currentPhase === "COMPLETE" ? "Ready ✓" : "Drafting", tone: currentPhase === "COMPLETE" ? "ok" : "neutral", deliverables: [] },
+  },
+});
+
+const draftPayload = {
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE", read_only: false, draft_version: "v1",
+  total_word_count: 20, selected_section_id: "sec-1", selected_section_word_count: 20,
+  review_state: "clear", draft_approved_for_compile: false, total_note_count: 0, reviewer_note_count: 0, decision_note_count: 0,
+  filter_mode: "section", query: "", truncated: false, advisories: [],
+  sections: [{ section_id: "sec-1", index: 1, heading: "Intro", heading_subtitle: "", word_count: 20, note_count: 0, drafted: true }],
+  paragraphs: [{
+    section_id: "sec-1", section_index: 1, section_heading: "Intro", paragraph_index: 1,
+    sentences: [{
+      section_id: "sec-1", section_index: 1, section_heading: "Intro", sentence_id: "s1",
+      paragraph_index: 1, sentence_index: 1, prose_text: "Urban trees cool streets.",
+      display_text: "Urban trees cool streets.", citation_summary: "", citations: [], origin: "writer", notes: [],
+    }],
+  }],
+};
+
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {} }, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "tools/call") {
+      if (msg.params.name === "essay_ui_draft_state") {
+        setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: draftPayload } }));
+        return;
+      }
+      pollCalls += 1;
+      const resp = failNextPoll
+        ? { isError: true, content: [] }
+        : { isError: false, content: [], structuredContent: buildPayload() };
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: resp }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+  requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+
+const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await flushMicro();
+  await flushMicro();
+  assert.ok(content.querySelector(".live-indicator") !== null, "Live indicator visible on active essay");
+  const initialCalls = pollCalls;
+
+  const firstTimer = findPollTimer();
+  assert.ok(firstTimer !== null && firstTimer.ms === 5000, "5s live poll scheduled");
+
+  const stageBeforeNoop = content.querySelector(".flow-stage");
+  scheduledTimers.delete(firstTimer.id);
+  firstTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 1, "poll fired after 5s");
+  assert.equal(content.querySelector(".flow-stage"), stageBeforeNoop, "unchanged fingerprint must not re-render DOM");
+
+  tabSources.click();
+  await flushMicro();
+  assert.ok(content.textContent.includes("Urban Heat Mitigation"));
+  currentSourceTitle = "Updated Urban Cooling Findings";
+  const sourceUpdateTimer = findPollTimer();
+  scheduledTimers.delete(sourceUpdateTimer.id);
+  sourceUpdateTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 2, "poll fired for source change");
+  assert.ok(content.textContent.includes("Updated Urban Cooling Findings"), "complete fingerprint detects changes in sources[]");
+
+  tabDraft.click();
+  await flushMicro();
+  await flushMicro();
+  const sentEl = content.querySelector(".draft-sent-inline");
+  assert.ok(sentEl !== null, "draft sentence rendered");
+  sentEl.click();
+  await flushMicro();
+  assert.ok(content.querySelector(".draft-ask-drawer") !== null, "draftAskOpen drawer opened");
+  const askGuardTimer = findPollTimer();
+  assert.ok(askGuardTimer !== null);
+  scheduledTimers.delete(askGuardTimer.id);
+  askGuardTimer.fn();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 2, "poll skipped while draftAskOpen drawer is open");
+  doc.dispatch("keydown", { key: "Escape" });
+  tabProgress.click();
+  await flushMicro();
+
+  versionPickerBtn.click();
+  assert.equal(versionPopover.hidden, false);
+  const guardedTimer = findPollTimer();
+  assert.ok(guardedTimer !== null);
+  scheduledTimers.delete(guardedTimer.id);
+  guardedTimer.fn();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 2, "poll skipped while version popover is open");
+  doc.dispatch("keydown", { key: "Escape" });
+
+  failNextPoll = true;
+  const errTimer1 = findPollTimer();
+  scheduledTimers.delete(errTimer1.id);
+  errTimer1.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(findPollTimer()?.ms, 15000, "first poll error backs off to 15s");
+
+  const errTimer2 = findPollTimer();
+  scheduledTimers.delete(errTimer2.id);
+  errTimer2.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(findPollTimer()?.ms, 30000, "second poll error backs off to 30s");
+
+  failNextPoll = false;
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.equal(findPollTimer(), null, "hidden tab cancels pending poll timer");
+
+  currentDraftNum = 2;
+  doc.visibilityState = "visible";
+  doc.dispatch("visibilitychange");
+  await flushMicro();
+  await flushMicro();
+  assert.ok(content.textContent.includes("Draft 2 saved"), "becoming visible runs quiet refresh and updates changed state");
+  assert.equal(findPollTimer()?.ms, 5000, "successful poll resets interval to 5s");
+
+  currentPhase = "COMPLETE";
+  const completeTimer = findPollTimer();
+  scheduledTimers.delete(completeTimer.id);
+  completeTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(content.querySelector(".live-indicator"), null, "COMPLETE phase hides Live badge");
+  assert.equal(findPollTimer(), null, "COMPLETE phase stops live polling");
+
+  for (const fn of (winListeners.get("pagehide") || []).slice()) fn({});
+  assert.equal(findPollTimer(), null, "pagehide cleans up polling");
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    )
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Live polling guard check failed:\n{proc.stderr}\n{proc.stdout}"

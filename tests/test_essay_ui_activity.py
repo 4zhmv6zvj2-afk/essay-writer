@@ -1136,3 +1136,81 @@ def test_humanize_blocker_code_stylometry_fallback() -> None:
         assert label == expected
         assert sanitize_student_text(label) == label
         _assert_no_jargon_or_hashes({"label": label})
+
+
+def test_early_read_only_milestones_and_deduplication() -> None:
+    from essay_ui import build_activity_view
+
+    payload = build_activity_view(
+        phase="EVIDENCE_GRAPH",
+        plan_approved=False,
+        provenance_events=[
+            {
+                "event_type": "contract_saved",
+                "actor": "student",
+                "summary": "Saved contract_sha256 " + ("a1b2c3d4" * 8),
+                "details": {"contract_sha256": "a1b2c3d4" * 8},
+                "created_at": "2026-01-04T08:15:00+00:00",
+            },
+            {
+                "event_type": "contract_saved",
+                "actor": "student",
+                "summary": "Updated contract again",
+                "details": {},
+                "created_at": "2026-01-04T08:20:00+00:00",
+            },
+            {
+                "event_type": "evidence_saved",
+                "actor": "assistant",
+                "summary": "Saved evidence catalog",
+                "details": {},
+                "created_at": "2026-01-04T08:30:00+00:00",
+            },
+            {
+                "event_type": "claim_graph_saved",
+                "actor": "assistant",
+                "summary": "Saved claim_id C1 in sequence.db",
+                "details": {},
+                "created_at": "2026-01-04T08:45:00+00:00",
+            },
+            {
+                "event_type": "claim_graph_saved",
+                "actor": "assistant",
+                "summary": "Re-saved claim graph",
+                "details": {},
+                "created_at": "2026-01-04T08:50:00+00:00",
+            },
+        ],
+    )
+
+    assert [e.kind for e in payload.events] == ["brief_saved", "plan_drafted"]
+    brief_ev, plan_ev = payload.events
+
+    assert brief_ev.title == "Brief saved"
+    assert brief_ev.sender_role == "you"
+    assert brief_ev.recipient_role == "writer"
+    assert brief_ev.status_label == "Brief saved"
+    assert brief_ev.tone == "info"
+    assert brief_ev.timestamp == "2026-01-04T08:15:00+00:00"
+
+    assert plan_ev.title == "Essay plan drafted"
+    assert plan_ev.sender_role == "writer"
+    assert plan_ev.recipient_role == "you"
+    assert plan_ev.status_label == "Plan drafted"
+    assert plan_ev.tone == "info"
+    assert plan_ev.timestamp == "2026-01-04T08:45:00+00:00"
+
+    assert payload.empty_reason is None
+    roles = {r.role_id: r for r in payload.roles}
+    assert roles["you"].status_label == "Brief saved"
+    assert roles["you"].tone == "info"
+    assert roles["writer"].status_label == "Plan drafted"
+    assert roles["writer"].tone == "info"
+
+    edges = {e.edge_id: e for e in payload.flow_edges}
+    assert edges["you_to_writer"].active is True
+    assert edges["you_to_writer"].label == "Brief saved"
+
+    as_dict = payload.to_dict()
+    _assert_no_floats(as_dict)
+    _assert_no_jargon_or_hashes(as_dict)

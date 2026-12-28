@@ -15,6 +15,7 @@ const REQUIRE_BROWSER =
 
 const VIEWPORTS = [
   { name: "desktop", width: 1040, height: 900 },
+  { name: "sidepane", width: 440, height: 820 },
   { name: "narrow", width: 420, height: 800 },
 ];
 const THEMES = ["light", "dark"];
@@ -326,43 +327,121 @@ function makeFixtures() {
       ],
       flow_edges: [
         {
-          edge_id: "you-writer",
+          edge_id: "you_to_writer",
           from_node: "you",
           to_node: "writer",
-          label: "Brief",
-          tone: "info",
+          label: "Plan approved",
+          tone: "ok",
           active: true,
-          event_ids: ["ev-1"],
+          event_ids: ["ev-brief"],
         },
         {
-          edge_id: "writer-fact",
+          edge_id: "writer_to_fact_check",
           from_node: "writer",
           to_node: "fact_check",
-          label: "Check",
-          tone: "warn",
+          label: "Draft 2",
+          tone: "info",
           active: true,
-          event_ids: ["ev-1"],
+          event_ids: ["ev-draft2"],
         },
         {
-          edge_id: "fact-reviewer",
+          edge_id: "fact_check_to_reviewer",
           from_node: "fact_check",
           to_node: "reviewer",
-          label: "Review",
+          label: "Facts checked ✓",
+          tone: "ok",
+          active: true,
+          event_ids: ["ev-draft2"],
+        },
+        {
+          edge_id: "reviewer_to_writer",
+          from_node: "reviewer",
+          to_node: "writer",
+          label: "1 change requested",
           tone: "warn",
           active: true,
           event_ids: ["ev-1"],
         },
         {
-          edge_id: "reviewer-final",
+          edge_id: "reviewer_to_final",
           from_node: "reviewer",
           to_node: "final",
-          label: "Approve",
-          tone: "neutral",
+          label: "Needs changes",
+          tone: "warn",
           active: false,
           event_ids: [],
         },
       ],
       events: [
+        {
+          event_id: "ev-brief",
+          kind: "brief_saved",
+          sender_role: "you",
+          recipient_role: "writer",
+          sender_label: "You",
+          recipient_label: "Writer",
+          title: "Brief saved",
+          summary: "Your assignment brief and requirements were saved.",
+          timestamp: "2026-01-15T09:10:00Z",
+          round_label: "",
+          review_round: null,
+          status_label: "Brief saved",
+          tone: "info",
+          draft_match_label: "",
+          draft_is_current: false,
+          updated_sections: [],
+          examiner_summary: "",
+          requested_changes: [],
+          claim_checks: [],
+          fact_check_items: [],
+          deliverables: [],
+        },
+        {
+          event_id: "ev-plan",
+          kind: "plan_drafted",
+          sender_role: "writer",
+          recipient_role: "you",
+          sender_label: "Writer",
+          recipient_label: "You",
+          title: "Essay plan drafted",
+          summary: "A structured essay plan was prepared for your review.",
+          timestamp: "2026-01-15T09:25:00Z",
+          round_label: "",
+          review_round: null,
+          status_label: "Plan drafted",
+          tone: "info",
+          draft_match_label: "",
+          draft_is_current: false,
+          updated_sections: [],
+          examiner_summary: "",
+          requested_changes: [],
+          claim_checks: [],
+          fact_check_items: [],
+          deliverables: [],
+        },
+        {
+          event_id: "ev-draft2",
+          kind: "draft_saved",
+          sender_role: "writer",
+          recipient_role: "fact_check",
+          sender_label: "Writer",
+          recipient_label: "Fact Check",
+          title: "Draft 2 saved",
+          summary: "Saved a new version of your essay ready for automatic checks.",
+          timestamp: "2026-01-15T09:45:00Z",
+          round_label: "",
+          review_round: null,
+          status_label: "Draft 2",
+          tone: "info",
+          draft_match_label: "",
+          draft_is_current: false,
+          updated_sections: ["Cooling Measures"],
+          examiner_summary: "",
+          requested_changes: [],
+          claim_checks: [],
+          fact_check_items: [],
+          deliverables: [],
+        },
         {
           event_id: "ev-1",
           kind: "review_round",
@@ -370,14 +449,14 @@ function makeFixtures() {
           recipient_role: "writer",
           sender_label: "Reviewer",
           recipient_label: "Writer",
-          title: "Review round 1",
+          title: "Round 1 — 1 change requested",
           summary: "Qualify the canopy cooling claim to shaded blocks.",
           timestamp: "2026-01-15T10:00:00Z",
           round_label: "Round 1",
           review_round: 1,
-          status_label: "Needs revision",
+          status_label: "1 change requested",
           tone: "warn",
-          draft_match_label: "Current draft",
+          draft_match_label: "Checked against your latest draft ✓",
           draft_is_current: true,
           updated_sections: ["Cooling Measures"],
           examiner_summary: "One citation needs tighter wording.",
@@ -1404,6 +1483,156 @@ async function assertTabRendered(cdp, tabId, contentSelector, label) {
   await assertNoHorizontalOverflow(cdp, label);
 }
 
+async function checkProgressViewsFlow(cdp, viewport, label) {
+  const flowMetrics = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const win = document.getElementById("app-frame").contentWindow;
+      const flowBtn = doc.querySelector('[data-progress-view="flow"]');
+      const timelineBtn = doc.querySelector('[data-progress-view="timeline"]');
+      const liveBadge = doc.querySelector(".live-indicator");
+      const nodes = Array.from(doc.querySelectorAll(".flow-node"));
+      const loopBtn = doc.querySelector(".flow-loop-btn");
+      const activePaths = Array.from(doc.querySelectorAll(".flow-edge-path-active"));
+      const visibleActive = activePaths.find((p) => {
+        const r = p.getBoundingClientRect();
+        return r.width > 0 || r.height > 0;
+      });
+      return {
+        flowPressed: flowBtn ? flowBtn.getAttribute("aria-pressed") : null,
+        timelinePressed: timelineBtn ? timelineBtn.getAttribute("aria-pressed") : null,
+        liveVisible: Boolean(liveBadge && liveBadge.getBoundingClientRect().width > 0),
+        nodeCount: nodes.length,
+        nodeIds: nodes.map((n) => n.dataset.nodeId),
+        minTargetOk: nodes.every((n) => {
+          const r = n.getBoundingClientRect();
+          return r.width >= 24 && r.height >= 24;
+        }),
+        hasLoopBtn: Boolean(loopBtn && loopBtn.getBoundingClientRect().width > 0),
+        activeEdgeCount: activePaths.length,
+        activeAnimName: visibleActive ? win.getComputedStyle(visibleActive).animationName : null,
+      };
+    })()`,
+  );
+  assert.equal(flowMetrics.flowPressed, "true", `${label}: Flow graph view must be active by default`);
+  assert.equal(flowMetrics.timelinePressed, "false", `${label}: Timeline view must start unselected`);
+  assert.equal(flowMetrics.liveVisible, true, `${label}: Live indicator must show on active essay`);
+  assert.equal(flowMetrics.nodeCount, 5, `${label}: Flow graph must render 5 workflow nodes`);
+  assert.deepEqual(
+    flowMetrics.nodeIds,
+    ["you", "writer", "fact_check", "reviewer", "final"],
+    `${label}: Flow graph node order mismatch`,
+  );
+  assert.equal(flowMetrics.minTargetOk, true, `${label}: Flow nodes must meet >=24x24px target size`);
+  assert.equal(flowMetrics.hasLoopBtn, true, `${label}: Ochre revision loop button must render`);
+  assert(flowMetrics.activeEdgeCount > 0, `${label}: Active flow edge path must render`);
+  assert.notEqual(flowMetrics.activeAnimName, "none", `${label}: Active flow edge should animate under default motion`);
+
+  await clickInFrame(cdp, '.flow-node[data-node-id="fact_check"]');
+  await waitFor(
+    cdp,
+    `${label}: Clicking Fact check node focuses Fact check detail panel`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const node = doc.querySelector('.flow-node[data-node-id="fact_check"]');
+      const panel = doc.querySelector(".detail-panel");
+      return Boolean(node && node.getAttribute("aria-pressed") === "true" && panel && panel.querySelector(".check-scorecard"));
+    })()`,
+  );
+
+  await clickInFrame(cdp, ".flow-loop-btn");
+  await waitFor(
+    cdp,
+    `${label}: Clicking ochre revision loop focuses Reviewer detail panel`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const loopBtn = doc.querySelector(".flow-loop-btn");
+      const panel = doc.querySelector(".detail-panel");
+      return Boolean(loopBtn && loopBtn.getAttribute("aria-pressed") === "true" && panel && panel.textContent.includes("One citation needs tighter wording."));
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Flow graph]`);
+
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  const reducedMotionCheck = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const win = document.getElementById("app-frame").contentWindow;
+      const activePaths = Array.from(doc.querySelectorAll(".flow-edge-path-active"));
+      const visibleActive = activePaths.find((p) => {
+        const r = p.getBoundingClientRect();
+        return r.width > 0 || r.height > 0;
+      });
+      if (!visibleActive) return null;
+      const cs = win.getComputedStyle(visibleActive);
+      return { animationName: cs.animationName, strokeDasharray: cs.strokeDasharray };
+    })()`,
+  );
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] });
+  assert(reducedMotionCheck, `${label}: Active edge missing during reduced-motion check`);
+  assert.equal(
+    reducedMotionCheck.animationName,
+    "none",
+    `${label}: Active edge must be static under prefers-reduced-motion: reduce`,
+  );
+  assert.equal(
+    reducedMotionCheck.strokeDasharray,
+    "none",
+    `${label}: Active edge must render solid stroke under prefers-reduced-motion: reduce`,
+  );
+
+  await clickInFrame(cdp, '[data-progress-view="timeline"]');
+  await waitFor(
+    cdp,
+    `${label}: Timeline view renders chronological milestones`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      return doc.querySelectorAll(".timeline-item-btn").length >= 4;
+    })()`,
+  );
+  const timelineInfo = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const items = Array.from(doc.querySelectorAll(".timeline-item-btn"));
+      const times = items.map((el) => (el.querySelector(".timeline-time")?.textContent || "").trim());
+      return {
+        count: items.length,
+        titles: items.map((el) => (el.querySelector(".timeline-title")?.textContent || "").trim()),
+        allHaveClock: times.every((t) => /\\d{2}:\\d{2}/.test(t)),
+      };
+    })()`,
+  );
+  assert.equal(timelineInfo.count, 4, `${label}: Timeline must show all 4 chronological milestones`);
+  assert.equal(timelineInfo.titles[0], "Brief saved", `${label}: First timeline milestone must be Brief saved`);
+  assert.equal(timelineInfo.titles[1], "Essay plan drafted", `${label}: Second timeline milestone must be Essay plan drafted`);
+  assert.equal(timelineInfo.allHaveClock, true, `${label}: Every timeline milestone must include local HH:MM clock`);
+
+  await clickInFrame(cdp, '.timeline-item-btn[data-event-id="ev-brief"]');
+  await waitFor(
+    cdp,
+    `${label}: Clicking Brief saved milestone focuses detail panel`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const item = doc.querySelector('.timeline-item-btn[data-event-id="ev-brief"]');
+      const panel = doc.querySelector(".detail-panel");
+      return Boolean(item && item.getAttribute("aria-pressed") === "true" && panel && panel.textContent.includes("Brief saved"));
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, `${label} [Timeline]`);
+
+  await clickInFrame(cdp, '[data-progress-view="flow"]');
+  await waitFor(
+    cdp,
+    `${label}: Switch back to Flow graph`,
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector(".flow-stage"))`,
+  );
+}
+
 async function checkSourcesPopover(cdp, label) {
   await clickInFrame(cdp, ".verify-trigger-btn");
   await waitFor(
@@ -1615,6 +1844,19 @@ async function checkArchivedTrashFlow(cdp, label) {
         !strip.hidden &&
         strip.getBoundingClientRect().width > 0 &&
         /read[- ]only/i.test(strip.textContent || "")
+      );
+    })()`,
+  );
+  await clickInFrame(cdp, "#tab-progress");
+  await waitFor(
+    cdp,
+    `${label}: Archived Progress tab hides Live badge and active edge animation`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      return Boolean(
+        doc.querySelector(".flow-stage") &&
+        !doc.querySelector(".live-indicator") &&
+        doc.querySelectorAll(".flow-edge-path-active").length === 0
       );
     })()`,
   );
@@ -1895,7 +2137,7 @@ async function runMatrix(cdp, url) {
       if (!window.__uiHost || !window.__uiHost.isInitialized()) return false;
       const frame = document.getElementById("app-frame");
       const doc = frame && frame.contentDocument;
-      return Boolean(doc && doc.querySelector(".stepper"));
+      return Boolean(doc && doc.querySelector(".flow-stage"));
     })()`,
   );
 
@@ -1916,7 +2158,8 @@ async function runMatrix(cdp, url) {
         `document.getElementById("app-frame").contentDocument.documentElement.getAttribute("data-theme") === ${JSON.stringify(theme)}`,
       );
 
-      await assertTabRendered(cdp, "tab-progress", ".stepper", `${label} [Progress & Review]`);
+      await assertTabRendered(cdp, "tab-progress", ".flow-stage", `${label} [Progress & Review]`);
+      await checkProgressViewsFlow(cdp, viewport, `${label} [Progress & Review]`);
       await clickInFrame(cdp, "#version-picker-btn");
       await waitFor(
         cdp,
