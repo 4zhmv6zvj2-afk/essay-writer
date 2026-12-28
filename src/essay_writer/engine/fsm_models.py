@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -49,6 +49,18 @@ PHASE_ORDER: Final[tuple[Phase, ...]] = (
     Phase.VERIFY_AND_REVISE,
     Phase.COMPILE,
     Phase.COMPLETE,
+)
+
+UiStage = Literal["brief", "research", "plan", "notes", "drafting", "editing", "archived"]
+
+UI_STAGES: Final[tuple[UiStage, ...]] = (
+    "brief",
+    "research",
+    "plan",
+    "notes",
+    "drafting",
+    "editing",
+    "archived",
 )
 
 SLICE_ITEM_MAX_CHARS: Final[int] = 400
@@ -339,14 +351,10 @@ def format_commit_status_note(
         return f"{blockers_n} required check(s) need fixing before independent review."
     if polish_highlights:
         top_tip = " ".join(polish_highlights[0].remediation.split()).rstrip(".")
-        if top_tip:
-            return (
-                f"All required checks passed, with {len(polish_highlights)} "
-                f"optional polish suggestion(s) (top: {top_tip})."
-            )
+        suffix = f" (top: {top_tip})." if top_tip else "."
         return (
             f"All required checks passed, with {len(polish_highlights)} "
-            "optional polish suggestion(s)."
+            f"optional polish suggestion(s){suffix}"
         )
     return "All required checks passed cleanly."
 
@@ -390,6 +398,7 @@ class ResumeSnapshot:
     compiled_deliverables: Mapping[str, str] = MappingProxyType({})
     version_archived: bool = False
     version_archived_reason: VersionArchiveReason | None = None
+    ui_stage: UiStage = "brief"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -411,6 +420,7 @@ class ResumeSnapshot:
             "compiled_deliverables": dict(self.compiled_deliverables),
             "version_archived": self.version_archived,
             "version_archived_reason": self.version_archived_reason,
+            "ui_stage": self.ui_stage,
         }
 
 

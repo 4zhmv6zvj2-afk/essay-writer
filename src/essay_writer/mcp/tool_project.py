@@ -160,6 +160,7 @@ def _action_resume(ctx: _ProjectContext) -> types.CallToolResult:
             "compiled_deliverables": dict(snapshot.compiled_deliverables),
             "version_archived": snapshot.version_archived,
             "version_archived_reason": snapshot.version_archived_reason,
+            "ui_stage": snapshot.ui_stage,
         },
     )
 

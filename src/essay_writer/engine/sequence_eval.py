@@ -28,12 +28,15 @@ from essay_writer.engine.evidence_verify import (
 )
 from essay_writer.engine.fsm_models import (
     Phase,
+    UiStage,
     drafted_section_ids,
     planned_section_ids,
 )
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.store.sequence_codecs import VersionArchiveReason
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
+from essay_writer.workspace.paths import essay_id_error, is_archived
+from essay_writer.workspace.vnext_projects import parse_sequence_id
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
 
@@ -393,6 +396,45 @@ def derive_draft_status(
     if review_ok:
         return "draft_awaiting_student_approval"
     return "draft_awaiting_review"
+
+
+def is_sequence_module_archived(essay_id: str) -> bool:
+    """Return whether the module owning ``essay_id`` carries an archived marker."""
+    parsed = parse_sequence_id(essay_id)
+    if parsed is not None:
+        module = parsed[0]
+    elif essay_id_error(essay_id) is None:
+        module = essay_id
+    else:
+        return False
+    return is_archived(module)
+
+
+def derive_ui_stage(
+    snapshot: SequenceSnapshot,
+    current_phase: Phase,
+    *,
+    module_archived: bool = False,
+) -> UiStage:
+    """Derive the 7-value DB-canonical UI stage from a sequence snapshot and phase."""
+    if module_archived or snapshot.version_archived or current_phase is Phase.COMPLETE:
+        return "archived"
+    if current_phase is Phase.INGEST_CONTRACT:
+        return "brief"
+    if current_phase is Phase.EVIDENCE_GRAPH:
+        if snapshot.plan_approved:
+            return "notes"
+        if snapshot.claim_graph is not None or bool(snapshot.pending_actions):
+            return "plan"
+        return "research"
+    if current_phase is Phase.MICRO_SHEET_AND_DRAFTING:
+        if bool(snapshot.drafted_section_ids) or snapshot.writing_sheet_status in (
+            "imported",
+            "skipped",
+        ):
+            return "drafting"
+        return "notes"
+    return "editing"
 
 
 def evaluate_snapshot(snapshot: SequenceSnapshot) -> SequenceEvaluation:

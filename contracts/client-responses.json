@@ -1020,6 +1020,10 @@
         "recommended_display_name"
       ],
       "additionalProperties": true
+    },
+    "UiStage": {
+      "type": "string",
+      "enum": ["brief", "research", "plan", "notes", "drafting", "editing", "archived"]
     }
   },
   "responses": {
@@ -1065,7 +1069,8 @@
         "draft_status",
         "compiled_deliverables",
         "version_archived",
-        "version_archived_reason"
+        "version_archived_reason",
+        "ui_stage"
       ],
       "type": "object",
       "properties": {
@@ -1093,7 +1098,8 @@
           "x-sensitive-path": true
         },
         "version_archived": { "type": "boolean" },
-        "version_archived_reason": { "type": ["string", "null"] }
+        "version_archived_reason": { "type": ["string", "null"] },
+        "ui_stage": { "$ref": "#/$defs/UiStage" }
       },
       "required": [
         "sequence_id",
@@ -1113,7 +1119,8 @@
         "draft_status",
         "compiled_deliverables",
         "version_archived",
-        "version_archived_reason"
+        "version_archived_reason",
+        "ui_stage"
       ],
       "additionalProperties": true
     },

@@ -67,8 +67,10 @@ from essay_writer.engine.fsm_models import seed_note_matches_section as seed_not
 from essay_writer.engine.sequence_eval import (
     derive_draft_status,
     derive_phase,
+    derive_ui_stage,
     evaluate_sequence,
     evaluate_snapshot,
+    is_sequence_module_archived,
     load_sequence_snapshot,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -298,10 +300,7 @@ def compute_phase(
     word_count_acknowledged: bool | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
-    snapshot = load_sequence_snapshot(
-        store,
-        word_count_acknowledged=word_count_acknowledged,
-    )
+    snapshot = load_sequence_snapshot(store, word_count_acknowledged=word_count_acknowledged)
     if (
         snapshot.version_archived
         or snapshot.contract is None
@@ -429,11 +428,7 @@ def resume_status(
         gate_report = evaluation.gate_report
         if gate_report is not None:
             gate_blockers_count = len(gate_report.blockers)
-    current_phase = derive_phase(
-        snapshot,
-        gate_report=gate_report,
-        require_gates=True,
-    )
+    current_phase = derive_phase(snapshot, gate_report=gate_report, require_gates=True)
     phase_idx = PHASE_ORDER.index(current_phase)
     completed_phases = PHASE_ORDER[:phase_idx]
 
@@ -443,10 +438,10 @@ def resume_status(
         else None
     )
     draft_status = derive_draft_status(
-        snapshot,
-        gate_report=gate_report,
-        current_phase=current_phase,
+        snapshot, gate_report=gate_report, current_phase=current_phase
     )
+    module_archived = is_sequence_module_archived(store.essay_id)
+    ui_stage = derive_ui_stage(snapshot, current_phase, module_archived=module_archived)
     summary = _build_next_action_summary(
         current_phase=current_phase,
         drafted_ids=drafted_ids,
@@ -484,6 +479,7 @@ def resume_status(
         compiled_deliverables=snapshot.compiled_deliverables,
         version_archived=snapshot.version_archived,
         version_archived_reason=snapshot.version_archived_reason,
+        ui_stage=ui_stage,
     )
 
 

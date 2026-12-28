@@ -684,6 +684,7 @@
         "review_passed_for_current_ir",
         "summary",
         "tool",
+        "ui_stage",
         "version_archived",
         "version_archived_reason",
         "writing_sheet_status"
