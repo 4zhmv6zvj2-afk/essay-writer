@@ -292,12 +292,21 @@ def _job_permissions(job: str) -> dict[str, str]:
     return perms
 
 
-def _assert_sha256sums_digest_check(step: str) -> None:
+def _assert_digest_mismatch_exits(step: str) -> None:
     assert "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in step
     assert "^[0-9a-f]{64}$" in step
     assert "actual_digest=\"$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)\"" in step
-    assert 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then' in step
-    assert "exit 1" in step
+    marker = 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then'
+    assert marker in step
+    after = step.split(marker, 1)[1]
+    end = re.search(r"(?m)^[ \t]*fi[ \t]*$", after)
+    assert end is not None, "unterminated digest mismatch branch"
+    branch = after[: end.start()]
+    assert re.search(r"(?m)^[ \t]*exit 1[ \t]*$", branch), "digest mismatch branch does not exit 1"
+
+
+def _assert_sha256sums_digest_check(step: str) -> None:
+    _assert_digest_mismatch_exits(step)
     assert "(cd dist && sha256sum -c SHA256SUMS)" in step
 
 
@@ -346,13 +355,7 @@ def test_release_workflow_parallel_architecture_and_least_privilege() -> None:
     assert "^[0-9a-f]{40}$" in release_verify_tag
     assert 'if [ "${head_commit}" != "${BUILD_TAG_COMMIT}" ]; then' in release_verify_tag
     compare_step = _step(release_job, "Verify rebuilt SHA256SUMS matches build job")
-    assert (
-        "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in compare_step
-    )
-    assert "^[0-9a-f]{64}$" in compare_step
-    assert "actual_digest=\"$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)\"" in compare_step
-    assert 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then' in compare_step
-    assert "exit 1" in compare_step
+    _assert_digest_mismatch_exits(compare_step)
     compare_idx = _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job")
     assert _step_index(release_job, "Build twice and require identical hashes") < compare_idx
     for guarded_step in (
@@ -429,14 +432,19 @@ def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails
     script = textwrap.dedent(match.group("code"))
 
     fake_repo = tmp_path / "repo"
+    prefix = "test_"
+    fixture_specs = (
+        ("", "a", 100),
+        ("", "b", 250),
+        ("", "c", 400),
+        ("", "d", 150),
+        ("", "big", 1200),
+        ("sub", "nested", 300),
+        ("sub/deep", "deep", 500),
+    )
     expected_files = {
-        "tests/test_a.py": 100,
-        "tests/test_b.py": 250,
-        "tests/test_c.py": 400,
-        "tests/test_d.py": 150,
-        "tests/test_big.py": 1200,
-        "tests/sub/test_nested.py": 300,
-        "tests/sub/deep/test_deep.py": 500,
+        (Path("tests") / rel / f"{prefix}{stem}.py").as_posix(): size
+        for rel, stem, size in fixture_specs
     }
     for rel, size in expected_files.items():
         path = fake_repo / rel
