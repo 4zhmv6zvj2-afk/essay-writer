@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.0 — 2026-12-28
+
+- **Roll-forward one-active-version enforcement** (PR #833): enforced a single active version per essay module during roll-forward, updating refusal copy, marker guards, and test coverage across roll-forward flows.
+- **Companion MCP UI redesign and editing polish** (PRs #834, #836): adopted Gallery paper and Prussian ink tokens with a unified version picker and vertical progress stepper, calmed Sources, Writing Sheet, and section-level Draft editing with hardened guards and state handling, and removed unused i18n helpers, orphaned string keys, and dead CSS selectors.
+- **Canonical cross-platform client contracts and `ui_stage`** (PRs #837, #838, #839, #840): added `contracts/camp-cite-schema.json`, `contracts/client-responses.json` with `tools/check_client_contracts.py` live validation, and `contracts/refusals.json` covering 91 vNext MCP wire `error_code` entries; kept client contracts strictly build-time and CI-only so runtime `desktop-compat.json` stays at 7 `inputs` keys; and added canonical 7-value DB-derived `ui_stage` on `essay_project:resume` and matching contracts.
+- **Release verification, testing map, and strict JS/TS dead-code checks** (PRs #830, #831, #832, #835): hardened stripped-PATH wheel smoke checks, live-stdio release probing, and hashed release gates; added a 5-bucket live-stdio E2E suite, UI fixture drift guard, and smart pre-push gates; consolidated the testing map into `docs/testing.md`; and tightened `tsc` dead-code checks for Companion UI and DSH JS.
+
 ## 0.20.14 — 2026-12-27
 
 - **Voice profile sample ingestion, store sync, and cleanup** (PRs #827, #828): wired optional `sample_paths` (`.docx`/`.txt`/`.md`) and `source_labels` into `essay_intake(action="voice_profile_save")` (with `src/essay_writer/mcp/intake_voice.py` extracted and `tool_intake.py` ceiling lowered `650 -> 570`), hardened upfront lexical path validation against backslash-rooted, UNC, drive-relative, and Windows forward-slash-rooted paths (dropping `validate_sample_path_raw` off `LEGACY_COMPLEX_FUNCTIONS`), enforced `MAX_PROFILE_BYTES` and explicit profile bounds with `UNTRUSTED_FENCE` on sample excerpts, synced canonical `StylometricProfile` across global `voice-profile.json` and per-sequence `sequence.db` (fixing custom-profile overwrite and adding `SequenceStore.clear_profile()` on `voice_profile_clear`), and retired the unused legacy `_voice_profile_save()` path (`-196` net source lines, dropping another `LEGACY_COMPLEX_FUNCTIONS` entry).

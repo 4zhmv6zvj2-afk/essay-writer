@@ -32,10 +32,10 @@ When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loade
 From the repository root, on the commit you are about to tag:
 
 ```bash
-uv run python tools/check_release_version.py --tag v0.20.14
+uv run python tools/check_release_version.py --tag v0.21.0
 uv run essay-writer --health
 uv run python tools/run_gates.py --full
-uv run python tools/tag_release.py v0.20.14 --dry-run
+uv run python tools/tag_release.py v0.21.0 --dry-run
 ```
 
 The version check exits 0 when `pyproject.toml`, `uv.lock`, the newest `CHANGELOG.md` release heading, and—when present—`src/essay_writer/__init__.py`, `package.json`, `server.json`, `ui/sources/package.json`, `ui/sources/package-lock.json`, and `ui/sources/src/main.ts` agree with that tag. `## Unreleased` does not count as a release heading. `--health` prints JSON; check `version` matches the release (`build_commit` is empty in a source checkout unless supplied). `tools/run_gates.py --full` writes the 60-minute full gate stamp required by `tools/tag_release.py` (drop `--dry-run` when ready to cut the tag).
