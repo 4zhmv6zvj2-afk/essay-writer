@@ -12,9 +12,9 @@ who obtain `camp-cite-cli` receive the components listed below.
 ## 1. `camp-cite-cli` (`camp-cite-lean`)
 
 - **Project:** `camp-cite-lean`
-- **Pinned release:** `v0.2.0`
+- **Pinned release:** `v0.3.1`
 - **Source repository:** <https://github.com/4zhmv6zvj2-afk/camp-cite-lean>
-- **Commit SHA:** `f59a29963265e0e2fde4e7fb193c7afae79ef655`
+- **Commit SHA:** `cc0022d73557c98f43da0bda47294ad5312c2a9d`
 - **License:** Apache-2.0
 
 ## 2. Lean 4 Standard Library and Runtime
@@ -50,12 +50,12 @@ Under Section 4(d)(0) of the GNU Lesser General Public License v3.0, you have
 the right to rebuild and relink `camp-cite-cli` against a modified version of
 `libgmp` and run Essay Writer with your rebuilt binary:
 
-1. Obtain the complete corresponding source for `camp-cite-cli` `v0.2.0` at
-   commit `f59a29963265e0e2fde4e7fb193c7afae79ef655`:
+1. Obtain the complete corresponding source for `camp-cite-cli` `v0.3.1` at
+   commit `cc0022d73557c98f43da0bda47294ad5312c2a9d`:
    ```bash
    git clone https://github.com/4zhmv6zvj2-afk/camp-cite-lean.git
    cd camp-cite-lean
-   git checkout f59a29963265e0e2fde4e7fb193c7afae79ef655
+   git checkout cc0022d73557c98f43da0bda47294ad5312c2a9d
    ```
 2. Install the pinned Lean 4 toolchain (`leanprover/lean4:v4.37.1`) via `elan`
    (or a toolchain linked against your modified `libgmp`) and rebuild:

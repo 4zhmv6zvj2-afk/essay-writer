@@ -482,6 +482,18 @@ def test_document_encoding_secondary_suppress_author_suffix_and_huge_year() -> N
     assert "secondaryOnly" not in pcomm_rec
     assert pcomm_enc.document["clusters"] == []
 
+    cf_card = SourceCard(
+        "cf1",
+        SourceType.BOOK,
+        authors=(
+            Contributor(family="Smith\u00ad\u180e\u2028\u2029\ufff9\ufffa\ufffb", given="A."),
+        ),
+        title="Clean\u180eTitle",
+    )
+    cf_enc = encode_apa_document_for_lean((cf_card,), ())
+    assert cf_enc.document["records"][0]["creators"][0]["surname"] == "Smith"
+    assert cf_enc.document["records"][0]["title"] == [{"kind": "properNoun", "text": "CleanTitle"}]
+
 
 def test_decode_year_suffix_diagnostics_refused_and_wire_error() -> None:
     assert extract_apa_year_and_suffix("Smith, A. (n.d.-a). Title.") == ("n.d.-a", "a")

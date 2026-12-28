@@ -1,24 +1,24 @@
 {
-  "version": "0.2.0",
-  "tag": "v0.2.0",
-  "commitSha": "f59a29963265e0e2fde4e7fb193c7afae79ef655",
+  "version": "0.3.1",
+  "tag": "v0.3.1",
+  "commitSha": "cc0022d73557c98f43da0bda47294ad5312c2a9d",
   "leanToolchain": "leanprover/lean4:v4.37.1",
-  "releaseBaseUrl": "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.2.0",
+  "releaseBaseUrl": "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.3.1",
   "platforms": {
     "macos-arm64": {
       "filename": "camp-cite-cli-macos-arm64",
-      "sha256": "5d6d235e2cf56ec74daf78591fc920d6860bdc78f158ba4cd63b8532b6f256ee",
-      "byteSize": 2760016
+      "sha256": "d09616b133258e149eb0cb3b17afa66b88e29ed9fa812853800d961464263586",
+      "byteSize": 3383888
     },
     "linux-x64": {
       "filename": "camp-cite-cli-linux-x64",
-      "sha256": "0624fb825e633b6062dd4d653c32cdb5a02292156516b139fce6dce11da40431",
-      "byteSize": 5167624
+      "sha256": "7e2199d9bddbf8bba87cab3bf0ffd9b07387043241ec545cbf3922c7567b7ef9",
+      "byteSize": 5778952
     },
     "windows-x64": {
       "filename": "camp-cite-cli-windows-x64.exe",
-      "sha256": "7807d22009f53ee0df97a46540bf3e5eae631cc6ce7d5a9af4ed535c20c6dcc8",
-      "byteSize": 6746112
+      "sha256": "1017538cbf246cc3d4225e796bbb17fb6e9d9b5ea7aa6451cf7e41149c1912f9",
+      "byteSize": 7613952
     }
   }
 }

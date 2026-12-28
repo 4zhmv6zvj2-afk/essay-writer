@@ -11,7 +11,7 @@ from camp_cite.model import SourceCard, SourceType
 from camp_cite.styles.harvard_ctr._common import has_journal_cue
 
 _FORBIDDEN_CLEAN_TEXT_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]"
+    r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]"
 )
 _ADVANCE_ONLINE_STATUSES: Final[frozenset[str]] = frozenset(
     {"in_press", "forthcoming", "advance_online"}
