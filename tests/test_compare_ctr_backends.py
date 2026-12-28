@@ -128,7 +128,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("ref:b1", plain_book, plain_book).bucket == "match"
 
-    # Plain text identical, but Lean drops italics on a book title -> MUST be adapter_gap!
     missing_italic = tool.RenderedOutput(
         text=plain_book.text,
         runs=(TextRun(plain_book.text),),
@@ -137,7 +136,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     assert italic_gap.bucket == "adapter_gap"
     assert "italic" in italic_gap.reason.casefold()
 
-    # Plain text identical, ONLY 'et al.' italicization differs -> intentional_ctr13_rule
     et_al_roman = tool.RenderedOutput(
         text="(van der Meer et al., 2023)",
         runs=(TextRun("(van der Meer et al., 2023)"),),
@@ -153,12 +151,10 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     et_al_diff = tool.classify_diff("cite:c1", et_al_roman, et_al_italic)
     assert et_al_diff.bucket == "intentional_ctr13_rule"
 
-    # Same-author same-year suffix ordering swap -> intentional_ctr13_rule
     suffix_a = tool.RenderedOutput(text="(Méndez, 2024a)", runs=(TextRun("(Méndez, 2024a)"),))
     suffix_c = tool.RenderedOutput(text="(Méndez, 2024c)", runs=(TextRun("(Méndez, 2024c)"),))
     assert tool.classify_diff("cite:c2", suffix_a, suffix_c).bucket == "intentional_ctr13_rule"
 
-    # Legacy Python publisher_place leak -> old_python_bug
     py_with_city = tool.RenderedOutput(
         text="Moreau, É. (2022) Coastal rail planning. London: Northgate Press.",
         runs=(
@@ -177,7 +173,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("ref:b2", py_with_city, lean_no_city).bucket == "old_python_bug"
 
-    # Legacy Python trailing dot after DOI -> old_python_bug
     py_doi_dot = tool.RenderedOutput(
         text="Smith, A. (2024) 'Title', Journal, 1(2), pp. 1\u20135. Available at: https://doi.org/10.5555/example.1.",
         runs=(
@@ -196,7 +191,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("ref:j1", py_doi_dot, lean_doi_clean).bucket == "old_python_bug"
 
-    # Legacy Python ASCII hyphen page range -> old_python_bug
     py_hyphen = tool.RenderedOutput(
         text="(Smith, 2024, pp. 10-15)", runs=(TextRun("(Smith, 2024, pp. 10-15)"),)
     )
@@ -205,7 +199,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("cite:p1", py_hyphen, lean_endash).bucket == "old_python_bug"
 
-    # Legacy Python 'article number N' -> old_python_bug
     py_art = tool.RenderedOutput(
         text="Boateng, S. (2024) 'Ferries', Maritime Letters, 9(1), article number e2048.",
         runs=(
@@ -224,7 +217,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("ref:j2", py_art, lean_art).bucket == "old_python_bug"
 
-    # Legacy Python redundant Accessed after DOI -> old_python_bug
     py_doi_acc = tool.RenderedOutput(
         text="Lee, M. (2024) 'Grid', Energy Policy, 1(2). Available at: https://doi.org/10.5555/example.1 (Accessed: 1 May 2024).",
         runs=(
@@ -245,10 +237,8 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert tool.classify_diff("ref:j3", py_doi_acc, lean_doi_no_acc).bucket == "old_python_bug"
 
-    # Missing item from Lean output -> adapter_gap
     assert tool.classify_diff("ref:missing", plain_book, None).bucket == "adapter_gap"
 
-    # Expected refusal case where Lean refuses -> expected_refusal_or_needs_input
     refusal_cls = tool.classify_diff(
         "case:unsupported",
         plain_book,
@@ -258,7 +248,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert refusal_cls.bucket == "expected_refusal_or_needs_input"
 
-    # Expected refusal case where Lean silently outputs something different -> adapter_gap
     missed_refusal = tool.classify_diff(
         "case:unsupported",
         plain_book,
@@ -267,7 +256,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert missed_refusal.bucket == "adapter_gap"
 
-    # Unclassified mismatch -> adapter_gap (default bucket)
     unexplained = tool.classify_diff(
         "ref:x1",
         tool.RenderedOutput(text="Alpha (2024) Foo.", runs=(TextRun("Alpha (2024) Foo."),)),
@@ -275,7 +263,6 @@ def test_classifier_buckets_and_italic_run_sensitivity() -> None:
     )
     assert unexplained.bucket == "adapter_gap"
 
-    # Unexpected Lean error on normal case -> adapter_gap
     unexpected_err = tool.classify_diff(
         "ref:x2",
         plain_book,
@@ -338,7 +325,6 @@ def test_fail_on_adapter_gap_exit_codes_and_report_outputs(tmp_path: Path) -> No
     assert "adapter_gap" in md_text
     assert "expected_refusal_or_needs_input" in md_text
 
-    # Mutate Lean runner to strip italics from one bibliography entry -> MUST exit 1!
     def _lean_italic_gap_runner(
         cards: tuple[SourceCard, ...],
         clusters: tuple[CitationCluster, ...],
@@ -378,7 +364,6 @@ def test_fail_on_adapter_gap_exit_codes_and_report_outputs(tmp_path: Path) -> No
     gap_payload = json.loads(out_json_gap.read_text(encoding="utf-8"))
     assert gap_payload["summary"]["adapter_gap"] == 1
 
-    # Reversed bibliography sort order -> MUST be flagged as adapter_gap and exit 1
     def _lean_order_gap_runner(
         cards: tuple[SourceCard, ...],
         clusters: tuple[CitationCluster, ...],
@@ -402,7 +387,6 @@ def test_fail_on_adapter_gap_exit_codes_and_report_outputs(tmp_path: Path) -> No
     )
     assert code_order_fail == 1
 
-    # Full suite ('all') with clean matching runner exits 0 and covers both core and fixture suites
     all_report = tool.run_comparison(
         suite="all",
         python_runner=py_runner,
@@ -432,9 +416,19 @@ def test_graceful_lean_unavailable_and_env_flag_handling(monkeypatch: pytest.Mon
             )
             == 2
         )
-    # Environment variables must be restored after invocation
     assert "CAMP_CITE_CLI_PATH" not in os.environ
     assert "CAMP_CITE_ALLOW_UNPINNED_CLI" not in os.environ
+
+
+def test_validate_ooxml_file_fails_closed_when_validator_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    monkeypatch.setitem(sys.modules, "openxml_audit", None)
+    valid, errors = tool._validate_ooxml_file(tmp_path / "missing.docx")
+    assert valid is False
+    assert errors == ("openxml-audit is not installed",)
 
 
 def test_end_to_end_docx_generation_and_ooxml_audit(tmp_path: Path) -> None:

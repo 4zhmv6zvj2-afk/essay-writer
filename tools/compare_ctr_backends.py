@@ -1236,7 +1236,7 @@ def _validate_ooxml_file(docx_path: Path) -> tuple[bool, tuple[str, ...]]:
     try:
         from openxml_audit import OpenXmlValidator
     except ImportError:
-        return True, ()
+        return False, ("openxml-audit is not installed",)
     result = OpenXmlValidator().validate(str(docx_path))
     return bool(result.is_valid), tuple(str(err) for err in result.errors)
 
