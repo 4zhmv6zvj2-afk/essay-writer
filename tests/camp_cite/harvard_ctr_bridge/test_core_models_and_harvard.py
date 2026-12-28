@@ -967,8 +967,8 @@ def test_harvard_ctr_disambiguates_colliding_same_year_authors_without_collision
     et_c2 = plugin.render_cluster(
         CitationCluster("c2", "parenthetical", (CitationItem("e2"),)), et_plan
     ).inline_text
-    assert et_c1 == "(Smith et al., 2023a)"
-    assert et_c2 == "(Smith et al., 2023b)"
+    assert et_c2 == "(Smith et al., 2023a)"
+    assert et_c1 == "(Smith et al., 2023b)"
 
     # 6. End-to-end generate() with Harvard CTR produces unique in-text citations
     gen = generate(

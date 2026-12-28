@@ -142,7 +142,7 @@ def test_same_author_same_year_letters_keep_no_date_a_and_b(tmp_path: Path) -> N
         "sections": [
             {
                 "heading": "Body",
-                "paragraphs": ["Evidence differs [@S2], [@S3], and [@S1]."],
+                "paragraphs": ["Evidence differs [@S1], [@S3], and [@S2]."],
             }
         ],
     }
@@ -150,15 +150,31 @@ def test_same_author_same_year_letters_keep_no_date_a_and_b(tmp_path: Path) -> N
     refs = _reference_texts(data)
     assert refs == [
         f"{PASTORAL_TITLE} (no date)",
+        "Smith, A. (no date a) Apples in the basin.",
+        "Smith, A. (no date b) Bananas in the basin.",
+    ]
+    assert in_text([{"source_id": "smith-a"}], sources, ["smith-b", "smith-a", "pastoral"]) == (
+        "(Smith, no date a)"
+    )
+    assert in_text([{"source_id": "smith-b"}], sources, ["smith-b", "smith-a", "pastoral"]) == (
+        "(Smith, no date b)"
+    )
+
+    reversed_draft = {
+        "title": "Basin Study",
+        "sections": [
+            {
+                "heading": "Body",
+                "paragraphs": ["Evidence differs [@S2], [@S3], and [@S1]."],
+            }
+        ],
+    }
+    rev_refs = _reference_texts(render_word(reversed_draft, sources, {"module": "PHIL5001HK"}))
+    assert rev_refs == [
+        f"{PASTORAL_TITLE} (no date)",
         "Smith, A. (no date a) Bananas in the basin.",
         "Smith, A. (no date b) Apples in the basin.",
     ]
-    assert in_text([{"source_id": "smith-a"}], sources, ["smith-a", "smith-b", "pastoral"]) == (
-        "(Smith, no date a)"
-    )
-    assert in_text([{"source_id": "smith-b"}], sources, ["smith-a", "smith-b", "pastoral"]) == (
-        "(Smith, no date b)"
-    )
 
     docx_path = tmp_path / "no-date-ab.docx"
     docx_path.write_bytes(data)

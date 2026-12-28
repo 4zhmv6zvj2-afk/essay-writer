@@ -48,7 +48,7 @@ def _verify_rendered(sources: list[dict[str, Any]]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_groups() -> None:
+def test_reference_sorting_folds_diacritics_orders_particles_and_author_groups() -> None:
     diacritic_sources = [
         {"source_id": "ziegler", "author": "Ziegler, T.", "year": "2020", "title": "Zeta"},
         {"source_id": "ozturk", "author": "Öztürk, S.", "year": "2021", "title": "Omicron"},
@@ -75,7 +75,6 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         == "(Álvarez, 2020; Brown, 2020; Öztürk, 2020; Ziegler, 2020)"
     )
 
-    # Particles sort under the main surname (demote-non-dropping-particle="sort-only").
     particle_sources = [
         {"source_id": "brown", "author": "Brown, A.", "year": "2020", "title": "Brown work"},
         {"source_id": "vdb", "author": "van der Berg, A.", "year": "2021", "title": "Berg work"},
@@ -93,6 +92,21 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         "dlc",
         "vdb",
         "vance",
+    ]
+    dropping_sources = [
+        {"source_id": "clark", "author": "Clark, C.", "year": "2020", "title": "Clark work"},
+        {
+            "source_id": "berg_drop",
+            "authors": [{"family": "Berg", "given": "Pieter", "dropping_particle": "van der"}],
+            "year": "2021",
+            "title": "Berg dropping particle",
+        },
+        {"source_id": "baker", "author": "Baker, A.", "year": "2020", "title": "Baker work"},
+    ]
+    assert [e.source_id for e in harvard_reference_entries(dropping_sources)] == [
+        "baker",
+        "berg_drop",
+        "clark",
     ]
     assert sort_name({"author": "van der Berg, A."}) == "van der Berg"
 

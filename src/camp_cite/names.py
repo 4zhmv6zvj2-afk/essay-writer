@@ -614,7 +614,7 @@ def split_given_suffix(value: str) -> tuple[str, str]:
     """Split a trailing generational suffix off a given-name/initials segment."""
     words = value.strip().split()
     if len(words) >= 2 and is_generational_suffix(words[-1]):
-        return " ".join(words[:-1]), words[-1]
+        return " ".join(words[:-1]).rstrip(",").strip(), words[-1]
     return value.strip(), ""
 
 

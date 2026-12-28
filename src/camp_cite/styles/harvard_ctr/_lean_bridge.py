@@ -27,6 +27,7 @@ from camp_cite.styles.harvard_ctr._lean_locator import (
     LeanKernelUnavailableError,
     run_camp_cite_cli_json,
 )
+from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 from camp_cite.styles.harvard_ctr._lean_wire import (
     LeanWireBoundsError,
     encode_cluster_for_lean,
@@ -89,6 +90,33 @@ def plan_document_lean(
     return decode_lean_plan(reply, encoded, card_map, style_id=style_id)
 
 
+def _disambiguation_anchor_clusters(
+    plan: DocumentCitationPlan,
+    base_clusters: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    if not plan.year_suffixes:
+        return []
+    seen_in_base = {
+        str(item["recordId"])
+        for cl in base_clusters
+        if isinstance(cl, Mapping)
+        for item in cl.get("items", ())
+        if isinstance(item, Mapping) and isinstance(item.get("recordId"), str)
+    }
+    anchors: list[dict[str, Any]] = []
+    for sid in plan.bibliography_order:
+        if sid in plan.year_suffixes and sid not in seen_in_base:
+            clean_sid = clean_field_text(sid)
+            anchors.append(
+                {
+                    "id": f"__anchor_{clean_sid}",
+                    "mode": "parenthetical",
+                    "items": [{"recordId": clean_sid}],
+                }
+            )
+    return anchors
+
+
 def render_cluster_lean(
     cluster: CitationCluster,
     plan: DocumentCitationPlan,
@@ -141,10 +169,11 @@ def render_cluster_lean(
         next_secondary_idx=next_sec,
         existing_ids=existing_ids,
     )
+    anchor_clusters = _disambiguation_anchor_clusters(plan, base_clusters)
     request: dict[str, Any] = {
         "schemaVersion": 1,
         "records": records + extra_sec,
-        "clusters": base_clusters + [wire_cluster],
+        "clusters": base_clusters + anchor_clusters + [wire_cluster],
         "listAllAuthorsInRefs": bool(base_doc.get("listAllAuthorsInRefs", True)),
         "strictAccessedDate": bool(base_doc.get("strictAccessedDate", False)),
     }

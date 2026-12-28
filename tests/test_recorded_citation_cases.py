@@ -575,6 +575,18 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     ref_index = next(i for i, p in enumerate(paragraphs) if p.text.strip() == "References")
     lines = [p.text.strip() for p in paragraphs[ref_index + 1 :] if p.text.strip()]
 
+    reordered_doc = Document(
+        io.BytesIO(render_word(draft, list(reversed(prepared_sources)), {"module": _module(brief)}))
+    )
+    reordered_paras = list(reordered_doc.paragraphs)
+    reordered_ref_index = next(
+        i for i, p in enumerate(reordered_paras) if p.text.strip() == "References"
+    )
+    reordered_lines = [
+        p.text.strip() for p in reordered_paras[reordered_ref_index + 1 :] if p.text.strip()
+    ]
+    assert reordered_lines == lines
+
     swapped_sections = [
         {**sec, "paragraphs": list(reversed(sec["paragraphs"]))}
         for sec in reversed(draft["sections"])
@@ -595,13 +607,28 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     swapped_lines = [
         p.text.strip() for p in swapped_paras[swapped_ref_index + 1 :] if p.text.strip()
     ]
-    assert len(swapped_lines) == len(lines)
 
     report = citation_report.render(docx_path)
     note = _note(brief, "same-year-change.txt")
     paired = [source for source in prepared_sources if source.get("author") == note["new"]]
     assert len(paired) == 2
     year = str(paired[0]["year"])
+    paired_titles = {str(source["title"]).casefold() for source in paired}
+    non_paired_orig = [
+        line for line in lines if not any(title in line.casefold() for title in paired_titles)
+    ]
+    non_paired_swap = [
+        line
+        for line in swapped_lines
+        if not any(title in line.casefold() for title in paired_titles)
+    ]
+    assert non_paired_swap == non_paired_orig
+    assert {
+        line.replace(f"({year}a)", f"({year})").replace(f"({year}b)", f"({year})")
+        for line in swapped_lines
+    } == {
+        line.replace(f"({year}a)", f"({year})").replace(f"({year}b)", f"({year})") for line in lines
+    }
     seen_letters: set[str] = set()
     indexes: list[int] = []
     for source in paired:

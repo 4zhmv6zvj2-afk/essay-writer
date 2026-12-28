@@ -220,11 +220,11 @@ def test_same_author_and_year_are_lettered_in_the_list_and_the_text() -> None:
     cited = ["bananas", "other", "apples"]
     assert _ref_lines(cited, sources) == [
         _ref_line({**other, "year": "2018"}),
-        _ref_line({**bananas, "year": "2018a"}),
-        _ref_line({**apples, "year": "2018b"}),
+        _ref_line({**apples, "year": "2018a"}),
+        _ref_line({**bananas, "year": "2018b"}),
     ]
-    assert _cite([{"source_id": "bananas"}], sources, cited) == "(Smith, 2018a)"
-    assert _cite([{"source_id": "apples", "page": "4"}], sources, cited) == "(Smith, 2018b, p. 4)"
+    assert _cite([{"source_id": "apples"}], sources, cited) == "(Smith, 2018a)"
+    assert _cite([{"source_id": "bananas", "page": "4"}], sources, cited) == "(Smith, 2018b, p. 4)"
     assert _cite([{"source_id": "other"}], sources, cited) == "(Jones, 2018)"
 
 
@@ -303,7 +303,7 @@ def test_comma_separated_family_names_are_kept() -> None:
         "year": "2018",
         "title": "Four family names",
     }
-    assert _cite([{"source_id": "three"}], [three]) == "(Smith and Brown, 2018)"
+    assert _cite([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
     assert _cite([{"source_id": "four"}], [four]) == "(Smith et al., 2018)"
 
 
@@ -318,10 +318,10 @@ def test_comma_separated_family_names_without_and_keep_every_name() -> None:
         "source_id": "initials",
         "author": "Jones, J.C., Smith",
         "year": "2018",
-        "title": "Initials between surnames",
+        "title": "Inverted initials then surname",
     }
     assert _cite([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
-    assert _cite([{"source_id": "initials"}], [initials]) == "(Jones, J.C. and Smith, 2018)"
+    assert _cite([{"source_id": "initials"}], [initials]) == "(Jones and Smith, 2018)"
 
 
 def test_a_capitalised_van_stays_a_given_name() -> None:
@@ -633,7 +633,7 @@ def test_structured_entries_are_read_one_by_one() -> None:
         "title": "Joined organisation",
     }
     assert _forms(inverted_then_surname) == ("(Smith and Jones, 2018)",) * 3
-    assert _cite([{"source_id": "joined"}], [joined]) == "(Smith and Jones, 2018)"
+    assert _cite([{"source_id": "joined"}], [joined]) == "(Smith, Ada and Jones, 2018)"
     assert _forms(initials_then_surname) == ("(Smith and Jones, 2018)",) * 3
     assert _cite([{"source_id": "joined-initials"}], [joined_initials]) == (
         "(Smith and Jones, 2018)"
@@ -1303,6 +1303,8 @@ def test_labels_are_read_from_the_style_file(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_recorded_sources_render_in_list_order() -> None:
+    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
+
     ok_entries = _entries("okavango-brief-v1", "PHIL5001HK")
     ok_rendered = [_ref_lines([entry["source_id"]], [entry])[0] for entry in ok_entries]
     assert ok_rendered == [
@@ -1318,6 +1320,10 @@ def test_recorded_sources_render_in_list_order() -> None:
         "Community perceptions of environmental water: a review (no date) Available at: https://doi.org/10.1017/s0376892923000036",
         "Tradeoffs between water uses and environmental flows: a hydroeconomic analysis in the ebro basin (no date) Available at: https://doi.org/10.1007/s11269-019-02254-3",
         "Water allocation using the bankruptcy model: a case study of the missouri river (no date) Available at: https://doi.org/10.3390/w12030619",
+    ]
+    assert ok_rendered == [
+        format_reference_for_style(entry, referencing_style="harvard_ctr")[0]
+        for entry in ok_entries
     ]
 
     synth_entries = _entries("synth-mark-brief-v1", "SYN6004AA")
@@ -1406,10 +1412,16 @@ def test_lookup_works_render_in_fixture_order() -> None:
             "Consensus paper with a title only (no date)",
         ],
     }
+    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
+
     for path in LOOKUPS:
         sources = _lookup_sources(path)
         rendered = [_ref_lines([source["source_id"]], [source])[0] for source in sources]
         assert rendered == expected[path.stem]
+        assert rendered == [
+            format_reference_for_style(source, referencing_style="harvard_ctr")[0]
+            for source in sources
+        ]
 
 
 def test_recorded_same_author_same_year_list_is_lettered() -> None:
@@ -1423,17 +1435,20 @@ def test_recorded_same_author_same_year_list_is_lettered() -> None:
                 row["source_id"] = f"{brief}-{index}"
             prepared.append(row)
         ids = [str(row["source_id"]) for row in prepared]
-        lines = _ref_lines(ids, prepared)
-        assert len(lines) == len(_ref_lines(list(reversed(ids)), prepared))
+        lines = _ref_lines(list(reversed(ids)), prepared)
+        assert lines == _ref_lines(ids, prepared)
         paired = [row for row in prepared if row.get("author") == note["new"]]
         assert len(paired) == 2
         year = str(paired[0]["year"])
+        ordered = sorted(paired, key=lambda row: str(row["title"]).casefold())
         indexes: list[int] = []
         texts: list[str] = []
-        for letter, source in zip("ab", paired, strict=True):
+        for letter, source in zip("ab", ordered, strict=True):
             matches = [line for line in lines if str(source["title"]).casefold() in line.casefold()]
-            assert len(matches) == 1
-            assert f"({year}{letter})" in matches[0]
+            expected_single = _ref_lines([source["source_id"]], [source])[0].replace(
+                f"({year})", f"({year}{letter})", 1
+            )
+            assert matches == [expected_single]
             indexes.append(lines.index(matches[0]))
             texts.append(_cite([{"source_id": source["source_id"]}], prepared, ids))
             assert texts[-1].endswith(f", {year}{letter})")

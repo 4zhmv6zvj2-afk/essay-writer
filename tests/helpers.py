@@ -141,7 +141,6 @@ def harvard_plan(
     style: Mapping[str, Any] | None = None,
 ):
     """Build ``(plugin, plan, alias_to_canon)`` for dict sources via ``camp_cite.styles.harvard_ctr``."""
-    from camp_cite import CitationCluster, CitationItem
     from camp_cite.styles.harvard_ctr import (
         HarvardCtrPlugin,
         clean_text,
@@ -172,7 +171,8 @@ def harvard_plan(
     if cited_ids is None:
         plan = plugin.plan_document(cards)
     else:
-        chosen: list[CitationItem] = []
+        card_by_id = {card.source_id: card for card in cards}
+        chosen_cards = []
         seen_chosen: set[str] = set()
         for ident in cited_ids:
             if not ident:
@@ -183,11 +183,8 @@ def harvard_plan(
             if canon in seen_chosen:
                 continue
             seen_chosen.add(canon)
-            chosen.append(CitationItem(source_id=canon))
-        plan = plugin.plan_document(
-            cards,
-            (CitationCluster("__cited__", "parenthetical", tuple(chosen)),),
-        )
+            chosen_cards.append(card_by_id[canon])
+        plan = plugin.plan_document(tuple(chosen_cards))
     return plugin, plan, alias_to_canon
 
 

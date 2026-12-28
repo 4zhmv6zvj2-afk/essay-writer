@@ -22,7 +22,7 @@ _CTR_SORT_LEADING_ARTICLE_RE: Final[re.Pattern[str]] = re.compile(
 
 
 def _strip_ctr_sort_prefix(text: str) -> str:
-    cleaned = text.strip().lstrip("'\"\u2018\u201c@").strip()
+    cleaned = text.strip().lstrip("'\"\u2018\u201c").strip()
     if not cleaned:
         return ""
     stripped = _CTR_SORT_LEADING_ARTICLE_RE.sub("", cleaned).strip()

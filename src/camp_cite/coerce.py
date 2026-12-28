@@ -17,7 +17,7 @@ from typing import Any, Final
 from camp_cite._coerce_ctr import (
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
-    split_comma_author_chunk,
+    split_author_string_parts,
     strip_author_editor_role,
 )
 from camp_cite.model import (
@@ -867,14 +867,7 @@ def contributors_from_raw(
         text = ET_AL_TAIL.sub("", text).strip()
     if not text:
         return (), has_et_al
-    if ";" in text:
-        parts = [p.strip() for p in text.split(";") if p.strip()]
-    else:
-        parts = []
-        for raw_part in _CONJUNCTION_SPLIT_RE.split(text):
-            cleaned_part = raw_part.strip().rstrip(",").strip()
-            if cleaned_part:
-                parts.extend(split_comma_author_chunk(cleaned_part))
+    parts = split_author_string_parts(text, _CONJUNCTION_SPLIT_RE)
     for part in parts[:MAX_CONTRIBUTOR_COUNT]:
         contributors.append(contributor_from_string(part, is_org=False, role=eff_role))
     return tuple(contributors), has_et_al
