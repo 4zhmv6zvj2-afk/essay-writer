@@ -64,7 +64,13 @@ def _cli_supports_apa7() -> bool:
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return completed.returncode == 0
+    if completed.returncode != 0:
+        return False
+    try:
+        reply = json.loads(completed.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(reply, dict) and "verdict" in reply and "error" not in reply
 
 
 _HAS_CLI = _cli_supports_apa7()
@@ -174,8 +180,14 @@ def test_doi_and_url_canonicalization_and_malformed_warnings() -> None:
         normalize_apa_doi_for_lean("https://doi.org:443/10.5555/port.2024.")
         == "https://doi.org/10.5555/port.2024"
     )
+    assert (
+        normalize_apa_doi_for_lean("https://www.doi.org/10.1038/x") == "https://doi.org/10.1038/x"
+    )
+    assert normalize_apa_doi_for_lean("http://doi.org:80/10.1038/x") == "https://doi.org/10.1038/x"
+    assert normalize_apa_doi_for_lean("not-a-doi") is None
     assert normalize_apa_doi_for_lean("https://example.org/not-a-doi") is None
     assert normalize_apa_url_for_lean("https://example.org/path.") == "https://example.org/path"
+    assert normalize_apa_url_for_lean("https://user:pass@example.org") is None
     assert normalize_apa_url_for_lean("not-a-url") is None
 
     diags = []
@@ -456,6 +468,19 @@ def test_document_encoding_secondary_suppress_author_suffix_and_huge_year() -> N
     assert wire_item["suffixText"] == ", emphasis added"
     assert wire_item["secondaryOf"] == "host"
     assert not any(r.get("inTextOnly") for r in encoded.document["records"] if r["id"] == "host")
+
+    pcomm_card = SourceCard(
+        "pcomm",
+        SourceType.OTHER,
+        authors=(Contributor(family="Robbins", given="E."),),
+        published_date=PartialDate(year=2024, month=1, day=4),
+        in_text_only=True,
+    )
+    pcomm_enc = encode_apa_document_for_lean((pcomm_card,), ())
+    pcomm_rec = pcomm_enc.document["records"][0]
+    assert pcomm_rec["inTextOnly"] is True
+    assert "secondaryOnly" not in pcomm_rec
+    assert pcomm_enc.document["clusters"] == []
 
 
 def test_decode_year_suffix_diagnostics_refused_and_wire_error() -> None:

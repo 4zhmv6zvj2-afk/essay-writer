@@ -54,6 +54,11 @@ _STATUTE_PREFIXED_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)",
     re.IGNORECASE,
 )
+_DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:doi:\s*+|(?:https?://)?(?:(?:dx|www)\.)?doi\.org(?::(?:80|443))?/)",
+    re.IGNORECASE,
+)
+_VALID_DOI_BODY_RE: Final[re.Pattern[str]] = re.compile(r"^10\.\d{4,9}/\S+$")
 _RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*+[-\u2010\u2011\u2013\u2014]\s*+")
 _CIRCA_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:ca?\.?|circa)\s++", re.IGNORECASE)
 _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
@@ -85,6 +90,12 @@ def normalize_apa_doi_for_lean(raw: str) -> str | None:
         return None
     body = display_doi(cleaned)
     if not body:
+        return None
+    while updated := _DOI_PREFIX_RE.sub("", body).strip().rstrip("."):
+        if updated == body:
+            break
+        body = updated
+    if _VALID_DOI_BODY_RE.fullmatch(body) is None:
         return None
     candidate = sanitize_clean_text(f"https://doi.org/{body}").rstrip(".").strip()
     if not candidate or any(ch.isspace() for ch in candidate):
