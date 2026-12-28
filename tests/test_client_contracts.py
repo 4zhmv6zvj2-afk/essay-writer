@@ -1,11 +1,15 @@
-"""Contract tests for Core-owned client form schemas under ``contracts/``."""
+"""Contract tests for Core-owned client contracts under ``contracts/``."""
 
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -19,6 +23,8 @@ pytestmark = pytest.mark.contract
 
 REPO = Path(__file__).resolve().parents[1]
 CAMP_CITE_SCHEMA_PATH = REPO / "contracts" / "camp-cite-schema.json"
+CLIENT_RESPONSES_PATH = REPO / "contracts" / "client-responses.json"
+CHECK_CLIENT_CONTRACTS_PATH = REPO / "tools" / "check_client_contracts.py"
 
 ALLOWED_FIELD_KINDS = frozenset({"text", "list", "url"})
 FORBIDDEN_INTERNAL_FIELDS = frozenset(
@@ -377,3 +383,342 @@ def test_camp_cite_schema_validator_rejects_mutations(
     mutator(candidate)
     with pytest.raises(ValueError, match=r".+"):
         _validate_camp_cite_schema(candidate, raw_text=raw_override)
+
+
+def _load_tool(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, f"missing {path}"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_client_responses() -> tuple[str, dict[str, Any]]:
+    assert CLIENT_RESPONSES_PATH.is_file(), f"missing {CLIENT_RESPONSES_PATH}"
+    raw = CLIENT_RESPONSES_PATH.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    assert isinstance(data, dict)
+    return raw, data
+
+
+EXPECTED_RESPONSE_KEYS = frozenset(
+    {
+        "essay_project:list",
+        "essay_project:create",
+        "essay_project:resume",
+        "essay_project:clone:staged",
+        "essay_project:clone:executed",
+        "essay_project:archive",
+        "essay_project:unarchive",
+        "essay_project:delete:staged",
+        "essay_project:export:preview",
+        "essay_project:export:save",
+        "essay_project:import:preview",
+        "essay_project:import:save",
+        "essay_ui_sources_state:state",
+        "essay_ui_draft_state:load",
+        "essay_ui_draft_edit_sentence:edit_sentence",
+        "essay_ui_draft_save_section:save_section",
+        "essay_ui_writing_sheet:load",
+        "essay_ui_writing_sheet:skip:staged",
+        "essay_ui_delete_archived:trash",
+        "camp_cite:styles",
+        "camp_cite:generate",
+        "camp_cite:check",
+        "camp_cite:convert",
+        "essay_compile:preview:no_draft",
+        "essay_compile:preview:with_draft",
+        "essay_compile:approve_draft:staged",
+        "essay_compile:approve_draft:executed",
+        "essay_compile:compile",
+        "essay_compile:track_changes",
+        "essay_system:health",
+        "essay_system:backups:list",
+        "essay_system:backups:create",
+        "essay_system:backups:restore",
+        "essay_system:support_bundle",
+        "essay_system:copy_to_documents",
+        "essay_system:set_language",
+        "essay_intake:read_brief",
+        "essay_intake:save_contract",
+        "essay_intake:voice_profile_read",
+        "essay_intake:voice_profile_save",
+        "essay_intake:voice_profile_clear",
+        "essay_draft:writing_sheet_create",
+        "essay_draft:writing_sheet_skip:executed",
+        "essay_draft:writing_sheet_import:executed",
+        "essay_draft:trim_check",
+        "essay_draft:gates",
+        "essay_draft:confirm_action",
+    }
+)
+
+
+def test_client_responses_contract_validates_via_gate_tool() -> None:
+    tool = _load_tool("_essay_writer_check_client_contracts", CHECK_CLIENT_CONTRACTS_PATH)
+    raw, contract = _load_client_responses()
+    assert "\u00b7" not in raw
+    assert tool.validate_client_responses_contract(contract, raw_text=raw) == []
+    assert tool.check_contracts(REPO) == []
+    assert EXPECTED_RESPONSE_KEYS <= set(contract["responses"].keys())
+
+    proc = subprocess.run(
+        [sys.executable, str(CHECK_CLIENT_CONTRACTS_PATH)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+    run_gates = _load_tool("_essay_writer_run_gates_cc", REPO / "tools" / "run_gates.py")
+    steps = list(run_gates.FAST_STEPS)
+    assert steps.index("client_contracts") == steps.index("schemas") + 1
+    assert steps.index("ruff") == steps.index("client_contracts") + 1
+
+
+def test_essay_project_output_schema_extra_declares_version_archived_keys() -> None:
+    from essay_writer.mcp import schemas
+
+    spec = next(s for s in schemas.WRITER_TOOL_SPECS if s.name == "essay_project")
+    assert spec.output_schema is not None
+    props = spec.output_schema["properties"]
+    assert props["version_archived"] == {"type": "boolean"}
+    assert props["version_archived_reason"] == {"type": ["string", "null"]}
+
+
+def test_live_core_handlers_match_client_responses_contract() -> None:
+    from essay_writer.mcp.tool_camp_cite import handle_camp_cite
+    from essay_writer.mcp.tool_compile import handle_compile
+    from essay_writer.mcp.tool_draft import handle_draft
+    from essay_writer.mcp.tool_intake import handle_intake
+    from essay_writer.mcp.tool_project import handle_project
+    from essay_writer.mcp.tool_system import handle_system
+    from essay_writer.mcp.tool_ui_draft import handle_ui_draft_state
+    from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
+    from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
+
+    tool = _load_tool("_essay_writer_check_client_contracts", CHECK_CLIENT_CONTRACTS_PATH)
+    _raw, contract = _load_client_responses()
+
+    def _assert_matches(key: str, res: Any) -> dict[str, Any]:
+        assert not res.is_error, f"{key} failed: {res}"
+        payload = res.structured_content
+        assert isinstance(payload, dict), f"{key} missing structured_content"
+        errors = tool.validate_response_envelope(contract, key, payload)
+        assert errors == [], f"{key} schema mismatch: {errors}\npayload={payload}"
+        return payload
+
+    _assert_matches("essay_project:list", handle_project({"action": "list"}))
+
+    created = _assert_matches(
+        "essay_project:create",
+        handle_project({"action": "create", "module": "MOD1010"}),
+    )
+    seq_id = str(created["essay_id"])
+
+    _assert_matches("essay_project:list", handle_project({"action": "list"}))
+    _assert_matches(
+        "essay_project:resume", handle_project({"action": "resume", "essay_id": seq_id})
+    )
+    _assert_matches(
+        "essay_project:clone:staged",
+        handle_project({"action": "clone", "module": "MOD1010", "stage_preview": True}),
+    )
+    _assert_matches(
+        "essay_project:delete:staged",
+        handle_project({"action": "delete", "module": "MOD1010", "essay_id": seq_id}),
+    )
+
+    _assert_matches(
+        "essay_ui_sources_state:state",
+        handle_ui_sources_state({"essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_ui_draft_state:load",
+        handle_ui_draft_state({"essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_ui_writing_sheet:load",
+        handle_ui_writing_sheet({"action": "load", "essay_id": seq_id}),
+    )
+
+    _assert_matches(
+        "essay_compile:preview:no_draft",
+        handle_compile({"action": "preview", "essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_intake:read_brief",
+        handle_intake({"action": "read_brief", "essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_intake:save_contract",
+        handle_intake(
+            {
+                "action": "save_contract",
+                "essay_id": seq_id,
+                "question": "How does transit investment shape urban mobility?",
+                "genre": "essay",
+                "min_words": 500,
+                "max_words": 1500,
+                "target_words": 1000,
+            }
+        ),
+    )
+    _assert_matches(
+        "essay_intake:voice_profile_read",
+        handle_intake({"action": "voice_profile_read", "essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_intake:voice_profile_save",
+        handle_intake({"action": "voice_profile_save", "essay_id": seq_id, "preset": "standard"}),
+    )
+    _assert_matches(
+        "essay_intake:voice_profile_clear",
+        handle_intake({"action": "voice_profile_clear", "essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_draft:writing_sheet_create",
+        handle_draft(
+            {
+                "action": "writing_sheet_create",
+                "essay_id": seq_id,
+                "copy_to_documents": False,
+            }
+        ),
+    )
+
+    _assert_matches("camp_cite:styles", handle_camp_cite({"action": "styles"}))
+    sample_source = {
+        "source_type": "journal_article",
+        "authors": ["Smith, J."],
+        "year": "2024",
+        "title": "Urban Corridors",
+        "container_title": "Transport Studies",
+        "volume": "12",
+        "issue": "3",
+        "pages": "10-20",
+    }
+    _assert_matches(
+        "camp_cite:generate",
+        handle_camp_cite(
+            {"action": "generate", "style_id": "harvard_ctr", "sources": [sample_source]}
+        ),
+    )
+    _assert_matches(
+        "camp_cite:check",
+        handle_camp_cite(
+            {
+                "action": "check",
+                "style_id": "harvard_ctr",
+                "body": "Transit investment lowers congestion (Smith, 2024).",
+                "references": "Smith, J. (2024) 'Urban Corridors', Transport Studies, 12(3), pp. 10-20.",
+            }
+        ),
+    )
+    _assert_matches(
+        "camp_cite:convert",
+        handle_camp_cite(
+            {
+                "action": "convert",
+                "source_style": "harvard_ctr",
+                "target_style": "apa7",
+                "body": "Transit investment lowers congestion (Smith, 2024).",
+                "references": "Smith, J. (2024) 'Urban Corridors', Transport Studies, 12(3), pp. 10-20.",
+            }
+        ),
+    )
+
+    _assert_matches("essay_system:health", handle_system({"action": "health"}))
+    _assert_matches(
+        "essay_system:backups:list",
+        handle_system({"action": "backups", "mode": "list", "essay_id": seq_id}),
+    )
+    created_snap = _assert_matches(
+        "essay_system:backups:create",
+        handle_system({"action": "backups", "mode": "create", "essay_id": seq_id}),
+    )
+    snap_id = str(created_snap["data"]["snapshot_id"])
+    _assert_matches(
+        "essay_system:backups:restore",
+        handle_system(
+            {"action": "backups", "mode": "restore", "essay_id": seq_id, "snapshot": snap_id}
+        ),
+    )
+    _assert_matches(
+        "essay_system:support_bundle",
+        handle_system({"action": "support_bundle", "essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_system:set_language",
+        handle_system({"action": "set_language", "ui_language": "zh-HK"}),
+    )
+
+    _assert_matches(
+        "essay_project:archive",
+        handle_project({"action": "archive", "module": "MOD1010"}),
+    )
+    _assert_matches(
+        "essay_project:unarchive",
+        handle_project({"action": "unarchive", "module": "MOD1010"}),
+    )
+
+
+def test_client_contract_validator_rejects_mutations() -> None:
+    tool = _load_tool("_essay_writer_check_client_contracts", CHECK_CLIENT_CONTRACTS_PATH)
+    _raw, base_contract = _load_client_responses()
+    defs = base_contract["$defs"]
+
+    missing_required_envelope: dict[str, Any] = {
+        "ok": True,
+        "tool": "essay_system",
+        "action": "set_language",
+        "summary": "Saved.",
+        "next_step": None,
+        "error_code": None,
+        "essay_id": None,
+        "phase": None,
+        "data": {},
+    }
+    errs = tool.validate_response_envelope(
+        base_contract, "essay_system:set_language", missing_required_envelope
+    )
+    assert errs, "validator should reject missing required key ui_language"
+
+    wrong_type_envelope = copy.deepcopy(missing_required_envelope)
+    wrong_type_envelope["data"] = {"ui_language": 123}
+    errs_type = tool.validate_response_envelope(
+        base_contract, "essay_system:set_language", wrong_type_envelope
+    )
+    assert errs_type, "validator should reject wrong type for ui_language"
+
+    bool_as_int = tool.validate_instance({"type": "integer"}, True, defs)
+    assert bool_as_int, "validator must not treat bool as integer"
+
+    dangling = copy.deepcopy(base_contract)
+    dangling["responses"]["essay_system:set_language"]["properties"]["broken"] = {
+        "$ref": "#/$defs/DoesNotExist"
+    }
+    assert tool.validate_client_responses_contract(dangling), "must reject dangling $ref"
+
+    cyclic = copy.deepcopy(base_contract)
+    cyclic["$defs"]["CycleA"] = {"$ref": "#/$defs/CycleB"}
+    cyclic["$defs"]["CycleB"] = {"$ref": "#/$defs/CycleA"}
+    assert tool.validate_client_responses_contract(cyclic), "must reject cyclic $ref"
+
+    bad_env = copy.deepcopy(base_contract)
+    bad_env["responses"]["essay_system:set_language"]["x-envelope"] = "data.invalid"
+    assert tool.validate_client_responses_contract(bad_env), "must reject invalid x-envelope"
+
+    bad_type = copy.deepcopy(base_contract)
+    bad_type["responses"]["essay_system:set_language"]["properties"]["ui_language"] = {
+        "type": "decimal"
+    }
+    assert tool.validate_client_responses_contract(bad_type), "must reject unknown JSON type"
+
+    assert tool.validate_client_responses_contract(
+        base_contract,
+        raw_text='{"note": "a\u00b7b"}',
+    ), "must reject literal U+00B7 middle dots"
