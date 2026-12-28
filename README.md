@@ -37,7 +37,7 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 4. On the **Installed** success screen, click **Enable now** *(required — Install alone leaves it disabled)*
 5. Open the right sidebar → **Essay Writer** *(no reload or restart required)*
 
-*Optional Discover index:* open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**, enter `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` in **Source address**, click **＋ Add**, select the **Essay Writer** index, click **Install** on the Essay Writer card, and click **Enable now** *(not needed for the npm-name path above)*. Intel Mac (`darwin/x64`), 32-bit Windows (`win32/ia32`), and musl Linux users should follow [docs/dsh-setup.md](docs/dsh-setup.md) Option 2.
+*Optional Discover index:* open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**, enter `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` in **Source address**, click **＋ Add**, select the **Essay Writer** index, click **Install** on the Essay Writer card, and click **Enable now** *(not needed for the npm-name path above)*. Intel Macs (`darwin/x64`) are not supported; 32-bit Windows (`win32/ia32`) and musl Linux users should follow [docs/dsh-setup.md](docs/dsh-setup.md) Option 2.
 
 **Grok Build (Desktop & CLI)**
 
@@ -155,7 +155,7 @@ For manual or offline release archive notes, see [docs/antigravity-setup.md](doc
 
 ### DeepSeek Harness (`dsh`)
 
-Install in one click via **Plugins → ＋ Add plugin → Install a third-party plugin** → enter `dsh-essay-writer` → **Install** → **Enable now**, or add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` via **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**. The 1-click launcher does not support `darwin/x64` or `win32/ia32` (and skips private Python `uv` fallback on musl Linux). Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
+Install in one click via **Plugins → ＋ Add plugin → Install a third-party plugin** → enter `dsh-essay-writer` → **Install** → **Enable now**, or add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` via **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**. Intel Macs (`darwin/x64`) are not supported. The 1-click launcher also does not support `win32/ia32` (and skips private Python `uv` fallback on musl Linux). Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
 
 ### Grok Bot
 

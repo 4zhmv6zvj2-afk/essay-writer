@@ -103,7 +103,10 @@ test("parseLauncherArgs allows only [] and ['--reviewer'] and rejects all other 
 });
 
 test("checkSupportedPlatform fails fast on darwin/x64 and win32/ia32 and accepts supported targets", () => {
-  assert.throws(() => launcher.checkSupportedPlatform("darwin", "x64"), /darwin\/x64/);
+  assert.throws(
+    () => launcher.checkSupportedPlatform("darwin", "x64"),
+    (err) => /darwin\/x64/.test(err.message) && !/--attach-dsh/.test(err.message),
+  );
   assert.throws(() => launcher.checkSupportedPlatform("win32", "ia32"), /win32\/ia32/);
 
   for (const [plat, arch] of [

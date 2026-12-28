@@ -251,9 +251,8 @@ export function parseLauncherArgs(argv) {
 export function checkSupportedPlatform(platform = process.platform, arch = process.arch) {
   if (platform === "darwin" && arch === "x64") {
     throw new Error(
-      "Unsupported platform darwin/x64 (Intel Mac): prebuilt binary wheels for pinned runtime " +
-        "dependencies (cryptography) are unavailable. Use Apple Silicon (darwin/arm64) or install " +
-        "Essay Writer from source via `essay-writer --attach-dsh`.",
+      "Unsupported platform darwin/x64 (Intel Mac): Intel Macs are not supported. " +
+        "Use Apple Silicon (darwin/arm64).",
     );
   }
   if (platform === "win32" && arch === "ia32") {
