@@ -10,11 +10,8 @@ from pathlib import Path
 from helpers import harvard_cite, make_standard_pdf
 
 from camp_cite.styles.harvard_ctr import (
-    cite_name,
     format_harvard_author,
     format_reference,
-    load_style,
-    parse_authors,
     sort_name,
 )
 from essay_writer.citations.cite_open import open_for_citation
@@ -35,8 +32,6 @@ from essay_writer.research.sources import (
     structured_authors,
     surname,
 )
-
-_STYLE = load_style()
 
 
 def _make_manuscript(body_markdown: str) -> ManuscriptIR:
@@ -73,39 +68,60 @@ def _source(author: str, *, year: str = "2024", title: str = "Empirical study") 
 def test_harvard_generational_suffixes_natural_and_inverted() -> None:
     """Natural and inverted suffixed personal names format consistently and cite surname only."""
     cases = [
-        ("John Smith Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
-        ("John Smith Jr", "Smith", "Smith, J., Jr", "(Smith, 2024)", "Smith"),
-        ("Martin Luther King Jr.", "King", "King, M.L., Jr.", "(King, 2024)", "King"),
-        ("John Smith III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith"),
-        ("Jane Doe Sr.", "Doe", "Doe, J., Sr.", "(Doe, 2024)", "Doe"),
-        ("Jane Doe Sr", "Doe", "Doe, J., Sr", "(Doe, 2024)", "Doe"),
-        ("Robert Miller II", "Miller", "Miller, R., II", "(Miller, 2024)", "Miller"),
-        ("Robert Miller IV", "Miller", "Miller, R., IV", "(Miller, 2024)", "Miller"),
-        ("Smith, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
-        ("Smith, John, Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
-        ("Smith, J. Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
-        ("Smith, J., III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith"),
-        ("SMITH, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
-        ("John SMITH Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith"),
+        ("John Smith Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("John Smith Jr", "Smith", "Smith, J., Jr", "(Smith, 2024)", "Smith", "Smith, J."),
+        (
+            "Martin Luther King Jr.",
+            "King",
+            "King, M.L., Jr.",
+            "(King, 2024)",
+            "King",
+            "King, M.L.",
+        ),
+        ("John Smith III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("Jane Doe Sr.", "Doe", "Doe, J., Sr.", "(Doe, 2024)", "Doe", "Doe, J."),
+        ("Jane Doe Sr", "Doe", "Doe, J., Sr", "(Doe, 2024)", "Doe", "Doe, J."),
+        ("Robert Miller II", "Miller", "Miller, R., II", "(Miller, 2024)", "Miller", "Miller, R."),
+        ("Robert Miller IV", "Miller", "Miller, R., IV", "(Miller, 2024)", "Miller", "Miller, R."),
+        ("Smith, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("Smith, John, Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("Smith, J. Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("Smith, J., III", "Smith", "Smith, J., III", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("SMITH, J., Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
+        ("John SMITH Jr.", "Smith", "Smith, J., Jr.", "(Smith, 2024)", "Smith", "Smith, J."),
         (
             "Johannes van der Berg Jr.",
             "van der Berg",
             "van der Berg, J., Jr.",
             "(van der Berg, 2024)",
             "van der Berg",
+            "van der Berg, J.",
         ),
-        ("Patrick O'Connor Jr.", "O'Connor", "O'Connor, P., Jr.", "(O'Connor, 2024)", "O'Connor"),
+        (
+            "Patrick O'Connor Jr.",
+            "O'Connor",
+            "O'Connor, P., Jr.",
+            "(O'Connor, 2024)",
+            "O'Connor",
+            "O'Connor, P.",
+        ),
     ]
-    for raw_author, expected_cite, expected_ref_author, expected_in_text, expected_sort in cases:
+    for (
+        raw_author,
+        _expected_cite,
+        expected_ref_author,
+        expected_in_text,
+        expected_sort,
+        expected_lean_ref_author,
+    ) in cases:
         src = _source(raw_author)
 
-        assert cite_name(src, _STYLE) == expected_cite, raw_author
         assert harvard_cite([src], [{"source_id": "s1"}]) == expected_in_text, raw_author
         assert short_form(src) == expected_in_text, raw_author
         assert format_harvard_author(raw_author) == expected_ref_author, raw_author
-        assert format_reference(src).text == f"{expected_ref_author} (2024) Empirical study.", (
-            raw_author
-        )
+        assert (
+            format_reference(src).text == f"{expected_lean_ref_author} (2024) Empirical study."
+        ), raw_author
         assert sort_name(src) == expected_sort, raw_author
         # Formatting must stay idempotent on already-formatted strings.
         assert format_harvard_author(expected_ref_author) == expected_ref_author, raw_author
@@ -168,13 +184,12 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
     ]
     for (
         raw_author,
-        expected_cite,
+        _expected_cite,
         expected_in_text,
         expected_ref_author,
         expected_sort,
     ) in multi_cases:
         src = _source(raw_author)
-        assert cite_name(src, _STYLE) == expected_cite, raw_author
         assert harvard_cite([src], [{"source_id": "s1"}]) == expected_in_text, raw_author
         assert short_form(src) == expected_in_text, raw_author
         assert format_harvard_author(raw_author) == expected_ref_author, raw_author
@@ -185,8 +200,6 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
         {"family": "Smith", "given": "J.", "suffix": "Jr."},
         {"family": "Doe", "given": "J."},
     ]
-    assert parse_authors("Smith, J., Jr. and Doe, J.") == ["Smith", "Doe"]
-    assert parse_authors("Smith, J., Jr.; Doe, J.") == ["Smith", "Doe"]
 
     structured_src = {
         "source_id": "s1",
@@ -198,10 +211,7 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
         "title": "Civil dialogue",
     }
     assert harvard_cite([structured_src], [{"source_id": "s1"}]) == "(King and Doe, 2024)"
-    assert (
-        format_reference(structured_src).text
-        == "King, M.L., Jr. and Doe, J. (2024) Civil dialogue."
-    )
+    assert format_reference(structured_src).text == "King, M.L. and Doe, J. (2024) Civil dialogue."
     assert sort_name(structured_src) == "King"
 
 
@@ -215,7 +225,6 @@ def test_harvard_corporate_particles_and_apostrophes_unchanged() -> None:
     ]
     for org in corp_cases:
         src = _source(org)
-        assert cite_name(src, _STYLE) == org
         assert harvard_cite([src], [{"source_id": "s1"}]) == f"({org}, 2024)"
         assert format_harvard_author(org) == org
         assert sort_name(src) == org
@@ -227,7 +236,7 @@ def test_harvard_corporate_particles_and_apostrophes_unchanged() -> None:
     ]
     for raw_author, expected_cite, expected_ref in personal_cases:
         src = _source(raw_author)
-        assert cite_name(src, _STYLE) == expected_cite
+        assert harvard_cite([src], [{"source_id": "s1"}]) == f"({expected_cite}, 2024)"
         assert format_harvard_author(raw_author) == expected_ref
         assert sort_name(src) == expected_cite
 

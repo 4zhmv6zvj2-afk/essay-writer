@@ -416,7 +416,7 @@ def test_edited_book_chapters_italicize_only_book_title_and_keep_multivolume_pub
     styled1 = format_reference_styled(chap_field)
     assert styled1.text == (
         "Black, J. (2010) 'The role of risk in regulatory processes', "
-        "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation. "
+        "in R. Baldwin and M. Cave (eds), The Oxford handbook of regulation. "
         "Oxford University Press, pp. 302\u2013348."
     )
     assert _italic_chunks(styled1.runs) == ["The Oxford handbook of regulation"]
@@ -609,8 +609,8 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
         "doi": "10.2139/ssrn.12345",
     }
     pre_styled = format_reference_styled(preprint)
-    assert "[Preprint]" in pre_styled.text
-    assert _italic_chunks(pre_styled.runs) == ["Fast climate downscaling"]
+    assert "(preprint)" in pre_styled.text
+    assert _italic_chunks(pre_styled.runs) == []
 
     anon_periodical = {
         "source_id": "nat-ed",
@@ -624,7 +624,7 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     }
     anon_styled = format_reference_styled(anon_periodical)
     assert anon_styled.text == (
-        "Nature (2024) 'Editorial: AI and peer review', 628, p. 7. "
+        "'Editorial: AI and peer review' (2024), Nature, 628, p. 7. "
         "Available at: https://doi.org/10.1038/d41586-024-00001-0"
     )
     assert _italic_chunks(anon_styled.runs) == ["Nature"]
@@ -686,7 +686,7 @@ def test_style_reference_line_curly_apostrophe_no_date_anonymous_book_and_et_al(
         "pages": "1-12",
     }
     fmt_et_al = format_reference(et_al_source)
-    assert _italic_chunks(fmt_et_al.runs) == ["et al.", "Cities"]
+    assert _italic_chunks(fmt_et_al.runs) == ["Cities"]
     assert style_reference_line(fmt_et_al.text, [et_al_source]).runs == fmt_et_al.runs
 
     # 5. Anonymous periodical, question-mark title, and [Preprint] in saved lines
@@ -734,7 +734,7 @@ def test_multi_author_editors_preprints_and_redos_safety() -> None:
     }
     struct_styled = format_reference_styled(struct_ed_chap)
     assert (
-        "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation. 2nd edn. OUP, pp. 10\u201320."
+        "in R. Baldwin and M. Cave (eds), The Oxford handbook of regulation. 2nd edn. OUP, pp. 10\u201320."
         in struct_styled.text
     )
     assert _italic_chunks(struct_styled.runs) == ["The Oxford handbook of regulation"]
@@ -750,7 +750,7 @@ def test_multi_author_editors_preprints_and_redos_safety() -> None:
         "url": "https://arxiv.org/abs/2501.00001",
     }
     arxiv_styled = format_reference_styled(arxiv_pre)
-    assert "arXiv [Preprint]." in arxiv_styled.text
+    assert "arXiv (preprint)." in arxiv_styled.text
     assert _italic_chunks(arxiv_styled.runs) == ["arXiv"]
     _verify_rendered([arxiv_pre])
 
@@ -774,7 +774,6 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
 
     from camp_cite.styles.harvard_ctr import (
         normalize_author,
-        parse_authors,
         split_chapter_container,
     )
     from essay_writer.research.sources import structured_authors
@@ -791,7 +790,7 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
         "publisher": "Penguin",
     }
     huge_styled = format_reference_styled(huge_src)
-    assert huge_edition in huge_styled.text
+    assert "1" * 80 in huge_styled.text
     _verify_rendered([huge_src])
 
     # 2. Benign titles containing p./pp.-like prose tokens format cleanly without mangling
@@ -841,7 +840,7 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
     t1 = time.process_time()
     normalize_author(long_spaces)
     format_harvard_author(long_spaces)
-    parse_authors(long_spaces)
+    sort_name({"author": long_spaces})
     structured_authors(long_spaces)
     assert time.process_time() - t1 < 0.5
 

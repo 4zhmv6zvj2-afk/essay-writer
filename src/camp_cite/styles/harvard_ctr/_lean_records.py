@@ -5,17 +5,21 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-from camp_cite.coerce import normalize_source_type
+from camp_cite.coerce import contributors_from_raw, normalize_source_type
 from camp_cite.model import CheckIssue, SourceCard, SourceType
+from camp_cite.names import strip_trailing_editor_paren
+from camp_cite.pages import page_value_kind
 from camp_cite.styles.harvard_ctr._common import (
     article_label,
     edition_label,
     format_day_month_from_date_obj,
     format_version_ctr,
     issue_label,
+    split_chapter_container,
     volume_label,
 )
 from camp_cite.styles.harvard_ctr._lean_fields import (
+    encode_contributor_for_lean,
     encode_date_status_for_lean,
     encode_page_string_for_lean,
     encode_partial_date_for_lean,
@@ -115,9 +119,14 @@ def _populate_record_locator_and_event(record: dict[str, Any], card: SourceCard)
         if art_num:
             record["locator"] = {"kind": "articleNumber", "number": art_num}
     elif card.pages.strip():
-        rec_loc = encode_page_string_for_lean(card.pages)
-        if rec_loc is not None:
-            record["locator"] = rec_loc
+        if page_value_kind(card.pages.strip()) == "article":
+            art_num = clean_field_text(article_label(card.pages) or card.pages)
+            if art_num:
+                record["locator"] = {"kind": "articleNumber", "number": art_num}
+        else:
+            rec_loc = encode_page_string_for_lean(card.pages)
+            if rec_loc is not None:
+                record["locator"] = rec_loc
     if card.in_text_only:
         record["inTextOnly"] = True
 
@@ -319,6 +328,20 @@ def encode_record_for_lean(
         )
 
     creators, editors = resolve_record_creators_and_editors(card, section)
+    container_override = ""
+    if section == "G1.6" and not editors and card.container_title.strip():
+        ch_prefix, ch_title = split_chapter_container(card.container_title)
+        if ch_prefix and ch_title:
+            container_override = clean_field_text(ch_title)
+            raw_ed = re.sub(r"^in\s++", "", ch_prefix.strip(), flags=re.IGNORECASE).strip()
+            raw_ed = strip_trailing_editor_paren(raw_ed).strip()
+            if raw_ed:
+                parsed_eds, _ = contributors_from_raw(None, raw_ed, is_org=False, role="editor")
+                editors = [
+                    enc
+                    for ed in parsed_eds
+                    if (enc := encode_contributor_for_lean(ed, role_override="editor")) is not None
+                ]
     title_text, subtitle_text = _resolve_record_title_and_subtitle(card, section)
     encoded_date = encode_date_status_for_lean(card)
     _append_bce_warning_if_needed(card, encoded_date, diagnostics)
@@ -339,5 +362,7 @@ def encode_record_for_lean(
     if editors:
         record["editors"] = editors
     _populate_record_metadata(record, card, section, stype)
+    if container_override:
+        record["containerTitle"] = container_override
     _populate_record_urls_and_dates(record, card, section, diagnostics)
     return record

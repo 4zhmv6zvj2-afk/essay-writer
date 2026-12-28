@@ -13,14 +13,10 @@ from hypothesis import strategies as st
 
 from camp_cite import TextRun
 from camp_cite.styles.harvard_ctr import (
-    cite_name,
     format_harvard_author,
     format_reference,
     given_initials,
-    join_authors,
-    load_style,
     normalize_author,
-    parse_authors,
     sort_name,
     style_reference_line,
 )
@@ -55,9 +51,16 @@ def test_family_name_is_reexported_from_research_sources() -> None:
     assert not (ROOT / "src" / "essay_writer" / "citations" / "harvard").exists()
 
 
+def _join_authors(parts: list[str]) -> str:
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 def test_and_others_matches_et_al_across_harvard_author_helpers() -> None:
     """Trailing 'and others' behaves identically to trailing 'et al.' across author helpers."""
-    style = load_style()
     pairs = [
         ("Jane Smith and others", "Jane Smith et al."),
         ("Jane SMITH and others", "Jane SMITH et al."),
@@ -73,13 +76,8 @@ def test_and_others_matches_et_al_across_harvard_author_helpers() -> None:
         assert norm_others.endswith("et al.") or norm_others.endswith("and others")
         assert format_harvard_author(with_others) == format_harvard_author(with_et_al)
         assert format_harvard_author(with_others).endswith(" et al.")
-        assert parse_authors(with_others) == parse_authors(with_et_al)
-        assert "others" not in parse_authors(with_others)
-        assert cite_name({"author": with_others}, style) == cite_name({"author": with_et_al}, style)
         assert sort_name({"author": with_others}) == sort_name({"author": with_et_al})
-        assert cite_name({"authors": [with_others]}, style) == cite_name(
-            {"authors": [with_et_al]}, style
-        )
+        assert "others" not in sort_name({"author": with_others}).casefold()
         assert sort_name({"authors": [with_others]}) == sort_name({"authors": [with_et_al]})
         assert norm_et_al.endswith("et al.")
 
@@ -256,14 +254,14 @@ def _author_payload(draw: st.DrawFn) -> dict[str, Any]:
 
     if kind == "inverted_string":
         formatted = [f"{family}, {given_initials(given)}" for family, given in people]
-        text = join_authors(formatted) + et_al_tail
+        text = _join_authors(formatted) + et_al_tail
         return {"author": text}
 
     if kind == "all_caps_inverted":
         formatted = [
             f"{_upper_surname(family)}, {given_initials(given)}" for family, given in people
         ]
-        text = join_authors(formatted) + et_al_tail
+        text = _join_authors(formatted) + et_al_tail
         return {"author": text}
 
     if kind == "structured_dicts":
@@ -606,11 +604,11 @@ def test_equivalent_author_representations_produce_identical_outputs(
     ]
     if with_et_al:
         natural_str = " and ".join(natural_names) + " and others"
-        inverted_str = join_authors(inverted_caps) + " et al."
+        inverted_str = _join_authors(inverted_caps) + " et al."
         structured_dicts[-1]["et_al"] = True
     else:
         natural_str = " and ".join(natural_names)
-        inverted_str = join_authors(inverted_caps)
+        inverted_str = _join_authors(inverted_caps)
 
     variants: list[dict[str, Any]] = [
         {"author": natural_str},

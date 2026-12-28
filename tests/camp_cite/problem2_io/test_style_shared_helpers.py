@@ -38,11 +38,10 @@ from camp_cite.styles.harvard_au import _parse as au_parse
 from camp_cite.styles.harvard_au._common import RunBuilder as AuRunBuilder
 from camp_cite.styles.harvard_au._common import attach_year_suffix as au_attach_suffix
 from camp_cite.styles.harvard_au._common import base_year_label as au_base_year
-from camp_cite.styles.harvard_ctr import _authors as ctr_authors
+from camp_cite.styles.harvard_ctr import _author_text as ctr_author_text
 from camp_cite.styles.harvard_ctr import _common as ctr_common
-from camp_cite.styles.harvard_ctr import _extended as ctr_ext
 from camp_cite.styles.harvard_ctr import _parse as ctr_parse
-from camp_cite.styles.harvard_ctr._audit import ctr_reference_sort_author_key
+from camp_cite.styles.harvard_ctr._raw_check import ctr_reference_sort_author_key
 
 
 @pytest.mark.parametrize(
@@ -613,22 +612,8 @@ def test_parse_regex_style_specific_boundaries() -> None:
     assert au_parse._THESIS_UNSW_RE.fullmatch("Honours thesis") is not None
 
 
-def test_ctr_inline_given_suffix_stripped_even_with_explicit_suffix() -> None:
-    record = {"family": "Smith", "given": "John Jr", "suffix": "II"}
-    assert ctr_authors.cite_author_slots({"authors": [record]}, {}) == ((("Smith", "J."),), False)
-    assert ctr_authors.reference_sort_key({"authors": [record]})[0][2] == "j."
-    assert ctr_authors.format_natural_initials_list([record]) == ("J. Smith II", 1)
-    assert ctr_authors._record_text(record) == "Smith, J.J., II"
-
-
-def test_ctr_single_pass_sanitization_for_genre_and_brackets() -> None:
-    assert ctr_authors.clean_genre_key("&amp;#65;") == "&#65;"
-    assert (
-        ctr_ext._stacked_brackets_ctr(
-            {"descriptors": ["&amp;#65;", "[Video]"], "genre": "&amp;#66;"}
-        )
-        == "[&#65;] [Video] [&#66;]"
-    )
+def test_ctr_single_pass_sanitization_for_genre() -> None:
+    assert ctr_author_text.clean_genre_key("&amp;#65;") == "&#65;"
 
 
 def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
@@ -650,3 +635,36 @@ def test_edition_non_ascii_numeric_parity() -> None:
     assert ctr_common.edition_label("\u0662 edn") == "2nd edn."
     assert apa_common.format_edition_apa("\u0662") == "\u0662"
     assert au_common.format_edition_unsw("\u0662") == "\u0662"
+
+
+def test_sort_name_many_conjunctions_no_recursion_error() -> None:
+    import time
+
+    from camp_cite.styles.harvard_ctr import sort_name
+
+    many_authors = " and ".join(f"Author{idx}" for idx in range(550))
+    t0 = time.process_time()
+    result = sort_name({"author": many_authors})
+    elapsed = time.process_time() - t0
+    assert result == "Author0"
+    assert elapsed < 2.0
+
+
+def test_lead_surname_repeated_parens_linear_time() -> None:
+    import time
+
+    from camp_cite.styles.harvard_ctr import lead_surname
+
+    hostile = "Smith, J. " + "(ABC) " * 4000 + ")"
+    t0 = time.process_time()
+    result = lead_surname(hostile)
+    elapsed = time.process_time() - t0
+    assert result == "Smith"
+    assert elapsed < 2.0
+    valid_many = "Smith, J. " + "(ABC) " * 10_000
+    t1 = time.process_time()
+    valid_result = lead_surname(valid_many)
+    valid_elapsed = time.process_time() - t1
+    assert valid_result == "Smith"
+    assert valid_elapsed < 2.0
+    assert lead_surname("Smith, J. (WHO) (ed.)") == "Smith"

@@ -8,7 +8,7 @@ from typing import Any, Final
 from camp_cite.names import fold_sort_text
 from camp_cite.styles._audit_common import parse_sort_author_slot
 from camp_cite.styles.base import ParsedReferenceInfo
-from camp_cite.styles.harvard_ctr._authors import given_initials
+from camp_cite.styles.harvard_ctr._author_text import given_initials
 
 __all__ = [
     "ctr_reference_sort_author_key",
