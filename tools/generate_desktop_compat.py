@@ -32,8 +32,6 @@ RAW_INPUT_SPECS: tuple[tuple[str, str], ...] = (
     ("openrouter_policy_sha256", "contracts/openrouter-policy.json"),
     ("i18n_shared_sha256", "contracts/i18n-shared.json"),
     ("security_vectors_sha256", "contracts/security-vectors.json"),
-    ("camp_cite_schema_sha256", "contracts/camp-cite-schema.json"),
-    ("client_responses_sha256", "contracts/client-responses.json"),
     ("runtime_launcher_sha256", "src/essay_writer/install/dsh_plugin/assets/launcher.mjs"),
     ("runtime_requirements_sha256", "requirements-runtime.txt"),
 )
@@ -397,8 +395,6 @@ def build_manifest(
             "openrouter_policy_sha256": raw_hashes["openrouter_policy_sha256"],
             "i18n_shared_sha256": raw_hashes["i18n_shared_sha256"],
             "security_vectors_sha256": raw_hashes["security_vectors_sha256"],
-            "camp_cite_schema_sha256": raw_hashes["camp_cite_schema_sha256"],
-            "client_responses_sha256": raw_hashes["client_responses_sha256"],
             "runtime_launcher_sha256": raw_hashes["runtime_launcher_sha256"],
             "runtime_requirements_sha256": raw_hashes["runtime_requirements_sha256"],
         },

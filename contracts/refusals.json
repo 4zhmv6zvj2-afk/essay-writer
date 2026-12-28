@@ -1,0 +1,838 @@
+{
+  "schemaVersion": 1,
+  "supportedLangs": [
+    "en",
+    "zh-HK",
+    "zh-CN"
+  ],
+  "categories": [
+    "blocked",
+    "stale",
+    "validation",
+    "archived",
+    "busy",
+    "io",
+    "internal"
+  ],
+  "refusals": {
+    "ambiguous-source-style": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "The current referencing style could not be identified with certainty. Choose the source style explicitly and try converting again.",
+        "zh-HK": "無法確定目前使用的參考文獻格式。請明確選擇原本的格式，然後再試一次轉換。",
+        "zh-CN": "无法确定当前使用的参考文献格式。请明确选择原始格式，然后再试一次转换。"
+      }
+    },
+    "archive": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That module could not be archived because it is missing or already archived. Check your module list and try again.",
+        "zh-HK": "找不到該科目，或該科目已經封存，因此未能封存。請檢查科目列表後再試。",
+        "zh-CN": "找不到该科目，或该科目已经归档，因此无法归档。请检查科目列表后再试。"
+      }
+    },
+    "archive-failed": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "The module could not be archived right now. Check the module code and try again.",
+        "zh-HK": "暫時未能封存這個科目。請檢查科目編號後再試一次。",
+        "zh-CN": "暂时无法归档这个科目。请检查科目编号后再试一次。"
+      }
+    },
+    "check-refused": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "The citation check could not run on this input. Check the file or text and try again.",
+        "zh-HK": "無法對這份內容執行引用檢查。請檢查檔案或文字後再試一次。",
+        "zh-CN": "无法对这份内容执行引用检查。请检查文件或文字后再试一次。"
+      }
+    },
+    "citation-broken-marker": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A citation marker in this section is malformed. Use standard source markers such as [@S1] or [@S1, p. 14] and save again.",
+        "zh-HK": "這一段落的引用標記格式有誤。請改用標準來源標記（例如 [@S1] 或 [@S1, p. 14]），然後再儲存。",
+        "zh-CN": "这一段落的引用标记格式有误。请改用标准来源标记（例如 [@S1] 或 [@S1, p. 14]），然后再保存。"
+      }
+    },
+    "citation-decorative": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A citation is attached to a general statement without linking to a specific finding or argument. Tie the citation to a concrete point from the opened source.",
+        "zh-HK": "有一個引用只放在籠統句子後面，未連繫到具體發現或論點。請將引用連繫到已開啟文獻中的具體內容。",
+        "zh-CN": "有一处引用只放在笼统句子后面，未关联到具体发现或论点。请将引用关联到已打开文献中的具体内容。"
+      }
+    },
+    "citation-manager-fields-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains live citation-manager fields. Switch the style inside your reference manager, or allow converting a flattened copy.",
+        "zh-HK": "這份 Word 檔案包含參考文獻管理軟件的動態欄位。請直接在該軟件內切換格式，或選擇轉換成純文字副本。",
+        "zh-CN": "这份 Word 文件包含参考文献管理软件的动态字段。请直接在该软件内切换格式，或选择转换为纯文本副本。"
+      }
+    },
+    "citation-marker-issue": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A citation marker in this draft needs fixing. Use valid verified source markers and save again.",
+        "zh-HK": "這份草稿中的引用標記需要修正。請改用已驗證的來源標記，然後再儲存。",
+        "zh-CN": "这份草稿中的引用标记需要修正。请改用已验证的来源标记，然后再保存。"
+      }
+    },
+    "citation-marker-not-allowed": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Citations are kept automatically during sentence edits. Remove raw citation markers from the edited text and save again.",
+        "zh-HK": "編輯單句時系統會自動保留引用。請移除文字中的原始引用標記，然後再儲存。",
+        "zh-CN": "编辑单句时系统会自动保留引用。请移除文字中的原始引用标记，然后再保存。"
+      }
+    },
+    "citation-no-evidence-overlap": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Key terms in this cited sentence were not found in the opened source text. Check the cited passage or choose a closer verified source.",
+        "zh-HK": "這個已引用句子的關鍵字詞在已開啟的文獻中找不到。請核對引用段落，或改用更貼題的已驗證來源。",
+        "zh-CN": "这个已引用句子的关键词在已打开的文献中找不到。请核对引用段落，或改用更贴题的已验证来源。"
+      }
+    },
+    "citation-number-mismatch": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A figure or statistic in this sentence does not match the opened source text. Re-check the exact numbers in the source before saving.",
+        "zh-HK": "這個句子中的數字或數據與已開啟文獻不符。請先核對原文中的準確數值再儲存。",
+        "zh-CN": "这个句子中的数字或数据与已打开文献不符。请先核对原文中的准确数值再保存。"
+      }
+    },
+    "citation-off-topic-source": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited source appears off-topic for this section and assignment question. Check that it directly supports your point or replace it with a closer source.",
+        "zh-HK": "有一個引用來源與本段內容及功課題目似乎不太相關。請確認它是否直接支持你的論點，或改用更貼題的來源。",
+        "zh-CN": "有一处引用来源与本段内容及作业题目似乎不太相关。请确认它是否直接支持你的论点，或改用更贴题的来源。"
+      }
+    },
+    "citation-page-unverified": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited page number could not be verified because no printed page numbers were found in the opened source. Open the full PDF or remove the unverified page number.",
+        "zh-HK": "已開啟的來源沒有擷取到印刷頁碼，因此未能核對引用的頁碼。請開啟完整 PDF，或移除未驗證的頁碼。",
+        "zh-CN": "已打开的来源未提取到印刷页码，因此无法核对引用的页码。请打开完整 PDF，或移除未验证的页码。"
+      }
+    },
+    "citation-quote-not-in-source": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A direct quotation could not be found in the opened source file. Copy the wording verbatim from the source or paraphrase it in your own words without quotation marks.",
+        "zh-HK": "在已開啟的來源檔案中找不到這段直接引文。請依原文準確引用，或去掉引號並用自己的文字改寫。",
+        "zh-CN": "在已打开的来源文件中找不到这段直接引文。请按原文准确引用，或去掉引号并用自己的语言改写。"
+      }
+    },
+    "citation-raw-author-year": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Plain author-year citations cannot be typed directly in the draft. Replace them with verified source markers such as [@S1].",
+        "zh-HK": "草稿內不可直接輸入作者與年份引用格式。請改用已驗證的來源標記（例如 [@S1]）。",
+        "zh-CN": "草稿内不可直接输入作者与年份引用格式。请改用已验证的来源标记（例如 [@S1]）。"
+      }
+    },
+    "citation-references-from-model": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Do not include a References list inside a draft section. Remove the bibliography lines because the reference list is compiled automatically.",
+        "zh-HK": "請勿在草稿段落內加入參考書目列表。移除這些書目行後，系統會自動編排參考文獻。",
+        "zh-CN": "请勿在草稿段落内加入参考文献列表。移除这些条目后，系统会自动生成参考文献。"
+      }
+    },
+    "citation-references-heading": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Do not add a manual References heading to the draft. Remove that heading because the reference list is generated automatically.",
+        "zh-HK": "請勿手動加入「參考文獻」標題。請移除該標題，系統會自動產生參考文獻部分。",
+        "zh-CN": "请勿手动加入「参考文献」标题。请移除该标题，系统会自动生成参考文献部分。"
+      }
+    },
+    "citation-rejected-source": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A source you previously rejected is still cited in this draft. Remove it and cite an accepted verified source instead.",
+        "zh-HK": "這份草稿仍然引用了你早前已拒絕的來源。請移除該引用，改用已接受的驗證來源。",
+        "zh-CN": "这份草稿仍然引用了你此前已拒绝的来源。请移除该引用，改用已接受的验证来源。"
+      }
+    },
+    "citation-retracted-source": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited source has been flagged as retracted and cannot be used. Remove it and replace it with an unretracted source.",
+        "zh-HK": "有一個引用來源已被標記為撤稿，不能使用。請移除並改用未被撤稿的來源。",
+        "zh-CN": "有一处引用来源已被标记为撤稿，不能使用。请移除并改用未被撤稿的来源。"
+      }
+    },
+    "citation-secondary-overuse": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "This draft relies heavily on secondary citations. Where possible, open and cite the original primary sources directly.",
+        "zh-HK": "這份草稿過多依賴二手引用。如可取得原始文獻，請盡量直接查閱並引用第一手來源。",
+        "zh-CN": "这份草稿过多依赖二手引用。如可获取原始文献，请尽量直接查阅并引用一手来源。"
+      }
+    },
+    "citation-secondary-unverified": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A secondary citation could not be confirmed in the opened source text. Check that the opened source actually cites that author, or remove the secondary attribution.",
+        "zh-HK": "在已開啟的來源內容中未能核實這項二手引用。請確認該來源確實引用了該作者，或移除二手轉引標註。",
+        "zh-CN": "在已打开的来源内容中未能核实这项二手引用。请确认该来源确实引用了该作者，或移除二手转引标注。"
+      }
+    },
+    "citation-unknown-source": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited source ID is not in your verified source list. Replace it with an opened verified source.",
+        "zh-HK": "這個引用編號不在已驗證來源列表中。請改用已開啟並驗證的來源編號。",
+        "zh-CN": "这个引用编号不在已验证来源列表中。请改用已打开并验证的来源编号。"
+      }
+    },
+    "citation-unprinted-page": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited page number does not appear among the verified printed pages of that source. Cite only verified page numbers from the opened PDF.",
+        "zh-HK": "引用的頁碼不在該來源已驗證的印刷頁碼範圍內。請只引用已開啟 PDF 中核實的頁碼。",
+        "zh-CN": "引用的页码不在该来源已验证的印刷页码范围内。请只引用已打开 PDF 中核实的页码。"
+      }
+    },
+    "citation-unquoted-exact": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A sentence matches a source word-for-word without quotation marks. Paraphrase it in your own words with a citation, or put exact wording inside quotation marks with a page number.",
+        "zh-HK": "有一句內容與來源完全相同卻未加引號。請用自己的文字改寫並加上引用，或加上引號及頁碼作直接引文。",
+        "zh-CN": "有一句内容与来源完全相同却未加引号。请用自己的语言改写并加上引用，或加上引号及页码作为直接引文。"
+      }
+    },
+    "comments-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains unresolved comments that cannot be preserved safely during style conversion. Resolve or remove the comments in Word and try again.",
+        "zh-HK": "這份 Word 檔案仍有未解決的註解，轉換格式時無法安全保留。請先在 Word 處理或刪除註解，然後再試。",
+        "zh-CN": "这份 Word 文件仍有未处理的批注，转换格式时无法安全保留。请先在 Word 中处理或删除批注，然后再试。"
+      }
+    },
+    "compile-error": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "The final Word files could not be compiled right now. Review the message and try compiling again.",
+        "zh-HK": "暫時未能匯出最終 Word 檔案。請查看提示後再試一次匯出。",
+        "zh-CN": "暂时无法导出最终 Word 文件。请查看提示后再试一次导出。"
+      }
+    },
+    "convert-refused": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "The referencing style conversion could not run on this input. Check the document or style settings and try again.",
+        "zh-HK": "無法對這份內容執行格式轉換。請檢查檔案或格式設定後再試一次。",
+        "zh-CN": "无法对这份内容执行格式转换。请检查文件或格式设置后再试一次。"
+      }
+    },
+    "corrupt-docx": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "This Word file is damaged or not a valid .docx document. Open it in Word, save a fresh .docx copy, and try again.",
+        "zh-HK": "這份 Word 檔案已損毀或不是有效的 .docx 格式。請在 Word 開啟並另存為新的 .docx 檔案，然後再試。",
+        "zh-CN": "这份 Word 文件已损坏或不是有效的 .docx 格式。请在 Word 中打开并另存为新的 .docx 文件，然后再试。"
+      }
+    },
+    "delete-confirmation-cooldown": {
+      "category": "busy",
+      "retryable": true,
+      "messages": {
+        "en": "Please wait a few seconds after the previous dialog closed before trying to move this archived essay to Trash again.",
+        "zh-HK": "上一個確認視窗剛關閉，請稍等幾秒再嘗試將這篇已封存文章移到垃圾桶。",
+        "zh-CN": "上一个确认弹窗刚关闭，请稍等几秒再尝试将这篇已归档文章移到废纸篓。"
+      }
+    },
+    "delete-confirmation-in-progress": {
+      "category": "busy",
+      "retryable": true,
+      "messages": {
+        "en": "Another removal confirmation dialog is already open. Finish or cancel that dialog first.",
+        "zh-HK": "目前已有另一個移除確認視窗開啟。請先完成或取消該視窗。",
+        "zh-CN": "当前已有另一个移除确认弹窗处于打开状态。请先完成或取消该弹窗。"
+      }
+    },
+    "delete-preview-failed": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "The delete preview could not be prepared. Check the module name and what you want removed, then try again.",
+        "zh-HK": "無法準備刪除預覽。請檢查科目名稱及欲刪除的項目，然後再試一次。",
+        "zh-CN": "无法准备删除预览。请检查科目名称及要删除的项目，然后再试一次。"
+      }
+    },
+    "desktop-confirmation-unavailable": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "A native confirmation dialog is not available on this computer. Remove the archived essay folder manually in Finder or File Explorer if you want it gone.",
+        "zh-HK": "這部電腦目前無法顯示系統確認視窗。如需移除，請在 Finder 或檔案總管中手動刪除該已封存資料夾。",
+        "zh-CN": "这台电脑当前无法显示系统确认弹窗。如需移除，请在访达或文件资源管理器中手动删除该已归档文件夹。"
+      }
+    },
+    "draft-stale": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "This draft changed since you opened it. Refresh the Draft view before saving your edits.",
+        "zh-HK": "你開啟之後，這份草稿已有更新。請先重新整理草稿頁面，再儲存修改。",
+        "zh-CN": "在你打开之后，这份草稿已有更新。请先刷新草稿页面，再保存修改。"
+      }
+    },
+    "elicitation-required": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Confirm or cancel this preview in the native confirmation popup instead of confirming through chat.",
+        "zh-HK": "請在系統彈出的確認視窗內確認或取消這次預覽，無須在對話中確認。",
+        "zh-CN": "请在系统弹出的确认窗口内确认或取消这次预览，无需在对话中确认。"
+      }
+    },
+    "empty-input": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "No citations or references were found in this input. Provide a draft containing citations and a reference list, then try again.",
+        "zh-HK": "在這份內容中找不到任何引用或參考文獻。請提供包含引用和參考文獻的草稿後再試。",
+        "zh-CN": "在这份内容中找不到任何引用或参考文献。请提供包含引用和参考文献的草稿后再试。"
+      }
+    },
+    "encrypted-docx": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word file is password-protected or encrypted and cannot be read. Remove password protection in Word and try again.",
+        "zh-HK": "這份 Word 檔案設有密碼保護或已加密，無法讀取。請先在 Word 移除密碼保護，然後再試。",
+        "zh-CN": "这份 Word 文件设有密码保护或已加密，无法读取。请先在 Word 中移除密码保护，然后再试。"
+      }
+    },
+    "essay-id": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That essay or module ID is not valid. Check the code and try again.",
+        "zh-HK": "這個文章或科目編號格式不正確。請檢查編號後再試一次。",
+        "zh-CN": "这个文章或科目编号格式不正确。请检查编号后再试一次。"
+      }
+    },
+    "evidence-source-in-use": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "This source is still cited in your argument plan or saved draft. Remove or replace those citations first, then remove the source again.",
+        "zh-HK": "這個來源仍在你的論點計劃或已儲存草稿中被引用。請先移除或替換相關引用，然後再刪除該來源。",
+        "zh-CN": "这个来源仍在你的论点计划或已保存草稿中被引用。请先移除或替换相关引用，然后再删除该来源。"
+      }
+    },
+    "file-exists": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "An output file with that name already exists and was not overwritten. Choose a different filename or allow overwriting.",
+        "zh-HK": "同名的輸出檔案已經存在，系統未有覆蓋。請改用其他檔名，或允許覆蓋原有檔案。",
+        "zh-CN": "同名的输出文件已经存在，系统未覆盖。请改用其他文件名，或允许覆盖原有文件。"
+      }
+    },
+    "file-not-found": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That Word file could not be found. Check the file path and try again.",
+        "zh-HK": "找不到這份 Word 檔案。請檢查檔案路徑後再試一次。",
+        "zh-CN": "找不到这份 Word 文件。请检查文件路径后再试一次。"
+      }
+    },
+    "file-too-large": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word file is larger than the safe scanning limit. Reduce embedded media or save a lighter .docx copy and try again.",
+        "zh-HK": "這份 Word 檔案超出安全掃描大小上限。請減少嵌入媒體，或另存為較輕巧的 .docx 檔案後再試。",
+        "zh-CN": "这份 Word 文件超出安全扫描大小上限。请减少嵌入媒体，或另存为更轻量的 .docx 文件后再试。"
+      }
+    },
+    "footnotes-endnotes-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains footnotes or endnotes, which cannot be converted automatically between author-date styles. Remove or convert them manually first.",
+        "zh-HK": "這份 Word 檔案包含註腳或尾註，無法自動轉換作者年份格式。請先手動處理註腳或尾註。",
+        "zh-CN": "这份 Word 文件包含脚注或尾注，无法自动转换作者年份格式。请先手动处理脚注或尾注。"
+      }
+    },
+    "gate-blockers": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Required citation, source, or assignment checks still need fixing before continuing. Address the flagged items and run review again.",
+        "zh-HK": "仍有必須處理的引用、來源或功課要求檢查未通過。請修正已標示項目後，再重新執行審查。",
+        "zh-CN": "仍有必须处理的引用、来源或作业要求检查未通过。请修正已标示项目后，再重新执行审查。"
+      }
+    },
+    "invalid-file": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "Only regular Word (.docx) files are supported here. Choose a valid .docx file and try again.",
+        "zh-HK": "這裡只支援一般 Word（.docx）檔案。請選擇有效的 .docx 檔案後再試。",
+        "zh-CN": "这里只支持常规 Word（.docx）文件。请选择有效的 .docx 文件后再试。"
+      }
+    },
+    "invalid-input": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "Some required details were missing or formatted unexpectedly. Check the input and try that step again.",
+        "zh-HK": "缺少必要資料，或輸入格式不正確。請檢查內容後再試一次。",
+        "zh-CN": "缺少必要信息，或输入格式不正确。请检查内容后再试一次。"
+      }
+    },
+    "invalid-mode": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That mode option is not supported. Choose one of the available modes and try again.",
+        "zh-HK": "不支援這個模式選項。請選擇其中一個可用模式，然後再試。",
+        "zh-CN": "不支持这个模式选项。请选择其中一个可用模式，然后再试。"
+      }
+    },
+    "invalid-output-dir": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That output folder cannot be used. Choose a valid folder inside your workspace or Documents folder and try again.",
+        "zh-HK": "無法使用這個輸出資料夾。請選擇工作區或「文件」內的有效資料夾後再試。",
+        "zh-CN": "无法使用这个输出文件夹。请选择工作区或「文档」内的有效文件夹后再试。"
+      }
+    },
+    "invalid-roll-forward-stage": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That starting stage cannot be used for a new version. Choose Stage 4 to verify and revise, or pick Stages 1 to 3.",
+        "zh-HK": "新版本無法從這個階段開始。請選擇第 4 階段（核查與修訂），或選擇第 1 至 3 階段。",
+        "zh-CN": "新版本无法从这个阶段开始。请选择第 4 阶段（核查与修订），或选择第 1 至 3 阶段。"
+      }
+    },
+    "invalid-version": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That version number is not valid. Choose a positive version number for this module and try again.",
+        "zh-HK": "這個版本號碼無效。請為該科目選擇有效的正數版本號碼，然後再試。",
+        "zh-CN": "这个版本号无效。请为该科目选择有效的正整数版本号，然后再试。"
+      }
+    },
+    "io-error": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "A file could not be read or saved right now. Check that it is not open in another app and that folder permissions allow saving, then try again.",
+        "zh-HK": "暫時未能讀取或儲存檔案。請確認檔案未在其他程式開啟，且資料夾具備寫入權限，然後再試。",
+        "zh-CN": "暂时无法读取或保存文件。请确认文件未在其他程序中打开，且文件夹具备写入权限，然后再试。"
+      }
+    },
+    "legacy-doc": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Legacy .doc files are not supported. Open the file in Word, save it as .docx, and try again.",
+        "zh-HK": "不支援舊版 .doc 檔案。請先在 Word 開啟並另存為 .docx，然後再試。",
+        "zh-CN": "不支持旧版 .doc 文件。请先在 Word 中打开并另存为 .docx，然后再试。"
+      }
+    },
+    "missing-manuscript": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "No saved draft exists yet for this essay. Draft and save at least one section first.",
+        "zh-HK": "這篇文章尚未有已儲存的草稿。請先撰寫並儲存最少一個段落。",
+        "zh-CN": "这篇文章尚无已保存的草稿。请先撰写并保存至少一个段落。"
+      }
+    },
+    "missing-or-unparseable-references": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "No readable reference list could be parsed for conversion. Check that the References section is included and formatted clearly, then try again.",
+        "zh-HK": "未能解析可讀取的參考文獻列表以進行轉換。請確認草稿包含格式清晰的參考文獻部分，然後再試。",
+        "zh-CN": "未能解析可读取的参考文献列表以进行转换。请确认草稿包含格式清晰的参考文献部分，然后再试。"
+      }
+    },
+    "missing-sequence": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "No saved essay project exists for that ID yet. Create or resume an essay project first.",
+        "zh-HK": "找不到這個編號的已儲存文章專案。請先建立或繼續一篇現有文章。",
+        "zh-CN": "找不到这个编号的已保存文章项目。请先创建或继续一篇现有文章。"
+      }
+    },
+    "missing-version": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "One of the requested essay versions does not exist or has no saved Word file yet. Check the available versions and try again.",
+        "zh-HK": "所選的文章版本不存在，或尚未有已儲存的 Word 檔案。請檢查現有版本後再試。",
+        "zh-CN": "所选的文章版本不存在，或尚无已保存的 Word 文件。请检查现有版本后再试。"
+      }
+    },
+    "mixed-source-style": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "Mixed referencing styles were detected in this document. Standardise the draft into one consistent source style before converting.",
+        "zh-HK": "偵測到這份文件混用了多種參考文獻格式。請先將整份草稿統一為單一格式，再進行轉換。",
+        "zh-CN": "检测到这份文件混用了多种参考文献格式。请先将整份草稿统一为单一格式，再进行转换。"
+      }
+    },
+    "module-archived": {
+      "category": "archived",
+      "retryable": false,
+      "messages": {
+        "en": "This module is archived and protected from edits. Unarchive the module or reopen it to start a new version.",
+        "zh-HK": "這個科目已經封存，目前為唯讀狀態。如需修改，請先取消封存，或重新開啟並建立新版本。",
+        "zh-CN": "这个科目已经归档，当前为只读状态。如需修改，请先取消归档，或重新打开并创建新版本。"
+      }
+    },
+    "not-archived": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Active essays cannot be moved to Trash directly. Archive this essay first if you want to remove it.",
+        "zh-HK": "進行中的文章不可直接移到垃圾桶。如需移除，請先封存這篇文章。",
+        "zh-CN": "进行中的文章不可直接移到废纸篓。如需移除，请先归档这篇文章。"
+      }
+    },
+    "not-found": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That essay, section, or file could not be found. Check the name or refresh your list and try again.",
+        "zh-HK": "找不到該文章、段落或檔案。請檢查名稱或重新整理列表後再試。",
+        "zh-CN": "找不到该文章、段落或文件。请检查名称或刷新列表后再试。"
+      }
+    },
+    "plan-approval-required": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Your assignment summary and section plan need your approval before continuing. Review the plan and approve it first.",
+        "zh-HK": "繼續之前，需要先確認功課摘要和段落論點計劃。請先檢視並批准計劃。",
+        "zh-CN": "继续之前，需要先确认作业摘要和段落论点计划。请先查看并批准计划。"
+      }
+    },
+    "repo-not-save": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Files cannot be saved inside the application code folder. Choose your normal essay folder instead.",
+        "zh-HK": "檔案不可儲存在應用程式程式碼資料夾內。請改用日常文章資料夾。",
+        "zh-CN": "文件不可保存在应用程序代码文件夹内。请改用日常文章文件夹。"
+      }
+    },
+    "repo-write-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Files cannot be saved inside the application folder. Use your normal essay folder outside the application directory.",
+        "zh-HK": "檔案不可儲存在應用程式資料夾內。請改用應用程式目錄以外的日常文章資料夾。",
+        "zh-CN": "文件不可保存在应用程序文件夹内。请改用应用程序目录以外的日常文章文件夹。"
+      }
+    },
+    "review-stale-draft": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "The draft changed after it was inspected for review. Inspect the latest saved draft again before recording the review outcome.",
+        "zh-HK": "草稿在檢視審查之後已有變動。請先重新檢視最新儲存的草稿，再記錄審查結果。",
+        "zh-CN": "草稿在检查审查之后已有变动。请先重新检查最新保存的草稿，再记录审查结果。"
+      }
+    },
+    "reviewer-seat-required": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Independent review runs only on the separate read-only reviewer connection. Switch to the reviewer connection to review this draft.",
+        "zh-HK": "獨立審查只可在專用的唯讀審查連線執行。請切換至審查連線以審查這份草稿。",
+        "zh-CN": "独立审查只能在专用的只读审查连接上执行。请切换至审查连接以审查这份草稿。"
+      }
+    },
+    "rubric-numeric-score-forbidden": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Review feedback must stay qualitative without numeric marks or predicted grades. Rewrite the feedback in plain rubric language and try again.",
+        "zh-HK": "審查回饋必須保持質性評語，不可包含分數或預測等級。請改用清楚的評分標準語句重寫後再試。",
+        "zh-CN": "审查反馈必须保持定性评语，不可包含分数或预测等级。请改用清晰的评分标准表述重写后再试。"
+      }
+    },
+    "same-file-overwrite": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "The original Word file will not be overwritten in place. Choose a different output filename for the converted copy.",
+        "zh-HK": "系統不會直接覆蓋原本的 Word 檔案。請為轉換後的副本選擇不同的檔名。",
+        "zh-CN": "系统不会直接覆盖原始 Word 文件。请为转换后的副本选择不同的文件名。"
+      }
+    },
+    "same-source-and-target-style": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "The source and target referencing styles are already the same. Choose a different target style to convert into.",
+        "zh-HK": "原本的格式與目標格式已經相同。請選擇另一個目標格式進行轉換。",
+        "zh-CN": "原始格式与目标格式已经相同。请选择另一个目标格式进行转换。"
+      }
+    },
+    "same-version": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "Choose two different essay versions to compare.",
+        "zh-HK": "請選擇兩個不同的文章版本來比較。",
+        "zh-CN": "请选择两个不同的文章版本进行比较。"
+      }
+    },
+    "stale-draft": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "The draft was updated since you opened it. Refresh the Draft view and reapply your sentence edit.",
+        "zh-HK": "你開啟之後，這份草稿已有更新。請重新整理草稿頁面，再套用你的句子修改。",
+        "zh-CN": "在你打开之后，这份草稿已有更新。请刷新草稿页面，再重新应用你的句子修改。"
+      }
+    },
+    "stale-trash-state": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "Saved data for this archived essay changed before removal could finish. Refresh the view and review the essay before trying again.",
+        "zh-HK": "移除完成前，這篇已封存文章的資料已有變動。請先重新整理並再次確認後再試。",
+        "zh-CN": "移除完成前，这篇已归档文章的数据已有变动。请先刷新并再次确认后再试。"
+      }
+    },
+    "storage-error": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "Your essay record could not be updated right now. Wait a moment and try again, or pack a support zip if it keeps happening.",
+        "zh-HK": "暫時未能更新文章紀錄。請稍等片刻再試，如問題持續可匯出支援壓縮檔。",
+        "zh-CN": "暂时无法更新文章记录。请稍等片刻再试，如问题持续可导出支持压缩包。"
+      }
+    },
+    "student-approval-required": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Independent review passed, but you have not approved this draft for final Word export yet. Review the draft and approve it first.",
+        "zh-HK": "草稿已通過獨立審查，但你尚未批准匯出最終 Word 檔案。請先檢視並批准這份草稿。",
+        "zh-CN": "草稿已通过独立审查，但你尚未批准导出最终 Word 文件。请先查看并批准这份草稿。"
+      }
+    },
+    "symlink-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "For safety, linked folders or shortcuts cannot be used here. Move or copy the file into a regular folder and try again.",
+        "zh-HK": "基於安全考量，這裡不可使用捷徑或連結資料夾。請將檔案移至或複製到一般資料夾後再試。",
+        "zh-CN": "出于安全考虑，这里不可使用快捷方式或符号链接文件夹。请将文件移动或复制到常规文件夹后再试。"
+      }
+    },
+    "text-boxes-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains text boxes that cannot be converted safely. Move that text into regular paragraphs in Word and try again.",
+        "zh-HK": "這份 Word 檔案包含文字方塊，無法安全自動轉換。請先在 Word 將文字移回一般段落，然後再試。",
+        "zh-CN": "这份 Word 文件包含文本框，无法安全自动转换。请先在 Word 中将文字移回常规段落，然后再试。"
+      }
+    },
+    "tracked-changes-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains active Track Changes that cannot be preserved safely during conversion. Accept or reject all changes in Word and try again.",
+        "zh-HK": "這份 Word 檔案仍有未處理的「追蹤修訂」，轉換格式時無法安全保留。請先在 Word 接受或拒絕所有修訂，然後再試。",
+        "zh-CN": "这份 Word 文件仍有未处理的「修订」，转换格式时无法安全保留。请先在 Word 中接受或拒绝所有修订，然后再试。"
+      }
+    },
+    "tx-missing": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "That preview is no longer waiting to be confirmed. Create a fresh preview first, then confirm or cancel it.",
+        "zh-HK": "該預覽已失效或不再等待確認。請先重新產生預覽，再選擇確認或取消。",
+        "zh-CN": "该预览已失效或不再等待确认。请先重新生成预览，再选择确认或取消。"
+      }
+    },
+    "tx-stale": {
+      "category": "stale",
+      "retryable": true,
+      "messages": {
+        "en": "The underlying essay data changed after this preview was created. Generate a fresh preview against the latest draft before confirming.",
+        "zh-HK": "建立這個預覽之後，文章資料已有變動。請先根據最新草稿重新產生預覽，然後再確認。",
+        "zh-CN": "创建这个预览之后，文章数据已有变动。请先根据最新草稿重新生成预览，然后再确认。"
+      }
+    },
+    "unarchive": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "That module is not currently archived, so no restore is needed.",
+        "zh-HK": "這個科目目前並未封存，無須取消封存。",
+        "zh-CN": "这个科目当前并未归档，无需取消归档。"
+      }
+    },
+    "unarchive-failed": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "The archived module could not be restored right now. Check the module code and try again.",
+        "zh-HK": "暫時未能還原這個已封存科目。請檢查科目編號後再試一次。",
+        "zh-CN": "暂时无法恢复这个已归档科目。请检查科目编号后再试一次。"
+      }
+    },
+    "unexpected-error": {
+      "category": "internal",
+      "retryable": true,
+      "messages": {
+        "en": "Something unexpected happened on that step. Try again, or pack a support zip if the problem continues.",
+        "zh-HK": "執行這個步驟時發生了未預期的錯誤。請再試一次，如問題持續請匯出支援壓縮檔。",
+        "zh-CN": "执行这个步骤时发生了意外错误。请再试一次，如问题持续请导出支持压缩包。"
+      }
+    },
+    "unknown-action": {
+      "category": "validation",
+      "retryable": false,
+      "messages": {
+        "en": "That action is not supported here. Choose one of the supported options and try again.",
+        "zh-HK": "這裡不支援該操作。請選擇其中一個支援的選項後再試。",
+        "zh-CN": "这里不支持该操作。请选择其中一个支持的选项后再试。"
+      }
+    },
+    "unknown-tool": {
+      "category": "validation",
+      "retryable": false,
+      "messages": {
+        "en": "That feature is not available on this connection. Use one of the available Essay Writer options instead.",
+        "zh-HK": "這個連線未提供該功能。請改用其他可用的 Essay Writer 功能。",
+        "zh-CN": "当前连接未提供该功能。请改用其他可用的 Essay Writer 功能。"
+      }
+    },
+    "unreviewed-manuscript": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "This draft has changed or has not passed independent review yet. Run independent review on the latest saved draft first.",
+        "zh-HK": "這份草稿已有修改或尚未通過獨立審查。請先對最新儲存的草稿執行獨立審查。",
+        "zh-CN": "这份草稿已有修改或尚未通过独立审查。请先对最新保存的草稿执行独立审查。"
+      }
+    },
+    "unsafe-xml": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word document contains disallowed XML declarations and was refused for safety. Save a clean .docx copy in Word and try again.",
+        "zh-HK": "這份 Word 檔案包含不允許的 XML 宣告，基於安全理由已拒絕讀取。請在 Word 另存為乾淨的 .docx 檔案後再試。",
+        "zh-CN": "这份 Word 文件包含不允许的 XML 声明，出于安全原因已拒绝读取。请在 Word 中另存为干净的 .docx 文件后再试。"
+      }
+    },
+    "unsupported-style": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "That referencing style is not supported for this action. Choose one of the supported styles and try again.",
+        "zh-HK": "這個操作暫不支援該參考文獻格式。請選擇其中一種支援的格式後再試。",
+        "zh-CN": "该操作暂不支持这种参考文献格式。请选择其中一种支持的格式后再试。"
+      }
+    },
+    "version-archived-readonly": {
+      "category": "archived",
+      "retryable": false,
+      "messages": {
+        "en": "This completed essay version is archived and read-only. Start a new version or upload an edited Word file to make changes.",
+        "zh-HK": "這個已完成的文章版本已封存並設為唯讀。如需修改，請建立新版本或上載已編輯的 Word 檔案。",
+        "zh-CN": "这个已完成的文章版本已归档并设为只读。如需修改，请创建新版本或上传已编辑的 Word 文件。"
+      }
+    },
+    "voice-profile": {
+      "category": "validation",
+      "retryable": true,
+      "messages": {
+        "en": "Your writing voice settings or sample could not be saved. Provide a valid writing sample or choose a voice preset and try again.",
+        "zh-HK": "未能儲存你的寫作風格設定或範本。請提供有效的文章範本或選擇預設風格後再試。",
+        "zh-CN": "无法保存你的写作风格设置或样本。请提供有效的文章样本或选择预设风格后再试。"
+      }
+    },
+    "word-render-failed": {
+      "category": "io",
+      "retryable": true,
+      "messages": {
+        "en": "The final Word files could not be generated right now. Check your draft formatting and verified sources, then try compiling again.",
+        "zh-HK": "暫時未能產生最終 Word 檔案。請檢查草稿格式及已驗證來源，然後再試一次匯出。",
+        "zh-CN": "暂时无法生成最终 Word 文件。请检查草稿格式及已验证来源，然后再试一次导出。"
+      }
+    },
+    "writer-seat-only": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "The reviewer connection is read-only and cannot edit or compile essays. Switch back to the writer connection to make changes.",
+        "zh-HK": "審查連線為唯讀模式，無法編輯或匯出文章。請切換回寫作連線以進行修改。",
+        "zh-CN": "审查连接为只读模式，无法编辑或导出文章。请切换回写作连接以进行修改。"
+      }
+    },
+    "writing-sheet-required": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "Complete the short Writing Sheet in your own words, or record an explicit skip, before starting to draft.",
+        "zh-HK": "開始起草前，請先用自己的文字填寫簡短的寫作筆記紙，或明確選擇跳過。",
+        "zh-CN": "开始起草前，请先用自己的话填写简短的写作笔记纸，或明确选择跳过。"
+      }
+    },
+    "zip-bounds-exceeded": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "This Word archive exceeds safe size or structure limits and could not be opened. Re-save a clean copy in Word and try again.",
+        "zh-HK": "這份 Word 檔案結構超出安全掃描限制，無法開啟。請在 Word 另存為乾淨副本後再試。",
+        "zh-CN": "这份 Word 文件结构超出安全扫描限制，无法打开。请在 Word 中另存为干净副本后再试。"
+      }
+    }
+  }
+}
