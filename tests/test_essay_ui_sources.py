@@ -3728,46 +3728,7 @@ function runScenario(canMessage) {
     )
 
 
-def test_compiled_sources_html_tab2_sources_wave2b(tmp_path: Path) -> None:
-    import shutil
-    import subprocess
-
-    from essay_ui import load_sources_html
-
-    html = load_sources_html(env={})
-    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
-    assert style_match is not None
-    css = style_match.group(1)
-
-    for required_css in (
-        ".segmented-control",
-        ".copy-list-btn",
-        ".source-row",
-        ".source-ref-block",
-        "text-indent:-24px",
-        ".proof-popover-failed",
-    ):
-        assert required_css in css, f"Missing Tab 2 Wave 2B CSS: {required_css}"
-    assert re.search(r"@media\s*\(max-width:\s*479px\)", css) is not None
-
-    for removed_css in (
-        ".source-card{",
-        ".pill-cited{",
-        ".pill-planned{",
-        ".pill-unused{",
-        ".card-disclosures{",
-    ):
-        assert removed_css not in css, f"Removed legacy Tab 2 CSS still present: {removed_css}"
-
-    node_bin = shutil.which("node")
-    if node_bin is None:
-        return
-    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
-    assert script_match is not None
-    bundle_js = tmp_path / "tab2_sources_bundle.js"
-    bundle_js.write_text(script_match.group(1), encoding="utf-8")
-
-    harness = r"""
+_VM_DOM_SHELL_JS = r"""
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
@@ -3886,6 +3847,7 @@ for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tab
 const docListeners = new Map();
 const doc = {
   documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  visibilityState: "visible",
   createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
   getElementById: (id) => byId.get(id) || null,
   querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
@@ -3895,7 +3857,51 @@ const doc = {
   dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
 };
 activeDoc = doc;
+"""
 
+
+def test_compiled_sources_html_tab2_sources_wave2b(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    for required_css in (
+        ".segmented-control",
+        ".copy-list-btn",
+        ".source-row",
+        ".source-ref-block",
+        "text-indent:-24px",
+        ".proof-popover-failed",
+    ):
+        assert required_css in css, f"Missing Tab 2 Wave 2B CSS: {required_css}"
+    assert re.search(r"@media\s*\(max-width:\s*479px\)", css) is not None
+
+    for removed_css in (
+        ".source-card{",
+        ".pill-cited{",
+        ".pill-planned{",
+        ".pill-unused{",
+        ".card-disclosures{",
+    ):
+        assert removed_css not in css, f"Removed legacy Tab 2 CSS still present: {removed_css}"
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "tab2_sources_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = (
+        _VM_DOM_SHELL_JS
+        + r"""
 const winListeners = new Map();
 const copiedTexts = [];
 const win = {
@@ -4053,6 +4059,7 @@ const waitFor = async (pred, label) => {
   assert.equal(filterRow.querySelector(".copy-list-btn").textContent.includes("Copied"), false);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
+    )
     proc = subprocess.run(
         [node_bin, "-e", harness, str(bundle_js)],
         capture_output=True,
@@ -4079,129 +4086,9 @@ def test_compiled_sources_html_live_polling_guards_and_backoff(tmp_path: Path) -
     bundle_js = tmp_path / "live_poll_bundle.js"
     bundle_js.write_text(script_match.group(1), encoding="utf-8")
 
-    harness = r"""
-const assert = require("node:assert/strict");
-const vm = require("node:vm");
-const fs = require("node:fs");
-const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
-let activeDoc = null;
-
-class NodeBase {
-  constructor(tag, text = "") {
-    this.nodeType = tag === "#text" ? 3 : 1;
-    this.tagName = tag.toUpperCase();
-    this.className = "";
-    this.id = "";
-    this._text = text;
-    this.children = [];
-    this.parentNode = null;
-    this.attrs = new Map();
-    this.dataset = {};
-    this.listeners = new Map();
-    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
-    this.hidden = false;
-    this.disabled = false;
-    this.tabIndex = 0;
-    this.type = "";
-    this.value = "";
-    this.title = "";
-    this.open = false;
-    this.selected = false;
-    this.checked = false;
-    this.classList = {
-      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
-      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
-      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
-      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-    };
-  }
-  get childNodes() { return this.children; }
-  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
-  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
-  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
-  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
-  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
-  hasAttribute(k) { return this.attrs.has(k); }
-  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
-  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
-  removeEventListener() {}
-  dispatch(t, ev = {}) {
-    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
-    let cur = this;
-    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
-    return event;
-  }
-  focus() { if (activeDoc) activeDoc.activeElement = this; }
-  click() { this.dispatch("click"); }
-  scrollIntoView() {}
-  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
-  matches(sel) {
-    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
-    if (!parts || parts.length === 0) return false;
-    for (const part of parts) {
-      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
-      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
-      else if (part.startsWith("[")) {
-        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
-        if (!m) return false;
-        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
-        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
-      } else { if (this.tagName !== part.toUpperCase()) return false; }
-    }
-    return true;
-  }
-  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-}
-
-const byId = new Map();
-const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
-const rootEl = new NodeBase("html"); rootEl.lang = "en";
-const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
-const labelProject = new NodeBase("label");
-const projectSelect = makeEl("project-select", "select");
-const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
-const versionPickerBtn = makeEl("version-picker-btn", "button");
-const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
-versionPickerWrap.appendChild(versionPickerBtn);
-versionPickerWrap.appendChild(versionPopover);
-const refreshBtn = makeEl("refresh-btn", "button");
-const tabRow = makeEl("tab-row", "div");
-const makeTab = (id) => {
-  const b = makeEl(id, "button");
-  const s = new NodeBase("span"); s.className = "tab-label-short";
-  const f = new NodeBase("span"); f.className = "tab-label-full";
-  b.appendChild(s); b.appendChild(f);
-  return b;
-};
-const tabProgress = makeTab("tab-progress");
-const tabSources = makeTab("tab-sources");
-const tabWritingSheet = makeTab("tab-writing-sheet");
-const tabDraft = makeTab("tab-draft");
-const filterRow = makeEl("filter-row", "nav");
-const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
-const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
-const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
-const content = makeEl("content", "main");
-const srLive = makeEl("sr-live", "div");
-for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
-
-const docListeners = new Map();
-const doc = {
-  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
-  visibilityState: "visible",
-  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
-  getElementById: (id) => byId.get(id) || null,
-  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
-  querySelectorAll: (s) => rootEl.querySelectorAll(s),
-  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
-  removeEventListener: () => {},
-  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
-};
-activeDoc = doc;
-
+    harness = (
+        _VM_DOM_SHELL_JS
+        + r"""
 let nextTimerId = 1;
 const scheduledTimers = new Map();
 const fakeSetTimeout = (fn, ms = 0) => {
@@ -4230,6 +4117,7 @@ let failNextPoll = false;
 let currentPhase = "VERIFY_AND_REVISE";
 let currentReadOnly = false;
 let currentDraftNum = 1;
+let currentSourceTitle = "Urban Heat Mitigation";
 
 const buildPayload = () => ({
   schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
@@ -4238,7 +4126,15 @@ const buildPayload = () => ({
     { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: currentPhase, version_archived: currentReadOnly, status_label: currentReadOnly ? "Archived" : "Current", read_only: currentReadOnly },
   ],
   counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
-  sources: [],
+  sources: [
+    {
+      source_id: "S1", status: "cited", retracted: false, missing_pdf: false,
+      title: currentSourceTitle, short_citation: "Smith (2024)", journal: "Urban Studies",
+      formatted_reference: "Smith, A. (2024) Urban Studies.", key_findings: [],
+      draft_citations: [], draft_sections: [], planned_claims: [], review_notes: [],
+      verification_status: "reviewed_supported", quotes: [], printed_pages: [],
+    },
+  ],
   activity: {
     schema_version: 1, ui_language: "en", latest_draft_number: currentDraftNum, review_round_count: 0,
     roles: [
@@ -4255,14 +4151,35 @@ const buildPayload = () => ({
   },
 });
 
+const draftPayload = {
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  referencing_style: "harvard_ctr", phase: "VERIFY_AND_REVISE", read_only: false, draft_version: "v1",
+  total_word_count: 20, selected_section_id: "sec-1", selected_section_word_count: 20,
+  review_state: "clear", draft_approved_for_compile: false, total_note_count: 0, reviewer_note_count: 0, decision_note_count: 0,
+  filter_mode: "section", query: "", truncated: false, advisories: [],
+  sections: [{ section_id: "sec-1", index: 1, heading: "Intro", heading_subtitle: "", word_count: 20, note_count: 0, drafted: true }],
+  paragraphs: [{
+    section_id: "sec-1", section_index: 1, section_heading: "Intro", paragraph_index: 1,
+    sentences: [{
+      section_id: "sec-1", section_index: 1, section_heading: "Intro", sentence_id: "s1",
+      paragraph_index: 1, sentence_index: 1, prose_text: "Urban trees cool streets.",
+      display_text: "Urban trees cool streets.", citation_summary: "", citations: [], origin: "writer", notes: [],
+    }],
+  }],
+};
+
 const hostWin = {
   postMessage: (msg) => {
     if (msg && msg.method === "ui/initialize") {
       setImmediate(() => deliverMessage({
         jsonrpc: "2.0", id: msg.id,
-        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: {}, hostContext: { locale: "en", theme: "light" } },
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {} }, hostContext: { locale: "en", theme: "light" } },
       }));
     } else if (msg && msg.method === "tools/call") {
+      if (msg.params.name === "essay_ui_draft_state") {
+        setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: { isError: false, content: [], structuredContent: draftPayload } }));
+        return;
+      }
       pollCalls += 1;
       const resp = failNextPoll
         ? { isError: true, content: [] }
@@ -4301,6 +4218,36 @@ const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)))
   assert.equal(pollCalls, initialCalls + 1, "poll fired after 5s");
   assert.equal(content.querySelector(".flow-stage"), stageBeforeNoop, "unchanged fingerprint must not re-render DOM");
 
+  tabSources.click();
+  await flushMicro();
+  assert.ok(content.textContent.includes("Urban Heat Mitigation"));
+  currentSourceTitle = "Updated Urban Cooling Findings";
+  const sourceUpdateTimer = findPollTimer();
+  scheduledTimers.delete(sourceUpdateTimer.id);
+  sourceUpdateTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 2, "poll fired for source change");
+  assert.ok(content.textContent.includes("Updated Urban Cooling Findings"), "complete fingerprint detects changes in sources[]");
+
+  tabDraft.click();
+  await flushMicro();
+  await flushMicro();
+  const sentEl = content.querySelector(".draft-sent-inline");
+  assert.ok(sentEl !== null, "draft sentence rendered");
+  sentEl.click();
+  await flushMicro();
+  assert.ok(content.querySelector(".draft-ask-drawer") !== null, "draftAskOpen drawer opened");
+  const askGuardTimer = findPollTimer();
+  assert.ok(askGuardTimer !== null);
+  scheduledTimers.delete(askGuardTimer.id);
+  askGuardTimer.fn();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 2, "poll skipped while draftAskOpen drawer is open");
+  doc.dispatch("keydown", { key: "Escape" });
+  tabProgress.click();
+  await flushMicro();
+
   versionPickerBtn.click();
   assert.equal(versionPopover.hidden, false);
   const guardedTimer = findPollTimer();
@@ -4308,7 +4255,7 @@ const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)))
   scheduledTimers.delete(guardedTimer.id);
   guardedTimer.fn();
   await flushMicro();
-  assert.equal(pollCalls, initialCalls + 1, "poll skipped while version popover is open");
+  assert.equal(pollCalls, initialCalls + 2, "poll skipped while version popover is open");
   doc.dispatch("keydown", { key: "Escape" });
 
   failNextPoll = true;
@@ -4352,6 +4299,7 @@ const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)))
   assert.equal(findPollTimer(), null, "pagehide cleans up polling");
 })().catch((err) => { console.error(err); process.exit(1); });
 """
+    )
     proc = subprocess.run(
         [node_bin, "-e", harness, str(bundle_js)],
         capture_output=True,

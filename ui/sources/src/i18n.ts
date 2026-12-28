@@ -81,7 +81,6 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "version.compareRun": ["Compare", "開始比較", "开始比较"],
   "version.compareFrom": ["From version", "來源版本", "来源版本"],
   "version.compareTo": ["To version", "目標版本", "目标版本"],
-  "version.today": ["today", "今天", "今天"],
 
   "project.archiveInstead": ["Archive instead", "改為封存", "改为归档"],
   "project.deletePermanently": ["Delete permanently", "永久刪除", "永久删除"],

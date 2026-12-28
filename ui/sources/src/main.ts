@@ -78,6 +78,7 @@ import {
   buildFlowGraphView,
   buildProgressViewBar,
   buildTimelineView,
+  el,
   formatTimelineClock,
 } from "./progress_views";
 import {
@@ -1929,21 +1930,6 @@ function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
     pair.appendChild(backing);
   }
   return pair;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
 }
 
 function setNotice(message: string | null, kind: "warn" | "error" | "ok" = "warn"): void {
@@ -5674,60 +5660,7 @@ function render(): void {
 }
 
 function computePayloadFingerprint(payload: SourcesViewPayload): string {
-  const act = payload.activity;
-  const projectsKey = payload.projects
-    .map((p) => `${p.essay_id}:${p.phase}:${p.read_only ? 1 : 0}:${p.version_archived ? 1 : 0}`)
-    .join(",");
-  const actKey = act
-    ? [
-        act.latest_draft_number ?? "",
-        act.review_round_count,
-        act.empty_reason ?? "",
-        act.readiness.is_ready ? 1 : 0,
-        act.readiness.status_label,
-        act.readiness.deliverables.length,
-        act.roles.map((r) => `${r.role_id}:${r.status_label}:${r.tone}:${r.step_count}`).join(","),
-        act.flow_edges
-          .map((e) => `${e.edge_id}:${e.active ? 1 : 0}:${e.label}:${e.tone}:${e.event_ids.length}`)
-          .join(","),
-        act.events
-          .map(
-            (ev) =>
-              `${ev.event_id}:${ev.kind}:${ev.timestamp}:${ev.status_label}:${ev.tone}:${ev.draft_is_current ? 1 : 0}:${ev.requested_changes.length}`,
-          )
-          .join(","),
-        act.decision_checks
-          ? [
-              act.decision_checks.papers_ranked ?? "",
-              act.decision_checks.verified_pdf_count,
-              act.decision_checks.cited_count,
-              act.decision_checks.quote_count,
-              act.decision_checks.plan_check?.issue_count ?? "",
-              act.decision_checks.claim_check?.issue_count ?? "",
-              act.decision_checks.pdf_page_check?.issue_count ?? "",
-            ].join(":")
-          : "",
-      ].join("#")
-    : "";
-  return [
-    payload.active_essay_id ?? "",
-    payload.phase,
-    payload.read_only ? 1 : 0,
-    payload.ui_language,
-    payload.essay_title,
-    payload.essay_question,
-    payload.referencing_style,
-    payload.review_passed === null ? "" : payload.review_passed ? 1 : 0,
-    payload.review_is_current ? 1 : 0,
-    payload.manuscript_revision ?? "",
-    payload.manuscript_sha_short,
-    payload.review_sha_short,
-    payload.can_trash_archived ? 1 : 0,
-    payload.trash_state_sha256,
-    `${payload.counts.total}:${payload.counts.cited}:${payload.counts.planned}:${payload.counts.unused}:${payload.counts.retracted}:${payload.counts.missing_pdf}`,
-    projectsKey,
-    actKey,
-  ].join("|");
+  return JSON.stringify(payload);
 }
 
 function isLivePollEligible(): boolean {
@@ -5750,9 +5683,16 @@ function isLivePollBlockedByInteraction(): boolean {
   return (
     isLoading ||
     trashInFlight ||
+    chatHandoffInFlight ||
     wsBusy ||
+    wsLoading ||
+    wsSaveState === "saving" ||
     draftEditMode ||
     draftSaving ||
+    draftSending ||
+    draftLoading ||
+    draftDiscardConfirmOpen ||
+    draftAskOpen ||
     isActivelyTypingInContent() ||
     versionPopoverOpen ||
     wsWordMenuOpen ||
