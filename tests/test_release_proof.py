@@ -79,8 +79,8 @@ def _pinned_runner_lines(workflow: str) -> list[str]:
 
 def test_release_job_runs_on_the_pinned_runner_image() -> None:
     release = _read(RELEASE)
-    job = _job(release, "release")
-    assert f"runs-on: {PINNED_RUNNER}" in job
+    for name in ("build", "test-sdist", "release-acceptance", "ui-browser", "release"):
+        assert f"runs-on: {PINNED_RUNNER}" in _job(release, name), name
     # ubuntu-latest floats to a new image without a review.
     assert "ubuntu-latest" not in _pinned_runner_lines(release)
 
@@ -240,19 +240,163 @@ def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks() -> None:
 
 
 def test_release_wheel_smoke_checks_dsh_launcher() -> None:
-    job = _job(_read(RELEASE), "release")
-    smoke = _step(job, "Test the wheel and run the full suite from the sdist")
+    job = _job(_read(RELEASE), "build")
+    smoke = _step(
+        job,
+        "Verify wheel contents, sdist tracked files, and sdist->wheel reproducibility",
+    )
     assert '"install/dsh_plugin/assets/launcher.mjs"' in smoke
 
 
 def test_release_sdist_pytest_runs_in_parallel_without_weakening_proof() -> None:
     release = _read(RELEASE)
-    job = _job(release, "release")
-    smoke = _step(job, "Test the wheel and run the full suite from the sdist")
-    assert "python -m pytest -q -n 4 --dist=worksteal" in smoke
+    build_job = _job(release, "build")
+    sdist_job = _job(release, "test-sdist")
+    release_job = _job(release, "release")
+    sdist_step = _step(sdist_job, "Run pytest shard from extracted sdist")
+    assert "python -m pytest -q -n 4 --dist=worksteal" in sdist_step
     assert "ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS" not in release
-    assert 'python-version: "3.12.13"' in job
-    assert "python tools/reproducible_build.py --outdir dist" in job
+    assert 'python-version: "3.12.13"' in build_job
+    assert 'python-version: "3.12.13"' in sdist_job
+    assert 'python-version: "3.12.13"' in release_job
+    assert "python tools/reproducible_build.py --outdir dist" in build_job
+    assert "python tools/reproducible_build.py --outdir dist" in release_job
+
+
+def _needs_list(job: str) -> list[str]:
+    match = re.search(r"(?m)^    needs:\s*(\[[^\]]+\]|\S+)\s*$", job)
+    assert match, "missing needs:"
+    raw = match.group(1).strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        return [item.strip() for item in raw[1:-1].split(",") if item.strip()]
+    return [raw]
+
+
+def test_release_workflow_parallel_architecture_and_least_privilege() -> None:
+    release = _read(RELEASE)
+    assert re.search(r"(?m)^permissions:\n  contents: read$", release)
+
+    readonly_jobs = ("build", "test-sdist", "release-acceptance", "ui-browser")
+    for name in readonly_jobs:
+        job = _job(release, name)
+        header = job.split("    steps:", 1)[0]
+        assert f"runs-on: {PINNED_RUNNER}" in header, name
+        assert re.search(r"(?m)^    permissions:\n      contents: read$", header), name
+        assert ": write" not in header, f"write permission in read-only job {name}"
+        assert "id-token:" not in header, f"id-token permission in read-only job {name}"
+        assert "attestations:" not in header, f"attestations permission in read-only job {name}"
+
+    build_job = _job(release, "build")
+    build_header = build_job.split("    steps:", 1)[0]
+    for output_key in ("tag_commit", "is_prerelease", "sha256sums_sha256"):
+        assert f"      {output_key}:" in build_header, output_key
+    assert "cache: pip" not in build_job
+    verify_tag = _step(build_job, "Verify the tag exists and was checked out")
+    assert "^[0-9a-f]{40}$" in verify_tag
+    assert "tag_commit=${head_commit}" in verify_tag
+    checksum_step = _step(build_job, "Emit SHA256SUMS digest")
+    assert "^[0-9a-f]{64}$" in checksum_step
+    assert "sha256sums_sha256=${digest}" in checksum_step
+    upload_step = _step(build_job, "Upload release artifacts")
+    assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in upload_step
+    assert "if-no-files-found: error" in upload_step
+
+    release_job = _job(release, "release")
+    assert _needs_list(release_job) == ["build", "test-sdist", "release-acceptance", "ui-browser"]
+    assert "actions/download-artifact" not in release_job
+    assert "cache: pip" not in release_job
+    release_verify_tag = _step(release_job, "Verify the tag exists and was checked out")
+    assert "BUILD_TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}" in release_verify_tag
+    assert "^[0-9a-f]{40}$" in release_verify_tag
+    assert 'if [ "${head_commit}" != "${BUILD_TAG_COMMIT}" ]; then' in release_verify_tag
+    compare_step = _step(release_job, "Verify rebuilt SHA256SUMS matches build job")
+    assert (
+        "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in compare_step
+    )
+    assert "^[0-9a-f]{64}$" in compare_step
+    assert "sha256sum dist/SHA256SUMS" in compare_step
+    assert 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then' in compare_step
+    assert _step_index(release_job, "Build twice and require identical hashes") < _step_index(
+        release_job, "Verify rebuilt SHA256SUMS matches build job"
+    )
+    assert _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job") < _step_index(
+        release_job, "Upload the build artifacts to the release"
+    )
+    assert _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job") < _step_index(
+        release_job, "Sign the build artifacts with Sigstore"
+    )
+
+
+def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> None:
+    release = _read(RELEASE)
+    for name in ("test-sdist", "release-acceptance", "ui-browser"):
+        job = _job(release, name)
+        assert _needs_list(job) == ["build"], name
+        checkout = _step(job, "Check out the tagged commit")
+        assert CHECKOUT_ACTION in checkout
+        assert "ref: ${{ needs.build.outputs.tag_commit }}" in checkout
+        assert "persist-credentials: false" in checkout
+        commit_check = _step(job, "Verify checked-out commit matches build")
+        assert "TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}" in commit_check
+        assert "^[0-9a-f]{40}$" in commit_check
+        assert 'if [ "${head_commit}" != "${TAG_COMMIT}" ]; then' in commit_check
+
+    sdist_job = _job(release, "test-sdist")
+    assert re.search(r"(?m)^\s*shard:\s*\[1,\s*2,\s*3,\s*4\]\s*$", sdist_job)
+    assert "fail-fast: false" in sdist_job
+    dl_step = _step(sdist_job, "Download release artifacts")
+    assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in dl_step
+    verify_step = _step(sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest")
+    assert "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in verify_step
+    assert "^[0-9a-f]{64}$" in verify_step
+    assert "(cd dist && sha256sum -c SHA256SUMS)" in verify_step
+    assert _step_index(sdist_job, "Download release artifacts") < _step_index(
+        sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest"
+    )
+    assert _step_index(
+        sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest"
+    ) < _step_index(sdist_job, "Install test tooling and wheel")
+    assert _step_index(sdist_job, "Install test tooling and wheel") < _step_index(
+        sdist_job, "Run pytest shard from extracted sdist"
+    )
+    sdist_run = _step(sdist_job, "Run pytest shard from extracted sdist")
+    assert 'GH_TOKEN: ""' in sdist_run
+    assert 'SHARD_TOTAL: "4"' in sdist_run
+    assert "selected 0 test files" in sdist_run
+    assert 'if [ "${#selected[@]}" -eq 0 ]; then' in sdist_run
+    assert 'python -m pytest -q -n 4 --dist=worksteal "${selected[@]}"' in sdist_run
+
+    accept_job = _job(release, "release-acceptance")
+    accept_dl = _step(accept_job, "Download release artifacts")
+    assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in accept_dl
+    accept_verify = _step(accept_job, "Verify downloaded artifacts against build SHA256SUMS digest")
+    assert (
+        "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in accept_verify
+    )
+    assert "^[0-9a-f]{64}$" in accept_verify
+    assert "(cd dist && sha256sum -c SHA256SUMS)" in accept_verify
+    assert _step_index(
+        accept_job, "Verify downloaded artifacts against build SHA256SUMS digest"
+    ) < _step_index(
+        accept_job, "Run release acceptance on built wheel, sdist, and desktop-compat.json"
+    )
+
+
+def test_release_workflow_pins_all_actions_and_blocks_run_interpolation() -> None:
+    release = _read(RELEASE)
+    uses_lines = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*(\S+)", release)
+    assert uses_lines
+    for action_ref in uses_lines:
+        assert re.search(r"@[0-9a-f]{40}$", action_ref), f"unpinned action: {action_ref}"
+
+    for job_name in ("build", "test-sdist", "release-acceptance", "ui-browser", "release"):
+        job = _job(release, job_name)
+        for step_name, step_text in _steps(job):
+            if "actions/checkout@" in step_text:
+                assert "persist-credentials: false" in step_text, f"{job_name}/{step_name}"
+            if "run:" in step_text:
+                run_block = step_text.split("run:", 1)[1]
+                assert "${{" not in run_block, f"unsafe interpolation in {job_name}/{step_name}"
 
 
 def test_publish_dsh_npm_workflow_is_shipped_in_manifest() -> None:

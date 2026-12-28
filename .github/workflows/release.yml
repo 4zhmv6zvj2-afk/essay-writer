@@ -11,9 +11,8 @@ on:
         required: true
         type: string
 
-# Read-only by default (Token-Permissions). The release job below opts in to
-# the three write permissions it needs, and only for workflow_dispatch, never
-# for pull requests.
+# Read-only by default (Token-Permissions). Only the final release job opts in
+# to the three write permissions it needs, and only for workflow_dispatch.
 permissions:
   contents: read
 
@@ -22,17 +21,19 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
-  release:
-    name: Test, build, sign, and attest release assets
+  build:
+    name: Build and verify reproducible artifacts
     # Pinned runner image, not ubuntu-latest: a floating image silently changes
     # the build environment and weakens the reproducible-build proof. The
     # reproduce workflow rebuilds on the same image.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    timeout-minutes: 15
+    outputs:
+      tag_commit: ${{ steps.verify_tag.outputs.tag_commit }}
+      is_prerelease: ${{ steps.verify_draft.outputs.is_prerelease }}
+      sha256sums_sha256: ${{ steps.checksum_digest.outputs.sha256sums_sha256 }}
     steps:
       - name: Check out the tagged tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -43,6 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify the tag exists and was checked out
+        id: verify_tag
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -61,6 +63,10 @@ jobs:
             echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
             exit 1
           fi
+          if ! printf '%s' "${head_commit}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Unexpected commit SHA format: ${head_commit}"
+            exit 1
+          fi
           default_branch="${DEFAULT_BRANCH}"
           default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
           if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
@@ -70,6 +76,7 @@ jobs:
             echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
             exit 1
           fi
+          echo "tag_commit=${head_commit}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare packaging files for tags cut before this workflow
         env:
@@ -114,10 +121,514 @@ jobs:
       - name: Verify the tag, the package version, and the changelog agree
         run: |
           set -euo pipefail
-          # pyproject.toml and CHANGELOG.md must name the same version, and the
-          # tag must match both. A tag cut from a tree whose changelog was not
-          # updated is a release the docs cannot describe, so it fails here
-          # before anything is built, signed, or uploaded.
+          python tools/check_release_version.py --tag "${TAG}"
+
+      - name: Verify the release is a draft
+        id: verify_draft
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "${TAG}" --json isDraft --jq '.isDraft')"
+          if [ "${is_draft}" != "true" ]; then
+            echo "::error::Release ${TAG} must be a draft before assets are built; publish it only after this workflow succeeds."
+            exit 1
+          fi
+          is_prerelease="$(gh release view "${TAG}" --json isPrerelease --jq '.isPrerelease')"
+          if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then
+            echo "::error::Could not determine isPrerelease for ${TAG} (got '${is_prerelease}')."
+            exit 1
+          fi
+          echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
+          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
+
+      - name: Build twice and require identical hashes
+        run: python tools/reproducible_build.py --outdir dist
+
+      - name: Generate desktop-compat.json
+        if: env.IS_PRERELEASE != 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/; found ${#wheels[@]}"
+            exit 1
+          fi
+          python tools/generate_desktop_compat.py \
+            --tag "${TAG}" \
+            --wheel "${wheels[0]}" \
+            --output dist/desktop-compat.json
+
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          if [ "${IS_PRERELEASE:-false}" != "true" ]; then
+            test -f desktop-compat.json
+            sha256sum *.whl *.tar.gz desktop-compat.json > SHA256SUMS
+          else
+            sha256sum *.whl *.tar.gz > SHA256SUMS
+          fi
+          sha256sum -c SHA256SUMS
+
+      - name: Verify wheel contents, sdist tracked files, and sdist->wheel reproducibility
+        run: |
+          set -euo pipefail
+          python -m pip install --no-deps dist/*.whl
+          (
+            cd "$RUNNER_TEMP"
+            python - <<'PY'
+          import pathlib
+
+          import essay_writer
+          from essay_writer.runtime_data import tip_sheet_text
+          from essay_writer.citations.referencing_guide import read_handbook
+
+          package = pathlib.Path(essay_writer.__file__).parent
+          for name in (
+              "FIRST-RUN.txt",
+              "_vendor/VENDOR.json",
+              "runtime/mcp.config.json",
+              "runtime/mid-status.md",
+              "runtime/referencing-harvard.md",
+              "install/dsh_plugin/assets/host.mjs",
+              "install/dsh_plugin/assets/client.cjs",
+              "install/dsh_plugin/assets/icon.svg",
+              "install/dsh_plugin/assets/launcher.mjs",
+          ):
+              assert (package / name).is_file(), f"wheel is missing {name}"
+          assert "start:" in tip_sheet_text()
+          checked = read_handbook()
+          assert checked["checked"] is True, checked
+          print("wheel import ok:", essay_writer.__version__, package)
+          PY
+          )
+          mkdir -p "$RUNNER_TEMP/sdist"
+          tar xzf "$GITHUB_WORKSPACE"/dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json tests/snapshots/mcp_schemas.json .gitignore; do
+            test -e "$RUNNER_TEMP/sdist/$required" || { echo "the sdist is missing $required"; exit 1; }
+          done
+          missing=0
+          while IFS= read -r -d '' path; do
+            if [ ! -e "$RUNNER_TEMP/sdist/$path" ]; then
+              echo "::error::the sdist is missing tracked file $path"
+              missing=$((missing + 1))
+            fi
+          done < <(git ls-files -z)
+          if [ "$missing" -ne 0 ]; then
+            echo "the sdist is missing $missing tracked files"
+            exit 1
+          fi
+          echo "the sdist carries all $(git ls-files | wc -l) tracked files"
+          cd "$RUNNER_TEMP/sdist"
+          python -m build --no-isolation --wheel --outdir "$RUNNER_TEMP/from-sdist"
+          shopt -s nullglob
+          release_wheels=("$GITHUB_WORKSPACE"/dist/*.whl)
+          sdist_wheels=("$RUNNER_TEMP"/from-sdist/*.whl)
+          if [ "${#release_wheels[@]}" -ne 1 ] || [ "${#sdist_wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/ and from-sdist/"
+            exit 1
+          fi
+          sha256sum "${release_wheels[0]}" "${sdist_wheels[0]}"
+          if [ "$(sha256sum "${release_wheels[0]}" | cut -d' ' -f1)" != "$(sha256sum "${sdist_wheels[0]}" | cut -d' ' -f1)" ]; then
+            echo "::error::the wheel built from the sdist is not identical to the release wheel"
+            exit 1
+          fi
+          echo "the sdist->wheel build is byte-identical to the release wheel"
+
+      - name: Emit SHA256SUMS digest
+        id: checksum_digest
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if ! printf '%s' "${digest}" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Invalid SHA256SUMS digest: ${digest}"
+            exit 1
+          fi
+          echo "sha256sums_sha256=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  test-sdist:
+    name: Test sdist (shard ${{ matrix.shard }}/4)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.tag_commit }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit matches build
+        env:
+          TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${TAG_COMMIT}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Invalid tag_commit from build job"
+            exit 1
+          fi
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${head_commit}" != "${TAG_COMMIT}" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match build commit ${TAG_COMMIT}"
+            exit 1
+          fi
+
+      - name: Prepare CI requirements for tags cut before this workflow
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          default_branch="${DEFAULT_BRANCH}"
+          if [ -f "requirements-ci.txt" ]; then
+            echo "Using requirements-ci.txt from the tagged tree."
+            exit 0
+          fi
+          echo "Tag ${TAG} has no requirements-ci.txt; reading it from ${default_branch}."
+          gh api "repos/${GITHUB_REPOSITORY}/contents/requirements-ci.txt?ref=${default_branch}" \
+            --jq '.content' | base64 -d > requirements-ci.txt
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify downloaded artifacts against build SHA256SUMS digest
+        env:
+          EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${EXPECTED_SHA256SUMS_SHA256}" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Invalid SHA256SUMS digest from build job"
+            exit 1
+          fi
+          actual_digest="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then
+            echo "::error::Downloaded SHA256SUMS digest (${actual_digest}) does not match build (${EXPECTED_SHA256SUMS_SHA256})"
+            exit 1
+          fi
+          (cd dist && sha256sum -c SHA256SUMS)
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          sdists=(dist/*.tar.gz)
+          if [ "${#wheels[@]}" -ne 1 ] || [ "${#sdists[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one wheel and one sdist in dist/; found ${#wheels[@]} wheel(s), ${#sdists[@]} sdist(s)"
+            exit 1
+          fi
+
+      - name: Set up Python 3.12.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Install test tooling and wheel
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-ci.txt
+          python -m pip install --no-deps dist/*.whl
+
+      - name: Run pytest shard from extracted sdist
+        env:
+          GH_TOKEN: ""
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "4"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sdist"
+          tar xzf "$GITHUB_WORKSPACE"/dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          cd "$RUNNER_TEMP/sdist"
+          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json tests/snapshots/mcp_schemas.json .gitignore; do
+            test -e "$required" || { echo "the sdist is missing $required"; exit 1; }
+          done
+          # The suite asks git for HEAD and for the tracked file list, and an
+          # sdist is not a checkout. Give the extracted tree a throwaway repo.
+          git init -q .
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "extracted sdist"
+          python - <<'PY'
+          import os
+          import pathlib
+          import sys
+
+          shard = int(os.environ["SHARD_INDEX"])
+          total = int(os.environ["SHARD_TOTAL"])
+          files = sorted(
+              pathlib.Path("tests").rglob("test_*.py"),
+              key=lambda p: (-p.stat().st_size, p.as_posix()),
+          )
+          total_bytes = sum(p.stat().st_size for p in files)
+          loads = [0] * total
+          buckets: list[list[str]] = [[] for _ in range(total)]
+          bucket_bytes = [0] * total
+          for p in files:
+              idx = min(range(total), key=lambda i: (loads[i], i))
+              size = p.stat().st_size
+              buckets[idx].append(p.as_posix())
+              loads[idx] += size
+              bucket_bytes[idx] += size
+          selected = sorted(buckets[shard - 1])
+          for idx in range(total):
+              pct = (100.0 * bucket_bytes[idx] / total_bytes) if total_bytes else 0.0
+              print(
+                  f"  bucket {idx + 1}/{total}: {len(buckets[idx])} files, "
+                  f"{bucket_bytes[idx]:,} bytes ({pct:.2f}%)",
+                  flush=True,
+              )
+          print(
+              f"Shard {shard}/{total}: running {len(selected)}/{len(files)} test files "
+              f"({bucket_bytes[shard - 1]:,}/{total_bytes:,} bytes)",
+              flush=True,
+          )
+          if not selected:
+              raise SystemExit(f"Shard {shard}/{total} selected 0 test files")
+          out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "shard-files.nul"
+          out_path.write_bytes(b"\0".join(p.encode("utf-8") for p in selected) + b"\0")
+          PY
+          mapfile -d '' -t selected < "$RUNNER_TEMP/shard-files.nul"
+          if [ "${#selected[@]}" -eq 0 ]; then
+            echo "::error::Shard ${SHARD_INDEX}/${SHARD_TOTAL} selected 0 test files"
+            exit 1
+          fi
+          python -m pytest -q -n 4 --dist=worksteal "${selected[@]}"
+
+  release-acceptance:
+    name: Release acceptance
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.tag_commit }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit matches build
+        env:
+          TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${TAG_COMMIT}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Invalid tag_commit from build job"
+            exit 1
+          fi
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${head_commit}" != "${TAG_COMMIT}" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match build commit ${TAG_COMMIT}"
+            exit 1
+          fi
+
+      - name: Prepare packaging files for tags cut before this workflow
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          default_branch="${DEFAULT_BRANCH}"
+          fetch_from_default() {
+            name="$1"
+            if [ -f "${name}" ]; then
+              echo "Using ${name} from the tagged tree."
+              return 0
+            fi
+            echo "Tag ${TAG} has no ${name}; reading it from ${default_branch}."
+            mkdir -p "$(dirname "${name}")"
+            gh api "repos/${GITHUB_REPOSITORY}/contents/${name}?ref=${default_branch}" \
+              --jq '.content' | base64 -d > "${name}"
+          }
+          fetch_from_default requirements-build.txt
+          fetch_from_default requirements-ci.txt
+          fetch_from_default requirements-runtime.txt
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify downloaded artifacts against build SHA256SUMS digest
+        env:
+          EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${EXPECTED_SHA256SUMS_SHA256}" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Invalid SHA256SUMS digest from build job"
+            exit 1
+          fi
+          actual_digest="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then
+            echo "::error::Downloaded SHA256SUMS digest (${actual_digest}) does not match build (${EXPECTED_SHA256SUMS_SHA256})"
+            exit 1
+          fi
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Set up Python 3.12.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Install build and test tooling
+        run: python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
+
+      - name: Run release acceptance on built wheel, sdist, and desktop-compat.json
+        env:
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"
+
+  ui-browser:
+    name: Companion UI browser checks
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.tag_commit }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit matches build
+        env:
+          TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${TAG_COMMIT}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Invalid tag_commit from build job"
+            exit 1
+          fi
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${head_commit}" != "${TAG_COMMIT}" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match build commit ${TAG_COMMIT}"
+            exit 1
+          fi
+
+      - name: Run Companion UI browser checks
+        env:
+          ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          node --version
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            echo "::error::No Chrome/Chromium binary found on runner PATH"
+            exit 1
+          fi
+          node ui/sources/browser_test.mjs
+
+  release:
+    name: Rebuild, sign, and attest release assets
+    needs: [build, test-sdist, release-acceptance, ui-browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify the tag exists and was checked out
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BUILD_TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ]; then
+            echo "::error::No tag supplied; set the workflow_dispatch 'tag' input or publish a release."
+            exit 1
+          fi
+          if ! printf '%s' "${BUILD_TAG_COMMIT}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Invalid tag_commit from build job"
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}. Not creating or moving tags."
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
+            exit 1
+          fi
+          if [ "${head_commit}" != "${BUILD_TAG_COMMIT}" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match build job commit ${BUILD_TAG_COMMIT}."
+            exit 1
+          fi
+          default_branch="${DEFAULT_BRANCH}"
+          default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
+          if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${default_commit}"
+          fi
+          if ! git merge-base --is-ancestor "${head_commit}" "${default_commit}"; then
+            echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
+            exit 1
+          fi
+
+      - name: Prepare packaging files for tags cut before this workflow
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          default_branch="${DEFAULT_BRANCH}"
+          fetch_from_default() {
+            name="$1"
+            if [ -f "${name}" ]; then
+              echo "Using ${name} from the tagged tree."
+              return 0
+            fi
+            echo "Tag ${TAG} has no ${name}; reading it from ${default_branch}."
+            mkdir -p "$(dirname "${name}")"
+            gh api "repos/${GITHUB_REPOSITORY}/contents/${name}?ref=${default_branch}" \
+              --jq '.content' | base64 -d > "${name}"
+          }
+          fetch_from_default requirements-build.txt
+          fetch_from_default requirements-ci.txt
+          fetch_from_default requirements-runtime.txt
+          fetch_from_default MANIFEST.in
+          fetch_from_default tools/normalize_sdist.py
+          fetch_from_default tools/reproducible_build.py
+          fetch_from_default tools/check_release_version.py
+
+      - name: Set up Python 3.12.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Install build tooling
+        run: python -m pip install --require-hashes -r requirements-build.txt
+
+      - name: Set SOURCE_DATE_EPOCH from the tagged commit
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Verify the tag, the package version, and the changelog agree
+        run: |
+          set -euo pipefail
           python tools/check_release_version.py --tag "${TAG}"
 
       - name: Verify the release is a draft
@@ -165,105 +676,21 @@ jobs:
           fi
           sha256sum -c SHA256SUMS
 
-      - name: Install test tooling
-        run: python -m pip install --require-hashes -r requirements-ci.txt
-
-      - name: Test the wheel and run the full suite from the sdist
-        run: |
-          set -euo pipefail
-          python -m pip install --no-deps dist/*.whl
-          cd "$RUNNER_TEMP"
-          python - <<'PY'
-          import pathlib
-
-          import essay_writer
-          from essay_writer.runtime_data import tip_sheet_text
-          from essay_writer.citations.referencing_guide import read_handbook
-
-          package = pathlib.Path(essay_writer.__file__).parent
-          for name in (
-              "FIRST-RUN.txt",
-              "_vendor/VENDOR.json",
-              "runtime/mcp.config.json",
-              "runtime/mid-status.md",
-              "runtime/referencing-harvard.md",
-              "install/dsh_plugin/assets/host.mjs",
-              "install/dsh_plugin/assets/client.cjs",
-              "install/dsh_plugin/assets/icon.svg",
-              "install/dsh_plugin/assets/launcher.mjs",
-          ):
-              assert (package / name).is_file(), f"wheel is missing {name}"
-          assert "start:" in tip_sheet_text()
-          checked = read_handbook()
-          assert checked["checked"] is True, checked
-          print("wheel import ok:", essay_writer.__version__, package)
-          PY
-          mkdir -p "$RUNNER_TEMP/sdist"
-          tar xzf "$GITHUB_WORKSPACE"/dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
-          cd "$RUNNER_TEMP/sdist"
-          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json tests/snapshots/mcp_schemas.json .gitignore; do
-            test -e "$required" || { echo "the sdist is missing $required"; exit 1; }
-          done
-          # The suite asks git for HEAD and for the tracked file list, and an
-          # sdist is not a checkout. Give the extracted tree a throwaway repo.
-          git init -q .
-          git add -A
-          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "extracted sdist"
-          python -m pytest -q -n 4 --dist=worksteal
-
-      - name: Require the sdist to carry every tracked file and rebuild its wheel
-        run: |
-          set -euo pipefail
-          # "Tracked" is defined by the tagged checkout the artifacts were built
-          # from. The sdist is the build source of record, so a tracked file
-          # missing from it means docs or build inputs are missing from what
-          # users get.
-          missing=0
-          while IFS= read -r -d '' path; do
-            if [ ! -e "$RUNNER_TEMP/sdist/$path" ]; then
-              echo "::error::the sdist is missing tracked file $path"
-              missing=$((missing + 1))
-            fi
-          done < <(git ls-files -z)
-          if [ "$missing" -ne 0 ]; then
-            echo "the sdist is missing $missing tracked files"
-            exit 1
-          fi
-          echo "the sdist carries all $(git ls-files | wc -l) tracked files"
-          # `pip install <sdist>` builds exactly this wheel. It must be
-          # byte-identical to the released wheel; SOURCE_DATE_EPOCH is inherited
-          # from the tagged commit, not read from the extracted tree's throwaway
-          # git repo.
-          cd "$RUNNER_TEMP/sdist"
-          python -m build --no-isolation --wheel --outdir "$RUNNER_TEMP/from-sdist"
-          release_wheel="$(ls "$GITHUB_WORKSPACE"/dist/*.whl)"
-          sdist_wheel="$(ls "$RUNNER_TEMP"/from-sdist/*.whl)"
-          sha256sum "$release_wheel" "$sdist_wheel"
-          if [ "$(sha256sum "$release_wheel" | cut -d' ' -f1)" != "$(sha256sum "$sdist_wheel" | cut -d' ' -f1)" ]; then
-            echo "::error::the wheel built from the sdist is not identical to the release wheel"
-            exit 1
-          fi
-          echo "the sdist->wheel build is byte-identical to the release wheel"
-
-      - name: Run release acceptance on built wheel, sdist, and desktop-compat.json
+      - name: Verify rebuilt SHA256SUMS matches build job
         env:
-          GH_TOKEN: ""
+          EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}
         run: |
           set -euo pipefail
-          python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"
-
-      - name: Run Companion UI browser checks
-        env:
-          ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"
-          GH_TOKEN: ""
-        run: |
-          set -euo pipefail
-          node --version
-          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-            echo "::error::No Chrome/Chromium binary found on runner PATH"
+          if ! printf '%s' "${EXPECTED_SHA256SUMS_SHA256}" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Invalid SHA256SUMS digest from build job"
             exit 1
           fi
-          node ui/sources/browser_test.mjs
+          actual_digest="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then
+            echo "::error::Rebuilt SHA256SUMS digest (${actual_digest}) does not match build job (${EXPECTED_SHA256SUMS_SHA256})"
+            exit 1
+          fi
+          echo "Rebuilt dist/SHA256SUMS matches build job (${actual_digest})"
 
       - name: Verify the GitHub release exists
         run: |
@@ -279,9 +706,6 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          # Pin the signer instead of taking the installer's floating default:
-          # v3.1.5 is the current stable cosign release (the action version
-          # above is commit-pinned, but its default cosign can change).
           cosign-release: "v3.1.5"
 
       - name: Sign the build artifacts with Sigstore
@@ -299,9 +723,6 @@ jobs:
       - name: Verify the Sigstore signatures with cosign
         run: |
           set -euo pipefail
-          # Verify what was just signed against this workflow's OIDC identity
-          # before anything is published. A bundle that does not verify here
-          # fails the release instead of shipping an unverifiable signature.
           shopt -s nullglob
           artifacts=()
           for pattern in "dist/*.whl" "dist/*.tar.gz" "dist/SHA256SUMS"; do

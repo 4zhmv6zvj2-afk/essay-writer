@@ -483,31 +483,34 @@ def test_release_acceptance_downloads_and_verifies_desktop_compat_strictly(
 
 
 def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
-    release_job = _job(RELEASE_WORKFLOW.read_text(encoding="utf-8"), "release")
-    prep_step = _step(release_job, "Prepare packaging files for tags cut before this workflow")
-    assert "fetch_from_default tools/generate_desktop_compat.py" not in prep_step
-    draft_step = _step(release_job, "Verify the release is a draft")
-    assert (
-        'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
-        in draft_step
-    )
-    assert "IS_PRERELEASE=${is_prerelease}" in draft_step
-    assert _step_index(release_job, "Build twice and require identical hashes") < _step_index(
-        release_job, "Generate desktop-compat.json"
-    )
-    assert _step_index(release_job, "Generate desktop-compat.json") < _step_index(
-        release_job, "Generate SHA256SUMS"
-    )
+    release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    build_job = _job(release_text, "build")
+    release_job = _job(release_text, "release")
+    for job in (build_job, release_job):
+        prep_step = _step(job, "Prepare packaging files for tags cut before this workflow")
+        assert "fetch_from_default tools/generate_desktop_compat.py" not in prep_step
+        draft_step = _step(job, "Verify the release is a draft")
+        assert (
+            'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
+            in draft_step
+        )
+        assert "IS_PRERELEASE=${is_prerelease}" in draft_step
+        assert _step_index(job, "Build twice and require identical hashes") < _step_index(
+            job, "Generate desktop-compat.json"
+        )
+        assert _step_index(job, "Generate desktop-compat.json") < _step_index(
+            job, "Generate SHA256SUMS"
+        )
+        gen_step = _step(job, "Generate desktop-compat.json")
+        assert "if: env.IS_PRERELEASE != 'true'" in gen_step
+        assert "python tools/generate_desktop_compat.py" in gen_step
+        assert "--output dist/desktop-compat.json" in gen_step
+        sums_step = _step(job, "Generate SHA256SUMS")
+        assert "sha256sum *.whl *.tar.gz desktop-compat.json > SHA256SUMS" in sums_step
+
     assert _step_index(release_job, "Generate SHA256SUMS") < _step_index(
         release_job, "Sign the build artifacts with Sigstore"
     )
-    gen_step = _step(release_job, "Generate desktop-compat.json")
-    assert "if: env.IS_PRERELEASE != 'true'" in gen_step
-    assert "python tools/generate_desktop_compat.py" in gen_step
-    assert "--output dist/desktop-compat.json" in gen_step
-
-    sums_step = _step(release_job, "Generate SHA256SUMS")
-    assert "sha256sum *.whl *.tar.gz desktop-compat.json > SHA256SUMS" in sums_step
 
     verify_step = _step(release_job, "Verify the Sigstore signatures with cosign")
     assert '"dist/desktop-compat.json"' in verify_step

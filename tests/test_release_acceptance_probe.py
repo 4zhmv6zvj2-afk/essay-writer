@@ -55,12 +55,6 @@ def _step_block(job: str, name: str) -> str:
     )
 
 
-def _step_index(job: str, name: str) -> int:
-    names = [m.group(1).strip() for m in re.finditer(r"(?m)^      - name: (.+)$", job)]
-    assert name in names, f"missing step {name!r} in {names}"
-    return names.index(name)
-
-
 def _write_compat_fixture(
     folder: Path,
     *,
@@ -460,37 +454,33 @@ def test_workflows_and_threat_model_wire_shared_wheel_smoke_and_hardened_release
     assert "continue-on-error: true" not in win_smoke
 
     release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    build_job = _job_block(release_text, "build")
+    accept_job = _job_block(release_text, "release-acceptance")
+    ui_job = _job_block(release_text, "ui-browser")
     release_job = _job_block(release_text, "release")
-    prep_step = _step_block(
-        release_job, "Prepare packaging files for tags cut before this workflow"
-    )
-    assert "fetch_from_default requirements-runtime.txt" in prep_step
+    for job in (build_job, accept_job, release_job):
+        prep_step = _step_block(job, "Prepare packaging files for tags cut before this workflow")
+        assert "fetch_from_default requirements-runtime.txt" in prep_step
 
     accept_step_name = "Run release acceptance on built wheel, sdist, and desktop-compat.json"
-    accept_step = _step_block(release_job, accept_step_name)
+    accept_step = _step_block(accept_job, accept_step_name)
     assert 'python tools/release_acceptance.py --assets-dir dist --tag "${TAG}"' in accept_step
     assert 'GH_TOKEN: ""' in accept_step
     assert "continue-on-error: true" not in accept_step
-    assert _step_index(release_job, accept_step_name) < _step_index(
-        release_job, "Upload the build artifacts to the release"
-    )
-    assert _step_index(release_job, accept_step_name) < _step_index(
-        release_job, "Sign the build artifacts with Sigstore"
-    )
 
     ui_browser_step_name = "Run Companion UI browser checks"
-    ui_browser_step = _step_block(release_job, ui_browser_step_name)
+    ui_browser_step = _step_block(ui_job, ui_browser_step_name)
     assert 'ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"' in ui_browser_step
     assert 'GH_TOKEN: ""' in ui_browser_step
     assert "google-chrome" in ui_browser_step
     assert "node ui/sources/browser_test.mjs" in ui_browser_step
     assert "continue-on-error: true" not in ui_browser_step
-    assert _step_index(release_job, ui_browser_step_name) < _step_index(
-        release_job, "Upload the build artifacts to the release"
-    )
-    assert _step_index(release_job, ui_browser_step_name) < _step_index(
-        release_job, "Sign the build artifacts with Sigstore"
-    )
+
+    needs_match = re.search(r"(?m)^    needs:\s*\[([^\]]+)\]\s*$", release_job)
+    assert needs_match is not None
+    needs = [item.strip() for item in needs_match.group(1).split(",")]
+    assert "release-acceptance" in needs
+    assert "ui-browser" in needs
 
     threat_text = THREAT_MODEL.read_text(encoding="utf-8")
     s8_block = threat_text.split("### S8 ", 1)[1].split("## Global invariants", 1)[0]
