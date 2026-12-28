@@ -1,9 +1,6 @@
 ## four_way_card
 Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.
 
-## four_way_friend
-OK runs essay-writer --remember-mac-dir ok (choose_mac_handoff ok) to create Documents/Essay Bot on the Mac. Another needs the folder path before remember-mac-dir. Later or skip without a path stays chat-only; do not say the Mac folder is ready.
-
 ## upgrade_reread
 After this install or upgrade, read CHANGELOG.md or CHANGELOG.txt at the zip root when one is present, then re-read src/essay_writer/FIRST-RUN.txt and docs/templates/bot.md before student chat. Do not recite install steps to the student.
 

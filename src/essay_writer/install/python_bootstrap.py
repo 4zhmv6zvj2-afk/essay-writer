@@ -40,6 +40,13 @@ def _package_main(args: list[str]) -> int:
 BUILD_REQUIREMENTS_FILE = "requirements-build.txt"
 REQUIREMENTS_FILE = "requirements-runtime.txt"
 
+# Hash-pinned runtime and build install for every copy.
+#
+# requirements-build.txt and requirements-runtime.txt are the only dependency
+# inputs: the core installs them with ``--require-hashes`` before the project
+# and then uses ``--no-deps --no-build-isolation``. A copy without either
+# file is refused by ``_guarded_run`` and ``provision`` instead of falling back
+# to an unpinned ``pip install -e .``.
 _SPEC = _core.BootstrapSpec(
     app="essay-writer",
     entrypoint="first_run.py",
@@ -53,18 +60,6 @@ _SPEC = _core.BootstrapSpec(
     verify_import="mcp.server.mcpserver",
     card=CARD,
 )
-
-
-def _spec_for(root: Path) -> _core.BootstrapSpec:
-    """Hash-pinned runtime and build install for every copy.
-
-    requirements-build.txt and requirements-runtime.txt are the only dependency
-    inputs: the core installs them with ``--require-hashes`` before the project
-    and then uses ``--no-deps --no-build-isolation``. A copy without either
-    file is refused by ``_guarded_run`` and ``provision`` instead of falling back
-    to an unpinned ``pip install -e .``.
-    """
-    return _SPEC
 
 
 def _missing_requirement_file(root: Path) -> str | None:
@@ -134,10 +129,6 @@ def venv_python(root: Path) -> Path:
     return _core.venv_python(root)
 
 
-def find_uv() -> str | None:
-    return _core.find_uv()
-
-
 def provision(
     root: Path,
     *,
@@ -149,7 +140,7 @@ def provision(
     root = Path(root)
     if _requirements_missing(root):
         return _missing_requirements_report(root)
-    return _core.provision(root, _spec_for(root), uv=uv, run=_guarded_run(run), probe=probe)
+    return _core.provision(root, _SPEC, uv=uv, run=_guarded_run(run), probe=probe)
 
 
 def bootstrap(
@@ -165,7 +156,7 @@ def bootstrap(
 ) -> int:
     """Choose or provision the essay-writer interpreter, then continue."""
     root = Path(root)
-    spec = replace(_spec_for(root), package_main=main_fn or _package_main)
+    spec = replace(_SPEC, package_main=main_fn or _package_main)
     return _core.bootstrap(
         args,
         root,

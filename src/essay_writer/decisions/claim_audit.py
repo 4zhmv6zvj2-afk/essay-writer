@@ -32,25 +32,16 @@ from essay_writer.research import safe_url
 CLAIM_AUDIT_PROMPT_VERSION = audit_cache.CLAIM_AUDIT_PROMPT_VERSION
 MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION = audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION
 
-TextLaneBatchProfile = _models.TextLaneBatchProfile
 _GroundingCandidate = _models.GroundingCandidate
 _GroundingTextAnchor = _models.GroundingTextAnchor
 _GroundingVisualRef = _models.GroundingVisualRef
 
-MAX_CLAIM_AUDIT_SENTENCES = _candidates.MAX_CLAIM_AUDIT_SENTENCES
-MAX_EXPANDED_RANGE_CANDIDATES = _candidates.MAX_EXPANDED_RANGE_CANDIDATES
 LOW_TEXT_PAGE_CHAR_THRESHOLD = _candidates.LOW_TEXT_PAGE_CHAR_THRESHOLD
-VISUAL_IMAGE_AREA_RATIO_THRESHOLD = _candidates.VISUAL_IMAGE_AREA_RATIO_THRESHOLD
-MAX_MULTIMODAL_AUDIT_PAGES = _candidates.MAX_MULTIMODAL_AUDIT_PAGES
 
-GOOGLE_CLOUD_SOLO_MAX_CLAIMS_PER_BATCH = _text_lane.GOOGLE_CLOUD_SOLO_MAX_CLAIMS_PER_BATCH
-GOOGLE_CLOUD_SOLO_PASSAGE_CHARS = _text_lane.GOOGLE_CLOUD_SOLO_PASSAGE_CHARS
 GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS = _text_lane.GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS
 TEXT_MICROBATCH_DEADLINE_SECONDS = _text_lane.TEXT_MICROBATCH_DEADLINE_SECONDS
 resolve_text_lane_batch_profile = _text_lane.resolve_text_lane_batch_profile
 _prepare_text_claim = _text_lane.prepare_text_claim
-
-MULTIMODAL_CLAIM_DIAG_TOOL = _visual_lane.MULTIMODAL_CLAIM_DIAG_TOOL
 
 CLAIM_CRITERIA = _text_batch.CLAIM_CRITERIA
 CLAIM_REVERSAL_CRITERIA = _text_batch.CLAIM_REVERSAL_CRITERIA
@@ -71,7 +62,6 @@ _lookup_page_visual_entry = _multimodal.lookup_page_visual_entry
 _scrub_preceding_sentence = _multimodal.scrub_preceding_sentence
 _status_for_missing_answer = _multimodal.status_for_missing_answer
 
-CLAIM_MIN_PASSAGE_CHARS: Final[int] = 400
 CLAIM_GROUNDING_WALL_CLOCK_SECONDS: Final[float] = 25.0
 REVERSAL_PROMOTION_THRESHOLD: Final[float] = 0.70
 
