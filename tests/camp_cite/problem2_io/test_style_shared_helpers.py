@@ -635,3 +635,30 @@ def test_edition_non_ascii_numeric_parity() -> None:
     assert ctr_common.edition_label("\u0662 edn") == "2nd edn."
     assert apa_common.format_edition_apa("\u0662") == "\u0662"
     assert au_common.format_edition_unsw("\u0662") == "\u0662"
+
+
+def test_sort_name_many_conjunctions_no_recursion_error() -> None:
+    import time
+
+    from camp_cite.styles.harvard_ctr import sort_name
+
+    many_authors = " and ".join(f"Author{idx}" for idx in range(550))
+    t0 = time.process_time()
+    result = sort_name({"author": many_authors})
+    elapsed = time.process_time() - t0
+    assert result
+    assert elapsed < 2.0
+
+
+def test_lead_surname_repeated_parens_linear_time() -> None:
+    import time
+
+    from camp_cite.styles.harvard_ctr import lead_surname
+
+    hostile = "Smith, J. " + "(ABC) " * 4000 + ")"
+    t0 = time.process_time()
+    result = lead_surname(hostile)
+    elapsed = time.process_time() - t0
+    assert result == "Smith"
+    assert elapsed < 2.0
+    assert lead_surname("Smith, J. (WHO) (ed.)") == "Smith"

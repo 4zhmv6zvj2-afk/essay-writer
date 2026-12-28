@@ -6,13 +6,18 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from camp_cite.model import TextRun
+from camp_cite.coerce import mapping_to_source_card
+from camp_cite.model import SourceCard, TextRun
+from camp_cite.styles.harvard_ctr._author_text import clean_text
 from camp_cite.styles.harvard_ctr._common import (
     StyledLine,
     italicize_et_al_runs,
     split_chapter_container,
 )
-from camp_cite.styles.harvard_ctr._lean_bridge import format_reference_lean
+from camp_cite.styles.harvard_ctr._lean_bridge import plan_document_lean
+from camp_cite.styles.harvard_ctr._lean_decode import render_lean_bibliography
+from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
+from camp_cite.styles.harvard_ctr._lean_wire import LeanWireBoundsError
 
 __all__ = [
     "StyledLine",
@@ -409,6 +414,41 @@ def runs_for_saved_line(text: str) -> StyledLine:
     return _to_styled(text, ((text, False),))
 
 
+def _lookup_reference_via_lean(
+    cleaned: str,
+    sources: Sequence[Mapping[str, Any]],
+) -> StyledLine | None:
+    cards: list[SourceCard] = []
+    seen_ids: set[str] = set()
+    for idx, source in enumerate(sources):
+        raw_source: object = source
+        if not isinstance(raw_source, Mapping):
+            continue
+        raw_id = (
+            clean_text(source.get("source_id"))
+            or clean_text(source.get("id"))
+            or clean_text(source.get("short_id"))
+            or f"__ref_{idx}"
+        )
+        if raw_id in seen_ids:
+            raw_id = f"{raw_id}__{idx}"
+        try:
+            cards.append(mapping_to_source_card(source, source_id=raw_id))
+            seen_ids.add(raw_id)
+        except ValueError:
+            continue
+    if not cards:
+        return None
+    try:
+        plan = plan_document_lean(tuple(cards), ())
+        for entry in render_lean_bibliography(plan):
+            if entry.text == cleaned:
+                return StyledLine(text=entry.text, runs=entry.runs)
+    except (LeanKernelUnavailableError, LeanWireBoundsError, ValueError):
+        return None
+    return None
+
+
 def style_reference_line(
     line: str,
     sources: Sequence[Mapping[str, Any]] = (),
@@ -423,14 +463,10 @@ def style_reference_line(
         hit = exact_lookup.get(cleaned)
         if hit is not None:
             return hit
-    else:
-        for source in sources:
-            raw_source: object = source
-            if not isinstance(raw_source, Mapping):
-                continue
-            styled = format_reference_lean(source)
-            if styled is not None and styled.text == cleaned:
-                return styled
+    elif sources:
+        lean_hit = _lookup_reference_via_lean(cleaned, sources)
+        if lean_hit is not None:
+            return lean_hit
     known = _runs_for_known_source(cleaned, sources)
     if known is not None:
         return known

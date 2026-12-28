@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from camp_cite.coerce import normalize_handle, normalize_source_type
+from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT, normalize_handle, normalize_source_type
 from camp_cite.model import SourceType
 from camp_cite.names import (
     ET_AL_TAIL as _ET_AL,
@@ -22,30 +22,20 @@ from camp_cite.names import (
     surname,
     surname_start_index,
 )
-from camp_cite.styles.harvard_ctr._author_format import (
-    accepted_author_variants as accepted_author_variants,
-)
-from camp_cite.styles.harvard_ctr._author_format import (
-    format_harvard_author as format_harvard_author,
-)
 from camp_cite.styles.harvard_ctr._author_text import (
     _CONJUNCTION,
     _INITIAL_SEP,
     _parse_inverted_sequence,
     clean_str,
     clean_text,
-    given_initials,
     is_ctr_film_or_tv_title_led,
     normalize_author,
     normalize_role_ctr,
 )
 
 __all__ = [
-    "accepted_author_variants",
     "clean_str",
     "clean_text",
-    "format_harvard_author",
-    "given_initials",
     "is_ctr_film_or_tv_title_led",
     "lead_surname",
     "line_covers_cite",
@@ -66,8 +56,8 @@ _PERIODICAL_TYPES = frozenset(
 )
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
 _TOKEN_ET_AL = re.compile(r"(?<!\s)\s++(?:et\.?\s++al\.?|and\s++others)\Z", re.IGNORECASE)
-_TRAILING_AUTHOR_PAREN = re.compile(
-    r"(?:\s*(?:\(\s*(?:[Ee][Dd][Ss]?\.?)\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
+_SINGLE_TRAILING_AUTHOR_PAREN = re.compile(
+    r"\(\s*+(?:[Ee][Dd][Ss]?\.?|[A-Z][A-Z0-9&.\-]{1,15})\s*+\)"
 )
 _SENTENCE_BREAK = re.compile(r"^.*\b(?!(?:Dr|Mr|Mrs|Ms|Prof|St)\b)[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\.\s+")
 
@@ -113,19 +103,9 @@ def _multi_word(part: str) -> bool:
     return len(part.split()) >= 2 and not _initials_only(part)
 
 
-def _final_conjunction(text: str) -> tuple[str, str] | None:
-    found = list(_CONJUNCTION.finditer(text))
-    if not found:
-        return None
-    last = found[-1]
-    return text[: last.start()].strip(), text[last.end() :].strip()
-
-
-def _authors_before_plain_final(left: str) -> list[str]:
+def _parse_before_plain_final(left: str) -> list[str]:
     if not left:
         return []
-    if _final_conjunction(left) is not None:
-        return _parse_authors(left)
     parts = _comma_parts(left)
     inv = _parse_inverted_sequence(parts, allow_given_words=(len(parts) <= 3))
     if inv is not None and any(suf for _fam, _given, suf in inv):
@@ -192,14 +172,31 @@ def _parse_authors(text: str) -> list[str]:
     if not stripped:
         return []
     if ";" in stripped:
-        return [_one_author(part) for part in stripped.split(";") if part.strip()]
-    split = _final_conjunction(stripped)
-    if split is not None:
-        left, right = split
-        if "," in right:
-            return _inverted_pairs(left) + [_inverted_family(right)]
-        return _authors_before_plain_final(left) + [_one_author(right)]
-    return _comma_only(stripped)
+        return [_one_author(part) for part in stripped.split(";") if part.strip()][
+            :MAX_CONTRIBUTOR_COUNT
+        ]
+    matches = list(_CONJUNCTION.finditer(stripped))
+    if not matches:
+        return _comma_only(stripped)[:MAX_CONTRIBUTOR_COUNT]
+    last_right = stripped[matches[-1].end() :].strip()
+    if "," in last_right:
+        left = stripped[: matches[-1].start()].strip()
+        return (_inverted_pairs(left) + [_inverted_family(last_right)])[:MAX_CONTRIBUTOR_COUNT]
+    tail_reversed: list[str] = [_one_author(last_right)]
+    left_end = matches[-1].start()
+    for match in reversed(matches[:-1]):
+        if len(tail_reversed) >= MAX_CONTRIBUTOR_COUNT:
+            return list(reversed(tail_reversed))
+        seg = stripped[match.end() : left_end].strip()
+        if "," in seg:
+            tail_reversed.append(_inverted_family(seg))
+            left = stripped[: match.start()].strip()
+            return (_inverted_pairs(left) + list(reversed(tail_reversed)))[:MAX_CONTRIBUTOR_COUNT]
+        tail_reversed.append(_one_author(seg))
+        left_end = match.start()
+    left = stripped[:left_end].strip()
+    head_names = _parse_before_plain_final(left) if left else []
+    return (head_names + list(reversed(tail_reversed)))[:MAX_CONTRIBUTOR_COUNT]
 
 
 def _is_plain_organisation(author: str) -> bool:
@@ -342,9 +339,18 @@ def lead_surname(author: str) -> str:
         return ""
     cleaned = _ET_AL.sub("", author.strip()).strip()
     if cleaned.endswith(")"):
-        stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
-        if stripped:
-            cleaned = stripped
+        candidate = cleaned
+        while candidate.endswith(")"):
+            open_idx = candidate.rfind("(")
+            if open_idx < 0:
+                break
+            if _SINGLE_TRAILING_AUTHOR_PAREN.fullmatch(candidate[open_idx:]) is None:
+                break
+            updated = candidate[:open_idx].rstrip()
+            if not updated:
+                break
+            candidate = updated
+        cleaned = candidate
     if not cleaned:
         return ""
     if "," in cleaned:

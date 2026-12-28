@@ -44,9 +44,7 @@ from camp_cite.styles.harvard_ctr import (
     normalize_author,
     sort_name,
 )
-from camp_cite.styles.harvard_ctr import (
-    style_reference_line as _style_harvard_reference_line,
-)
+from camp_cite.styles.harvard_ctr import style_reference_line as _style_harvard_reference_line
 from essay_writer.citations.writer_markers import MarkerSpan, marker_ids
 from essay_writer.domain.ir import (
     DEFAULT_REFERENCING_STYLE,
@@ -179,13 +177,12 @@ def style_saved_reference_line(
     cleaned = line.strip() if isinstance(line, str) else ""
     if not cleaned:
         return ()
-    if exact_lookup is not None:
-        hit = exact_lookup.get(cleaned)
-        if hit is not None:
-            return hit
-    canon = normalize_essay_style(referencing_style)
-    if canon == "harvard_ctr":
-        return _style_harvard_reference_line(cleaned, sources).runs
+    if exact_lookup is not None and (hit := exact_lookup.get(cleaned)) is not None:
+        return hit
+    if normalize_essay_style(referencing_style) == "harvard_ctr":
+        return _style_harvard_reference_line(
+            cleaned, sources, exact_lookup=None if exact_lookup is None else {}
+        ).runs
     return (TextRun(cleaned),)
 
 

@@ -1441,3 +1441,90 @@ def test_uncited_plan_order_independence_and_handle_sort_check_parity() -> None:
     refs = "\n".join(e.text for e in gen.entries)
     checked = check(TextDraftInput(body=body, references=refs), style_id="harvard_ctr")
     assert "ref-alphabetical-order" not in {issue.code for issue in checked.issues}
+
+
+def test_style_reference_line_avoids_fanout_and_falls_back_without_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from camp_cite.styles.harvard_ctr import (
+        StyledLine,
+        _saved_line_runs,
+        format_reference,
+        style_reference_line,
+    )
+    from essay_writer.citations.camp_cite_adapter import style_saved_reference_line
+
+    sources = [
+        {
+            "source_id": f"S{idx}",
+            "author": f"Author{idx}, A.",
+            "year": "2024",
+            "title": f"Handbook topic {idx}",
+            "publisher": "Northbridge Press",
+        }
+        for idx in range(1, 5)
+    ]
+    hand_edited = "Custom, Z. (2023) 'Hand edited article', Journal of Policy, 2(1), pp. 1\u20135."
+    calls = 0
+    real_plan = _saved_line_runs.plan_document_lean
+
+    def _counting_plan(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(_saved_line_runs, "plan_document_lean", _counting_plan)
+    styled_miss = style_reference_line(
+        hand_edited,
+        sources,
+        exact_lookup={"Other (2024) Title.": StyledLine("Other (2024) Title.", ())},
+    )
+    assert calls == 0
+    assert styled_miss.text == hand_edited
+    assert any(r.italic and r.text == "Journal of Policy" for r in styled_miss.runs)
+
+    adapter_runs = style_saved_reference_line(
+        hand_edited,
+        sources,
+        referencing_style="harvard_ctr",
+        exact_lookup={"Other (2024) Title.": (TextRun("Other (2024) Title."),)},
+    )
+    assert calls == 0
+    assert any(r.italic and r.text == "Journal of Policy" for r in adapter_runs)
+
+    calls = 0
+    styled_none = style_reference_line(hand_edited, sources, exact_lookup=None)
+    assert calls <= 1
+    assert styled_none.text == hand_edited
+
+    monkeypatch.setattr(_saved_line_runs, "plan_document_lean", real_plan)
+    monkeypatch.setenv("CAMP_CITE_CACHE_DIR", str(tmp_path / "empty-cache"))
+    monkeypatch.delenv("CAMP_CITE_CLI_PATH", raising=False)
+    monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
+
+    fallback = style_reference_line(hand_edited, sources, exact_lookup=None)
+    assert fallback.text == hand_edited
+    assert any(r.italic and r.text == "Journal of Policy" for r in fallback.runs)
+
+    with pytest.raises(LeanKernelUnavailableError):
+        format_reference(sources[0])
+    with pytest.raises(LeanKernelUnavailableError):
+        HarvardCtrPlugin().plan_document((_book_card("B1"),), ())
+
+
+def test_encode_partial_date_rejects_conflicting_raw_year() -> None:
+    from camp_cite.styles.harvard_ctr._lean_fields import encode_partial_date_for_lean
+
+    assert encode_partial_date_for_lean(PartialDate(year=2024, raw="14 March")) == {
+        "year": 2024,
+        "month": 3,
+        "day": 14,
+    }
+    assert encode_partial_date_for_lean(PartialDate(year=2024, raw="5 February 2024")) == {
+        "year": 2024,
+        "month": 2,
+        "day": 5,
+    }
+    assert encode_partial_date_for_lean(PartialDate(year=2024, raw="14 March 2020")) == {
+        "year": 2024
+    }

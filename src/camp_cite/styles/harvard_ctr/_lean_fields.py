@@ -235,19 +235,25 @@ def is_bce_date(date: PartialDate | None, raw_year: str = "") -> bool:
     return bool(raw_year and _BCE_ERA_RE.search(raw_year) is not None)
 
 
+def _resolve_partial_date_parts(date: PartialDate) -> tuple[int | None, int | None, int | None]:
+    year, month, day = date.year, date.month, date.day
+    raw = date.raw.strip()
+    if year is None and raw:
+        parsed = _parse_human_date(raw)
+        if parsed is not None:
+            return parsed
+    elif year is not None and month is None and raw:
+        parsed = _parse_human_date(raw) or _parse_human_date(f"{raw} {year}")
+        if parsed is not None and parsed[0] == year:
+            return year, parsed[1], parsed[2]
+    return year, month, day
+
+
 def encode_partial_date_for_lean(date: PartialDate | None) -> dict[str, Any] | None:
     """Encode a Core ``PartialDate`` into a Lean wire ``PartialDate`` dict, or None."""
     if date is None:
         return None
-    year, month, day = date.year, date.month, date.day
-    if year is None and date.raw.strip():
-        parsed = _parse_human_date(date.raw)
-        if parsed is not None:
-            year, month, day = parsed
-    elif year is not None and month is None and date.raw.strip():
-        parsed = _parse_human_date(date.raw) or _parse_human_date(f"{date.raw} {year}")
-        if parsed is not None:
-            _p_yr, month, day = parsed
+    year, month, day = _resolve_partial_date_parts(date)
     if year is None or not (1 <= year <= 9999):
         return None
     out: dict[str, Any] = {"year": year}

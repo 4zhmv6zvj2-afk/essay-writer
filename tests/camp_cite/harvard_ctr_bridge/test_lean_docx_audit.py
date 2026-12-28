@@ -1,13 +1,15 @@
-"""End-to-end Lean-only UK Cite Them Right .docx compilation and OOXML audit test."""
+"""End-to-end Lean-only UK Cite Them Right .docx audit, fixture hygiene, and edge-case tests."""
 
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from lxml import etree
 from openxml_audit import OpenXmlValidator
@@ -18,15 +20,20 @@ from camp_cite import (
     Locator,
     SecondaryRef,
     SourceCard,
+    SourceType,
     check,
     mapping_to_source_card,
     source_card_to_mapping,
 )
+from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 from essay_writer.word.docx_ooxml import W_NS, validate_docx_archive
 from essay_writer.word.render import render_word
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "camp_cite" / "messy_essay_bibliography.json"
+ALLOWED_URL_HOSTS = frozenset({"example.org", "example.com", "www.example.org", "www.example.com"})
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+MACHINE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/|[A-Za-z]:\\Users\\")
 
 
 def _parse_locator_dict(raw: Mapping[str, Any] | None) -> Locator | None:
@@ -72,16 +79,34 @@ def _parse_cluster_dict(raw: Mapping[str, Any]) -> CitationCluster:
     )
 
 
-def _load_main_fixture() -> tuple[tuple[SourceCard, ...], tuple[CitationCluster, ...]]:
+def _card_from_fixture_mapping(raw: Mapping[str, Any]) -> SourceCard:
+    card = mapping_to_source_card(raw)
+    if raw.get("has_et_al") is True and not card.has_et_al:
+        card = replace(card, has_et_al=True)
+    return card
+
+
+def _load_fixture_cases() -> tuple[
+    tuple[SourceCard, ...],
+    tuple[CitationCluster, ...],
+    list[tuple[str, tuple[SourceCard, ...], tuple[CitationCluster, ...], bool]],
+]:
     data = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
-    cards: list[SourceCard] = []
-    for raw in data["sources"]:
-        card = mapping_to_source_card(raw)
-        if raw.get("has_et_al") is True and not card.has_et_al:
-            card = replace(card, has_et_al=True)
-        cards.append(card)
-    clusters = tuple(_parse_cluster_dict(cl) for cl in data["clusters"])
-    return tuple(cards), clusters
+    main_cards = tuple(_card_from_fixture_mapping(raw) for raw in data["sources"])
+    main_clusters = tuple(_parse_cluster_dict(cl) for cl in data["clusters"])
+    edges: list[tuple[str, tuple[SourceCard, ...], tuple[CitationCluster, ...], bool]] = []
+    for edge in data.get("edge_cases") or ():
+        edge_cards = tuple(_card_from_fixture_mapping(src) for src in edge["sources"])
+        edge_clusters = tuple(_parse_cluster_dict(cl) for cl in edge["clusters"])
+        edges.append(
+            (
+                str(edge["case_id"]),
+                edge_cards,
+                edge_clusters,
+                bool(edge.get("expected_refusal") is True),
+            )
+        )
+    return main_cards, main_clusters, edges
 
 
 def _marker_for_item(item: CitationItem, short_ids: Mapping[str, str]) -> str:
@@ -170,8 +195,94 @@ def _build_essay_inputs(
     return draft, word_sources, requirements
 
 
+def test_fixture_schema_coverage_and_ip_hygiene() -> None:
+    assert FIXTURE_PATH.is_file()
+    raw_text = FIXTURE_PATH.read_text(encoding="utf-8")
+    assert "\u00b7" not in raw_text
+    assert MACHINE_PATH_RE.search(raw_text) is None
+    for match in EMAIL_RE.finditer(raw_text):
+        assert match.group(1).casefold() in ALLOWED_URL_HOSTS, match.group(0)
+
+    raw_data = json.loads(raw_text)
+    assert isinstance(raw_data, dict)
+
+    main_cards, main_clusters, edge_cases = _load_fixture_cases()
+    assert len(edge_cases) >= 2
+
+    all_cards: list[SourceCard] = list(main_cards)
+    for _case_id, edge_cards, _edge_clusters, _expected_refusal in edge_cases:
+        all_cards.extend(edge_cards)
+
+    assert 25 <= len(all_cards) <= 45
+    assert all(isinstance(card, SourceCard) for card in all_cards)
+    assert all(isinstance(cluster, CitationCluster) for cluster in main_clusters)
+    assert {card.source_type for card in all_cards} == set(SourceType)
+
+    for card in all_cards:
+        if card.url:
+            host = (urlparse(card.url).hostname or "").casefold()
+            assert host in ALLOWED_URL_HOSTS, f"{card.source_id}: non-RFC URL {card.url}"
+        if card.doi:
+            cleaned = card.doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+            assert cleaned.startswith("10.5555/example."), f"{card.source_id}: bad DOI {card.doi}"
+
+    assert any(card.has_et_al and len(card.authors) < 4 for card in all_cards)
+    assert any(card.extra.get("ctr_section") == "G19.18" for card in all_cards)
+    assert any(
+        card.published_date and card.published_date.status == "no_date" for card in all_cards
+    )
+    assert any(
+        card.published_date and card.published_date.status == "in_press" for card in all_cards
+    )
+    assert any(card.url.endswith(".") for card in all_cards)
+    assert any(card.publisher_place for card in all_cards)
+    assert any(any(a.organisation_abbreviation for a in card.authors) for card in all_cards)
+    assert any(any(a.non_dropping_particle for a in card.authors) for card in all_cards)
+    assert any(card.translators for card in all_cards)
+    assert any(card.article_number for card in all_cards)
+
+    assert any(c.suppress_author for c in main_clusters)
+    assert any(item.secondary_of is not None for c in main_clusters for item in c.items)
+    assert any(
+        c.form == "narrative" and any(item.secondary_of is not None for item in c.items)
+        for c in main_clusters
+    )
+    assert any(item.prefix and item.suffix for c in main_clusters for item in c.items)
+    locator_kinds = {
+        item.locator.kind for c in main_clusters for item in c.items if item.locator is not None
+    }
+    assert {"page", "page_range", "paragraph", "chapter", "timestamp", "statute_section"} <= (
+        locator_kinds
+    )
+
+    plugin = HarvardCtrPlugin()
+    plan = plugin.plan_document(main_cards, main_clusters)
+    entries = plugin.render_bibliography(plan)
+    assert len(entries) == len(main_cards)
+    for cluster in main_clusters:
+        assert plugin.render_cluster(cluster, plan).inline_text
+
+
+def test_messy_essay_edge_cases_lean_verdicts() -> None:
+    _main_cards, _main_clusters, edge_cases = _load_fixture_cases()
+    by_id = {case_id: (cards, clusters) for case_id, cards, clusters, _ in edge_cases}
+    plugin = HarvardCtrPlugin()
+
+    partial_cards, partial_clusters = by_id["edge_partial_et_al_under_four"]
+    partial_plan = plugin.plan_document(partial_cards, partial_clusters)
+    partial_codes = {d.code for d in partial_plan.extra.get("lean_diagnostics", ())}
+    assert partial_plan.extra.get("lean_verdict") in {"needs_input", "refused"}
+    assert "PARTIAL_AUTHOR_LIST_ET_AL" in partial_codes
+
+    unsup_cards, unsup_clusters = by_id["edge_unsupported_section_g19_18"]
+    unsup_plan = plugin.plan_document(unsup_cards, unsup_clusters)
+    unsup_codes = {d.code for d in unsup_plan.extra.get("lean_diagnostics", ())}
+    assert unsup_plan.extra.get("lean_verdict") == "refused"
+    assert "UNSUPPORTED_SECTION" in unsup_codes
+
+
 def test_messy_essay_lean_docx_ooxml_and_camp_cite_audit(tmp_path: Path) -> None:
-    cards, clusters = _load_main_fixture()
+    cards, clusters, _edges = _load_fixture_cases()
     draft, word_sources, requirements = _build_essay_inputs(cards, clusters)
 
     docx_bytes = render_word(draft, word_sources, requirements)
@@ -186,7 +297,10 @@ def test_messy_essay_lean_docx_ooxml_and_camp_cite_audit(tmp_path: Path) -> None
     with zipfile.ZipFile(docx_path, "r") as zf:
         root = etree.fromstring(zf.read("word/document.xml"))
         italic_count = len(root.findall(f".//{{{W_NS}}}i"))
-    assert italic_count > 0
+        all_text = "\n".join("".join(para.itertext()) for para in root.findall(f".//{{{W_NS}}}p"))
+    assert italic_count >= 10
+    for expected in ("References", "Moreau", "et al.", "cited in"):
+        assert expected in all_text, expected
 
     report = check(docx_path, style_id="harvard_ctr")
     assert report.verdict == "ready", (report.verdict, report.issues)
