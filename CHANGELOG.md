@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Decision-audit constant cleanup**: removed the unused `CLAIM_MIN_PASSAGE_CHARS` and `PLAN_MIN_EXCERPT_CHARS` floor constants (the live floors are the `400` passage budget in `CLAIM_SHRINK_BUDGETS` and the `300` excerpt budget in `PLAN_SHRINK_BUDGETS`), pruned narrating comments in `plan_audit.py` (ceiling `591 -> 585`), and updated `docs/verification-methodology.md` to describe those floors without naming the deleted constants. No audit behaviour, version, tag, or release change.
+
 ## 0.21.0 — 2026-12-28
 
 - **Lean-only `harvard_ctr` cleanup**: removed the legacy Python `harvard_ctr` Problem 1 formatter, backend migration switches (`CAMP_CITE_CTR_BACKEND`), shadow comparison routing, and `tools/compare_ctr_backends.py`; retained slim Problem 2 raw-text checking, saved-line styling, and author helpers under `src/camp_cite/styles/harvard_ctr/`; tightened file-size and complexity ratchets; added `test_lean_docx_audit.py`; and updated docs with Link 1 / Link 2 compliance framing.

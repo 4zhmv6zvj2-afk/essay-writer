@@ -39,7 +39,6 @@ from essay_writer.workspace.paths import work_dir as _essay_work_dir
 
 PLAN_DIAG_TOOL: Final[str] = "decision_plan_audit"
 PLAN_CONTRADICTION_MIN_PROB: Final[float] = 0.60
-PLAN_MIN_EXCERPT_CHARS: Final[int] = 300
 
 PLAN_CRITERIA: Final[dict[str, str]] = {
     "supports_claim": (
@@ -67,8 +66,6 @@ _PLAN_UNTRUSTED_INSTRUCTION: Final[str] = (
 )
 
 # Progressive (claim_chars, quote_chars, abstract_chars, excerpt_chars, title_chars) budgets.
-# Never shrinks excerpt_chars below PLAN_MIN_EXCERPT_CHARS (300); oversized payloads instead
-# drop trailing (claim, source) pairs down to >= 1.
 PLAN_SHRINK_BUDGETS: Final[tuple[tuple[int, int, int, int, int], ...]] = (
     (500, 300, 1200, 1800, 240),
     (400, 240, 800, 1200, 200),
@@ -409,8 +406,6 @@ def audit_plan_evidence(
     if expected_primary is None or evidence is None or not evidence.records or not graph.nodes:
         return None
 
-    # Expand up to MAX_AUDIT_ITEMS deduplicated (claim_node, evidence_ref) pairs,
-    # skipping counter_evidence and method_critique nodes.
     eligible_pairs = eligible_plan_pairs(
         graph,
         evidence,
@@ -420,7 +415,6 @@ def audit_plan_evidence(
     if not eligible_pairs:
         return None
 
-    # Assign opaque source slots and deduplicate cited pages across pairs.
     sid_to_slot: dict[str, str] = {}
     slot_to_record: dict[str, EvidenceRecord] = {}
     dedup_pages: dict[tuple[str, str], str] = {}
