@@ -32,7 +32,6 @@ jobs:
     timeout-minutes: 15
     outputs:
       tag_commit: ${{ steps.verify_tag.outputs.tag_commit }}
-      is_prerelease: ${{ steps.verify_draft.outputs.is_prerelease }}
       sha256sums_sha256: ${{ steps.checksum_digest.outputs.sha256sums_sha256 }}
     steps:
       - name: Check out the tagged tree
@@ -124,7 +123,6 @@ jobs:
           python tools/check_release_version.py --tag "${TAG}"
 
       - name: Verify the release is a draft
-        id: verify_draft
         run: |
           set -euo pipefail
           is_draft="$(gh release view "${TAG}" --json isDraft --jq '.isDraft')"
@@ -138,7 +136,6 @@ jobs:
             exit 1
           fi
           echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
-          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
 
       - name: Build twice and require identical hashes
         run: python tools/reproducible_build.py --outdir dist
@@ -362,7 +359,6 @@ jobs:
           python - <<'PY'
           import os
           import pathlib
-          import sys
 
           shard = int(os.environ["SHARD_INDEX"])
           total = int(os.environ["SHARD_TOTAL"])

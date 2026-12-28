@@ -12,6 +12,9 @@ reviewed and re-pinned here.
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -272,24 +275,52 @@ def _needs_list(job: str) -> list[str]:
     return [raw]
 
 
+def _job_permissions(job: str) -> dict[str, str]:
+    header = job.split("    steps:", 1)[0]
+    assert len(re.findall(r"(?m)^    permissions:", header)) == 1, "expected one permissions block"
+    match = re.search(
+        r"(?m)^    permissions:[ \t]*\n((?:      [A-Za-z0-9_-]+:[ \t]*[^\s#]+(?:[ \t]*#[^\n]*)?\n)+)",
+        header + "\n",
+    )
+    assert match, "missing job permissions block"
+    perms: dict[str, str] = {}
+    for line in match.group(1).splitlines():
+        clean = line.split("#", 1)[0].strip()
+        key, value = clean.split(":", 1)
+        assert key not in perms, f"duplicate permission key {key!r}"
+        perms[key.strip()] = value.strip()
+    return perms
+
+
+def _assert_sha256sums_digest_check(step: str) -> None:
+    assert "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in step
+    assert "^[0-9a-f]{64}$" in step
+    assert "actual_digest=\"$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)\"" in step
+    assert 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then' in step
+    assert "exit 1" in step
+    assert "(cd dist && sha256sum -c SHA256SUMS)" in step
+
+
 def test_release_workflow_parallel_architecture_and_least_privilege() -> None:
     release = _read(RELEASE)
     assert re.search(r"(?m)^permissions:\n  contents: read$", release)
+    assert "continue-on-error:" not in release
+
+    all_jobs = ("build", "test-sdist", "release-acceptance", "ui-browser", "release")
+    for name in all_jobs:
+        header = _job(release, name).split("    steps:", 1)[0]
+        assert f"runs-on: {PINNED_RUNNER}" in header, name
+        assert not re.search(r"(?m)^    if:", header), f"unexpected job-level if: on {name}"
 
     readonly_jobs = ("build", "test-sdist", "release-acceptance", "ui-browser")
     for name in readonly_jobs:
-        job = _job(release, name)
-        header = job.split("    steps:", 1)[0]
-        assert f"runs-on: {PINNED_RUNNER}" in header, name
-        assert re.search(r"(?m)^    permissions:\n      contents: read$", header), name
-        assert ": write" not in header, f"write permission in read-only job {name}"
-        assert "id-token:" not in header, f"id-token permission in read-only job {name}"
-        assert "attestations:" not in header, f"attestations permission in read-only job {name}"
+        assert _job_permissions(_job(release, name)) == {"contents": "read"}, name
 
     build_job = _job(release, "build")
     build_header = build_job.split("    steps:", 1)[0]
-    for output_key in ("tag_commit", "is_prerelease", "sha256sums_sha256"):
+    for output_key in ("tag_commit", "sha256sums_sha256"):
         assert f"      {output_key}:" in build_header, output_key
+    assert "is_prerelease" not in build_header
     assert "cache: pip" not in build_job
     verify_tag = _step(build_job, "Verify the tag exists and was checked out")
     assert "^[0-9a-f]{40}$" in verify_tag
@@ -302,6 +333,11 @@ def test_release_workflow_parallel_architecture_and_least_privilege() -> None:
     assert "if-no-files-found: error" in upload_step
 
     release_job = _job(release, "release")
+    assert _job_permissions(release_job) == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
     assert _needs_list(release_job) == ["build", "test-sdist", "release-acceptance", "ui-browser"]
     assert "actions/download-artifact" not in release_job
     assert "cache: pip" not in release_job
@@ -314,17 +350,17 @@ def test_release_workflow_parallel_architecture_and_least_privilege() -> None:
         "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in compare_step
     )
     assert "^[0-9a-f]{64}$" in compare_step
-    assert "sha256sum dist/SHA256SUMS" in compare_step
+    assert "actual_digest=\"$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)\"" in compare_step
     assert 'if [ "${actual_digest}" != "${EXPECTED_SHA256SUMS_SHA256}" ]; then' in compare_step
-    assert _step_index(release_job, "Build twice and require identical hashes") < _step_index(
-        release_job, "Verify rebuilt SHA256SUMS matches build job"
-    )
-    assert _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job") < _step_index(
-        release_job, "Upload the build artifacts to the release"
-    )
-    assert _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job") < _step_index(
-        release_job, "Sign the build artifacts with Sigstore"
-    )
+    assert "exit 1" in compare_step
+    compare_idx = _step_index(release_job, "Verify rebuilt SHA256SUMS matches build job")
+    assert _step_index(release_job, "Build twice and require identical hashes") < compare_idx
+    for guarded_step in (
+        "Upload the build artifacts to the release",
+        "Sign the build artifacts with Sigstore",
+        "Attest build provenance",
+    ):
+        assert compare_idx < _step_index(release_job, guarded_step), guarded_step
 
 
 def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> None:
@@ -347,9 +383,7 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
     dl_step = _step(sdist_job, "Download release artifacts")
     assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in dl_step
     verify_step = _step(sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest")
-    assert "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in verify_step
-    assert "^[0-9a-f]{64}$" in verify_step
-    assert "(cd dist && sha256sum -c SHA256SUMS)" in verify_step
+    _assert_sha256sums_digest_check(verify_step)
     assert _step_index(sdist_job, "Download release artifacts") < _step_index(
         sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest"
     )
@@ -370,16 +404,92 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
     accept_dl = _step(accept_job, "Download release artifacts")
     assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in accept_dl
     accept_verify = _step(accept_job, "Verify downloaded artifacts against build SHA256SUMS digest")
-    assert (
-        "EXPECTED_SHA256SUMS_SHA256: ${{ needs.build.outputs.sha256sums_sha256 }}" in accept_verify
-    )
-    assert "^[0-9a-f]{64}$" in accept_verify
-    assert "(cd dist && sha256sum -c SHA256SUMS)" in accept_verify
-    assert _step_index(
+    _assert_sha256sums_digest_check(accept_verify)
+    accept_verify_idx = _step_index(
         accept_job, "Verify downloaded artifacts against build SHA256SUMS digest"
-    ) < _step_index(
+    )
+    assert _step_index(accept_job, "Download release artifacts") < accept_verify_idx
+    assert accept_verify_idx < _step_index(accept_job, "Install build and test tooling")
+    assert accept_verify_idx < _step_index(
         accept_job, "Run release acceptance on built wheel, sdist, and desktop-compat.json"
     )
+
+
+def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails_empty(
+    tmp_path: Path,
+) -> None:
+    sdist_job = _job(_read(RELEASE), "test-sdist")
+    sdist_run = _step(sdist_job, "Run pytest shard from extracted sdist")
+    match = re.search(
+        r"python - <<'PY'\n(?P<code>.*?)\n          PY\b",
+        sdist_run,
+        re.DOTALL,
+    )
+    assert match is not None, "could not extract inline sharding script from test-sdist"
+    script = textwrap.dedent(match.group("code"))
+
+    fake_repo = tmp_path / "repo"
+    expected_files = {
+        "tests/test_a.py": 100,
+        "tests/test_b.py": 250,
+        "tests/test_c.py": 400,
+        "tests/test_d.py": 150,
+        "tests/test_big.py": 1200,
+        "tests/sub/test_nested.py": 300,
+        "tests/sub/deep/test_deep.py": 500,
+    }
+    for rel, size in expected_files.items():
+        path = fake_repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#" * size, encoding="utf-8")
+    (fake_repo / "tests" / "helpers.py").write_text("# helper\n", encoding="utf-8")
+
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+    seen: list[str] = []
+    for shard in range(1, 5):
+        out_path = runner_temp / "shard-files.nul"
+        if out_path.exists():
+            out_path.unlink()
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=fake_repo,
+            env={
+                "SHARD_INDEX": str(shard),
+                "SHARD_TOTAL": "4",
+                "RUNNER_TEMP": str(runner_temp),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"shard {shard} failed: {proc.stderr}"
+        raw = out_path.read_bytes()
+        selected = [item.decode("utf-8") for item in raw.split(b"\0") if item]
+        assert selected, f"shard {shard} selected no test files"
+        seen.extend(selected)
+
+    assert len(seen) == len(set(seen)), f"duplicate test assignments across shards: {seen}"
+    assert set(seen) == set(expected_files), (
+        f"missing={set(expected_files) - set(seen)} extra={set(seen) - set(expected_files)}"
+    )
+
+    empty_repo = tmp_path / "empty"
+    (empty_repo / "tests").mkdir(parents=True)
+    empty_proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=empty_repo,
+        env={
+            "SHARD_INDEX": "1",
+            "SHARD_TOTAL": "4",
+            "RUNNER_TEMP": str(runner_temp),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty_proc.returncode != 0
+    assert "selected 0 test files" in (empty_proc.stdout + empty_proc.stderr)
 
 
 def test_release_workflow_pins_all_actions_and_blocks_run_interpolation() -> None:
