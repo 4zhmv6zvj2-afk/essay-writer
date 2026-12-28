@@ -1,0 +1,762 @@
+"""Tests for the opt-in APA 7th Edition Lean 4 wire bridge."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+
+from camp_cite.model import (
+    CitationCluster,
+    CitationItem,
+    Contributor,
+    FieldProvenance,
+    Locator,
+    PartialDate,
+    SecondaryRef,
+    SourceCard,
+    SourceType,
+)
+from camp_cite.styles.apa7 import Apa7Plugin
+from camp_cite.styles.apa7._lean_bridge import (
+    check_missing_fields_apa_lean,
+    render_cluster_apa_lean,
+)
+from camp_cite.styles.apa7._lean_decode import (
+    apa_lean_diagnostics_to_missing_fields,
+    decode_apa_lean_plan,
+    extract_apa_year_and_suffix,
+)
+from camp_cite.styles.apa7._lean_fields import (
+    encode_apa_contributor,
+    encode_apa_date_status,
+    encode_apa_locator,
+    encode_apa_partial_date,
+    normalize_apa_doi_for_lean,
+    normalize_apa_url_for_lean,
+)
+from camp_cite.styles.apa7._lean_records import encode_apa_record_for_lean
+from camp_cite.styles.apa7._lean_sections import resolve_apa_section
+from camp_cite.styles.apa7._lean_wire import encode_apa_document_for_lean
+from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
+
+
+def _cli_supports_apa7() -> bool:
+    cli_path = os.environ.get("CAMP_CITE_CLI_PATH", "").strip()
+    if not cli_path:
+        return False
+    try:
+        completed = subprocess.run(
+            [cli_path],
+            input=(
+                b'{"schemaVersion":1,"style":"apa7","records":['
+                b'{"id":"p","section":"10.2","secondaryOnly":true}'
+                b'],"clusters":[]}'
+            ),
+            capture_output=True,
+            shell=False,
+            timeout=5.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if completed.returncode != 0:
+        return False
+    try:
+        reply = json.loads(completed.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(reply, dict) and "verdict" in reply and "error" not in reply
+
+
+_HAS_CLI = _cli_supports_apa7()
+
+
+def _requires_cli() -> pytest.MarkDecorator:
+    return pytest.mark.skipif(not _HAS_CLI, reason="APA 7th-capable camp-cite-cli is not set")
+
+
+def test_apa7_plugin_defaults_to_python_and_validates_backend() -> None:
+    default_plugin = Apa7Plugin()
+    assert default_plugin._backend == "python"
+    lean_plugin = Apa7Plugin(backend="lean")
+    assert lean_plugin._backend == "lean"
+    with pytest.raises(ValueError, match="backend"):
+        Apa7Plugin(backend="invalid")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("card", "expected"),
+    [
+        (SourceCard("j", SourceType.JOURNAL_ARTICLE), "10.1"),
+        (SourceCard("m", SourceType.NEWS_ARTICLE, raw_source_type="magazine"), "10.1_magazine"),
+        (SourceCard("n", SourceType.NEWS_ARTICLE), "10.1_newspaper"),
+        (SourceCard("bl", SourceType.WEBPAGE, raw_source_type="post-weblog"), "10.1_blog"),
+        (SourceCard("bk", SourceType.BOOK), "10.2"),
+        (SourceCard("rw", SourceType.BOOK, raw_source_type="encyclopedia"), "10.2_reference_work"),
+        (
+            SourceCard("re", SourceType.BOOK_CHAPTER, genre="dictionary entry"),
+            "10.2_reference_work",
+        ),
+        (SourceCard("ch", SourceType.BOOK_CHAPTER), "10.3"),
+        (SourceCard("rp", SourceType.REPORT), "10.4"),
+        (SourceCard("st", SourceType.STANDARD), "10.4_standard"),
+        (SourceCard("pr", SourceType.REPORT, genre="Press release"), "10.4_press_release"),
+        (
+            SourceCard("cp", SourceType.CONFERENCE_PAPER, container_title="Proc. ACM"),
+            "10.5_proceedings",
+        ),
+        (SourceCard("ps", SourceType.CONFERENCE_PAPER), "10.5_presentation"),
+        (SourceCard("tp", SourceType.THESIS, archive="ProQuest"), "10.6_published"),
+        (
+            SourceCard("tu", SourceType.THESIS, institution="State University"),
+            "10.6_unpublished",
+        ),
+        (
+            SourceCard("rv", SourceType.JOURNAL_ARTICLE, extra={"reviewed_title": "Old Book"}),
+            "10.7",
+        ),
+        (SourceCard("pp", SourceType.PREPRINT), "10.8_preprint"),
+        (SourceCard("ms", SourceType.PREPRINT, raw_source_type="manuscript"), "10.8_manuscript"),
+        (SourceCard("ds", SourceType.DATASET), "10.9"),
+        (SourceCard("sw", SourceType.SOFTWARE), "10.10_software"),
+        (SourceCard("ap", SourceType.SOFTWARE, raw_source_type="mobile_app"), "10.10_app"),
+        (SourceCard("ac", SourceType.SOFTWARE, genre="Generative AI chat"), "10.10_ai_chat"),
+        (SourceCard("at", SourceType.SOFTWARE, genre="Large language model"), "10.10_ai_tool"),
+        (SourceCard("fl", SourceType.AUDIOVISUAL, raw_source_type="film"), "10.12_film"),
+        (
+            SourceCard(
+                "tv",
+                SourceType.AUDIOVISUAL,
+                container_title="Ocean Show",
+                part_label="Season 1, Episode 2",
+            ),
+            "10.12_tv_episode",
+        ),
+        (SourceCard("pd", SourceType.AUDIOVISUAL, raw_source_type="podcast"), "10.13_podcast"),
+        (
+            SourceCard(
+                "pe",
+                SourceType.AUDIOVISUAL,
+                raw_source_type="podcast",
+                container_title="Daily Tide",
+                part_label="Episode 4",
+            ),
+            "10.13_podcast_episode",
+        ),
+        (SourceCard("vd", SourceType.AUDIOVISUAL, raw_source_type="video"), "10.14_video"),
+        (SourceCard("sm", SourceType.SOCIAL_MEDIA), "10.15"),
+        (SourceCard("wp", SourceType.WEBPAGE), "10.16"),
+        (SourceCard("ot", SourceType.OTHER), "other"),
+        (SourceCard("cs", SourceType.CASE_LAW), "11.4"),
+        (SourceCard("lg", SourceType.LEGISLATION), "11.5"),
+        (SourceCard("u1", SourceType.OTHER, extra={"apa_section": "10.11_test"}), "10.11_test"),
+        (SourceCard("u2", SourceType.LEGISLATION, extra={"apa_section": "11.6"}), "11.6"),
+        (SourceCard("u3", SourceType.LEGISLATION, extra={"apa_section": "11.7"}), "11.7"),
+        (SourceCard("u4", SourceType.LEGISLATION, extra={"apa_section": "11.8"}), "11.8"),
+    ],
+)
+def test_resolve_apa_section_all_types_and_explicit_override(
+    card: SourceCard, expected: str
+) -> None:
+    assert resolve_apa_section(card) == expected
+
+
+def test_doi_and_url_canonicalization_and_malformed_warnings() -> None:
+    assert (
+        normalize_apa_doi_for_lean("doi: 10.5555/Example.A1.")
+        == "https://doi.org/10.5555/Example.A1"
+    )
+    assert normalize_apa_doi_for_lean("10.5555/bare.2024.") == "https://doi.org/10.5555/bare.2024"
+    assert (
+        normalize_apa_doi_for_lean("http://dx.doi.org/10.5555/dx.2024.")
+        == "https://doi.org/10.5555/dx.2024"
+    )
+    assert (
+        normalize_apa_doi_for_lean("https://doi.org:443/10.5555/port.2024.")
+        == "https://doi.org/10.5555/port.2024"
+    )
+    assert (
+        normalize_apa_doi_for_lean("https://www.doi.org/10.1038/x") == "https://doi.org/10.1038/x"
+    )
+    assert normalize_apa_doi_for_lean("http://doi.org:80/10.1038/x") == "https://doi.org/10.1038/x"
+    assert normalize_apa_doi_for_lean("not-a-doi") is None
+    assert normalize_apa_doi_for_lean("https://example.org/not-a-doi") is None
+    assert normalize_apa_url_for_lean("https://example.org/path.") == "https://example.org/path"
+    assert normalize_apa_url_for_lean("https://user:pass@example.org") is None
+    assert normalize_apa_url_for_lean("not-a-url") is None
+
+    diags = []
+    rec = encode_apa_record_for_lean(
+        SourceCard(
+            "bad_links",
+            SourceType.JOURNAL_ARTICLE,
+            title="Test",
+            container_title="Journal",
+            doi="https://example.org/not-doi",
+            url="ftp://example.org/file",
+        ),
+        diags,
+    )
+    assert "doi" not in rec
+    assert "url" not in rec
+    assert {d.code for d in diags} == {"INVALID_DOI", "INVALID_URL"}
+
+
+def test_contributor_encoding_particles_parent_org_static_mononym_and_av_roles() -> None:
+    lit_org = encode_apa_contributor(Contributor(literal="Pearson"))
+    assert lit_org == {"kind": "organisation", "name": "Pearson"}
+
+    ndp = encode_apa_contributor(
+        Contributor(family="Berg", given="Ann", non_dropping_particle="van der")
+    )
+    assert ndp == {
+        "kind": "person",
+        "surname": "van der Berg",
+        "initials": "A.",
+        "role": "author",
+    }
+
+    dp = encode_apa_contributor(
+        Contributor(family="Gaulle", given="Charles", dropping_particle="de")
+    )
+    assert dp == {
+        "kind": "person",
+        "surname": "Gaulle",
+        "initials": "C.",
+        "particle": "de",
+        "role": "author",
+    }
+
+    org = encode_apa_contributor(
+        Contributor(
+            literal="Centers for Disease Control and Prevention",
+            is_organisation=True,
+            organisation_abbreviation="CDC",
+            parent_organisation="U.S. Department of Health and Human Services",
+        )
+    )
+    assert org == {
+        "kind": "organisation",
+        "name": "Centers for Disease Control and Prevention",
+        "shortName": "CDC",
+        "parentName": "U.S. Department of Health and Human Services",
+    }
+
+    static = encode_apa_contributor(
+        Contributor(family="Zhang Wei", literal="Zhang Wei", static_ordering=True)
+    )
+    assert static == {
+        "kind": "person",
+        "surname": "Zhang Wei",
+        "initials": "",
+        "role": "author",
+        "isStaticOrder": True,
+    }
+
+    mono = encode_apa_contributor(Contributor(family="Plato", is_mononym=True))
+    assert mono == {
+        "kind": "person",
+        "surname": "Plato",
+        "initials": "",
+        "role": "author",
+        "isMononym": True,
+    }
+
+    director = encode_apa_contributor(
+        Contributor(family="Nolan", given="C.", role="executive_producer")
+    )
+    assert director is not None
+    assert director["role"] == {"custom": "executive_producer"}
+
+
+def test_date_encoding_ranges_seasons_conference_fallback_and_bce_warning() -> None:
+    assert encode_apa_partial_date(PartialDate(raw="731")) == {"year": 731}
+    assert encode_apa_partial_date(PartialDate(raw="May 14, 2024")) == {
+        "year": 2024,
+        "month": 5,
+        "day": 14,
+    }
+    assert encode_apa_partial_date(PartialDate(raw="14 May 2024")) == {
+        "year": 2024,
+        "month": 5,
+        "day": 14,
+    }
+    assert encode_apa_partial_date(PartialDate(raw="June 2023")) == {
+        "year": 2023,
+        "month": 6,
+    }
+    assert encode_apa_partial_date(PartialDate(raw="Spring 2022")) == {
+        "year": 2022,
+        "season": "Spring",
+    }
+    assert encode_apa_partial_date(PartialDate(raw="2020-2023", circa=True)) == {
+        "year": 2020,
+        "endYear": 2023,
+        "circa": True,
+    }
+    assert encode_apa_partial_date(
+        PartialDate(year=2024, month=6, day=30, end_year=2024, end_month=7, end_day=2)
+    ) == {
+        "year": 2024,
+        "month": 6,
+        "day": 30,
+        "endYear": 2024,
+        "endMonth": 7,
+        "endDay": 2,
+    }
+    conf = SourceCard(
+        "conf",
+        SourceType.CONFERENCE_PAPER,
+        conference_date=PartialDate(year=2024, month=7, day=14, end_day=18),
+    )
+    assert encode_apa_date_status(conf) == {
+        "status": "published",
+        "date": {"year": 2024, "month": 7, "day": 14, "endDay": 18},
+    }
+    diags = []
+    encode_apa_record_for_lean(
+        SourceCard(
+            "bce",
+            SourceType.BOOK,
+            title="Ancient text",
+            published_date=PartialDate(year=None, raw="350 BCE"),
+        ),
+        diags,
+    )
+    assert any(d.code == "UNSUPPORTED_BCE_DATE" for d in diags)
+
+
+def test_locator_encoding_expands_pages_and_maps_apa_custom_labels() -> None:
+    assert encode_apa_locator(Locator("page_range", "123", "45")) == {
+        "kind": "numericRange",
+        "start": 123,
+        "finish": 145,
+    }
+    assert encode_apa_locator(Locator("page_range", "123-45")) == {
+        "kind": "numericRange",
+        "start": 123,
+        "finish": 145,
+    }
+    assert encode_apa_locator(Locator("chapter", "2")) == {"kind": "custom", "text": "Chapter 2"}
+    assert encode_apa_locator(Locator("chapter", "2", "3")) == {
+        "kind": "custom",
+        "text": "Chapters 2\u20133",
+    }
+    assert encode_apa_locator(Locator("section", "4")) == {"kind": "custom", "text": "Section 4"}
+    assert encode_apa_locator(Locator("table", "1")) == {"kind": "custom", "text": "Table 1"}
+    assert encode_apa_locator(Locator("figure", "2", "4")) == {
+        "kind": "custom",
+        "text": "Figures 2\u20134",
+    }
+    assert encode_apa_locator(Locator("line", "10")) == {"kind": "custom", "text": "line 10"}
+    assert encode_apa_locator(Locator("line", "10", "12")) == {
+        "kind": "custom",
+        "text": "lines 10\u201312",
+    }
+    assert encode_apa_locator(Locator("statute_section", "42")) == {
+        "kind": "statute",
+        "pinpoint": "\u00a7 42",
+    }
+    assert encode_apa_locator(Locator("statute_section", "42", "44")) == {
+        "kind": "statute",
+        "pinpoint": "\u00a7\u00a7 42\u201344",
+    }
+    assert encode_apa_locator(Locator("statute_section", "s. 12(1)", raw="s. 12(1)")) == {
+        "kind": "statute",
+        "pinpoint": "s. 12(1)",
+    }
+    assert encode_apa_locator(Locator("timestamp", "1:23", "1:45")) == {
+        "kind": "timestamp",
+        "value": "1:23\u20131:45",
+    }
+    assert encode_apa_locator(Locator("paragraph", "4")) == {"kind": "para", "start": 4}
+    assert encode_apa_locator(Locator("page", "iv")) == {"kind": "roman", "value": "iv"}
+    huge = encode_apa_locator(Locator("page", "9" * 4500))
+    assert huge == {"kind": "custom", "text": f"p. {'9' * 4500}"}
+
+
+def test_record_encoding_metadata_casing_et_al_and_no_silent_drops() -> None:
+    diags = []
+    rec = encode_apa_record_for_lean(
+        SourceCard(
+            "bk1",
+            SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            has_et_al=True,
+            published_date=PartialDate(year=2024),
+            title="Coastal Models",
+            subtitle="A Review",
+            collection_title="Marine Series",
+            medium="Print",
+            descriptors=("Revised",),
+            retracted=True,
+            retraction_doi="10.5555/retract.1",
+            reprint_note="Reprinted 2025",
+            field_provenance={"title": FieldProvenance.PARSED_REFERENCE},
+            extra={"collection_number": "12", "original_publisher": "Old Press"},
+        ),
+        diags,
+    )
+    assert rec["titlePreserveCase"] is True
+    assert {"kind": "punct", "text": ":"} in rec["title"]
+    assert rec["collectionTitle"] == "Marine Series 12"
+    assert rec["descriptors"] == ["Revised", "Print"]
+    assert rec["hasEtAl"] is True
+    webinar_rec = encode_apa_record_for_lean(
+        SourceCard("web1", SourceType.AUDIOVISUAL, raw_source_type="webinar", title="Briefing"),
+        [],
+    )
+    assert webinar_rec["genre"] == "Webinar"
+    assert "descriptors" not in webinar_rec
+    poster_rec = encode_apa_record_for_lean(
+        SourceCard("pos1", SourceType.CONFERENCE_PAPER, raw_source_type="poster", title="Map"),
+        [],
+    )
+    assert poster_rec["genre"] == "Poster presentation"
+    orig_rec = encode_apa_record_for_lean(
+        SourceCard("orig1", SourceType.BOOK, title="Dreams", original_title="Die Traumdeutung"),
+        [],
+    )
+    assert orig_rec["originalTitle"] == [
+        {"kind": "properNoun", "text": "Die"},
+        {"kind": "properNoun", "text": "Traumdeutung"},
+    ]
+    codes = {d.code for d in diags}
+    assert "PARTIAL_AUTHOR_LIST_ET_AL" not in codes
+    assert "RETRACTED_WORK" in codes
+    assert "UNSUPPORTED_REPRINT_NOTE" in codes
+    assert "UNSUPPORTED_ORIGINAL_PUBLISHER" in codes
+
+
+def test_document_encoding_secondary_suppress_author_suffix_and_huge_year() -> None:
+    host = SourceCard(
+        "host",
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Host Book",
+        publisher="Press",
+    )
+    cl = CitationCluster(
+        "c1",
+        "parenthetical",
+        (
+            CitationItem(
+                "host",
+                suffix="emphasis added",
+                locator=Locator("page", "12"),
+                secondary_of=SecondaryRef(author="Rabbitt", year="9" * 4500),
+            ),
+        ),
+        0,
+        suppress_author=True,
+    )
+    encoded = encode_apa_document_for_lean((host,), (cl,))
+    assert encoded.document["schemaVersion"] == 1
+    assert encoded.document["style"] == "apa7"
+    sec_rec = next(r for r in encoded.document["records"] if r["id"].startswith("__sec_"))
+    assert "inTextOnly" not in sec_rec
+    assert sec_rec["secondaryOnly"] is True
+    assert sec_rec["date"] == {"status": "no_date"}
+    wire_item = encoded.document["clusters"][0]["items"][0]
+    assert wire_item["suppressAuthor"] is True
+    assert wire_item["suffixText"] == ", emphasis added"
+    assert wire_item["secondaryOf"] == "host"
+    assert not any(r.get("inTextOnly") for r in encoded.document["records"] if r["id"] == "host")
+
+    pcomm_card = SourceCard(
+        "pcomm",
+        SourceType.OTHER,
+        authors=(Contributor(family="Robbins", given="E."),),
+        published_date=PartialDate(year=2024, month=1, day=4),
+        in_text_only=True,
+    )
+    pcomm_enc = encode_apa_document_for_lean((pcomm_card,), ())
+    pcomm_rec = pcomm_enc.document["records"][0]
+    assert pcomm_rec["inTextOnly"] is True
+    assert "secondaryOnly" not in pcomm_rec
+    assert pcomm_enc.document["clusters"] == []
+
+    cf_card = SourceCard(
+        "cf1",
+        SourceType.BOOK,
+        authors=(
+            Contributor(family="Smith\u00ad\u180e\u2028\u2029\ufff9\ufffa\ufffb", given="A."),
+        ),
+        title="Clean\u180eTitle",
+    )
+    cf_enc = encode_apa_document_for_lean((cf_card,), ())
+    assert cf_enc.document["records"][0]["creators"][0]["surname"] == "Smith"
+    assert cf_enc.document["records"][0]["title"] == [{"kind": "properNoun", "text": "CleanTitle"}]
+
+
+def test_decode_year_suffix_diagnostics_refused_and_wire_error() -> None:
+    assert extract_apa_year_and_suffix("Smith, A. (n.d.-a). Title.") == ("n.d.-a", "a")
+    assert extract_apa_year_and_suffix("Smith, A. (in press-b). Title.") == ("in press-b", "b")
+    assert extract_apa_year_and_suffix("Smith, A. (forthcoming-a). Title.") == (
+        "forthcoming-a",
+        "a",
+    )
+    assert extract_apa_year_and_suffix("Smith, A. (2024a). Title.") == ("2024a", "a")
+    assert extract_apa_year_and_suffix("Smith, A. (2024, May 14). Title.") == (
+        "2024, May 14",
+        "",
+    )
+    assert extract_apa_year_and_suffix(
+        "Avery, M. (2023). Book. (Original work published 1920)"
+    ) == (
+        "2023",
+        "",
+    )
+
+    card = SourceCard("u1", SourceType.OTHER, title="Synthetic", extra={"apa_section": "11.6"})
+    encoded = encode_apa_document_for_lean((card,), ())
+    plan = decode_apa_lean_plan(
+        {
+            "verdict": "refused",
+            "renderedClusters": [],
+            "bibliography": [],
+            "diagnostics": [
+                {
+                    "code": "UNSUPPORTED_SECTION",
+                    "severity": "error",
+                    "recordId": "u1",
+                    "message": "Unsupported section 11.6",
+                }
+            ],
+        },
+        encoded,
+        {"u1": card},
+    )
+    assert plan.extra["lean_verdict"] == "refused"
+    missing, notes = apa_lean_diagnostics_to_missing_fields(card, plan.extra["lean_diagnostics"])
+    assert "apa_section" in missing
+    assert any("11.6" in n for n in notes)
+
+    with pytest.raises(LeanKernelUnavailableError) as exc_info:
+        decode_apa_lean_plan(
+            {"error": "INVALID_URL", "message": "Trailing dot"},
+            encoded,
+            {"u1": card},
+        )
+    assert exc_info.value.code == "wire_error"
+
+
+def test_ondemand_render_sends_apa7_style_and_uses_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _fake_cli(req: Mapping[str, Any], **_kw: Any) -> dict[str, Any]:
+        calls.append(json.loads(json.dumps(req)))
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": "__ondemand_cluster",
+                    "runs": [{"style": "plain", "text": "(Patel, 2024, p. 5)"}],
+                    "plain": "(Patel, 2024, p. 5)",
+                }
+            ],
+            "bibliography": [],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr(
+        "camp_cite.styles.apa7._lean_bridge.run_camp_cite_cli_json",
+        _fake_cli,
+    )
+    card = SourceCard(
+        "p1",
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Guide",
+        publisher="Press",
+    )
+    encoded = encode_apa_document_for_lean((card,), ())
+    plan = decode_apa_lean_plan(
+        {"verdict": "ready", "renderedClusters": [], "bibliography": [], "diagnostics": []},
+        encoded,
+        {"p1": card},
+    )
+    cl = CitationCluster("new", "parenthetical", (CitationItem("p1", Locator("page", "5")),))
+    first = render_cluster_apa_lean(cl, plan)
+    second = render_cluster_apa_lean(cl, plan)
+    assert first.inline_text == "(Patel, 2024, p. 5)"
+    assert second.inline_text == "(Patel, 2024, p. 5)"
+    assert len(calls) == 1
+    assert calls[0]["style"] == "apa7"
+
+
+def test_missing_binary_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", "/nonexistent/camp-cite-cli")
+    monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
+    plugin = Apa7Plugin(backend="lean")
+    card = SourceCard(
+        "j1",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Test",
+        container_title="Marine Review",
+    )
+    with pytest.raises(LeanKernelUnavailableError):
+        plugin.plan_document((card,), ())
+
+
+@_requires_cli()
+def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> None:
+    py_plugin = Apa7Plugin(backend="python")
+    lean_plugin = Apa7Plugin(backend="lean")
+    cards = (
+        SourceCard(
+            "j1",
+            SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Patel", given="R. K."), Contributor("Chen", "L.")),
+            published_date=PartialDate(year=2024),
+            title="Coastal Models",
+            subtitle="A Review",
+            container_title="Journal of Marine Science",
+            volume="14",
+            issue="2",
+            pages="45-62",
+            doi="doi:10.5555/example.jms.2024.45.",
+        ),
+        SourceCard(
+            "b1",
+            SourceType.BOOK,
+            authors=(Contributor(family="Avery", given="M."),),
+            editors=(Contributor(family="Nolan", given="E."),),
+            translators=(Contributor(family="Silva", given="T."),),
+            published_date=PartialDate(year=2023),
+            original_date=PartialDate(year=1920),
+            title="Foundations of Acoustics",
+            edition="2",
+            volume="2",
+            publisher="Northbridge Press",
+            publisher_place="London",
+            url="https://example.org/books/acoustics.",
+            accessed_date=PartialDate(year=2025, month=5, day=14),
+            is_dynamic_web=False,
+        ),
+        SourceCard(
+            "org1",
+            SourceType.REPORT,
+            authors=(
+                Contributor(
+                    literal="World Health Organization",
+                    is_organisation=True,
+                    organisation_abbreviation="WHO",
+                ),
+            ),
+            published_date=PartialDate(year=2024),
+            title="Global guidance",
+            publisher="World Health Organization",
+        ),
+        SourceCard(
+            "pcomm",
+            SourceType.OTHER,
+            authors=(Contributor(family="Robbins", given="E."),),
+            published_date=PartialDate(year=2024, month=1, day=4),
+            in_text_only=True,
+        ),
+    )
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem("j1", Locator("page", "48")),), 0),
+        CitationCluster("c2", "narrative", (CitationItem("j1"),), 1),
+        CitationCluster("c3", "parenthetical", (CitationItem("b1"),), 2),
+        CitationCluster("c4", "parenthetical", (CitationItem("org1"),), 3),
+        CitationCluster("c5", "parenthetical", (CitationItem("org1"),), 4),
+        CitationCluster(
+            "c6",
+            "parenthetical",
+            (
+                CitationItem(
+                    "j1", Locator("page", "51"), secondary_of=SecondaryRef("Miller", "1995")
+                ),
+            ),
+            5,
+        ),
+    )
+    py_plan = py_plugin.plan_document(cards, clusters)
+    lean_plan = lean_plugin.plan_document(cards, clusters)
+    assert lean_plan.extra["lean_verdict"] == "ready"
+    for cl in clusters[:5]:
+        assert (
+            lean_plugin.render_cluster(cl, lean_plan).inline_text
+            == py_plugin.render_cluster(cl, py_plan).inline_text
+        )
+    assert (
+        lean_plugin.render_cluster(clusters[5], lean_plan).inline_text
+        == "(Miller, 1995, as cited in Patel & Chen, 2024, p. 51)"
+    )
+    py_bib = {e.source_id: e.text for e in py_plugin.render_bibliography(py_plan)}
+    lean_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(lean_plan)}
+    assert lean_bib == py_bib
+
+    subset = lean_plugin.plan_subset(lean_plan, ("j1",))
+    assert [e.source_id for e in lean_plugin.render_bibliography(subset)] == ["j1"]
+
+    od = lean_plugin.render_cluster(
+        CitationCluster("od", "parenthetical", (CitationItem("b1", Locator("chapter", "2")),), 6),
+        lean_plan,
+    )
+    assert od.inline_text == "(Avery, 1920/2023, Chapter 2)"
+
+    pcomm_plan = lean_plugin.plan_document(
+        (cards[3],), (CitationCluster("pc", "parenthetical", (CitationItem("pcomm"),)),)
+    )
+    assert (
+        lean_plugin.render_cluster(
+            CitationCluster("pc", "parenthetical", (CitationItem("pcomm"),)), pcomm_plan
+        ).inline_text
+        == "(E. Robbins, personal communication, January 4, 2024)"
+    )
+
+    refused_plan = lean_plugin.plan_document(
+        (SourceCard("u1", SourceType.OTHER, title="Synthetic", extra={"apa_section": "11.6"}),),
+        (),
+    )
+    assert refused_plan.extra["lean_verdict"] == "refused"
+
+    missing, notes = check_missing_fields_apa_lean(SourceCard("bad_case", SourceType.CASE_LAW))
+    assert "legal_citation" in missing or "title" in missing
+    assert notes
+
+    who20 = SourceCard(
+        "who20",
+        SourceType.REPORT,
+        authors=(Contributor(literal="World Health Organization", is_organisation=True),),
+        published_date=PartialDate(year=2020),
+        title="Global report",
+    )
+    jones22 = SourceCard(
+        "jones22",
+        SourceType.BOOK,
+        authors=(Contributor(family="Jones", given="Bob"),),
+        published_date=PartialDate(year=2022),
+        title="Review book",
+    )
+    sec_mix = CitationCluster(
+        "sec_mix",
+        "parenthetical",
+        (
+            CitationItem(
+                "jones22",
+                secondary_of=SecondaryRef(author="World Health Organization", year="2020"),
+            ),
+            CitationItem("who20"),
+        ),
+    )
+    mix_plan = lean_plugin.plan_document((who20, jones22), (sec_mix,))
+    assert (
+        lean_plugin.render_cluster(sec_mix, mix_plan).inline_text
+        == "(World Health Organization, 2020, as cited in Jones, 2022; World Health Organization, 2020)"
+    )
+    mix_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(mix_plan)}
+    assert mix_bib["who20"] == "World Health Organization. (2020). Global report."
+    assert set(mix_bib) == {"who20", "jones22"}

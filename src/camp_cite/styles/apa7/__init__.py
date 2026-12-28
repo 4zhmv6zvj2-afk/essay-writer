@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from camp_cite.model import (
     CheckIssue,
@@ -19,7 +20,6 @@ from camp_cite.model import (
     StyleMetadata,
     TextRun,
 )
-from camp_cite.names import fold_sort_text
 from camp_cite.styles._cluster_render import (
     InTextAuthorSlot,
     cluster_item_sort_key_common,
@@ -52,11 +52,11 @@ from camp_cite.styles.apa7._authors import (
     clean_str,
     format_in_text_authors,
     group_in_text_name,
-    in_text_author_name,
     lead_author_surname_and_initials,
     primary_creators,
     verified_group_abbreviation,
 )
+from camp_cite.styles.apa7._et_al import _compute_et_al_shown_counts
 from camp_cite.styles.apa7._extended import (
     format_legal_in_text_runs,
     is_legal_source,
@@ -74,6 +74,11 @@ from camp_cite.styles.apa7._format import (
     title_sort_key,
     volume_sort_key,
 )
+from camp_cite.styles.apa7._lean_bridge import (
+    check_missing_fields_apa_lean,
+    plan_document_apa_lean,
+    render_cluster_apa_lean,
+)
 from camp_cite.styles.apa7._parse import (
     parse_citations as _parse_apa7_citations,
 )
@@ -89,6 +94,10 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
+from camp_cite.styles.harvard_ctr._lean_decode import (
+    plan_lean_subset,
+    render_lean_bibliography,
+)
 
 __all__ = [
     "CORE_SUPPORTED_SOURCE_TYPES",
@@ -100,83 +109,20 @@ __all__ = [
 ]
 
 
-def _compute_et_al_shown_counts(
-    cards: Sequence[SourceCard],
-    *,
-    lead_initials_ids: frozenset[str],
-    et_al_from: int,
-    missing_year: str,
-) -> dict[str, int]:
-    """Compute per-source in-text author display counts for APA 7th 8.18 ``et al.`` collision expansion."""
-    creators_by_id: dict[str, tuple[Any, ...]] = {}
-    folded_names_by_id: dict[str, tuple[str, ...]] = {}
-    shown: dict[str, int] = {}
-    identities: dict[str, str] = {}
-    base_years: dict[str, str] = {}
-
-    initial_buckets: dict[tuple[str, bool, str], list[SourceCard]] = {}
-    for card in cards:
-        sid = card.source_id
-        creators, _role = primary_creators(card)
-        creators_by_id[sid] = creators
-        identities[sid] = author_identity_key(card)
-        base_years[sid] = format_in_text_date(card, year_suffix="", missing_year=missing_year)
-        n = len(creators)
-        if n >= 1 and (n >= et_al_from or card.has_et_al):
-            shown[sid] = 1
-            include_init = sid in lead_initials_ids
-            folded = tuple(
-                fold_sort_text(
-                    in_text_author_name(creators[i], include_initials=(i == 0 and include_init))
-                )
-                for i in range(n)
-            )
-            folded_names_by_id[sid] = folded
-            initial_buckets.setdefault((folded[0], True, base_years[sid]), []).append(card)
-        else:
-            shown[sid] = n
-
-    def _needs_expansion(group: list[SourceCard]) -> bool:
-        if len(group) < 2:
-            return False
-        first_ident = identities[group[0].source_id]
-        if all(identities[c.source_id] == first_ident for c in group[1:]):
-            return False
-        return any(shown[c.source_id] < len(creators_by_id[c.source_id]) for c in group)
-
-    active_buckets = [group for group in initial_buckets.values() if _needs_expansion(group)]
-    while active_buckets:
-        next_buckets: list[list[SourceCard]] = []
-        for group in active_buckets:
-            sub_buckets: dict[tuple[tuple[str, ...], bool], list[SourceCard]] = {}
-            for card in group:
-                sid = card.source_id
-                n = len(creators_by_id[sid])
-                prev_k = shown[sid]
-                if prev_k < n:
-                    nxt = prev_k + 1
-                    # APA 7th 8.18: never use "et al." to stand for a single remaining author
-                    if not card.has_et_al and nxt == n - 1:
-                        nxt = n
-                    shown[sid] = nxt
-                    revealed = folded_names_by_id[sid][prev_k:nxt]
-                else:
-                    nxt = prev_k
-                    revealed = ()
-                truncated = nxt < n or card.has_et_al
-                sub_buckets.setdefault((revealed, truncated), []).append(card)
-            for sub in sub_buckets.values():
-                if _needs_expansion(sub):
-                    next_buckets.append(sub)
-        active_buckets = next_buckets
-
-    return shown
-
-
 class Apa7Plugin(BaseStylePlugin):
     """Two-pass APA 7th Edition referencing plugin audited against official ``apa.csl``."""
 
-    def __init__(self, style: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        style: Mapping[str, Any] | None = None,
+        *,
+        backend: Literal["python", "lean"] = "python",
+    ) -> None:
+        if backend not in ("python", "lean"):
+            raise ValueError(
+                f"Unsupported Apa7Plugin backend {backend!r}; expected 'python' or 'lean'."
+            )
+        self._backend: Literal["python", "lean"] = backend
         self._style: dict[str, Any] = dict(style) if style is not None else load_style()
         default_heading, layout = build_bibliography_layout(
             self._style,
@@ -238,6 +184,8 @@ class Apa7Plugin(BaseStylePlugin):
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
     ) -> DocumentCitationPlan:
+        if self._backend == "lean":
+            return plan_document_apa_lean(cards, clusters, style_id=self._metadata.style_id)
         group_first_mention: dict[str, str] = {}
         card_map, cited_ids = collect_cited_cards(
             cards,
@@ -396,11 +344,23 @@ class Apa7Plugin(BaseStylePlugin):
             clean_fn=clean_str,
         )
 
+    def plan_subset(
+        self,
+        plan: DocumentCitationPlan,
+        source_ids: Sequence[str],
+    ) -> DocumentCitationPlan:
+        subset = plan_lean_subset(plan, source_ids)
+        if plan.group_first_mention:
+            return replace(subset, group_first_mention=plan.group_first_mention)
+        return subset
+
     def render_cluster(
         self,
         cluster: CitationCluster,
         plan: DocumentCitationPlan,
     ) -> RenderedCitation:
+        if self._backend == "lean":
+            return render_cluster_apa_lean(cluster, plan)
         return render_author_date_cluster(
             cluster,
             plan,
@@ -421,6 +381,8 @@ class Apa7Plugin(BaseStylePlugin):
         self,
         plan: DocumentCitationPlan,
     ) -> tuple[ReferenceEntry, ...]:
+        if self._backend == "lean":
+            return render_lean_bibliography(plan)
         return render_bibliography_entries(
             plan,
             style=self._style,
@@ -435,6 +397,12 @@ class Apa7Plugin(BaseStylePlugin):
         was_bare_offline: bool = False,
         ignore_explicit_no_date: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        if self._backend == "lean":
+            return check_missing_fields_apa_lean(
+                card,
+                was_bare_offline=was_bare_offline,
+                ignore_explicit_no_date=ignore_explicit_no_date,
+            )
         missing, notes = super().check_missing_fields(
             card,
             was_bare_offline=was_bare_offline,
