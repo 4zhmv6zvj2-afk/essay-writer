@@ -19,7 +19,6 @@ from camp_cite.model import (
     SourceType,
     StyleCapabilities,
     StyleMetadata,
-    TextRun,
 )
 from camp_cite.names import fold_sort_text
 from camp_cite.styles._field_common import EN_DASH, normalize_ongoing_year_str
@@ -68,11 +67,8 @@ from camp_cite.styles.harvard_ctr._authors import (
 )
 from camp_cite.styles.harvard_ctr._common import (
     extract_embedded_year,
-    format_locator_ctr,
-    merge_runs,
     resolve_mapping_source_type,
 )
-from camp_cite.styles.harvard_ctr._extended import ctr_in_text_name_and_year
 from camp_cite.styles.harvard_ctr._format import (
     StyledLine,
     edition_label,
@@ -81,12 +77,25 @@ from camp_cite.styles.harvard_ctr._format import (
     italicize_et_al_runs,
     split_chapter_container,
 )
+from camp_cite.styles.harvard_ctr._lean_bridge import (
+    CtrBackend,
+    attach_shadow_comparison,
+    check_missing_fields_lean,
+    plan_document_lean,
+    render_cluster_lean,
+    resolve_ctr_backend,
+)
+from camp_cite.styles.harvard_ctr._lean_decode import (
+    plan_lean_subset,
+    render_lean_bibliography,
+)
 from camp_cite.styles.harvard_ctr._parse import (
     parse_citations as _parse_harvard_citations,
 )
 from camp_cite.styles.harvard_ctr._parse import (
     parse_references as _parse_harvard_references,
 )
+from camp_cite.styles.harvard_ctr._python_cluster import render_python_cluster
 from camp_cite.styles.harvard_ctr._runs import (
     mark_span,
     runs_for_saved_line,
@@ -260,8 +269,20 @@ def _compute_harvard_disambiguation(
 class HarvardCtrPlugin(BaseStylePlugin):
     """Two-pass UK Cite Them Right Harvard referencing plugin."""
 
-    def __init__(self, style: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        style: Mapping[str, Any] | None = None,
+        *,
+        backend: str | None = None,
+        list_all_authors_in_refs: bool = True,
+        strict_accessed_date: bool = False,
+    ) -> None:
         self._style: dict[str, Any] = dict(style) if style is not None else load_style()
+        self._backend_override: CtrBackend | None = (
+            resolve_ctr_backend(backend) if backend is not None else None
+        )
+        self._list_all_authors_in_refs = bool(list_all_authors_in_refs)
+        self._strict_accessed_date = bool(strict_accessed_date)
         self._metadata = StyleMetadata(
             style_id="harvard_ctr",
             display_name="Harvard (Cite Them Right, UK)",
@@ -311,7 +332,10 @@ class HarvardCtrPlugin(BaseStylePlugin):
             pair[0],
         )
 
-    def plan_document(
+    def _active_backend(self) -> CtrBackend:
+        return resolve_ctr_backend(self._backend_override)
+
+    def _plan_document_python(
         self,
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
@@ -339,12 +363,42 @@ class HarvardCtrPlugin(BaseStylePlugin):
             },
         )
 
+    def plan_document(
+        self,
+        cards: Sequence[SourceCard],
+        clusters: Sequence[CitationCluster] = (),
+    ) -> DocumentCitationPlan:
+        backend = self._active_backend()
+        if backend == "lean":
+            return plan_document_lean(
+                cards,
+                clusters,
+                list_all_authors_in_refs=self._list_all_authors_in_refs,
+                strict_accessed_date=self._strict_accessed_date,
+                style_id=self._metadata.style_id,
+            )
+        py_plan = self._plan_document_python(cards, clusters)
+        if backend == "shadow":
+            return attach_shadow_comparison(
+                py_plan,
+                cards,
+                clusters,
+                render_py_bib=self._render_python_bibliography,
+                render_py_cluster=self._render_python_cluster,
+                render_lean_bib=render_lean_bibliography,
+                list_all_authors_in_refs=self._list_all_authors_in_refs,
+                strict_accessed_date=self._strict_accessed_date,
+            )
+        return py_plan
+
     def plan_subset(
         self,
         plan: DocumentCitationPlan,
         source_ids: Sequence[str],
     ) -> DocumentCitationPlan:
         """Build a bibliography sub-plan for ``source_ids`` preserving ``plan.year_suffixes``."""
+        if plan.extra.get("lean_backend") == "lean":
+            return plan_lean_subset(plan, source_ids)
         cached_mappings = plan.extra.get("mappings")
         mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
         chosen_pairs: list[tuple[str, Mapping[str, Any]]] = []
@@ -370,228 +424,30 @@ class HarvardCtrPlugin(BaseStylePlugin):
             extra=plan.extra,
         )
 
+    def _render_python_cluster(
+        self,
+        cluster: CitationCluster,
+        plan: DocumentCitationPlan,
+    ) -> RenderedCitation:
+        return render_python_cluster(
+            cluster,
+            plan,
+            style=self._style,
+            base_year_fn=_base_year,
+            with_year_letter_fn=with_year_letter,
+            year_sort_key_fn=year_sort_key,
+        )
+
     def render_cluster(
         self,
         cluster: CitationCluster,
         plan: DocumentCitationPlan,
     ) -> RenderedCitation:
-        form = validate_citation_form(cluster.form)
-        if not cluster.items:
-            return RenderedCitation(inline_runs=())
+        if plan.extra.get("lean_backend") == "lean":
+            return render_cluster_lean(cluster, plan)
+        return self._render_python_cluster(cluster, plan)
 
-        cached_mappings = plan.extra.get("mappings")
-        mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
-        cached_overrides = plan.extra.get("cite_name_overrides")
-        cite_overrides = cached_overrides if isinstance(cached_overrides, Mapping) else {}
-        rendered_rows: list[
-            tuple[
-                int,
-                str,
-                tuple[TextRun, ...],
-                str,
-                str,
-                str,
-                str,
-                str,
-                str,
-                str | None,
-                str | None,
-            ]
-        ] = []
-        for idx, item in enumerate(cluster.items):
-            card = plan.cards.get(item.source_id)
-            if card is None:
-                raise ValueError(f"{item.source_id} is not in the list.")
-            raw_mapping = mapping_by_id.get(item.source_id)
-            mapping = (
-                raw_mapping if isinstance(raw_mapping, Mapping) else source_card_to_mapping(card)
-            )
-            override_name = cite_overrides.get(item.source_id)
-            c_name = (
-                override_name
-                if isinstance(override_name, str) and override_name
-                else cite_name(mapping, self._style)
-            )
-            s_name = sort_name(mapping)
-            raw_year = with_year_letter(
-                _base_year(mapping, self._style),
-                plan.year_suffixes.get(item.source_id, ""),
-            )
-            name_runs, year = ctr_in_text_name_and_year(
-                mapping,
-                base_name=c_name,
-                year=raw_year,
-            )
-            loc = format_locator_ctr(
-                item.locator,
-                page_single=str(self._style["page_single"]),
-                page_range=str(self._style["page_range"]),
-            )
-            prim_author = item.secondary_of.author.strip() if item.secondary_of else None
-            prim_year = item.secondary_of.year.strip() if item.secondary_of else None
-            rendered_rows.append(
-                (
-                    idx,
-                    c_name,
-                    name_runs,
-                    s_name,
-                    year,
-                    raw_year,
-                    loc,
-                    item.prefix.strip(),
-                    item.suffix.strip(),
-                    prim_author or None,
-                    prim_year or None,
-                )
-            )
-
-        if len(rendered_rows) > 1:
-            rendered_rows.sort(
-                key=lambda row: (
-                    year_sort_key(row[10] or row[5]),
-                    fold_sort_text(row[9] or row[3]),
-                    fold_sort_text(row[1]),
-                    row[0],
-                )
-            )
-
-        def _append_suffix_run(out: list[TextRun], suffix: str) -> None:
-            if not suffix:
-                return
-            sep_s = "" if suffix[0] in ",;:" else ", "
-            out.append(TextRun(f"{sep_s}{suffix}"))
-
-        def _append_name_year_loc(
-            out: list[TextRun],
-            name_runs: tuple[TextRun, ...],
-            year: str,
-            loc: str,
-            *,
-            suppress_author: bool = False,
-        ) -> None:
-            if suppress_author:
-                core = f"{year}, {loc}" if (year and loc) else (year or loc)
-                if core:
-                    out.append(TextRun(core))
-                return
-            if name_runs:
-                out.extend(name_runs)
-                if year:
-                    out.append(TextRun(f", {year}"))
-            elif year:
-                out.append(TextRun(year))
-            if loc:
-                out.append(TextRun(f", {loc}" if (out and not out[-1].text.endswith(" ")) else loc))
-
-        def _inside_runs(
-            name_runs: tuple[TextRun, ...],
-            year: str,
-            loc: str,
-            prefix: str,
-            suffix: str,
-            prim_author: str | None,
-            prim_year: str | None,
-            *,
-            suppress_author: bool,
-        ) -> list[TextRun]:
-            out: list[TextRun] = [TextRun(f"{prefix} ")] if prefix else []
-            if prim_author:
-                prim_lead = (
-                    f"{prim_author}, {prim_year}, cited in "
-                    if prim_year
-                    else f"{prim_author}, cited in "
-                )
-                out.append(TextRun(prim_lead))
-            _append_name_year_loc(
-                out, name_runs, year, loc, suppress_author=suppress_author and not prim_author
-            )
-            _append_suffix_run(out, suffix)
-            return out
-
-        final_runs: list[TextRun] = []
-        if len(rendered_rows) == 1:
-            (
-                _idx,
-                _name,
-                name_runs,
-                _sname,
-                year,
-                _sort_year,
-                loc,
-                prefix,
-                suffix,
-                prim_author,
-                prim_year,
-            ) = rendered_rows[0]
-            if form == "narrative" and not cluster.suppress_author and prim_author:
-                final_runs.append(TextRun(f"{prim_author} ("))
-                if prefix:
-                    final_runs.append(TextRun(f"{prefix} "))
-                final_runs.append(TextRun(f"{prim_year}, cited in " if prim_year else "cited in "))
-                _append_name_year_loc(final_runs, name_runs, year, loc)
-                _append_suffix_run(final_runs, suffix)
-                final_runs.append(TextRun(")"))
-            elif form == "narrative" and not cluster.suppress_author and name_runs:
-                final_runs.extend(name_runs)
-                inner_parts: list[str] = []
-                if prefix:
-                    inner_parts.append(prefix)
-                core_piece = f"{year}, {loc}" if (year and loc) else (year or loc)
-                if core_piece:
-                    inner_parts.append(core_piece)
-                inner_text = " ".join(inner_parts)
-                if suffix:
-                    if inner_text:
-                        sep_s = "" if suffix[0] in ",;:" else ", "
-                        inner_text = f"{inner_text}{sep_s}{suffix}"
-                    else:
-                        inner_text = suffix
-                if inner_text:
-                    final_runs.append(TextRun(f" ({inner_text})"))
-            else:
-                final_runs.append(TextRun("("))
-                final_runs.extend(
-                    _inside_runs(
-                        name_runs,
-                        year,
-                        loc,
-                        prefix,
-                        suffix,
-                        prim_author,
-                        prim_year,
-                        suppress_author=cluster.suppress_author,
-                    )
-                )
-                final_runs.append(TextRun(")"))
-        else:
-            sep_str = str(self._style["citation_separator"])
-            final_runs.append(TextRun("("))
-            for r_idx, row in enumerate(rendered_rows):
-                if r_idx > 0:
-                    final_runs.append(TextRun(sep_str))
-                final_runs.extend(
-                    _inside_runs(
-                        row[2],
-                        row[4],
-                        row[6],
-                        row[7],
-                        row[8],
-                        row[9],
-                        row[10],
-                        suppress_author=cluster.suppress_author,
-                    )
-                )
-            final_runs.append(TextRun(")"))
-
-        runs = merge_runs(italicize_et_al_runs(final_runs))
-        return RenderedCitation(
-            inline_runs=runs,
-            note_runs=(),
-            placement="inline",
-            replaces_sentence_author=False,
-        )
-
-    def render_bibliography(
+    def _render_python_bibliography(
         self,
         plan: DocumentCitationPlan,
     ) -> tuple[ReferenceEntry, ...]:
@@ -625,6 +481,14 @@ class HarvardCtrPlugin(BaseStylePlugin):
             )
         return tuple(entries)
 
+    def render_bibliography(
+        self,
+        plan: DocumentCitationPlan,
+    ) -> tuple[ReferenceEntry, ...]:
+        if plan.extra.get("lean_backend") == "lean":
+            return render_lean_bibliography(plan)
+        return self._render_python_bibliography(plan)
+
     def _is_title_led_without_author(self, card: SourceCard) -> bool:
         return is_ctr_title_led_without_author(card)
 
@@ -635,6 +499,14 @@ class HarvardCtrPlugin(BaseStylePlugin):
         was_bare_offline: bool = False,
         ignore_explicit_no_date: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        if self._active_backend() == "lean":
+            return check_missing_fields_lean(
+                card,
+                was_bare_offline=was_bare_offline,
+                ignore_explicit_no_date=ignore_explicit_no_date,
+                list_all_authors_in_refs=self._list_all_authors_in_refs,
+                strict_accessed_date=self._strict_accessed_date,
+            )
         missing, notes = super().check_missing_fields(
             card,
             was_bare_offline=was_bare_offline,
