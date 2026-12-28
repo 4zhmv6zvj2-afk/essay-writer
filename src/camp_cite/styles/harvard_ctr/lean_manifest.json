@@ -1,0 +1,24 @@
+{
+  "version": "0.1.0",
+  "tag": "v0.1.0",
+  "commitSha": "2ad7c78be23eff8f703e7b94f5f85656505d4cf1",
+  "leanToolchain": "leanprover/lean4:v4.37.1",
+  "releaseBaseUrl": "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.1.0",
+  "platforms": {
+    "macos-arm64": {
+      "filename": "camp-cite-cli-macos-arm64",
+      "sha256": "4ec3df2dfb5a3d7f567b8f65db39594aebd2dcb8666e919a0fa54524ab1be001",
+      "byteSize": 2603968
+    },
+    "linux-x64": {
+      "filename": "camp-cite-cli-linux-x64",
+      "sha256": "94c2aeec42d8abe7fd1ffb23225df51ff9d65d306ef8b904d5bf46d1317ade78",
+      "byteSize": 5036616
+    },
+    "windows-x64": {
+      "filename": "camp-cite-cli-windows-x64.exe",
+      "sha256": "3ad5ed23989f684574daeaeaf3f4eed714f1f5644649b11cb992b50ae90b2672",
+      "byteSize": 6606848
+    }
+  }
+}

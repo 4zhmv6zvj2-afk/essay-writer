@@ -95,8 +95,10 @@ def _license_problems(root: Path) -> list[str]:
     if project:
         if project.get("license") != "Apache-2.0":
             problems.append(f"pyproject license is {project.get('license')!r}, not Apache-2.0")
-        if project.get("license-files") != ["LICENSE"]:
-            problems.append("pyproject license-files does not name LICENSE")
+        if project.get("license-files") != ["LICENSE", "THIRD_PARTY.md", "LICENSES/*"]:
+            problems.append(
+                "pyproject license-files does not name LICENSE, THIRD_PARTY.md, and LICENSES/*"
+            )
         if any(c.startswith("License ::") for c in project.get("classifiers", [])):
             problems.append(
                 "pyproject classifiers still carry a licence classifier setuptools 84 rejects"
@@ -213,7 +215,7 @@ def test_metadata_and_docs_name_the_apache_license(case_id):
     pyproject_text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     project = tomllib.loads(pyproject_text)["project"]
     assert project["license"] == "Apache-2.0"
-    assert project["license-files"] == ["LICENSE"]
+    assert project["license-files"] == ["LICENSE", "THIRD_PARTY.md", "LICENSES/*"]
     assert APACHE_CLASSIFIER not in project["classifiers"]
     assert not any(c.startswith("License ::") for c in project["classifiers"])
     assert project["version"] == VERSION

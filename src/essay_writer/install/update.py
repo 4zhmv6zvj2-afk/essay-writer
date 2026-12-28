@@ -31,7 +31,7 @@ from typing import IO, Any, BinaryIO, cast
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.vnext_health import health_read
-from essay_writer.install import first_run_install, host_env, subprocess_helpers
+from essay_writer.install import camp_cite_bin, first_run_install, host_env, subprocess_helpers
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
 from essay_writer.research import safe_url
@@ -781,6 +781,7 @@ def apply_update(
     health_runner: Callable[[], dict[str, Any]] | None = None,
     antigravity_refresher: Callable[[], dict[str, Any] | None] | None = None,
     dsh_refresher: Callable[[], dict[str, Any] | None] | None = None,
+    camp_cite_refresher: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
@@ -924,25 +925,14 @@ def apply_update(
                         if requirements_done:
                             reason += ". The runtime dependencies were installed and were not rolled back."
 
-                        windows_file_lock = False
-                        if sys.platform == "win32":
-                            combined_output = "\n".join(
-                                str(report.get(key) or "") for key in ("stderr", "stdout")
-                            ).casefold()
-                            if any(
-                                marker in combined_output
-                                for marker in (
-                                    "winerror 5",
-                                    "winerror 32",
-                                    "access is denied",
-                                    "being used by another process",
-                                )
-                            ):
-                                windows_file_lock = True
-                                reason += (
-                                    " A running Essay Writer process may still have files open on Windows — "
-                                    "quit and reopen Antigravity (or your editor), then retry the update."
-                                )
+                        windows_file_lock = subprocess_helpers.windows_file_lock_in_pip_report(
+                            report
+                        )
+                        if windows_file_lock:
+                            reason += (
+                                " A running Essay Writer process may still have files open on Windows — "
+                                "quit and reopen Antigravity (or your editor), then retry the update."
+                            )
 
                         extra: dict[str, Any] = {"pip": steps}
                         if windows_file_lock:
@@ -1018,6 +1008,9 @@ def apply_update(
         "signature_verified": verify_signature,
         "pip": steps,
         "health": health,
+        "camp_cite_cli": camp_cite_bin.ensure_for_update(
+            refresher=camp_cite_refresher, injected=(downloader, pip_runner)
+        ),
         "restart_required": True,
         "url": check["url"],
     }

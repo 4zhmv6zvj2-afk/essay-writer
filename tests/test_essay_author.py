@@ -299,7 +299,7 @@ def test_version_and_apache_licence_stay_and_no_real_address_ships(case_id):
     assert project is not None
     assert project["version"] == VERSION
     assert project["license"] == "Apache-2.0"
-    assert project["license-files"] == ["LICENSE"]
+    assert project["license-files"] == ["LICENSE", "THIRD_PARTY.md", "LICENSES/*"]
     assert APACHE_CLASSIFIER not in project["classifiers"]
     assert not any(c.startswith("License ::") for c in project["classifiers"])
 
@@ -371,7 +371,7 @@ def test_neighbouring_names_stay_put(case_id, tmp_path):
     assert project["name"] == "essay-writer"
     assert project["version"] == VERSION
     assert project["license"] == "Apache-2.0"
-    assert project["license-files"] == ["LICENSE"]
+    assert project["license-files"] == ["LICENSE", "THIRD_PARTY.md", "LICENSES/*"]
     assert APACHE_CLASSIFIER not in project["classifiers"]
 
     readme = README.read_text(encoding="utf-8")

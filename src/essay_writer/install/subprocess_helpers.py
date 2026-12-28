@@ -50,3 +50,20 @@ def installed_health_report(*, timeout: int = 120) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"ok": False, "reason": "essay_health did not return an object"}
     return payload
+
+
+def windows_file_lock_in_pip_report(report: dict[str, Any]) -> bool:
+    """Return True when pip output on Windows indicates an open-file sharing lock."""
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return False
+    combined = "\n".join(str(report.get(key) or "") for key in ("stderr", "stdout")).casefold()
+    return any(
+        marker in combined
+        for marker in (
+            "winerror 5",
+            "winerror 32",
+            "access is denied",
+            "being used by another process",
+        )
+    )

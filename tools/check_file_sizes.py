@@ -88,7 +88,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/mac_handoff.py": 916,
     "src/essay_writer/install/mac_keys_dialog.py": 1002,
     "src/essay_writer/install/setup.py": 726,
-    "src/essay_writer/install/update.py": 929,
+    "src/essay_writer/install/update.py": 922,
     "src/essay_writer/mcp/common.py": 833,
     "src/essay_writer/mcp/confirm_mw.py": 595,
     "src/essay_writer/mcp/server_vnext.py": 835,

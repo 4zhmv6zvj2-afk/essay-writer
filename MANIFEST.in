@@ -9,6 +9,8 @@
 # Project metadata and documentation. HISTORY.md is linked from README.md and
 # CONTRIBUTING.md, so it must be inside the sdist or those links break there.
 include LICENSE
+include THIRD_PARTY.md
+graft LICENSES
 include README.md
 include ARCHITECTURE.md
 include GLOSSARY.md
