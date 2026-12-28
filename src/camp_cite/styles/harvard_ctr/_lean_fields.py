@@ -160,7 +160,15 @@ def encode_contributor_for_lean(
         mononym = clean_field_text(contributor.literal or contributor.family)
         if not mononym:
             return None
-        return {"kind": "person", "surname": mononym, "initials": "", "role": _encode_role(role)}
+        mononym_person: dict[str, Any] = {
+            "kind": "person",
+            "surname": mononym,
+            "initials": "",
+            "role": _encode_role(role),
+        }
+        if suf := clean_field_text(contributor.suffix):
+            mononym_person["suffix"] = suf
+        return mononym_person
 
     surname = _resolve_person_surname(contributor)
     if not surname:
@@ -174,6 +182,8 @@ def encode_contributor_for_lean(
     dp = clean_field_text(contributor.dropping_particle)
     if dp:
         person["particle"] = dp
+    if suf := clean_field_text(contributor.suffix):
+        person["suffix"] = suf
     return person
 
 
@@ -189,7 +199,10 @@ def _format_initials_first_person(contributor: Contributor) -> str:
     if not surname:
         return ""
     inits = sanitize_clean_text(given_initials(contributor.given))
-    return f"{inits} {surname}" if inits else surname
+    base = f"{inits} {surname}" if inits else surname
+    if suf := clean_field_text(contributor.suffix):
+        return f"{base}, {suf}"
+    return base
 
 
 def join_initials_first_names(contributors: Sequence[Contributor]) -> str:

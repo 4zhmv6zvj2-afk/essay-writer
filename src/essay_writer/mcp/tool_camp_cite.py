@@ -21,6 +21,11 @@ from camp_cite import (
 )
 from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
 from essay_writer.mcp.action_helpers import dispatch_tool_action
+from essay_writer.mcp.camp_cite_serialize import (
+    serialize_check_report,
+    serialize_convert_report,
+    serialize_generate_result,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
     error_result,
@@ -267,122 +272,6 @@ def _validate_camp_cite_output_path(raw: str) -> Path:
     return resolved_target
 
 
-def _serialize_runs(runs: tuple[camp_cite.TextRun, ...]) -> list[dict[str, Any]]:
-    return [
-        {
-            "text": r.text,
-            "italic": r.italic,
-            "bold": r.bold,
-            "superscript": r.superscript,
-            "small_caps": r.small_caps,
-        }
-        for r in runs
-    ]
-
-
-def _serialize_generate_result(res: camp_cite.GenerateResult) -> dict[str, Any]:
-    return {
-        "style_id": res.style_id,
-        "style_display_name": res.style_display_name,
-        "heading": res.heading,
-        "layout": {
-            "heading_alignment": res.layout.heading_alignment,
-            "heading_bold": res.layout.heading_bold,
-            "line_spacing": res.layout.line_spacing,
-            "page_break_before": res.layout.page_break_before,
-            "hanging_indent_inches": res.layout.hanging_indent_inches,
-            "space_after_pt": res.layout.space_after_pt,
-        },
-        "entries": [
-            {
-                "source_id": entry.source_id,
-                "text": entry.text,
-                "runs": _serialize_runs(entry.runs),
-                "year_display": entry.year_display,
-            }
-            for entry in res.entries
-        ],
-        "citations": [
-            {
-                "source_id": item.source_id,
-                "parenthetical": item.parenthetical,
-                "narrative": item.narrative,
-                "reference_text": item.reference.text,
-                "field_provenance": dict(item.field_provenance),
-                "missing_fields": list(item.missing_fields),
-            }
-            for item in res.citations
-        ],
-        "before_you_submit": list(res.before_you_submit),
-        "warnings": list(res.warnings),
-        "output_docx": res.output_docx,
-        "used_online_lookup": res.used_online_lookup,
-    }
-
-
-def _serialize_issues(issues: tuple[camp_cite.CheckIssue, ...]) -> list[dict[str, Any]]:
-    return [
-        {
-            "code": issue.code,
-            "severity": issue.severity,
-            "message": issue.message,
-            "location": issue.location,
-            "source_id": issue.source_id,
-            "suggestion": issue.suggestion,
-        }
-        for issue in issues
-    ]
-
-
-def _serialize_coverage(coverage: camp_cite.CheckCoverage) -> dict[str, Any]:
-    return {
-        "body_paragraphs_scanned": coverage.body_paragraphs_scanned,
-        "tables_scanned": coverage.tables_scanned,
-        "references_scanned": coverage.references_scanned,
-        "footnotes_scanned": coverage.footnotes_scanned,
-        "text_boxes_skipped": coverage.text_boxes_skipped,
-        "citation_manager_fields_detected": coverage.citation_manager_fields_detected,
-        "pdf_page_checks_run": coverage.pdf_page_checks_run,
-        "notes": list(coverage.notes),
-    }
-
-
-def _serialize_check_report(report: camp_cite.CheckReport) -> dict[str, Any]:
-    return {
-        "style_id": report.style_id,
-        "verdict": report.verdict,
-        "summary": report.summary,
-        "issues": _serialize_issues(report.issues),
-        "coverage": _serialize_coverage(report.coverage),
-    }
-
-
-def _serialize_convert_report(report: camp_cite.ConvertReport) -> dict[str, Any]:
-    return {
-        "source_style_id": report.source_style_id,
-        "target_style_id": report.target_style_id,
-        "verdict": report.verdict,
-        "summary": report.summary,
-        "prose_words_changed": report.prose_words_changed,
-        "citations_converted": report.citations_converted,
-        "citations_unchanged_for_review": report.citations_unchanged_for_review,
-        "references_converted": report.references_converted,
-        "references_unchanged_for_review": report.references_unchanged_for_review,
-        "fields_enriched_online": report.fields_enriched_online,
-        "citations_updated": report.citations_updated,
-        "items_left_unchanged": report.items_left_unchanged,
-        "before_you_submit": list(report.before_you_submit),
-        "preview_examples": [
-            {"before": before, "after": after} for before, after in report.preview_examples
-        ],
-        "converted_text": report.converted_text,
-        "output_docx": report.output_docx,
-        "used_online_lookup": report.used_online_lookup,
-        "issues": _serialize_issues(report.issues),
-        "coverage": _serialize_coverage(report.coverage),
-    }
-
-
 def _parse_camp_cite_target(args: Mapping[str, Any], *, verb: str) -> Path | TextDraftInput:
     raw_file = optional_str(args, "file_path")
     raw_text = optional_str(args, "text")
@@ -480,6 +369,9 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
         return error_result("camp_cite", "generate", "invalid-input", sources_err)
     allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
     overwrite = coerce_bool(args.get("overwrite"), default=False)
+    list_all_authors_in_refs = coerce_bool(args.get("list_all_authors_in_refs"), default=True)
+    strict_accessed_date = coerce_bool(args.get("strict_accessed_date"), default=False)
+    force_accessed_with_doi = coerce_bool(args.get("force_accessed_with_doi"), default=False)
     raw_output_docx = optional_str(args, "output_docx")
     validated_out: Path | None = (
         _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
@@ -492,13 +384,16 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
             resolver=resolver,
             output_docx=validated_out,
             overwrite=overwrite,
+            list_all_authors_in_refs=list_all_authors_in_refs,
+            strict_accessed_date=strict_accessed_date,
+            force_accessed_with_doi=force_accessed_with_doi,
         )
     except DocxRefusalError as exc:
         return error_result("camp_cite", "generate", exc.code, exc.reason, next_step=exc.next_step)
     except (ValueError, KeyError) as exc:
         return error_result("camp_cite", "generate", "invalid-input", str(exc))
 
-    payload = _serialize_generate_result(gen_result)
+    payload = serialize_generate_result(gen_result)
     if resolver is not None and resolver.budget_exhausted:
         payload["warnings"] = [
             *payload["warnings"],
@@ -536,7 +431,7 @@ def _action_check(args: Mapping[str, Any]) -> types.CallToolResult:
     except (ValueError, KeyError) as exc:
         return error_result("camp_cite", "check", "invalid-input", str(exc))
 
-    serialized = _serialize_check_report(report)
+    serialized = serialize_check_report(report)
     serialized["untrusted"] = True
     serialized["untrusted_notice"] = UNTRUSTED_FENCE
     if report.verdict == "refused":
@@ -612,7 +507,7 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
             except OSError:
                 pass
 
-    conv_payload = _serialize_convert_report(conv_report)
+    conv_payload = serialize_convert_report(conv_report)
     if resolver is not None and resolver.budget_exhausted:
         conv_payload["before_you_submit"] = [
             *conv_payload["before_you_submit"],

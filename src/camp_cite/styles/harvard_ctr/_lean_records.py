@@ -214,6 +214,8 @@ def _populate_record_urls_and_dates(
     card: SourceCard,
     section: str,
     diagnostics: list[CheckIssue],
+    *,
+    force_accessed_with_doi: bool = False,
 ) -> None:
     if card.doi.strip():
         norm_doi = normalize_url_for_lean(card.doi, is_doi=True)
@@ -241,7 +243,7 @@ def _populate_record_urls_and_dates(
                     source_id=card.source_id,
                 )
             )
-    if "doi" not in record or section == "G2.2":
+    if force_accessed_with_doi or "doi" not in record or section == "G2.2":
         acc = encode_partial_date_for_lean(card.accessed_date)
         if acc is not None:
             record["accessedDate"] = acc
@@ -296,7 +298,7 @@ def _append_bce_warning_if_needed(
             severity="warning",
             message=(
                 f"Source '{card.source_id}' publication date '{raw_desc}' "
-                "uses a BCE/BC era date that camp-cite-cli v0.1.x represents as 'no date'."
+                "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
             ),
             source_id=card.source_id,
         )
@@ -306,6 +308,8 @@ def _append_bce_warning_if_needed(
 def encode_record_for_lean(
     card: SourceCard,
     diagnostics: list[CheckIssue],
+    *,
+    force_accessed_with_doi: bool = False,
 ) -> dict[str, Any]:
     """Encode one ``SourceCard`` into a Lean wire ``CTRRecord`` dictionary."""
     section = resolve_ctr_section(card)
@@ -364,5 +368,11 @@ def encode_record_for_lean(
     _populate_record_metadata(record, card, section, stype)
     if container_override:
         record["containerTitle"] = container_override
-    _populate_record_urls_and_dates(record, card, section, diagnostics)
+    _populate_record_urls_and_dates(
+        record,
+        card,
+        section,
+        diagnostics,
+        force_accessed_with_doi=force_accessed_with_doi,
+    )
     return record

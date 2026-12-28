@@ -142,10 +142,12 @@ class HarvardCtrPlugin(BaseStylePlugin):
         *,
         list_all_authors_in_refs: bool = True,
         strict_accessed_date: bool = False,
+        force_accessed_with_doi: bool = False,
     ) -> None:
         self._style: dict[str, Any] = dict(style) if style is not None else load_style()
         self._list_all_authors_in_refs = bool(list_all_authors_in_refs)
         self._strict_accessed_date = bool(strict_accessed_date)
+        self._force_accessed_with_doi = bool(force_accessed_with_doi)
         self._metadata = StyleMetadata(
             style_id="harvard_ctr",
             display_name="Harvard (Cite Them Right, UK)",
@@ -197,6 +199,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
             clusters,
             list_all_authors_in_refs=self._list_all_authors_in_refs,
             strict_accessed_date=self._strict_accessed_date,
+            force_accessed_with_doi=self._force_accessed_with_doi,
             style_id=self._metadata.style_id,
         )
 
@@ -237,6 +240,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
             ignore_explicit_no_date=ignore_explicit_no_date,
             list_all_authors_in_refs=self._list_all_authors_in_refs,
             strict_accessed_date=self._strict_accessed_date,
+            force_accessed_with_doi=self._force_accessed_with_doi,
         )
 
     def reference_sort_author_key(self, author_slot: str) -> tuple[Any, ...]:
