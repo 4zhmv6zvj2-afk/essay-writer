@@ -470,4 +470,12 @@ def lean_diagnostics_to_missing_fields(
             f"{label}: Missing publication year — confirm the date or verify that 'no date' is intended."
         )
 
+    if (
+        "publisher" not in missing
+        and stype in {SourceType.BOOK, SourceType.BOOK_CHAPTER}
+        and not card.publisher.strip()
+    ):
+        missing.append("publisher")
+        notes.append(f"{label}: Missing publisher name.")
+
     return tuple(missing), tuple(notes)

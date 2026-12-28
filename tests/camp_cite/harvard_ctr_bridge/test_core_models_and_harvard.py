@@ -638,7 +638,11 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
     plan = plugin.plan_document(cards, (c_plato, c_zhang, c_trunc, c_multi4, c_sec, c_news))
     assert plugin.render_cluster(c_plato, plan).inline_text == "(Plato, no date)"
     assert plugin.render_cluster(c_zhang, plan).inline_text == "(Zhang Wei, in press)"
-    assert plugin.render_cluster(c_trunc, plan).inline_text == "(Jones et al., forthcoming)"
+    assert plugin.render_cluster(c_trunc, plan).inline_text == "(Jones, forthcoming)"
+    assert any(
+        d.code == "PARTIAL_AUTHOR_LIST_ET_AL" and d.source_id == "trunc"
+        for d in plan.extra.get("lean_diagnostics", ())
+    )
     assert (
         plugin.render_cluster(c_multi4, plan).inline_text
         == "(van der Berg et al., 2021, pp. iv\u2013vi)"
@@ -653,8 +657,8 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
     by_id = {entry.source_id: entry for entry in bib}
     assert by_id["plato"].text == "Plato (no date) The republic. Penguin."
     assert by_id["zhang"].text == "Zhang Wei (in press) Urban logistics. Academic Press."
-    assert "Jones, M. et al. (forthcoming)" in by_id["trunc"].text
-    assert "in D. Green (ed.) Handbook of public law." in by_id["chapter"].text
+    assert "Jones, M. (forthcoming)" in by_id["trunc"].text
+    assert "in D. Green (ed.), Handbook of Public Law." in by_id["chapter"].text
     assert "14 May" in by_id["news"].text
     assert "(Accessed: 1 June 2024)" in by_id["news"].text
     assert "pp. iv\u2013xii" in by_id["multi4"].text
@@ -834,8 +838,8 @@ def test_harvard_ctr_disambiguates_colliding_same_year_authors_without_collision
         CitationCluster("c2", "parenthetical", (CitationItem("np2"),)), np_plan
     ).inline_text
     assert np_c1 != np_c2
-    assert np_c1 == "(Novak and D. Park, 2023)"
-    assert np_c2 == "(Novak and E. Park, 2023)"
+    assert np_c1 == "(Novak and Park, 2023a)"
+    assert np_c2 == "(Novak and Park, 2023b)"
 
     # 3. Same surname + same initial in same year -> year suffixes in both text and bibliography
     same_init_cards = (
@@ -963,7 +967,6 @@ def test_harvard_ctr_disambiguates_colliding_same_year_authors_without_collision
     et_c2 = plugin.render_cluster(
         CitationCluster("c2", "parenthetical", (CitationItem("e2"),)), et_plan
     ).inline_text
-    # Bibliography order puts Smith, Clark... before Smith, Jones... so e2 gets 2023a and e1 gets 2023b
     assert et_c2 == "(Smith et al., 2023a)"
     assert et_c1 == "(Smith et al., 2023b)"
 
@@ -985,8 +988,8 @@ def test_harvard_ctr_disambiguates_colliding_same_year_authors_without_collision
     assert len(set(in_texts)) == 4
     assert "(T. Zalewski, 2024)" in in_texts
     assert "(U. Zalewski, 2024)" in in_texts
-    assert "(Novak and D. Park, 2023)" in in_texts
-    assert "(Novak and E. Park, 2023)" in in_texts
+    assert "(Novak and Park, 2023a)" in in_texts
+    assert "(Novak and Park, 2023b)" in in_texts
 
 
 def test_collective_group_nouns_stay_organisations_without_personal_false_positives() -> None:
@@ -1066,7 +1069,8 @@ def test_harvard_preserves_balanced_parenthesis_url_end_to_end() -> None:
     plan = plugin.plan_document((wiki,))
     bib = plugin.render_bibliography(plan)
     assert len(bib) == 1
-    assert "Available at: https://en.wikipedia.org/wiki/Mercury_(planet)." in bib[0].text
+    assert "Available at: https://en.wikipedia.org/wiki/Mercury_(planet)" in bib[0].text
+    assert not bib[0].text.endswith(".")
 
     generated = generate((wiki,), style_id="harvard_ctr")
     assert "https://en.wikipedia.org/wiki/Mercury_(planet)" in generated.entries[0].text

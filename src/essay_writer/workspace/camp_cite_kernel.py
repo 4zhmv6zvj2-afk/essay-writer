@@ -12,6 +12,7 @@ from essay_writer.citations.lean_kernel import (
     expected_binary_path,
     hash_regular_file_nofollow,
     load_lean_manifest,
+    resolve_machine,
     unsupported_platform_message,
 )
 
@@ -25,5 +26,6 @@ __all__ = [
     "expected_binary_path",
     "hash_regular_file_nofollow",
     "load_lean_manifest",
+    "resolve_machine",
     "unsupported_platform_message",
 ]

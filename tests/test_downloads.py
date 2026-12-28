@@ -141,24 +141,24 @@ def test_third_failure_stops_and_the_same_address_is_not_fetched_again(workspace
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    kept = run_downloads(seq, [{"url": PDF_URL, "doi": "10.1/good"}], fetch=fetch, now=T0)
+    kept = run_downloads(seq, [{"url": PDF_URL, "doi": "10.1000/good"}], fetch=fetch, now=T0)
     assert kept["papers"] and kept["stopped"] is False
     for _ in range(2):
-        step = run_downloads(seq, [{"url": BAD_URL, "doi": "10.1/bad"}], fetch=fetch, now=T0)
+        step = run_downloads(seq, [{"url": BAD_URL, "doi": "10.1000/bad"}], fetch=fetch, now=T0)
         assert step["stopped"] is False
-    stopped = run_downloads(seq, [{"url": BAD_URL, "doi": "10.1/bad"}], fetch=fetch, now=T0)
+    stopped = run_downloads(seq, [{"url": BAD_URL, "doi": "10.1000/bad"}], fetch=fetch, now=T0)
     assert stopped["stopped"] is True
     assert stopped["stop_reason"] == "retries"
     assert stopped["attempts"][BAD_URL] == 3
-    assert [item["doi"] for item in stopped["papers"]] == ["10.1/good"]
-    assert all(item.get("doi") != "10.1/bad" for item in stopped["papers"])
+    assert [item["doi"] for item in stopped["papers"]] == ["10.1000/good"]
+    assert all(item.get("doi") != "10.1000/bad" for item in stopped["papers"])
     assert "failed 3 times" in stopped["next"]
-    assert "10.1/bad" in stopped["next"]
+    assert "10.1000/bad" in stopped["next"]
     assert re.search(r"\btip\b", stopped["next"], re.IGNORECASE) is None
     annotation = _docx_text(_output(workspace) / "annotation.docx")
     assert "Annotated bibliography" in annotation
-    assert "10.1/good" in annotation
-    assert "10.1/bad" not in annotation
+    assert "10.1000/good" in annotation
+    assert "10.1000/bad" not in annotation
     assert re.search(r"\bdig\b", annotation, re.IGNORECASE) is None
     assert stopped["annotation_chat"]["deliver"] == "chat"
     assert stopped["annotation_chat"]["name"] == "annotation.docx"
@@ -167,12 +167,12 @@ def test_third_failure_stops_and_the_same_address_is_not_fetched_again(workspace
         assert all(name.lower().endswith(".pdf") for name in papers.namelist())
     listed = _docx_text(_output(workspace) / "download-list.docx")
     assert "HTML abstract page" in listed
-    assert "10.1/bad" in listed
+    assert "10.1000/bad" in listed
     assert "not a paper" in listed.casefold()
     before = len(calls)
     again = run_downloads(
         seq,
-        [{"url": BAD_URL, "doi": "10.1/bad"}, {"url": PDF_URL, "doi": "10.1/good"}],
+        [{"url": BAD_URL, "doi": "10.1000/bad"}, {"url": PDF_URL, "doi": "10.1000/good"}],
         fetch=fetch,
         now=T0,
     )
@@ -188,15 +188,15 @@ def test_third_failure_stops_and_the_same_address_is_not_fetched_again(workspace
     followed = run_downloads(
         seq,
         [
-            {"url": BAD_URL, "doi": "10.1/bad"},
-            {"url": "https://publisher.example/other.pdf", "doi": "10.1/other"},
+            {"url": BAD_URL, "doi": "10.1000/bad"},
+            {"url": "https://publisher.example/other.pdf", "doi": "10.1000/other"},
         ],
         fetch=fetch_new,
         now=T0,
     )
     assert fresh_calls == ["https://publisher.example/other.pdf"]
-    assert {item["doi"] for item in followed["papers"]} == {"10.1/good", "10.1/other"}
-    assert all(item.get("doi") != "10.1/bad" for item in followed["papers"])
+    assert {item["doi"] for item in followed["papers"]} == {"10.1000/good", "10.1000/other"}
+    assert all(item.get("doi") != "10.1000/bad" for item in followed["papers"])
 
 
 def test_idle_over_ten_minutes_stops_without_another_fetch(workspace):

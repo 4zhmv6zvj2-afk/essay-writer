@@ -16,6 +16,7 @@ from camp_cite.model import (
 )
 from camp_cite.names import fold_sort_text
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
+from camp_cite.styles.harvard_ctr._authors import given_initials
 from camp_cite.styles.harvard_ctr._lean_fields import (
     WIRE_MAX_BYTES,
     WIRE_MAX_DEPTH,
@@ -196,19 +197,47 @@ def _encode_cluster_item(
     return wire_item
 
 
-def _probe_sort_key(card: SourceCard) -> tuple[str, int, str, str]:
-    if card.authors:
-        lead_key = fold_sort_text(card.authors[0].literal or card.authors[0].family)
-    elif card.editors:
-        lead_key = fold_sort_text(card.editors[0].literal or card.editors[0].family)
+def _probe_sort_key(
+    card: SourceCard,
+) -> tuple[tuple[tuple[str, str], ...], int, str, str]:
+    creators = card.authors or card.editors
+    if creators:
+        creator_key = tuple(
+            (
+                fold_sort_text(c.literal or c.family),
+                fold_sort_text(given_initials(c.given)) if not c.is_organisation else "",
+            )
+            for c in creators
+        )
     else:
-        lead_key = fold_sort_text(card.title)
+        creator_key = ((fold_sort_text(card.title), ""),)
     yr = (
         card.published_date.year
         if (card.published_date is not None and card.published_date.year is not None)
         else 10**9
     )
-    return (lead_key, yr, fold_sort_text(card.title), card.source_id)
+    return (creator_key, yr, fold_sort_text(card.title), card.source_id)
+
+
+def _ordered_probe_ids(
+    cited_ids: Sequence[str],
+    clusters: Sequence[CitationCluster],
+    card_map: Mapping[str, SourceCard],
+) -> list[str]:
+    if not clusters:
+        return sorted(cited_ids, key=lambda s: _probe_sort_key(card_map[s]))
+    seen_in_clusters: set[str] = set()
+    first_cited: list[str] = []
+    for cl in sorted(clusters, key=lambda c: c.position_index):
+        for item in cl.items:
+            if item.source_id in card_map and item.source_id not in seen_in_clusters:
+                seen_in_clusters.add(item.source_id)
+                first_cited.append(item.source_id)
+    uncited = sorted(
+        (sid for sid in cited_ids if sid not in seen_in_clusters),
+        key=lambda s: _probe_sort_key(card_map[s]),
+    )
+    return first_cited + uncited
 
 
 def encode_document_for_lean(
@@ -246,9 +275,7 @@ def encode_document_for_lean(
         cluster_ids.append((cid, cluster))
 
     probe_map: dict[str, tuple[str, str]] = {}
-    probe_ids = (
-        cited_ids if clusters else sorted(cited_ids, key=lambda s: _probe_sort_key(card_map[s]))
-    )
+    probe_ids = _ordered_probe_ids(cited_ids, clusters, card_map)
     if len(wire_clusters) + 2 * len(probe_ids) <= WIRE_MAX_ELEMENTS:
         for sid in probe_ids:
             p_id, n_id = f"__probe_p_{sid}", f"__probe_n_{sid}"

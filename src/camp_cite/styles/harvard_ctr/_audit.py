@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Final
+from typing import Final
 
 from camp_cite._audit_helpers import is_colon_branded_publisher_imprint
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import CheckIssue, SourceCard, SourceType
-from camp_cite.names import fold_sort_text, is_organisation_name
+from camp_cite.names import is_organisation_name
 from camp_cite.styles._audit_common import (
     ACCESSED_RE,
     AUTHOR_AMP_RE,
@@ -23,12 +23,10 @@ from camp_cite.styles._audit_common import (
     has_forbidden_ref_author_conj,
     inspect_in_text_citation,
     issue,
-    parse_sort_author_slot,
 )
 from camp_cite.styles._parse_common import (
     looks_like_legal_reference_line,
     parse_reference_author_slot,
-    strip_sort_prefix,
     strip_trailing_bracket_qual,
 )
 from camp_cite.styles.base import (
@@ -38,9 +36,13 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
+from camp_cite.styles.harvard_ctr._audit_sort import (
+    ctr_reference_sort_author_key as ctr_reference_sort_author_key,
+)
+from camp_cite.styles.harvard_ctr._audit_sort import (
+    ctr_reference_sort_key as ctr_reference_sort_key,
+)
 from camp_cite.styles.harvard_ctr._authors import (
-    _demote_surname_particles,
-    given_initials,
     is_ctr_film_or_tv_title_led,
 )
 
@@ -164,35 +166,6 @@ def check_ctr_missing_fields(
         )
 
     return tuple(m_list), tuple(c_list)
-
-
-def ctr_reference_sort_author_key(author_slot: str) -> tuple[Any, ...]:
-    """Compute a CTR alphabetical author sort key: ``((lead_main, lead_particle, lead_initials), count, rest)``."""
-    cleaned_slot, contribs, has_et_al = parse_sort_author_slot(author_slot)
-    if contribs:
-        tuples: list[tuple[str, str, str]] = []
-        for c in contribs:
-            if c.is_organisation:
-                tuples.append((fold_sort_text(strip_sort_prefix(c.literal or c.family)), "", ""))
-            else:
-                main, particle = _demote_surname_particles(strip_sort_prefix(c.family))
-                tuples.append((main, particle, fold_sort_text(given_initials(c.given))))
-        count = 4 if (has_et_al and len(tuples) < 4) else len(tuples)
-        return (tuples[0], count, tuple(tuples[1:]))
-    return ((fold_sort_text(strip_sort_prefix(cleaned_slot)), "", ""), 1, ())
-
-
-def ctr_reference_sort_key(ref: ParsedReferenceInfo) -> tuple[Any, ...]:
-    """CTR reference-list order: dated year (0, yr) < undated (1)."""
-    if ref.date_status == "dated" and ref.date_year_int is not None:
-        date_key: tuple[int, int, str] = (0, ref.date_year_int, ref.year_norm)
-    else:
-        date_key = (1, 0, ref.year_norm)
-    return (
-        ctr_reference_sort_author_key(ref.author_slot),
-        date_key,
-        fold_sort_text(ref.after_date),
-    )
 
 
 def check_ctr_in_text_citation(

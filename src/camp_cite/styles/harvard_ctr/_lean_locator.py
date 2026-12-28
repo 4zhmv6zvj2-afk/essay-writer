@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import os
-import platform
 import stat
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from camp_cite.styles.harvard_ctr._lean_manifest import (
     detect_platform,
     expected_binary_path,
     load_lean_manifest,
+    resolve_machine,
     unsupported_platform_message,
 )
 
@@ -49,6 +49,7 @@ __all__ = [
     "hash_regular_file_nofollow",
     "load_lean_manifest",
     "locate_camp_cite_cli",
+    "resolve_machine",
     "run_camp_cite_cli",
     "run_camp_cite_cli_json",
     "unsupported_platform_message",
@@ -228,7 +229,7 @@ def locate_camp_cite_cli(
     """Locate and SHA-256 verify ``camp-cite-cli``, failing closed on any problem."""
     active_env = os.environ if env is None else env
     plat = (sys.platform if sys_platform is None else sys_platform).lower()
-    mach = (platform.machine() if machine is None else machine).lower()
+    mach = resolve_machine(sys_platform=plat, machine=machine)
     platform_key = detect_platform(sys_platform=plat, machine=mach)
     if platform_key is None:
         raise LeanKernelUnavailableError(
@@ -257,7 +258,7 @@ def describe_lean_kernel_status(
     """Read-only status report for ``--health`` (zero network, zero subprocesses)."""
     active_env = os.environ if env is None else env
     plat = (sys.platform if sys_platform is None else sys_platform).lower()
-    mach = (platform.machine() if machine is None else machine).lower()
+    mach = resolve_machine(sys_platform=plat, machine=machine)
     manifest = load_lean_manifest()
     platform_key = detect_platform(sys_platform=plat, machine=mach)
     if platform_key is None:

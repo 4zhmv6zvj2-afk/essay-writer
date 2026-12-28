@@ -246,12 +246,19 @@ def _paragraph_lead_is_italic(paragraph: object) -> bool:
     return seen
 
 
+def _strip_leading_article(text: str) -> str:
+    for prefix in ("the ", "an ", "a "):
+        if text.startswith(prefix) and len(text) > len(prefix):
+            return text[len(prefix) :]
+    return text
+
+
 def _order_key(line: str, *, title_first: bool = False) -> tuple[str, str, str]:
     author = _author_zone(line)
     if not author:
-        lead = _YEAR_IN_BRACKETS.sub("", fold_name(line)).strip().casefold()
+        lead = _strip_leading_article(_YEAR_IN_BRACKETS.sub("", fold_name(line)).strip().casefold())
     elif title_first or _looks_like_title(author):
-        lead = _strip_quotes(author).casefold()
+        lead = _strip_leading_article(_strip_quotes(author).casefold())
     else:
         lead = sort_name({"author": author}).casefold()
     match = _YEAR_IN_BRACKETS.search(line)

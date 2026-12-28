@@ -8,6 +8,23 @@ import pytest
 from pty_support import pty_reason, pty_required
 
 
+def _detect_host_camp_cite_cli() -> str | None:
+    explicit = os.environ.get("CAMP_CITE_CLI_PATH", "").strip()
+    if explicit:
+        return explicit
+    try:
+        from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli
+
+        return str(locate_camp_cite_cli())
+    except Exception:
+        return None
+
+
+_HOST_CAMP_CITE_CLI_PATH: str | None = _detect_host_camp_cite_cli()
+if _HOST_CAMP_CITE_CLI_PATH and not os.environ.get("CAMP_CITE_CLI_PATH", "").strip():
+    os.environ["CAMP_CITE_CLI_PATH"] = _HOST_CAMP_CITE_CLI_PATH
+
+
 @pytest.fixture(autouse=True)
 def _isolated_incident_cache():
     """Reset cached incident metadata before and after every test."""
@@ -44,6 +61,8 @@ def _isolated_home(tmp_path_factory):
     clear_decision_token_cache()
     reset_audit_cache_for_tests()
     with pytest.MonkeyPatch.context() as mp:
+        if _HOST_CAMP_CITE_CLI_PATH and not os.environ.get("CAMP_CITE_CLI_PATH", "").strip():
+            mp.setenv("CAMP_CITE_CLI_PATH", _HOST_CAMP_CITE_CLI_PATH)
         mp.setenv("HOME", str(isolated_home))
         mp.setenv("USERPROFILE", str(isolated_home))
         mp.setenv("APPDATA", str(isolated_home / "AppData" / "Roaming"))

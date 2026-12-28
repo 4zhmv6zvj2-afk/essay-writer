@@ -100,7 +100,7 @@ def test_harvard_normalizes_all_caps_personal_surnames_including_unicode_hyphens
         ("ÇELİK, A.", "Çelik, A.", "(Çelik, 2024)"),
         ("FOSSO WAMBA, S.", "Fosso Wamba, S.", "(Fosso Wamba, 2024)"),
         ("SMITH III, J.", "Smith III, J.", "(Smith III, 2024)"),
-        ("YILMAZ, D. et al.", "Yilmaz, D. et al.", "(Yilmaz et al., 2024)"),
+        ("YILMAZ, D. et al.", "Yilmaz, D.", "(Yilmaz, 2024)"),
         ("van der BERG, J.", "van der Berg, J.", "(van der Berg, 2024)"),
         ("YILMAZ, D. and SMITH, J.", "Yilmaz, D. and Smith, J.", "(Yilmaz and Smith, 2024)"),
         (
@@ -122,11 +122,11 @@ def test_harvard_normalizes_all_caps_personal_surnames_including_unicode_hyphens
             "title": "Coastal resilience",
             "container": "Marine Policy",
         }
-        line = reference_line(source)
-        assert line == f"{expected_author} (2024) 'Coastal resilience', Marine Policy.", raw_author
-        assert "\u0307" not in line, f"unexpected combining dot in {line!r}"
+        expected_line = f"{expected_author} (2024) 'Coastal resilience', Marine Policy."
+        rendered = reference_list(["s1"], [source])
+        assert rendered == [expected_line], raw_author
+        assert "\u0307" not in rendered[0], f"unexpected combining dot in {rendered[0]!r}"
         assert in_text([{"source_id": "s1"}], [source]) == expected_cite, raw_author
-        assert reference_list(["s1"], [source]) == [line], raw_author
 
 
 def test_harvard_normalizes_structured_and_natural_order_personal_authors_but_preserves_mixed_case() -> (

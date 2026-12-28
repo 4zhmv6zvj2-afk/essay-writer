@@ -48,7 +48,7 @@ def _verify_rendered(sources: list[dict[str, Any]]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_groups() -> None:
+def test_reference_sorting_folds_diacritics_orders_particles_and_author_groups() -> None:
     diacritic_sources = [
         {"source_id": "ziegler", "author": "Ziegler, T.", "year": "2020", "title": "Zeta"},
         {"source_id": "ozturk", "author": "Öztürk, S.", "year": "2021", "title": "Omicron"},
@@ -75,7 +75,6 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         == "(Álvarez, 2020; Brown, 2020; Öztürk, 2020; Ziegler, 2020)"
     )
 
-    # Particles sort under the main surname (demote-non-dropping-particle="sort-only").
     particle_sources = [
         {"source_id": "brown", "author": "Brown, A.", "year": "2020", "title": "Brown work"},
         {"source_id": "vdb", "author": "van der Berg, A.", "year": "2021", "title": "Berg work"},
@@ -87,12 +86,27 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
     ]
     assert [e.source_id for e in harvard_reference_entries(particle_sources)] == [
         "baker",
-        "vdb",
         "brown",
         "clark",
-        "dlc",
         "davis",
+        "dlc",
+        "vdb",
         "vance",
+    ]
+    dropping_sources = [
+        {"source_id": "clark", "author": "Clark, C.", "year": "2020", "title": "Clark work"},
+        {
+            "source_id": "berg_drop",
+            "authors": [{"family": "Berg", "given": "Pieter", "dropping_particle": "van der"}],
+            "year": "2021",
+            "title": "Berg dropping particle",
+        },
+        {"source_id": "baker", "author": "Baker, A.", "year": "2020", "title": "Baker work"},
+    ]
+    assert [e.source_id for e in harvard_reference_entries(dropping_sources)] == [
+        "baker",
+        "berg_drop",
+        "clark",
     ]
     assert sort_name({"author": "van der Berg, A."}) == "van der Berg"
 
@@ -616,14 +630,20 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     assert _italic_chunks(anon_styled.runs) == ["Nature"]
 
     pair = [anon_periodical, book_num_ed]
-    assert harvard_cite(pair, {"source_id": "nat-ed"}) == "(Nature, 2024)"
+    assert harvard_cite(pair, {"source_id": "nat-ed"}) == "('Editorial: AI and peer review', 2024)"
     assert sort_name(anon_periodical) == "Nature"
     assert [e.source_id for e in harvard_reference_entries(pair)] == ["nat-ed", "ed-5"]
 
-    # Non-page in-text locators do not prepend "p."
-    for loc in ("ch. 3", "para. 4", "fig. 2", "sec. 2", "tab. 1", "s. 4"):
+    for loc, expected_loc in (
+        ("ch. 3", "ch. 3"),
+        ("para. 4", "para. 4"),
+        ("fig. 2", "fig. 2"),
+        ("sec. 2", "s. 2"),
+        ("tab. 1", "table 1"),
+        ("s. 4", "s. 4"),
+    ):
         assert harvard_cite(pair, {"source_id": "ed-5", "page": loc}) == (
-            f"(Pears and Shields, 2022, {loc})"
+            f"(Pears and Shields, 2022, {expected_loc})"
         )
 
     _verify_rendered([book_num_ed, thesis, report, translated, preprint, anon_periodical])

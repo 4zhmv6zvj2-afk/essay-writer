@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import platform
 import stat
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from typing import Any
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 MANIFEST_PATH = ROOT / "src" / "camp_cite" / "styles" / "harvard_ctr" / "lean_manifest.json"
 
 
@@ -116,6 +117,144 @@ def test_detect_platform_mapping_and_refusals(
     from camp_cite.styles.harvard_ctr._lean_locator import detect_platform
 
     assert detect_platform(sys_platform=sys_platform, machine=machine) == expected
+
+
+@pytest.mark.parametrize(
+    ("sys_version", "expected_machine", "expected_platform"),
+    [
+        ("3.15.3 (tags/v3.15.3) [MSC v.1944 64 bit (AMD64)]", "amd64", "windows-x64"),
+        ("3.15.3 (tags/v3.15.3) [MSC v.1944 64 bit (ARM64)]", "arm64", None),
+        ("3.15.3 (tags/v3.15.3) [MSC v.1944 32 bit (Intel)]", "x86", None),
+        ("3.15.3 unknown compiler banner", "", None),
+    ],
+)
+def test_windows_stripped_env_fallback_via_sys_version(
+    sys_version: str,
+    expected_machine: str,
+    expected_platform: str | None,
+) -> None:
+    from camp_cite.styles.harvard_ctr._lean_manifest import (
+        detect_platform,
+        resolve_machine,
+    )
+
+    assert (
+        resolve_machine(sys_platform="win32", machine="", sys_version=sys_version)
+        == expected_machine
+    )
+    assert (
+        detect_platform(sys_platform="win32", machine="", sys_version=sys_version)
+        == expected_platform
+    )
+    assert resolve_machine(sys_platform="linux", machine="", sys_version=sys_version) == ""
+    assert resolve_machine(sys_platform="win32", machine="  AMD64  ", sys_version="unknown") == (
+        "amd64"
+    )
+
+
+@pytest.mark.parametrize(
+    ("sysconfig_platform", "expected_machine"),
+    [
+        ("win-amd64", "amd64"),
+        ("win-arm64", "arm64"),
+        ("win32", ""),
+    ],
+)
+def test_windows_stripped_env_fallback_via_sysconfig(
+    monkeypatch: pytest.MonkeyPatch,
+    sysconfig_platform: str,
+    expected_machine: str,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_manifest as manifest_mod
+
+    monkeypatch.setattr(manifest_mod.os, "name", "nt")
+    monkeypatch.setattr(manifest_mod.sys, "version", "3.15.3 custom build")
+    monkeypatch.setattr(manifest_mod.sysconfig, "get_platform", lambda: sysconfig_platform)
+
+    assert manifest_mod.resolve_machine(sys_platform="win32", machine="") == expected_machine
+
+
+def test_unsupported_platform_message_uses_windows_sys_version_fallback() -> None:
+    from camp_cite.styles.harvard_ctr._lean_manifest import unsupported_platform_message
+
+    msg = unsupported_platform_message(
+        "win32",
+        "",
+        sys_version="3.15.3 [MSC v.1944 64 bit (ARM64)]",
+    )
+    assert "win32/arm64" in msg
+    assert "windows-x64" in msg
+
+
+def test_locator_and_status_recover_windows_x64_when_platform_machine_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_locator as locator
+
+    good_bytes = b"MZ-verified-windows-x64-binary"
+    manifest = _make_manifest_for_bytes(good_bytes)
+    monkeypatch.setattr(locator, "load_lean_manifest", lambda: manifest)
+    monkeypatch.setattr(platform, "machine", lambda: "")
+    monkeypatch.setattr(sys, "version", "3.15.3 [MSC v.1944 64 bit (AMD64)]")
+    locator.clear_verified_hash_cache()
+
+    cache_root = tmp_path / "win-cache"
+    win_bin = cache_root / "v0.1.0" / "camp-cite-cli-windows-x64.exe"
+    win_bin.parent.mkdir(parents=True)
+    win_bin.write_bytes(good_bytes)
+    env = {"CAMP_CITE_CACHE_DIR": str(cache_root)}
+
+    status = locator.describe_lean_kernel_status(env=env, sys_platform="win32")
+    assert status["status"] == "verified"
+    assert status["ok"] is True
+    assert status["platform"] == "windows-x64"
+    assert status["os_arch"] == "win32/amd64"
+
+    located = locator.locate_camp_cite_cli(env=env, sys_platform="win32")
+    assert located == win_bin.resolve()
+
+
+def test_ensure_camp_cite_cli_recovers_windows_arch_when_platform_machine_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import camp_cite_bin
+
+    payload = b"MZ-installed-windows-x64"
+    manifest = _make_manifest_for_bytes(payload)
+    monkeypatch.setattr(camp_cite_bin, "load_lean_manifest", lambda: manifest)
+    monkeypatch.setattr(camp_cite_bin, "_clear_windows_zone_identifier", lambda _path: True)
+    monkeypatch.setattr(platform, "machine", lambda: "")
+    monkeypatch.setattr(sys, "version", "3.15.3 [MSC v.1944 64 bit (AMD64)]")
+
+    class _WinResp:
+        status = 200
+
+        def __enter__(self) -> _WinResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return payload
+
+    res = camp_cite_bin.ensure_camp_cite_cli(
+        env={"CAMP_CITE_CACHE_DIR": str(tmp_path / "win-install")},
+        sys_platform="win32",
+        opener=lambda _u, _m, _t: _WinResp(),
+    )
+    assert res["ok"] is True
+    assert res["platform"] == "windows-x64"
+
+    monkeypatch.setattr(sys, "version", "3.15.3 [MSC v.1944 64 bit (ARM64)]")
+    arm_res = camp_cite_bin.ensure_camp_cite_cli(
+        env={"CAMP_CITE_CACHE_DIR": str(tmp_path / "win-arm")},
+        sys_platform="win32",
+        opener=lambda _u, _m, _t: (_ for _ in ()).throw(AssertionError("should not download")),
+    )
+    assert arm_res["ok"] is False
+    assert arm_res["status"] == "unsupported"
+    assert "win32/arm64" in arm_res["message"]
 
 
 @pytest.mark.parametrize(

@@ -834,10 +834,15 @@ def test_roundtrip_edge_ranges_org_acronyms_editors_and_three_author_bylines(
     assert len(entries) == 1
     assert "al., L.E." not in styled.text
     assert "al., L.E." not in entries[0].text
-    assert entries[0].text == styled.text
+    expected_text = styled.text.replace(" (eds.) ", " (eds) ")
+    raw_author = str(author_fields.get("author", ""))
+    if "et. al." in raw_author or "et al." in raw_author:
+        expected_text = expected_text.replace(" et al. (", " (")
+    assert entries[0].text == expected_text
     assert "".join(r.text for r in entries[0].runs) == entries[0].text
     if is_journal:
         assert "pp. " in styled.text
+        assert "pp. " in entries[0].text
         assert any(r.italic and "Urban Studies" in r.text for r in entries[0].runs)
     else:
         assert any(

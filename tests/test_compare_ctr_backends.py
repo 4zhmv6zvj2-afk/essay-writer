@@ -436,7 +436,6 @@ def test_end_to_end_docx_generation_and_ooxml_audit(tmp_path: Path) -> None:
     docx_path = tmp_path / "messy-ctr-sample.docx"
     out_md = tmp_path / "messy-ctr-report.md"
 
-    py_runner = tool.build_python_runner()
     code = tool.main(
         [
             "--suite",
@@ -445,9 +444,7 @@ def test_end_to_end_docx_generation_and_ooxml_audit(tmp_path: Path) -> None:
             str(docx_path),
             "--out-md",
             str(out_md),
-        ],
-        python_runner=py_runner,
-        lean_runner=py_runner,
+        ]
     )
     assert code == 0
     assert docx_path.is_file()

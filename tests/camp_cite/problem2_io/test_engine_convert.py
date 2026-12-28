@@ -880,7 +880,7 @@ def test_narrative_tail_case_sensitive_org_abbr_and_collapsed_apa_years() -> Non
     )
     assert rep3.verdict == "ready", rep3.summary
     assert rep3.citations_converted == 1
-    assert "Prose (Smith, 2020; Smith, 2021) confirms this." in rep3.converted_text
+    assert "Prose (Smith, 2020; 2021) confirms this." in rep3.converted_text
 
     # Case 4: Genuine ALL-CAPS org abbreviation narrative mention still parses cleanly
     apa = Apa7Plugin()
@@ -1133,7 +1133,7 @@ def test_convert_apa7_to_harvard_normalizes_locators_and_warns_on_original_date(
     report = convert(apa_draft, target_style="harvard_ctr", source_style="apa7")
     assert report.verdict == "needs_input"
     assert "(Smith, 2020, ch. 3)" in report.converted_text
-    assert "(Smith, 2020, sec. 2.1)" in report.converted_text
+    assert "(Smith, 2020, s. 2.1)" in report.converted_text
     assert "Chapter 3" not in report.converted_text
     assert "Section 2.1" not in report.converted_text
     assert any("1908" in note for note in report.before_you_submit)

@@ -366,6 +366,10 @@ def stripped_stdio_env(home: Path, workspace: Path) -> dict[str, str]:
     env["ESSAY_WRITER_ROOT"] = str(workspace)
     env["ESSAY_WRITER_RESOLVERS"] = "off"
     env["PYTHONUTF8"] = "1"
+    for key in ("CAMP_CITE_CLI_PATH", "CAMP_CITE_CACHE_DIR"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            env[key] = val
     return env
 
 
@@ -1005,6 +1009,7 @@ def _check_installed_package_data(*, allow_editable_checkout: bool) -> tuple[Pat
     for name in (
         "py.typed",
         "styles/harvard_ctr/style.json",
+        "styles/harvard_ctr/lean_manifest.json",
         "styles/apa7/style.json",
         "styles/harvard_au/style.json",
     ):
@@ -1075,6 +1080,78 @@ def _check_installed_package_data(*, allow_editable_checkout: bool) -> tuple[Pat
     return package, dict(checked)
 
 
+def _check_installed_camp_cite_lean_smoke() -> None:
+    import camp_cite
+    from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
+    from camp_cite.styles.harvard_ctr._lean_bridge import resolve_ctr_backend
+
+    active_backend = resolve_ctr_backend()
+    if active_backend != "lean":
+        fail(f"expected default harvard_ctr backend 'lean', got {active_backend!r}")
+
+    book = SourceCard(
+        source_id="SMK_B1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Coastal Engineering",
+        publisher="Northbridge Press",
+    )
+    journal = SourceCard(
+        source_id="SMK_J1",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2023),
+        title="Tidal Barriers",
+        container_title="Journal of Policy",
+        volume="12",
+        issue="3",
+        pages="14-28",
+        doi="10.1000/tidal",
+    )
+    plan = camp_cite.get_style("harvard_ctr").plan_document((book, journal))
+    if plan.extra.get("lean_backend") != "lean":
+        fail(
+            f"harvard_ctr plan did not execute via Lean backend: {plan.extra.get('lean_backend')!r}"
+        )
+    generated = camp_cite.generate((book, journal), style_id="harvard_ctr")
+    if (
+        len(generated.entries) != 2
+        or len(generated.citations) != 2
+        or any(c.missing_fields for c in generated.citations)
+    ):
+        fail(
+            f"camp_cite.generate(harvard_ctr) failed: entries={len(generated.entries)} "
+            f"citations={len(generated.citations)} warnings={generated.warnings}"
+        )
+    by_id = {cit.source_id: cit for cit in generated.citations}
+    if by_id["SMK_B1"].parenthetical != "(Patel, 2024)":
+        fail(f"unexpected book in-text citation: {by_id['SMK_B1'].parenthetical!r}")
+    if by_id["SMK_B1"].reference.text != "Patel, R. (2024) Coastal engineering. Northbridge Press.":
+        fail(f"unexpected book reference: {by_id['SMK_B1'].reference.text!r}")
+    if by_id["SMK_J1"].parenthetical != "(Smith, 2023)":
+        fail(f"unexpected journal in-text citation: {by_id['SMK_J1'].parenthetical!r}")
+    expected_journal_ref = (
+        "Smith, A. (2023) 'Tidal barriers', Journal of Policy, 12(3), pp. 14\u201328. "
+        "Available at: https://doi.org/10.1000/tidal"
+    )
+    if by_id["SMK_J1"].reference.text != expected_journal_ref:
+        fail(f"unexpected journal reference: {by_id['SMK_J1'].reference.text!r}")
+    checked = camp_cite.check(
+        camp_cite.TextDraftInput(
+            body="Coastlines need planning (Patel, 2024) and barriers (Smith, 2023).",
+            references=f"{by_id['SMK_B1'].reference.text}\n{by_id['SMK_J1'].reference.text}",
+        ),
+        style_id="harvard_ctr",
+    )
+    if checked.verdict != "ready":
+        fail(
+            f"camp_cite.check(harvard_ctr) failed: verdict={checked.verdict!r} "
+            f"issues={checked.issues}"
+        )
+    ok("camp_cite harvard_ctr Lean smoke (generate + check) ready")
+
+
 def wheel_smoke_main(*, allow_editable_checkout: bool = False) -> int:
     import anyio
     from mcp import ClientSession
@@ -1085,6 +1162,7 @@ def wheel_smoke_main(*, allow_editable_checkout: bool = False) -> int:
     package, checked = _check_installed_package_data(
         allow_editable_checkout=allow_editable_checkout
     )
+    _check_installed_camp_cite_lean_smoke()
     smoke_home = Path(tempfile.mkdtemp(prefix="ew-wheel-home-"))
     smoke_ws = Path(tempfile.mkdtemp(prefix="ew-wheel-ws-"))
     smoke_env = stripped_stdio_env(smoke_home, smoke_ws)

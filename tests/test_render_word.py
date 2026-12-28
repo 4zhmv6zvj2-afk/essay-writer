@@ -285,11 +285,40 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     expected_refs = reference_list(cited_ids, sources)
     actual_refs = [p for p in ref_paras if p.text.strip()]
     assert [p.text for p in actual_refs] == expected_refs
+
+    def _merge_styled_tuples(
+        items: list[tuple[str, bool, bool, bool, bool]],
+    ) -> list[tuple[str, bool, bool, bool, bool]]:
+        merged: list[tuple[str, bool, bool, bool, bool]] = []
+        for text_part, it, bd, sup, sc in items:
+            if not text_part:
+                continue
+            if merged and merged[-1][1:] == (it, bd, sup, sc):
+                merged[-1] = (merged[-1][0] + text_part, it, bd, sup, sc)
+            else:
+                merged.append((text_part, it, bd, sup, sc))
+        return merged
+
     for para, line in zip(actual_refs, expected_refs, strict=True):
         assert para.paragraph_format.left_indent.inches == pytest.approx(0.5)
         assert para.paragraph_format.first_line_indent.inches == pytest.approx(-0.5)
-        runs = [(r.text, bool(r.italic)) for r in para.runs if r.text]
-        assert runs == styled_reference_runs(line, sources)
+        actual_merged = _merge_styled_tuples(
+            [
+                (
+                    r.text,
+                    bool(r.italic),
+                    bool(r.bold),
+                    bool(r.font.superscript),
+                    bool(r.font.small_caps),
+                )
+                for r in para.runs
+                if r.text
+            ]
+        )
+        expected_merged = _merge_styled_tuples(
+            [(t, bool(it), False, False, False) for t, it in styled_reference_runs(line, sources)]
+        )
+        assert actual_merged == expected_merged
 
     rev_secs = [
         {**s, "paragraphs": list(reversed(s["paragraphs"]))} for s in reversed(draft["sections"])
@@ -475,10 +504,23 @@ def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
 
     monkeypatch.setattr(HarvardCtrPlugin, "plan_document", _counting_plan)
 
+    def _merge_runs_with_style(
+        items: tuple[tuple[str, bool], ...],
+    ) -> list[tuple[str, bool]]:
+        merged: list[tuple[str, bool]] = []
+        for seg, it in items:
+            if not seg:
+                continue
+            if merged and merged[-1][1] == it:
+                merged[-1] = (merged[-1][0] + seg, it)
+            else:
+                merged.append((seg, it))
+        return merged
+
     text, runs = format_reference_for_style(source, referencing_style="harvard_ctr")
     assert plan_calls == 1
     assert text == direct.text
-    assert runs == direct_runs
+    assert _merge_runs_with_style(runs) == _merge_runs_with_style(direct_runs)
 
     # Uniform plugin routing aligns harvard_ctr single-source formatting with word/render.py,
     # harvard_au, and apa7: undated works emit "(no date)", published_date/conference_date

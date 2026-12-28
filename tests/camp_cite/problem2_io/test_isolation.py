@@ -14,7 +14,7 @@ import pytest
 
 pytestmark = pytest.mark.contract
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 CAMP_CITE_DIR = REPO / "src" / "camp_cite"
 STDLIB_MODULES = sys.stdlib_module_names
 
@@ -272,11 +272,27 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "}))\n"
     )
 
+    from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli
+
     clean_env = {
         k: v
         for k, v in os.environ.items()
-        if k in {"PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "HOME"}
+        if k
+        in {
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "HOME",
+            "SystemRoot",
+            "SYSTEMROOT",
+            "WINDIR",
+        }
     }
+    cli_path = os.environ.get("CAMP_CITE_CLI_PATH", "").strip() or str(locate_camp_cite_cli())
+    clean_env["CAMP_CITE_CLI_PATH"] = cli_path
     clean_env["PYTHONPATH"] = str(solo_root)
     clean_env["PYTHONUTF8"] = "1"
 

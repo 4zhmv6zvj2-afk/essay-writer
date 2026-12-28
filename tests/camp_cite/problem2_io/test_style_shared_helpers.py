@@ -43,7 +43,6 @@ from camp_cite.styles.harvard_ctr import _common as ctr_common
 from camp_cite.styles.harvard_ctr import _extended as ctr_ext
 from camp_cite.styles.harvard_ctr import _parse as ctr_parse
 from camp_cite.styles.harvard_ctr._audit import ctr_reference_sort_author_key
-from camp_cite.styles.harvard_ctr._authors import _demote_surname_particles
 
 
 @pytest.mark.parametrize(
@@ -248,13 +247,12 @@ def test_append_case_law_court_year_paren_cases() -> None:
         ("Smith", "Smith, P."),
     ],
 )
-def test_ctr_audit_sort_key_matches_authors_particle_demotion(
-    family: str, author_slot: str
-) -> None:
-    expected_main, expected_particle = _demote_surname_particles(family)
-    lead, count, rest = ctr_reference_sort_author_key(author_slot)
-    assert (lead[0], lead[1]) == (expected_main, expected_particle)
-    assert count == 1
+def test_ctr_audit_sort_key_matches_lean_surname_order(family: str, author_slot: str) -> None:
+    from camp_cite.names import fold_sort_text
+
+    lead, is_multi, rest = ctr_reference_sort_author_key(author_slot)
+    assert lead[0] == fold_sort_text(family)
+    assert is_multi == 0
     assert rest == ()
 
 

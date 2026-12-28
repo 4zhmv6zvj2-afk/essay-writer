@@ -257,13 +257,13 @@ def test_ctr13_chapters_journals_and_advance_online() -> None:
     # Chapters: no city, en-dash, unelided 90-9 -> 90–99, DOI has no trailing period & no Accessed
     assert (
         by_id["ch1"].text
-        == "Black, J. (2023) 'The role of risk in regulation', in R. Baldwin and M. Cave (eds) The oxford handbook of regulation. Oxford University Press, pp. 29\u201342."
+        == "Black, J. (2023) 'The role of risk in regulation', in R. Baldwin and M. Cave (eds), The Oxford Handbook of Regulation. Oxford University Press, pp. 29\u201342."
     )
     assert "Oxford:" not in by_id["ch1"].text
 
     assert (
         by_id["ch2"].text
-        == "Green, H. (2024) 'Fiscal policy tools', in A. Jones (ed.) Handbook of public finance. Routledge, pp. 90\u201399. Available at: https://doi.org/10.1000/chap-90-99"
+        == "Green, H. (2024) 'Fiscal policy tools', in A. Jones (ed.), Handbook of Public Finance. Routledge, pp. 90\u201399. Available at: https://doi.org/10.1000/chap-90-99"
     )
     assert "Accessed:" not in by_id["ch2"].text
 
@@ -380,10 +380,10 @@ def test_ctr13_conference_dataset_software_locators_and_generative_ai() -> None:
     # G3.2: venue kept with en-dash date, publisher city dropped, pp. en-dash, sentence case proceedings
     assert (
         by_id["c1"].text
-        == "Garcia, E. (2024) 'Adaptive smart grids', in Proceedings of the European energy conference. Universitat Politècnica de València (Spain), 19\u201322 June. IEEE, pp. 683\u2013690."
+        == "Garcia, E. (2024) 'Adaptive smart grids' (from Universitat Politècnica de València (Spain), 19\u201322 June), Proceedings of the European Energy Conference, pp. 683\u2013690."
     )
     assert "New York:" not in by_id["c1"].text
-    assert _italic_spans(by_id["c1"].runs) == ["Proceedings of the European energy conference"]
+    assert _italic_spans(by_id["c1"].runs) == ["Proceedings of the European Energy Conference"]
 
     # G17.3: single-quoted roman title, no [Dataset], skip duplicate archive == author
     assert (
@@ -410,13 +410,13 @@ def test_ctr13_conference_dataset_software_locators_and_generative_ai() -> None:
 
     assert (
         by_id["ai2"].text
-        == "Shutterstock AI (2023) Photo of pond with lotus flower [Digital art]. Available at: https://example.org/ai-art (Accessed: 10 May 2024)."
+        == "Shutterstock AI (2023) Photo of Pond with Lotus Flower [Digital art]. Available at: https://example.org/ai-art (Accessed: 10 May 2024)."
     )
-    assert _italic_spans(by_id["ai2"].runs) == ["Photo of pond with lotus flower"]
+    assert _italic_spans(by_id["ai2"].runs) == ["Photo of Pond with Lotus Flower"]
 
     assert (
         by_id["ai3"].text
-        == "Google (2024) AI-generated text by Gemini with prompt 'Explain transit equity', 23 May. Available at: https://example.org/share/1 (Accessed: 24 May 2024)."
+        == "Google (2024) AI-generated text with prompt 'Explain transit equity', 23 May. Available at: https://example.org/share/1 (Accessed: 24 May 2024)."
     )
     assert _italic_spans(by_id["ai3"].runs) == []
     assert _italic_spans(runs_for_saved_line(by_id["ai3"].text).runs) == []

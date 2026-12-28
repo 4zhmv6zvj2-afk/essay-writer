@@ -24,7 +24,7 @@ from camp_cite.model import (
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def _find_live_cli() -> Path | None:
@@ -534,9 +534,18 @@ def test_backend_routing_defaults_fail_closed_and_shadow_mode(
     card = _book_card("B1")
 
     default_plugin = HarvardCtrPlugin()
-    py_plan = default_plugin.plan_document((card,), ())
+    with pytest.raises(LeanKernelUnavailableError):
+        default_plugin.plan_document((card,), ())
+
+    py_plugin = HarvardCtrPlugin(backend="python")
+    py_plan = py_plugin.plan_document((card,), ())
     assert "lean_backend" not in py_plan.extra
     assert "lean_shadow" not in py_plan.extra
+
+    monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "python")
+    env_py_plan = default_plugin.plan_document((card,), ())
+    assert "lean_backend" not in env_py_plan.extra
+    assert env_py_plan.bibliography_order == py_plan.bibliography_order
 
     with pytest.raises(ValueError, match="CAMP_CITE_CTR_BACKEND"):
         HarvardCtrPlugin(backend="invalid_backend")
@@ -1381,3 +1390,87 @@ def test_live_cli_pr2c_adapter_fixes_and_particle_handling(
     assert plugin.render_cluster(clusters[3], plan).inline_text == "(van der Meer, 2023)"
     assert plugin.render_cluster(clusters[4], plan).inline_text == "(Gaulle, 1954)"
     assert plan.bibliography_order.index("DP1") < plan.bibliography_order.index("NDP1")
+
+
+def test_comma_author_coercion_preserves_surnames_initials_and_generational_suffixes() -> None:
+    from camp_cite.coerce import contributors_from_raw
+
+    c_three, _ = contributors_from_raw(None, "Smith, Jones and Brown", is_org=False, role="author")
+    assert [c.family for c in c_three] == ["Smith", "Jones", "Brown"]
+
+    c_init_then_sur, _ = contributors_from_raw(
+        None, "Smith, J., Jones", is_org=False, role="author"
+    )
+    assert [(c.family, c.given) for c in c_init_then_sur] == [("Smith", "J."), ("Jones", "")]
+
+    c_gen, _ = contributors_from_raw(None, "Smith, J., Jr., Brown, A.", is_org=False, role="author")
+    assert [(c.family, c.given, c.suffix) for c in c_gen] == [
+        ("Smith", "J.", "Jr."),
+        ("Brown", "A.", ""),
+    ]
+
+    c_inv_init, _ = contributors_from_raw(
+        None, "Smith, J. and Brown, A.", is_org=False, role="author"
+    )
+    assert [(c.family, c.given) for c in c_inv_init] == [("Smith", "J."), ("Brown", "A.")]
+
+    c_inv_full, _ = contributors_from_raw(
+        None, "Smith, John and Brown, Ada", is_org=False, role="author"
+    )
+    assert [(c.family, c.given) for c in c_inv_full] == [("Smith", "John"), ("Brown", "Ada")]
+
+
+def test_uncited_plan_order_independence_and_handle_sort_check_parity() -> None:
+    from camp_cite import TextDraftInput, check, generate
+
+    plugin = HarvardCtrPlugin(backend="lean")
+    apples = _book_card("A", authors=(Contributor(family="Smith", given="Ada"),), title="Apples")
+    bananas = _book_card("B", authors=(Contributor(family="Smith", given="Ada"),), title="Bananas")
+
+    plan_ab = plugin.plan_document((apples, bananas))
+    plan_ba = plugin.plan_document((bananas, apples))
+    assert dict(plan_ab.year_suffixes) == {"A": "a", "B": "b"}
+    assert dict(plan_ba.year_suffixes) == {"A": "a", "B": "b"}
+    assert [e.text for e in plugin.render_bibliography(plan_ab)] == [
+        e.text for e in plugin.render_bibliography(plan_ba)
+    ]
+
+    handle_cards = (
+        SourceCard(
+            source_id="u_h",
+            source_type=SourceType.SOCIAL_MEDIA,
+            handle="u/alpha_user",
+            published_date=PartialDate(year=2024, month=5, day=1),
+            title="Reddit note",
+            container_title="Reddit",
+            url="https://example.org/u1",
+            accessed_date=PartialDate(year=2024, month=5, day=2),
+        ),
+        SourceCard(
+            source_id="r_h",
+            source_type=SourceType.SOCIAL_MEDIA,
+            handle="r/alpha_sub",
+            published_date=PartialDate(year=2024, month=5, day=1),
+            title="Subreddit note",
+            container_title="Reddit",
+            url="https://example.org/r1",
+            accessed_date=PartialDate(year=2024, month=5, day=2),
+        ),
+        SourceCard(
+            source_id="at_z",
+            source_type=SourceType.SOCIAL_MEDIA,
+            handle="@zulu_user",
+            published_date=PartialDate(year=2024, month=5, day=1),
+            title="X post",
+            container_title="X",
+            url="https://example.org/x1",
+            accessed_date=PartialDate(year=2024, month=5, day=2),
+        ),
+        _book_card("mid", authors=(Contributor(family="Mid", given="Ada"),), title="Mid book"),
+    )
+    gen = generate(handle_cards, style_id="harvard_ctr")
+    assert [e.source_id for e in gen.entries] == ["at_z", "mid", "r_h", "u_h"]
+    body = " ".join(c.parenthetical for c in gen.citations)
+    refs = "\n".join(e.text for e in gen.entries)
+    checked = check(TextDraftInput(body=body, references=refs), style_id="harvard_ctr")
+    assert "ref-alphabetical-order" not in {issue.code for issue in checked.issues}

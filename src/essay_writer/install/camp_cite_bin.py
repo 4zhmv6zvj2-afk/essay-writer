@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import hmac
 import os
-import platform
 import sys
 import tempfile
 import urllib.error
@@ -27,6 +26,7 @@ from essay_writer.workspace.camp_cite_kernel import (
     expected_binary_path,
     hash_regular_file_nofollow,
     load_lean_manifest,
+    resolve_machine,
     unsupported_platform_message,
 )
 from essay_writer.workspace.paths import has_symlink_ancestor
@@ -275,7 +275,7 @@ def ensure_camp_cite_cli(
 ) -> dict[str, Any]:
     """Download, SHA-256 verify, and atomically cache ``camp-cite-cli``."""
     plat = (sys.platform if sys_platform is None else sys_platform).lower()
-    mach = (platform.machine() if machine is None else machine).lower()
+    mach = resolve_machine(sys_platform=plat, machine=machine)
     platform_key = detect_platform(sys_platform=plat, machine=mach)
     if platform_key is None:
         return _fail_result(

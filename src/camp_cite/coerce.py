@@ -17,6 +17,8 @@ from typing import Any, Final
 from camp_cite._coerce_ctr import (
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
+    split_author_string_parts,
+    strip_author_editor_role,
 )
 from camp_cite.model import (
     Contributor,
@@ -28,10 +30,7 @@ from camp_cite.model import (
 )
 from camp_cite.names import (
     ET_AL_TAIL,
-    is_generational_suffix,
-    is_initials_only,
     is_organisation_name,
-    is_personal_given_token,
     split_given_suffix,
     split_natural_person_parts,
 )
@@ -819,24 +818,6 @@ def contributor_from_mapping(
     )
 
 
-def _split_inverted_author_pairs(chunk: str) -> list[str]:
-    if chunk.count(",") < 3:
-        return [chunk]
-    segs = [seg.strip() for seg in chunk.split(",") if seg.strip()]
-    if len(segs) < 4 or len(segs) % 2 != 0:
-        return [chunk]
-    for idx in range(1, len(segs), 2):
-        given_seg = segs[idx]
-        if is_generational_suffix(given_seg):
-            return [chunk]
-        tokens = given_seg.split()
-        if not is_initials_only(given_seg) and not (
-            tokens and all(is_personal_given_token(tok) for tok in tokens)
-        ):
-            return [chunk]
-    return [f"{segs[i]}, {segs[i + 1]}" for i in range(0, len(segs), 2)]
-
-
 def contributors_from_raw(
     raw_list: object,
     raw_str: object,
@@ -870,12 +851,13 @@ def contributors_from_raw(
     text = clean_scalar(raw_str)
     if not text:
         return (), False
+    text, eff_role = strip_author_editor_role(text, role)
     if is_org or is_organisation_name(text):
         cleaned_org = sanitize_text_field(text, max_len=240)
         return (
             (
                 Contributor(
-                    family=cleaned_org, literal=cleaned_org, is_organisation=True, role=role
+                    family=cleaned_org, literal=cleaned_org, is_organisation=True, role=eff_role
                 ),
             ),
             False,
@@ -885,16 +867,9 @@ def contributors_from_raw(
         text = ET_AL_TAIL.sub("", text).strip()
     if not text:
         return (), has_et_al
-    if ";" in text:
-        parts = [p.strip() for p in text.split(";") if p.strip()]
-    else:
-        parts = []
-        for raw_part in _CONJUNCTION_SPLIT_RE.split(text):
-            cleaned_part = raw_part.strip().rstrip(",").strip()
-            if cleaned_part:
-                parts.extend(_split_inverted_author_pairs(cleaned_part))
+    parts = split_author_string_parts(text, _CONJUNCTION_SPLIT_RE)
     for part in parts[:MAX_CONTRIBUTOR_COUNT]:
-        contributors.append(contributor_from_string(part, is_org=False, role=role))
+        contributors.append(contributor_from_string(part, is_org=False, role=eff_role))
     return tuple(contributors), has_et_al
 
 

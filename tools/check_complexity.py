@@ -54,7 +54,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/casing.py", "to_title_case"): 35,
     ("src/camp_cite/coerce.py", "contributor_from_mapping"): 46,
     ("src/camp_cite/coerce.py", "contributor_to_dict"): 49,
-    ("src/camp_cite/coerce.py", "contributors_from_raw"): 24,
     ("src/camp_cite/coerce.py", "mapping_to_source_card"): 59,
     ("src/camp_cite/coerce.py", "parse_partial_date"): 46,
     ("src/camp_cite/coerce.py", "source_card_to_mapping"): 89,
