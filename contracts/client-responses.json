@@ -747,6 +747,24 @@
       ],
       "additionalProperties": true
     },
+    "TwoLineCheck": {
+      "type": "object",
+      "properties": {
+        "file_check": { "type": "string" },
+        "claim_check": { "type": "string" },
+        "file_check_passed": { "type": "boolean" },
+        "claim_check_passed": { "type": "boolean" },
+        "lines": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": [
+        "file_check",
+        "claim_check",
+        "file_check_passed",
+        "claim_check_passed",
+        "lines"
+      ],
+      "additionalProperties": true
+    },
     "RubricRow": {
       "type": "object",
       "properties": {
@@ -1632,7 +1650,12 @@
         "blockers": { "type": "array", "items": { "$ref": "#/$defs/GateFinding" } },
         "advisories": { "type": "array", "items": { "$ref": "#/$defs/GateFinding" } },
         "polish_highlights": { "type": "array", "items": { "$ref": "#/$defs/GateFinding" } },
-        "two_line_check": { "type": "string" },
+        "two_line_check": {
+          "anyOf": [
+            { "$ref": "#/$defs/TwoLineCheck" },
+            { "type": "null" }
+          ]
+        },
         "claim_support_notes": { "type": "array", "items": { "type": "object" } },
         "examiner_briefing": { "type": "string" },
         "rubric_feedback": { "type": "array", "items": { "$ref": "#/$defs/RubricRow" } },
@@ -1667,7 +1690,12 @@
       "x-envelope": "data",
       "$ref": "#/$defs/StagedPreview",
       "properties": {
-        "two_line_check": { "type": "string" },
+        "two_line_check": {
+          "anyOf": [
+            { "$ref": "#/$defs/TwoLineCheck" },
+            { "type": "null" }
+          ]
+        },
         "claim_support_notes": { "type": "array", "items": { "type": "object" } },
         "examiner_briefing": { "type": "string" },
         "visual_summary": { "type": "array", "items": { "type": "object" } }
@@ -1689,7 +1717,12 @@
         "student_approved": { "type": "boolean" },
         "draft_approved_for_compile": { "type": "boolean" },
         "ir_sha256": { "type": "string" },
-        "two_line_check": { "type": "string" },
+        "two_line_check": {
+          "anyOf": [
+            { "$ref": "#/$defs/TwoLineCheck" },
+            { "type": "null" }
+          ]
+        },
         "claim_support_notes": { "type": "array", "items": { "type": "object" } },
         "examiner_briefing": { "type": "string" },
         "visual_summary": { "type": "array", "items": { "type": "object" } }
@@ -2119,7 +2152,15 @@
         "ready": { "type": "boolean" },
         "student_approved": { "type": "boolean" },
         "draft_approved_for_compile": { "type": "boolean" },
-        "ir_sha256": { "type": "string" }
+        "ir_sha256": { "type": "string" },
+        "two_line_check": {
+          "anyOf": [
+            { "$ref": "#/$defs/TwoLineCheck" },
+            { "type": "null" }
+          ]
+        },
+        "claim_support_notes": { "type": "array", "items": { "type": "object" } },
+        "examiner_briefing": { "type": "string" }
       },
       "required": ["staged", "decision", "resolution"],
       "additionalProperties": true

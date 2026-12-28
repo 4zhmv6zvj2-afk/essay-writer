@@ -13,6 +13,12 @@ REPO = Path(__file__).resolve().parents[1]
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 ALLOWED_ENVELOPES = frozenset({"data", "data.result", "data.health", "data.resume"})
 ALLOWED_FIELD_KINDS = frozenset({"text", "list", "url"})
+CAMP_CITE_TOP_KEYS = frozenset(
+    {"schemaVersion", "styles", "sourceTypeKey", "sourceTypes", "fields", "sourceTypeFields"}
+)
+FORBIDDEN_CAMP_CITE_FIELDS = frozenset(
+    {"source_id", "raw_source_type", "field_provenance", "extra", "retracted", "retraction_doi"}
+)
 TYPE_CHECKS: dict[str, Callable[[Any], bool]] = {
     "string": lambda value: isinstance(value, str),
     "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
@@ -190,8 +196,31 @@ class _SchemaValidator:
         return errors
 
 
+def _check_source_type_field_refs(
+    fields: Mapping[str, Any], st_fields: Mapping[str, Any], source_type_key: str
+) -> list[str]:
+    errors: list[str] = []
+    used: set[str] = set()
+    for st, keys in st_fields.items():
+        if not _is_str_list(keys, nonempty=True):
+            errors.append(f"camp-cite-schema.json: sourceTypeFields[{st!r}] must be non-empty")
+            continue
+        if len(set(keys)) != len(keys):
+            errors.append(f"camp-cite-schema.json: sourceTypeFields[{st!r}] has duplicate keys")
+        for key in keys:
+            if key in FORBIDDEN_CAMP_CITE_FIELDS or key == source_type_key:
+                errors.append(f"camp-cite-schema.json: {st!r} forbidden field {key!r}")
+            elif key not in fields:
+                errors.append(f"camp-cite-schema.json: {st!r} unknown {key!r}")
+            else:
+                used.add(key)
+    if unused := sorted(set(fields) - used):
+        errors.append(f"camp-cite-schema.json: unused fields {unused}")
+    return errors
+
+
 def _check_camp_cite_fields(
-    fields: Mapping[str, Any], st_fields: Mapping[str, Any], source_types: Any
+    fields: Mapping[str, Any], st_fields: Mapping[str, Any], source_types: Any, source_type_key: str
 ) -> list[str]:
     errors = [
         f"camp-cite-schema.json: invalid field spec for {key!r}"
@@ -200,20 +229,14 @@ def _check_camp_cite_fields(
         or set(spec) != {"kind"}
         or spec.get("kind") not in ALLOWED_FIELD_KINDS
     ]
+    if source_type_key in fields:
+        errors.append("camp-cite-schema.json: sourceTypeKey must not be repeated inside fields")
+    forbidden_fields = sorted(set(fields) & FORBIDDEN_CAMP_CITE_FIELDS)
+    if forbidden_fields:
+        errors.append(f"camp-cite-schema.json: forbidden internal fields {forbidden_fields}")
     if isinstance(source_types, list) and set(st_fields) != set(source_types):
         errors.append("camp-cite-schema.json: sourceTypeFields keys must match sourceTypes")
-    used: set[str] = set()
-    for st, keys in st_fields.items():
-        if not _is_str_list(keys, nonempty=True):
-            errors.append(f"camp-cite-schema.json: sourceTypeFields[{st!r}] must be non-empty")
-            continue
-        errors.extend(
-            f"camp-cite-schema.json: {st!r} unknown {k!r}" for k in keys if k not in fields
-        )
-        used.update(k for k in keys if k in fields)
-    if unused := sorted(set(fields) - used):
-        errors.append(f"camp-cite-schema.json: unused fields {unused}")
-    return errors
+    return [*errors, *_check_source_type_field_refs(fields, st_fields, source_type_key)]
 
 
 def validate_camp_cite_contract(contract: Any, *, raw_text: str | None = None) -> list[str]:
@@ -221,7 +244,10 @@ def validate_camp_cite_contract(contract: Any, *, raw_text: str | None = None) -
     errors = _check_root("camp-cite-schema.json", contract, raw_text)
     if errors:
         return errors
-    if contract.get("sourceTypeKey") != "source_type":
+    if set(contract) != CAMP_CITE_TOP_KEYS:
+        errors.append(f"camp-cite-schema.json: unexpected top-level keys {sorted(contract)}")
+    source_type_key = contract.get("sourceTypeKey")
+    if source_type_key != "source_type":
         errors.append("camp-cite-schema.json: sourceTypeKey must be 'source_type'")
     for key in ("styles", "sourceTypes"):
         val = contract.get(key)
@@ -230,7 +256,12 @@ def validate_camp_cite_contract(contract: Any, *, raw_text: str | None = None) -
     fields, st_fields = contract.get("fields"), contract.get("sourceTypeFields")
     if not isinstance(fields, Mapping) or not fields or not isinstance(st_fields, Mapping):
         return [*errors, "camp-cite-schema.json: fields and sourceTypeFields must be objects"]
-    return [*errors, *_check_camp_cite_fields(fields, st_fields, contract.get("sourceTypes"))]
+    return [
+        *errors,
+        *_check_camp_cite_fields(
+            fields, st_fields, contract.get("sourceTypes"), str(source_type_key)
+        ),
+    ]
 
 
 def validate_client_responses_contract(contract: Any, *, raw_text: str | None = None) -> list[str]:
