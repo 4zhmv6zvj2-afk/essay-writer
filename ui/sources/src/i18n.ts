@@ -102,6 +102,13 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "stepper.compileInChat": ["Compile in chat", "在對話中匯出", "在对话中导出"],
   "stepper.ready": ["Ready", "已就緒", "已就绪"],
   "stepper.notReadyGeneric": ["Not ready yet", "尚未就緒", "尚未就绪"],
+  "progress.viewFlow": ["Flow graph", "流程圖", "流程图"],
+  "progress.viewTimeline": ["Timeline", "時間軸", "时间轴"],
+  "progress.viewSwitcherAria": ["Progress view", "進度檢視方式", "进度视图"],
+  "progress.live": ["Live", "即時", "实时"],
+  "progress.todayLabel": ["Today", "今天", "今天"],
+  "progress.timelineAria": ["Chronological essay milestones", "論文進度時間軸", "论文进度时间轴"],
+  "progress.revisionLoopAria": ["Revision loop back to Writer", "退回撰寫修訂循環", "退回撰写修订循环"],
   "toolbar.filterLabel": ["Filter sources by status", "按狀態篩選文獻", "按状态筛选文献"],
   "toolbar.noEssays": ["No essays found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
   "toolbar.loadingEssays": ["Loading essays…", "正在載入論文…", "正在加载论文…"],
@@ -602,6 +609,19 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
 
   // Role & edge status pills
+  "Brief saved": ["Brief saved", "已儲存題目", "已保存题目"],
+  "Plan drafted": ["Plan drafted", "已擬定大綱", "已拟定大纲"],
+  "Essay plan drafted": ["Essay plan drafted", "已擬定論文大綱", "已拟定论文大纲"],
+  "Your assignment brief and requirements were saved.": [
+    "Your assignment brief and requirements were saved.",
+    "你的論文題目與要求已儲存。",
+    "你的论文题目与要求已保存。",
+  ],
+  "A structured essay plan was prepared for your review.": [
+    "A structured essay plan was prepared for your review.",
+    "已整理論文大綱供你審閱。",
+    "已整理论文大纲供你审阅。",
+  ],
   "Ready to approve": ["Ready to approve", "待你確認", "待你批准"],
   "Plan approved": ["Plan approved", "大綱已確認", "大纲已批准"],
   "Draft approved": ["Draft approved", "草稿已確認", "草稿已批准"],

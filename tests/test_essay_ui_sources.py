@@ -1613,7 +1613,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert old_copy not in html, (
             f"Old passive/overclaimed phrasing leaked into sources.html: {old_copy}"
         )
-    # Progress & review tab, vertical stepper, and calm reviewer detail tokens
     for token in (
         'role="tablist"',
         "tab-sources",
@@ -1625,7 +1624,11 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Save & start drafting",
         "Citations &amp; sources",
         "Progress &amp; review",
-        "stepper-btn",
+        "flow-node",
+        "flow-loop-btn",
+        "timeline-item-btn",
+        "progress-view-bar",
+        "live-indicator",
         "attention-item",
         "claim-disclosure",
         "detail-panel",
@@ -1705,6 +1708,7 @@ def test_sources_html_bundle_static_invariants() -> None:
     for ui_src in (
         "index.html",
         "main.ts",
+        "progress_views.ts",
         "i18n.ts",
         "styles.css",
         "writing_sheet.ts",
@@ -2542,12 +2546,18 @@ def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contra
     ):
         assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
 
-    # Vertical progress stepper + wide two-column layout (>=900px)
-    assert ".stepper{" in css
+    assert ".flow-stage{" in css
+    assert ".flow-node{" in css
+    assert ".timeline-list{" in css
     assert ".step-dot{" in css
     assert ".step-dot-warn{" in css
+    assert (
+        "@media (prefers-reduced-motion: no-preference)" in css
+        or "prefers-reduced-motion:no-preference" in css
+    )
+    assert re.search(r"@media\s*\(min-width:\s*720px\)", css) is not None
     assert re.search(r"@media\s*\(min-width:\s*900px\)", css) is not None
-    assert "grid-template-columns:280px minmax(0,1fr)" in css
+    assert "grid-template-columns:320px minmax(0,1fr)" in css
     assert ".attention-item{" in css
     assert "border-left:2px solid var(--ui-flag)" in css
 
@@ -3575,10 +3585,12 @@ function runScenario(canMessage) {
 
     (async () => {
       vm.runInNewContext(scriptSrc, sandbox);
-      await waitFor(() => content.querySelector(".stepper") !== null, "vertical stepper rendered");
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "flow graph rendered");
 
-      const steps = content.querySelectorAll(".stepper-btn");
-      assert.equal(steps.length, 5);
+      const nodes = content.querySelectorAll(".flow-node");
+      assert.equal(nodes.length, 5);
+      assert.ok(content.querySelector(".live-indicator") !== null);
+      assert.ok(content.querySelector(".flow-loop-btn") !== null);
       assert.ok(content.textContent.includes("Decision model"));
       assert.ok(content.textContent.includes("Read-only · checked Draft 2"));
       assert.ok(content.textContent.includes("sent back to Writer"));
@@ -3587,12 +3599,20 @@ function runScenario(canMessage) {
       assert.ok(claimDisclosure !== null);
       assert.equal(claimDisclosure.open, false);
 
+      const timelineToggle = content.querySelector('[data-progress-view="timeline"]');
+      assert.ok(timelineToggle !== null);
+      timelineToggle.click();
+      await waitFor(() => content.querySelector(".timeline-list") !== null, "timeline view rendered");
+      assert.ok(content.querySelectorAll(".timeline-item-btn").length >= 1);
+      content.querySelector('[data-progress-view="flow"]').click();
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "flow view restored");
+
       assert.ok(content.querySelector(".essay-header") !== null);
       tabSources.click();
       await waitFor(() => content.querySelector(".source-row") !== null, "sources tab rendered");
       assert.equal(content.querySelector(".essay-header"), null);
       tabProgress.click();
-      await waitFor(() => content.querySelector(".stepper") !== null, "back to progress tab");
+      await waitFor(() => content.querySelector(".flow-stage") !== null, "back to progress tab");
 
       assert.equal(versionPickerWrap.hidden, false);
       assert.ok(versionPickerBtn.textContent.includes("V3"));
@@ -4042,3 +4062,300 @@ const waitFor = async (pred, label) => {
     assert proc.returncode == 0, (
         f"Tab 2 Sources Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
     )
+
+
+def test_compiled_sources_html_live_polling_guards_and_backoff(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    html = load_sources_html(env={})
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "live_poll_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+let activeDoc = null;
+
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.open = false;
+    this.selected = false;
+    this.checked = false;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...ev };
+    let cur = this;
+    while (cur && !event.stopped) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    return event;
+  }
+  focus() { if (activeDoc) activeDoc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionPickerWrap = makeEl("version-picker-wrap", "div"); versionPickerWrap.hidden = true;
+const versionPickerBtn = makeEl("version-picker-btn", "button");
+const versionPopover = makeEl("version-popover", "div"); versionPopover.hidden = true;
+versionPickerWrap.appendChild(versionPickerBtn);
+versionPickerWrap.appendChild(versionPopover);
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const makeTab = (id) => {
+  const b = makeEl(id, "button");
+  const s = new NodeBase("span"); s.className = "tab-label-short";
+  const f = new NodeBase("span"); f.className = "tab-label-full";
+  b.appendChild(s); b.appendChild(f);
+  return b;
+};
+const tabProgress = makeTab("tab-progress");
+const tabSources = makeTab("tab-sources");
+const tabWritingSheet = makeTab("tab-writing-sheet");
+const tabDraft = makeTab("tab-draft");
+const filterRow = makeEl("filter-row", "nav");
+const readonlyStrip = makeEl("readonly-strip", "div"); readonlyStrip.hidden = true;
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const toastEl = makeEl("toast", "div"); toastEl.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, projectSelect, versionPickerWrap, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, readonlyStrip, noticeBar, toastEl, content, srLive]) bodyEl.appendChild(n);
+
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  visibilityState: "visible",
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+activeDoc = doc;
+
+let nextTimerId = 1;
+const scheduledTimers = new Map();
+const fakeSetTimeout = (fn, ms = 0) => {
+  const id = nextTimerId++;
+  scheduledTimers.set(id, { id, fn, ms });
+  return id;
+};
+const fakeClearTimeout = (id) => { scheduledTimers.delete(id); };
+const findPollTimer = () => [...scheduledTimers.values()].find((t) => t.ms >= 5000) || null;
+
+const winListeners = new Map();
+const win = {
+  document: doc, innerWidth: 1040, innerHeight: 900,
+  setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => fakeSetTimeout(cb, 0), cancelAnimationFrame: fakeClearTimeout, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+
+let pollCalls = 0;
+let failNextPoll = false;
+let currentPhase = "VERIFY_AND_REVISE";
+let currentReadOnly = false;
+let currentDraftNum = 1;
+
+const buildPayload = () => ({
+  schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Heat",
+  phase: currentPhase, referencing_style: "harvard_ctr", referencing_style_label: "Harvard (Cite Them Right, UK)",
+  read_only: currentReadOnly, projects: [
+    { essay_id: "URB7010-1", module: "URB7010", title: "Urban Heat", phase: currentPhase, version_archived: currentReadOnly, status_label: currentReadOnly ? "Archived" : "Current", read_only: currentReadOnly },
+  ],
+  counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
+  sources: [],
+  activity: {
+    schema_version: 1, ui_language: "en", latest_draft_number: currentDraftNum, review_round_count: 0,
+    roles: [
+      { role_id: "you", label: "You", status_label: "Plan approved", tone: "ok", step_count: 1 },
+      { role_id: "writer", label: "Writer", status_label: `Draft ${currentDraftNum} saved`, tone: "info", step_count: currentDraftNum },
+      { role_id: "fact_check", label: "Fact Check", status_label: "Waiting for draft", tone: "neutral", step_count: 0 },
+      { role_id: "reviewer", label: "Reviewer", status_label: "Waiting for checks", tone: "neutral", step_count: 0 },
+    ],
+    flow_edges: [],
+    events: [
+      { event_id: `ev-d${currentDraftNum}`, kind: "draft_saved", sender_role: "writer", recipient_role: "fact_check", title: `Draft ${currentDraftNum} saved`, timestamp: "2026-01-15T10:00:00Z", status_label: `Draft ${currentDraftNum}`, tone: "info", draft_is_current: false, updated_sections: [], requested_changes: [], claim_checks: [], fact_check_items: [], deliverables: [] },
+    ],
+    readiness: { is_ready: currentPhase === "COMPLETE", headline: "Drafting", detail: "", status_label: currentPhase === "COMPLETE" ? "Ready ✓" : "Drafting", tone: currentPhase === "COMPLETE" ? "ok" : "neutral", deliverables: [] },
+  },
+});
+
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: {}, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "tools/call") {
+      pollCalls += 1;
+      const resp = failNextPoll
+        ? { isError: true, content: [] }
+        : { isError: false, content: [], structuredContent: buildPayload() };
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: resp }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+  requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+
+const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await flushMicro();
+  await flushMicro();
+  assert.ok(content.querySelector(".live-indicator") !== null, "Live indicator visible on active essay");
+  const initialCalls = pollCalls;
+
+  const firstTimer = findPollTimer();
+  assert.ok(firstTimer !== null && firstTimer.ms === 5000, "5s live poll scheduled");
+
+  const stageBeforeNoop = content.querySelector(".flow-stage");
+  scheduledTimers.delete(firstTimer.id);
+  firstTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 1, "poll fired after 5s");
+  assert.equal(content.querySelector(".flow-stage"), stageBeforeNoop, "unchanged fingerprint must not re-render DOM");
+
+  versionPickerBtn.click();
+  assert.equal(versionPopover.hidden, false);
+  const guardedTimer = findPollTimer();
+  assert.ok(guardedTimer !== null);
+  scheduledTimers.delete(guardedTimer.id);
+  guardedTimer.fn();
+  await flushMicro();
+  assert.equal(pollCalls, initialCalls + 1, "poll skipped while version popover is open");
+  doc.dispatch("keydown", { key: "Escape" });
+
+  failNextPoll = true;
+  const errTimer1 = findPollTimer();
+  scheduledTimers.delete(errTimer1.id);
+  errTimer1.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(findPollTimer()?.ms, 15000, "first poll error backs off to 15s");
+
+  const errTimer2 = findPollTimer();
+  scheduledTimers.delete(errTimer2.id);
+  errTimer2.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(findPollTimer()?.ms, 30000, "second poll error backs off to 30s");
+
+  failNextPoll = false;
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.equal(findPollTimer(), null, "hidden tab cancels pending poll timer");
+
+  currentDraftNum = 2;
+  doc.visibilityState = "visible";
+  doc.dispatch("visibilitychange");
+  await flushMicro();
+  await flushMicro();
+  assert.ok(content.textContent.includes("Draft 2 saved"), "becoming visible runs quiet refresh and updates changed state");
+  assert.equal(findPollTimer()?.ms, 5000, "successful poll resets interval to 5s");
+
+  currentPhase = "COMPLETE";
+  const completeTimer = findPollTimer();
+  scheduledTimers.delete(completeTimer.id);
+  completeTimer.fn();
+  await flushMicro();
+  await flushMicro();
+  assert.equal(content.querySelector(".live-indicator"), null, "COMPLETE phase hides Live badge");
+  assert.equal(findPollTimer(), null, "COMPLETE phase stops live polling");
+
+  for (const fn of (winListeners.get("pagehide") || []).slice()) fn({});
+  assert.equal(findPollTimer(), null, "pagehide cleans up polling");
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Live polling guard check failed:\n{proc.stderr}\n{proc.stdout}"

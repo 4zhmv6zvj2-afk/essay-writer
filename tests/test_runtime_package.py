@@ -157,7 +157,7 @@ def test_packaged_mcp_schemas_json_loads_and_matches_live_specs() -> None:
             else:
                 assert raw_meta == live.meta
 
-    assert sentinel_tools == ["essay_research", "essay_draft"]
+    assert sentinel_tools == ["essay_research"]
     assert schemas.ALL_WRITER_TOOL_NAMES == (
         *schemas.WRITER_TOOL_NAMES,
         *schemas.WRITER_APP_TOOL_NAMES,

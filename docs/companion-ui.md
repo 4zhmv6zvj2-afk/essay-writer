@@ -2,6 +2,7 @@
 
 On MCP App–capable hosts (such as **Antigravity App** and **DeepSeek Harness (`dsh`)**), Essay Writer includes an interactive, 4-tab side-by-side companion workspace synced directly to `sequence.db`. It lets students follow workflow progress, verify cited sources against opened PDFs, fill out their Micro Writing Sheet, and review or edit individual draft sentences without leaving the app or opening Terminal.
 
+- **Side-pane-only entrypoints:** Opens in Split View (`aux_pane`, `hideFloatingComposer: true`) and the full-page sidebar (`global`) via `essay_research`; drafting calls (`essay_draft`) do not emit inline chat iframes.
 - **Single self-contained bundle:** Ships as `src/essay_ui/assets/sources.html` with zero external fonts, CDNs, or network fetches.
 - **Split module & version picker:** Always shows the essay module selector (`#project-select`) and automatically reveals a version selector (`#version-select`) whenever a module has more than one version (so archived `V1` and active `V2` stay easy to compare without cluttering single-version essays).
 - **Automatic theme sync:** Inherits light and dark mode variables from the host app via `--ui-*` tokens (see [ui-style.md](ui-style.md)).
@@ -13,7 +14,7 @@ On MCP App–capable hosts (such as **Antigravity App** and **DeepSeek Harness (
 
 ![Progress and Review companion tab](images/ui-progress-review.png)
 
-Shows the live 5-node workflow graph (**You → Writer → Fact Check → Independent Reviewer → Final Word**), active phase, deterministic file-check counts, optional Decision AI check pills when enabled, review round details with requested changes, and Final Word deliverable readiness.
+Shows a 2-view workspace (**Flow graph** and **Timeline**) with guarded 5-second live polling while an essay is active (pausing automatically when completed, read-only, hidden, or editing). **Flow graph** renders the responsive 5-node workflow (**You → Writer → Fact check → Reviewer → Final Word**) with subtle active-edge motion and a clickable ochre revision loop; **Timeline** lists chronological milestones (starting from **Brief saved** and **Essay plan drafted**) with local `HH:MM` timestamps, deterministic file-check counts, optional Decision model checks, review round details with requested changes, and Final Word deliverable readiness.
 
 ### 2. Citations & Sources
 

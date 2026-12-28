@@ -19,7 +19,6 @@ import {
   fmtOpenPdfAtPage,
   fmtOpenWordAria,
   fmtProofVerifiedOnPage,
-  fmtReviewerMetaLine,
   fmtRoundPillLabel,
   fmtScoreStat,
   fmtSecondCheckConflict,
@@ -72,6 +71,16 @@ import {
   serializeSectionEditorToMarkdown,
 } from "./draft";
 import {
+  type ActivityTone,
+  type FlowNodeId,
+  type FlowSelection,
+  type ProgressViewMode,
+  buildFlowGraphView,
+  buildProgressViewBar,
+  buildTimelineView,
+  formatTimelineClock,
+} from "./progress_views";
+import {
   type SaveStatusState,
   type WritingSheetViewPayload,
   applyStatusText,
@@ -88,8 +97,6 @@ type SourceVerificationStatus =
   | "unreviewed";
 type FilterKey = "all" | SourceStatus;
 type TabKey = "progress" | "sources" | "writing_sheet" | "draft";
-type FlowNodeId = "you" | "writer" | "fact_check" | "reviewer" | "final";
-type ActivityTone = "neutral" | "info" | "ok" | "warn" | "danger";
 
 interface ActivityRoleSummary {
   role_id: "you" | "writer" | "fact_check" | "reviewer";
@@ -218,10 +225,6 @@ interface ActivityViewPayload {
   empty_reason: string | null;
   decision_checks: DecisionChecksSummary | null;
 }
-
-type FlowSelection =
-  | { kind: "node"; id: FlowNodeId }
-  | { kind: "edge"; id: string };
 
 interface EssayProjectOption {
   essay_id: string;
@@ -412,6 +415,7 @@ const app = new App({ name: "Essay Writer Sources", version: "0.21.0" }, {});
 let currentPayload: SourcesViewPayload | null = null;
 let currentLang: UiLang = "en";
 let activeTab: TabKey = "progress";
+let progressViewMode: ProgressViewMode = "flow";
 let activeFilter: FilterKey = "all";
 let flowSelection: FlowSelection | null = null;
 let selectedEventId: string | null = null;
@@ -425,6 +429,16 @@ let isLoading = false;
 let canOpenPdfPane = true;
 let canUpdateModelContext = false;
 let canSendMessage = false;
+
+const LIVE_POLL_BASE_MS = 5000;
+const LIVE_POLL_BACKOFF_1_MS = 15000;
+const LIVE_POLL_BACKOFF_2_MS = 30000;
+let livePollTimer: ReturnType<typeof window.setTimeout> | null = null;
+let livePollSeq = 0;
+let livePollFailures = 0;
+let livePollInFlight = false;
+let livePollDestroyed = false;
+let lastPayloadFingerprint = "";
 
 let wsPayload: WritingSheetViewPayload | null = null;
 let wsEssayId: string | null = null;
@@ -3386,45 +3400,6 @@ function selectFlow(
   }
 }
 
-function formatShortStepTime(rawTs: string): string {
-  const cleaned = rawTs.trim();
-  if (!cleaned) {
-    return "";
-  }
-  const parsed = new Date(cleaned);
-  if (Number.isNaN(parsed.getTime())) {
-    return cleaned.slice(0, 16);
-  }
-  const now = new Date();
-  if (
-    parsed.getUTCFullYear() === now.getUTCFullYear() &&
-    parsed.getUTCMonth() === now.getUTCMonth() &&
-    parsed.getUTCDate() === now.getUTCDate()
-  ) {
-    return t(currentLang, "version.today");
-  }
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  const day = parsed.getUTCDate();
-  const mon = months[parsed.getUTCMonth()] ?? "";
-  if (currentLang === "zh-HK" || currentLang === "zh-CN") {
-    return `${parsed.getUTCMonth() + 1}月${day}日`;
-  }
-  return `${day} ${mon}`;
-}
-
 interface DecisionAiSummary {
   hasDecisionAi: boolean;
   sourceRankingRan: boolean;
@@ -3474,165 +3449,6 @@ function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
     legacyClaimPills,
     usedLocalBackup,
   };
-}
-
-function latestTimestampForStep(activity: ActivityViewPayload, nodeId: FlowNodeId): string {
-  const matching =
-    nodeId === "final"
-      ? activity.events.filter((ev) => ev.kind === "final_ready")
-      : activity.events.filter((ev) => ev.sender_role === nodeId);
-  for (let i = matching.length - 1; i >= 0; i -= 1) {
-    if (matching[i].timestamp) {
-      return formatShortStepTime(matching[i].timestamp);
-    }
-  }
-  return "";
-}
-
-function buildVerticalStepper(
-  payload: SourcesViewPayload,
-  activity: ActivityViewPayload,
-  selection: FlowSelection,
-): HTMLElement {
-  const decisionAi = summarizeDecisionAi(payload);
-  const list = el("ol", "stepper");
-  list.setAttribute("role", "list");
-  list.setAttribute("aria-label", t(currentLang, "flow.ariaLabel"));
-
-  const roleById = new Map<string, ActivityRoleSummary>();
-  for (const role of activity.roles) {
-    roleById.set(role.role_id, role);
-  }
-  const edgeById = new Map<string, ActivityFlowEdge>();
-  for (const edge of activity.flow_edges) {
-    edgeById.set(edge.edge_id, edge);
-  }
-
-  const loopEdge = edgeById.get("reviewer_to_writer");
-  const hasLoopBack = Boolean(loopEdge?.active);
-  const reviewRounds = activity.events.filter((ev) => ev.kind === "review_round");
-  const checkedDraftNum = reviewRounds.length > 0 ? activity.latest_draft_number : null;
-  const primaryDocx = activity.readiness.deliverables[0]?.filename ?? "";
-
-  const steps: Array<{
-    id: FlowNodeId;
-    title: string;
-    tooltip: string;
-    status: string;
-    tone: ActivityTone;
-    time: string;
-    meta?: string;
-    loopNote?: string;
-  }> = [
-    {
-      id: "you",
-      title: t(currentLang, "flow.node.you"),
-      tooltip: t(currentLang, "flow.desc.you"),
-      status: localizeKnownText(currentLang, roleById.get("you")?.status_label || "Ready to approve"),
-      tone: roleById.get("you")?.tone || "neutral",
-      time: latestTimestampForStep(activity, "you"),
-    },
-    {
-      id: "writer",
-      title: t(currentLang, "flow.node.writer"),
-      tooltip: t(currentLang, "flow.desc.writer"),
-      status: localizeKnownText(
-        currentLang,
-        roleById.get("writer")?.status_label || "Waiting for plan",
-      ),
-      tone: roleById.get("writer")?.tone || "neutral",
-      time: latestTimestampForStep(activity, "writer"),
-    },
-    {
-      id: "fact_check",
-      title: t(currentLang, "flow.node.fact_check"),
-      tooltip: decisionAi.hasDecisionAi
-        ? t(currentLang, "flow.desc.fact_check_ai")
-        : t(currentLang, "flow.desc.fact_check_no_ai"),
-      status: localizeKnownText(
-        currentLang,
-        roleById.get("fact_check")?.status_label || "Waiting for draft",
-      ),
-      tone: roleById.get("fact_check")?.tone || "neutral",
-      time: latestTimestampForStep(activity, "fact_check"),
-      meta: decisionAi.hasDecisionAi
-        ? t(currentLang, "stepper.decisionModel")
-        : t(currentLang, "badge.noAi"),
-    },
-    {
-      id: "reviewer",
-      title: t(currentLang, "flow.node.reviewer"),
-      tooltip: t(currentLang, "flow.desc.reviewer"),
-      status: localizeKnownText(
-        currentLang,
-        roleById.get("reviewer")?.status_label || "Waiting for checks",
-      ),
-      tone: roleById.get("reviewer")?.tone || "neutral",
-      time: latestTimestampForStep(activity, "reviewer"),
-      meta: fmtReviewerMetaLine(currentLang, checkedDraftNum),
-      loopNote: hasLoopBack ? `↩ ${t(currentLang, "stepper.sentBackToWriter")}` : undefined,
-    },
-    {
-      id: "final",
-      title: t(currentLang, "flow.node.final"),
-      tooltip: localizeKnownText(currentLang, activity.readiness.headline),
-      status: localizeKnownText(currentLang, activity.readiness.status_label),
-      tone: activity.readiness.tone,
-      time: latestTimestampForStep(activity, "final"),
-      meta: primaryDocx || undefined,
-    },
-  ];
-
-  for (const step of steps) {
-    const li = el("li", "stepper-item");
-    const isSelected = selection.kind === "node" && selection.id === step.id;
-    const focusKey = `node:${step.id}`;
-    const btn = el("button", isSelected ? "stepper-btn stepper-btn-selected" : "stepper-btn");
-    btn.type = "button";
-    btn.dataset.nodeId = step.id;
-    btn.dataset.focusKey = focusKey;
-    btn.setAttribute("aria-pressed", String(isSelected));
-    btn.title = step.tooltip;
-
-    const rail = el("span", "stepper-rail");
-    rail.setAttribute("aria-hidden", "true");
-    rail.appendChild(el("span", `step-dot step-dot-${step.tone}`));
-    btn.appendChild(rail);
-
-    const body = el("span", "stepper-body");
-    const mainRow = el("span", "stepper-main");
-    mainRow.appendChild(el("span", "stepper-title", step.title));
-    const statusCls =
-      step.tone === "danger"
-        ? "stepper-status stepper-status-danger"
-        : step.tone === "neutral"
-          ? "stepper-status stepper-status-neutral"
-          : "stepper-status";
-    mainRow.appendChild(el("span", statusCls, step.status));
-    if (step.time) {
-      mainRow.appendChild(el("span", "stepper-time", step.time));
-    }
-    body.appendChild(mainRow);
-
-    if (step.meta || step.loopNote) {
-      const metaRow = el("span", "stepper-meta");
-      if (step.meta) {
-        metaRow.appendChild(el("span", undefined, step.meta));
-      }
-      if (step.loopNote) {
-        metaRow.appendChild(el("span", "stepper-loop", step.loopNote));
-      }
-      body.appendChild(metaRow);
-    }
-
-    btn.appendChild(body);
-    btn.addEventListener("click", () => {
-      selectFlow({ kind: "node", id: step.id }, null, focusKey, true);
-    });
-    li.appendChild(btn);
-    list.appendChild(li);
-  }
-  return list;
 }
 
 function clearDraftFlash(): void {
@@ -3992,12 +3808,15 @@ function buildReviewRoundDetail(
   return wrap;
 }
 
-function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
-  const toneClass =
-    ev.tone === "warn" || ev.tone === "danger"
-      ? "activity-item activity-item-warn"
-      : "activity-item";
-  const card = el("div", toneClass);
+function buildGenericEventCard(ev: ActivityTimelineEvent, isSelected = false): HTMLElement {
+  const classes = ["activity-item"];
+  if (ev.tone === "warn" || ev.tone === "danger") {
+    classes.push("activity-item-warn");
+  }
+  if (isSelected) {
+    classes.push("activity-item-selected");
+  }
+  const card = el("div", classes.join(" "));
   const head = el("div", "activity-item-head");
   head.appendChild(el("span", "activity-item-title", localizeKnownText(currentLang, ev.title)));
   if (ev.status_label) {
@@ -4029,7 +3848,10 @@ function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
     card.appendChild(buildDeliverablesList(ev.deliverables));
   }
   if (ev.timestamp) {
-    card.appendChild(el("div", "activity-item-meta", formatShortStepTime(ev.timestamp)));
+    const formatted = formatTimelineClock(ev.timestamp, currentLang);
+    if (formatted) {
+      card.appendChild(el("div", "activity-item-meta", formatted));
+    }
   }
   return card;
 }
@@ -4209,10 +4031,10 @@ function buildSelectedDetailPanel(
       stepBar.appendChild(btn);
     }
     panel.appendChild(stepBar);
-    list.appendChild(buildGenericEventCard(active));
+    list.appendChild(buildGenericEventCard(active, active.event_id === selectedEventId));
   } else {
     for (const ev of ordered) {
-      list.appendChild(buildGenericEventCard(ev));
+      list.appendChild(buildGenericEventCard(ev, ev.event_id === selectedEventId));
     }
   }
   panel.appendChild(list);
@@ -4227,10 +4049,57 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
     return wrap;
   }
   const selection = ensureFlowSelection(payload.active_essay_id, activity);
-  const layout = el("div", "progress-layout");
-  layout.appendChild(buildVerticalStepper(payload, activity, selection));
-  layout.appendChild(buildSelectedDetailPanel(payload, activity, selection));
-  wrap.appendChild(layout);
+  wrap.appendChild(
+    buildProgressViewBar({
+      lang: currentLang,
+      viewMode: progressViewMode,
+      liveActive: isLivePollEligible(),
+      onSelectView: (mode, focusKey) => {
+        if (progressViewMode === mode) {
+          return;
+        }
+        progressViewMode = mode;
+        pendingFocusKey = focusKey;
+        render();
+      },
+    }),
+  );
+
+  if (progressViewMode === "timeline") {
+    const timelineLayout = el("div", "progress-timeline-layout");
+    timelineLayout.appendChild(
+      buildTimelineView({
+        lang: currentLang,
+        activity,
+        selectedEventId,
+        onSelectEvent: (ev, focusKey) => {
+          const targetNode: FlowNodeId = ev.kind === "final_ready" ? "final" : ev.sender_role;
+          selectFlow({ kind: "node", id: targetNode }, ev.event_id, focusKey, true);
+        },
+      }),
+    );
+    timelineLayout.appendChild(buildSelectedDetailPanel(payload, activity, selection));
+    wrap.appendChild(timelineLayout);
+    return wrap;
+  }
+
+  const decisionAi = summarizeDecisionAi(payload);
+  const flowLayout = el("div", "progress-flow-layout");
+  flowLayout.appendChild(
+    buildFlowGraphView({
+      lang: currentLang,
+      phase: payload.phase,
+      readOnly: payload.read_only,
+      activity,
+      selection,
+      hasDecisionAi: decisionAi.hasDecisionAi,
+      onSelect: (next, focusKey) => {
+        selectFlow(next, null, focusKey, true);
+      },
+    }),
+  );
+  flowLayout.appendChild(buildSelectedDetailPanel(payload, activity, selection));
+  wrap.appendChild(flowLayout);
   return wrap;
 }
 
@@ -5804,6 +5673,223 @@ function render(): void {
   restorePendingFocus();
 }
 
+function computePayloadFingerprint(payload: SourcesViewPayload): string {
+  const act = payload.activity;
+  const projectsKey = payload.projects
+    .map((p) => `${p.essay_id}:${p.phase}:${p.read_only ? 1 : 0}:${p.version_archived ? 1 : 0}`)
+    .join(",");
+  const actKey = act
+    ? [
+        act.latest_draft_number ?? "",
+        act.review_round_count,
+        act.empty_reason ?? "",
+        act.readiness.is_ready ? 1 : 0,
+        act.readiness.status_label,
+        act.readiness.deliverables.length,
+        act.roles.map((r) => `${r.role_id}:${r.status_label}:${r.tone}:${r.step_count}`).join(","),
+        act.flow_edges
+          .map((e) => `${e.edge_id}:${e.active ? 1 : 0}:${e.label}:${e.tone}:${e.event_ids.length}`)
+          .join(","),
+        act.events
+          .map(
+            (ev) =>
+              `${ev.event_id}:${ev.kind}:${ev.timestamp}:${ev.status_label}:${ev.tone}:${ev.draft_is_current ? 1 : 0}:${ev.requested_changes.length}`,
+          )
+          .join(","),
+        act.decision_checks
+          ? [
+              act.decision_checks.papers_ranked ?? "",
+              act.decision_checks.verified_pdf_count,
+              act.decision_checks.cited_count,
+              act.decision_checks.quote_count,
+              act.decision_checks.plan_check?.issue_count ?? "",
+              act.decision_checks.claim_check?.issue_count ?? "",
+              act.decision_checks.pdf_page_check?.issue_count ?? "",
+            ].join(":")
+          : "",
+      ].join("#")
+    : "";
+  return [
+    payload.active_essay_id ?? "",
+    payload.phase,
+    payload.read_only ? 1 : 0,
+    payload.ui_language,
+    payload.essay_title,
+    payload.essay_question,
+    payload.referencing_style,
+    payload.review_passed === null ? "" : payload.review_passed ? 1 : 0,
+    payload.review_is_current ? 1 : 0,
+    payload.manuscript_revision ?? "",
+    payload.manuscript_sha_short,
+    payload.review_sha_short,
+    payload.can_trash_archived ? 1 : 0,
+    payload.trash_state_sha256,
+    `${payload.counts.total}:${payload.counts.cited}:${payload.counts.planned}:${payload.counts.unused}:${payload.counts.retracted}:${payload.counts.missing_pdf}`,
+    projectsKey,
+    actKey,
+  ].join("|");
+}
+
+function isLivePollEligible(): boolean {
+  if (livePollDestroyed || !currentPayload || !currentPayload.active_essay_id) {
+    return false;
+  }
+  if (currentPayload.read_only) {
+    return false;
+  }
+  if (currentPayload.phase.trim().toUpperCase() === "COMPLETE") {
+    return false;
+  }
+  if (typeof document.visibilityState === "string" && document.visibilityState === "hidden") {
+    return false;
+  }
+  return true;
+}
+
+function isLivePollBlockedByInteraction(): boolean {
+  return (
+    isLoading ||
+    trashInFlight ||
+    wsBusy ||
+    draftEditMode ||
+    draftSaving ||
+    isActivelyTypingInContent() ||
+    versionPopoverOpen ||
+    wsWordMenuOpen ||
+    draftMoreMenuOpen ||
+    trashConfirmOpenForEssayId !== null ||
+    wsSkipConfirmOpen
+  );
+}
+
+function clearLivePollTimer(): void {
+  if (livePollTimer !== null) {
+    window.clearTimeout(livePollTimer);
+    livePollTimer = null;
+  }
+}
+
+function scheduleNextLivePoll(delayMs?: number): void {
+  clearLivePollTimer();
+  if (!isLivePollEligible()) {
+    return;
+  }
+  const waitMs =
+    delayMs ??
+    (livePollFailures >= 2
+      ? LIVE_POLL_BACKOFF_2_MS
+      : livePollFailures === 1
+        ? LIVE_POLL_BACKOFF_1_MS
+        : LIVE_POLL_BASE_MS);
+  const timer = window.setTimeout(() => {
+    livePollTimer = null;
+    void runLivePollTick();
+  }, waitMs);
+  if (
+    typeof timer === "object" &&
+    timer !== null &&
+    "unref" in timer &&
+    typeof (timer as { unref?: unknown }).unref === "function"
+  ) {
+    (timer as { unref: () => void }).unref();
+  }
+  livePollTimer = timer;
+}
+
+function syncLivePolling(): void {
+  if (!isLivePollEligible()) {
+    clearLivePollTimer();
+    livePollSeq += 1;
+    return;
+  }
+  if (livePollTimer === null && !livePollInFlight) {
+    scheduleNextLivePoll();
+  }
+}
+
+async function runLivePollTick(): Promise<void> {
+  if (!isLivePollEligible()) {
+    clearLivePollTimer();
+    return;
+  }
+  if (livePollInFlight || isLivePollBlockedByInteraction()) {
+    scheduleNextLivePoll(LIVE_POLL_BASE_MS);
+    return;
+  }
+  const targetEssayId = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+  if (!targetEssayId) {
+    return;
+  }
+  const myPollSeq = ++livePollSeq;
+  const reqSeqAtStart = requestSeq;
+  livePollInFlight = true;
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_sources_state",
+      arguments: { essay_id: targetEssayId },
+    });
+    if (
+      livePollDestroyed ||
+      myPollSeq !== livePollSeq ||
+      reqSeqAtStart !== requestSeq ||
+      manualSwitchSeq !== null
+    ) {
+      return;
+    }
+    const activeTarget = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    if (activeTarget !== targetEssayId) {
+      return;
+    }
+    if (result.isError) {
+      livePollFailures = Math.min(livePollFailures + 1, 2);
+      return;
+    }
+    const parsed = parsePayload(result.structuredContent);
+    if (!parsed) {
+      livePollFailures = Math.min(livePollFailures + 1, 2);
+      return;
+    }
+    livePollFailures = 0;
+    if (isLivePollBlockedByInteraction()) {
+      return;
+    }
+    const nextFp = computePayloadFingerprint(parsed);
+    if (nextFp !== lastPayloadFingerprint) {
+      lastPayloadFingerprint = nextFp;
+      applyParsedPayload(parsed);
+    }
+  } catch {
+    if (myPollSeq === livePollSeq && !livePollDestroyed) {
+      livePollFailures = Math.min(livePollFailures + 1, 2);
+    }
+  } finally {
+    livePollInFlight = false;
+    if (isLivePollEligible() && livePollTimer === null) {
+      scheduleNextLivePoll();
+    }
+  }
+}
+
+function teardownLivePolling(): void {
+  livePollDestroyed = true;
+  clearLivePollTimer();
+  livePollSeq += 1;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    clearLivePollTimer();
+    livePollSeq += 1;
+    return;
+  }
+  if (isLivePollEligible()) {
+    clearLivePollTimer();
+    void runLivePollTick();
+  }
+});
+window.addEventListener("pagehide", teardownLivePolling);
+window.addEventListener("beforeunload", teardownLivePolling);
+
 function applyParsedPayload(parsed: SourcesViewPayload): void {
   const prevEssayId = currentPayload?.active_essay_id ?? null;
   const prevPhase = currentPayload?.phase ?? "";
@@ -5812,6 +5898,8 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
   );
   currentPayload = parsed;
   currentLang = parsed.ui_language;
+  lastPayloadFingerprint = computePayloadFingerprint(parsed);
+  livePollFailures = 0;
   if (parsed.active_essay_id) {
     selectedEssayId = parsed.active_essay_id;
   }
@@ -5840,6 +5928,7 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
     if (wsEssayId && parsed.active_essay_id === wsEssayId) {
       wsStale = true;
     }
+    syncLivePolling();
     return;
   }
 
@@ -5866,6 +5955,7 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
   }
 
   render();
+  syncLivePolling();
 
   if (activeTab === "draft") {
     void fetchDraftState(parsed.active_essay_id ?? undefined);
@@ -5882,6 +5972,9 @@ async function fetchSourcesState(
   options: { isManualSwitch?: boolean; keepNotice?: boolean } = {},
 ): Promise<void> {
   const mySeq = ++requestSeq;
+  clearLivePollTimer();
+  livePollSeq += 1;
+  livePollFailures = 0;
   const prevEssayId = currentPayload?.active_essay_id ?? null;
   if (options.isManualSwitch) {
     manualSwitchSeq = mySeq;
@@ -5911,6 +6004,7 @@ async function fetchSourcesState(
     if (parsed) {
       currentPayload = parsed;
       currentLang = parsed.ui_language;
+      lastPayloadFingerprint = computePayloadFingerprint(parsed);
       if (parsed.active_essay_id) {
         selectedEssayId = parsed.active_essay_id;
       } else if (essayId) {
@@ -5959,6 +6053,7 @@ async function fetchSourcesState(
       } else {
         render();
       }
+      syncLivePolling();
     }
   }
 }

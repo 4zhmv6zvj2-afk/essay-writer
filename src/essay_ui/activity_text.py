@@ -4,7 +4,129 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Final
+from typing import Final, Literal
+
+RoleId = Literal["you", "writer", "fact_check", "reviewer"]
+FlowNodeId = Literal["you", "writer", "fact_check", "reviewer", "final"]
+Tone = Literal["neutral", "info", "ok", "warn", "danger"]
+
+ROLE_META: Final[dict[RoleId, tuple[str, str, str]]] = {
+    "you": ("You", "Your notes & approvals", "Final say · Approves plan & draft"),
+    "writer": ("Writer", "Researches & drafts your essay", "Drafts essay · Cannot self-approve"),
+    "fact_check": (
+        "Fact Check",
+        "Checks quotes, page numbers & references against your PDFs (no AI)",
+        "Automatic checks · No AI",
+    ),
+    "reviewer": (
+        "Independent Reviewer",
+        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
+        "Separate checker · Cannot edit",
+    ),
+}
+NODE_LABELS: Final[dict[FlowNodeId, str]] = {
+    "you": "You",
+    "writer": "Writer",
+    "fact_check": "Fact Check",
+    "reviewer": "Independent Reviewer",
+    "final": "Final Word",
+}
+DELIVERABLE_LABELS: Final[dict[str, str]] = {
+    "docx_path": "Final essay (.docx)",
+    "findings_path": "Review findings (.docx)",
+    "comments_path": "Comments copy (.docx)",
+    "track_changes_path": "Tracked changes (.docx)",
+}
+IGNORED_EVENTS: Final[frozenset[str]] = frozenset(
+    {
+        "version_archived",
+        "profile_saved",
+        "profile_cleared",
+        "evidence_saved",
+        "word_count_acknowledged",
+        "writing_sheet_status_updated",
+    }
+)
+EARLY_MILESTONE_EVENTS: Final[
+    dict[str, tuple[str, str, RoleId, FlowNodeId, str, str, str, Tone]]
+] = {
+    "contract_saved": (
+        "brief",
+        "brief_saved",
+        "you",
+        "writer",
+        "Brief saved",
+        "Your assignment brief and requirements were saved.",
+        "Brief saved",
+        "info",
+    ),
+    "claim_graph_saved": (
+        "plan-draft",
+        "plan_drafted",
+        "writer",
+        "you",
+        "Essay plan drafted",
+        "A structured essay plan was prepared for your review.",
+        "Plan drafted",
+        "info",
+    ),
+}
+SIMPLE_YOU_EVENTS: Final[dict[str, tuple[str, str, str, str, Tone]]] = {
+    "writing_sheet_imported": (
+        "note",
+        "You shared your writing notes",
+        "Your own notes and points were saved for drafting.",
+        "Notes added",
+        "info",
+    ),
+    "writing_sheet_skipped": (
+        "note",
+        "You chose to skip the writing sheet",
+        "Moved straight to drafting with your approved essay plan.",
+        "Skipped",
+        "neutral",
+    ),
+    "tutor_comments_imported": (
+        "note",
+        "You shared tutor feedback",
+        "Tutor comments were saved for the next revision.",
+        "Feedback added",
+        "info",
+    ),
+    "file_uploaded": (
+        "note",
+        "You added a file",
+        "A new file was added to your essay folder.",
+        "File added",
+        "info",
+    ),
+    "rolled_forward": (
+        "roll",
+        "Started a new version from your previous draft",
+        "Created a fresh working version of your essay.",
+        "New version",
+        "info",
+    ),
+}
+PLAN_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
+    "supports_claim": ("Supported", "ok"),
+    "partial_or_weak": ("Partial match", "warn"),
+    "weak_or_tangential": ("Partial match", "warn"),
+    "not_addressed": ("Not covered", "warn"),
+    "contradicts_claim": ("Contradicts paper", "danger"),
+}
+DRAFT_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
+    "supported": ("Supported", "ok"),
+    "overclaims": ("Goes further than paper", "warn"),
+    "contradicted": ("Contradicts paper", "danger"),
+    "not_addressed": ("Not covered", "warn"),
+    "uncertain": ("Needs a closer look", "neutral"),
+}
+CHECK_STAGE_TITLES: Final[dict[str, str]] = {
+    "plan_check": "Plan check",
+    "claim_check": "Claim check",
+    "pdf_page_check": "PDF page check",
+}
 
 BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
@@ -229,6 +351,45 @@ def prettify_section_id(section_id: str) -> str:
     if len(words) == 2 and words[0].lower() in ("sec", "section") and words[1].isdigit():
         return f"Section {words[1]}"
     return " ".join(f"Section {w}" if w.isdigit() else w[0].upper() + w[1:] for w in words)
+
+
+def resolve_you_and_writer_statuses(
+    *,
+    plan_approved: bool,
+    draft_approved: bool,
+    latest_draft_number: int | None,
+    has_brief_saved: bool,
+    has_plan_drafted: bool,
+    has_student_note: bool,
+) -> tuple[tuple[str, Tone], tuple[str, Tone], tuple[str, Tone]]:
+    if plan_approved:
+        yw: tuple[str, Tone] = ("Plan approved", "ok")
+    elif has_student_note:
+        yw = ("Notes shared", "info")
+    elif has_brief_saved:
+        yw = ("Brief saved", "info")
+    else:
+        yw = ("Waiting for plan", "neutral")
+
+    if draft_approved:
+        you_status: tuple[str, Tone] = ("Draft approved", "ok")
+    elif plan_approved:
+        you_status = ("Plan approved", "ok")
+    elif has_student_note:
+        you_status = ("Notes added", "info")
+    elif has_brief_saved:
+        you_status = ("Brief saved", "info")
+    else:
+        you_status = ("Ready to approve", "neutral")
+
+    if latest_draft_number is not None:
+        writer_status: tuple[str, Tone] = (f"Draft {latest_draft_number} saved", "info")
+    elif has_plan_drafted:
+        writer_status = ("Plan drafted", "info")
+    else:
+        writer_status = ("Waiting for plan", "neutral")
+
+    return yw, you_status, writer_status
 
 
 def humanize_blocker_code(code: str) -> str:
