@@ -17,7 +17,11 @@ from camp_cite.styles.harvard_ctr._common import (
 from camp_cite.styles.harvard_ctr._lean_bridge import plan_document_lean
 from camp_cite.styles.harvard_ctr._lean_decode import render_lean_bibliography
 from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
-from camp_cite.styles.harvard_ctr._lean_wire import LeanWireBoundsError
+from camp_cite.styles.harvard_ctr._lean_wire import (
+    WIRE_MAX_ELEMENTS,
+    WIRE_MAX_STRING_LEN,
+    LeanWireBoundsError,
+)
 
 __all__ = [
     "StyledLine",
@@ -424,15 +428,25 @@ def _lookup_reference_via_lean(
         raw_source: object = source
         if not isinstance(raw_source, Mapping):
             continue
-        raw_id = (
-            clean_text(source.get("source_id"))
-            or clean_text(source.get("id"))
-            or clean_text(source.get("short_id"))
-            or f"__ref_{idx}"
-        )
-        if raw_id in seen_ids:
-            raw_id = f"{raw_id}__{idx}"
+        if len(cards) >= WIRE_MAX_ELEMENTS:
+            return None
         try:
+            raw_id = (
+                clean_text(source.get("source_id"))
+                or clean_text(source.get("id"))
+                or clean_text(source.get("short_id"))
+                or f"__ref_{idx}"
+            )
+            if len(raw_id) > WIRE_MAX_STRING_LEN:
+                return None
+            candidate_id = raw_id
+            suffix = idx
+            while candidate_id in seen_ids:
+                candidate_id = f"{raw_id}__{suffix}"
+                if len(candidate_id) > WIRE_MAX_STRING_LEN:
+                    return None
+                suffix += 1
+            raw_id = candidate_id
             cards.append(mapping_to_source_card(source, source_id=raw_id))
             seen_ids.add(raw_id)
         except ValueError:

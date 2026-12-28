@@ -1448,7 +1448,7 @@ def test_style_reference_line_avoids_fanout_and_falls_back_without_cli(
 ) -> None:
     from camp_cite.styles.harvard_ctr import (
         StyledLine,
-        _saved_line_runs,
+        _lean_locator,
         format_reference,
         style_reference_line,
     )
@@ -1466,14 +1466,14 @@ def test_style_reference_line_avoids_fanout_and_falls_back_without_cli(
     ]
     hand_edited = "Custom, Z. (2023) 'Hand edited article', Journal of Policy, 2(1), pp. 1\u20135."
     calls = 0
-    real_plan = _saved_line_runs.plan_document_lean
+    real_run = _lean_locator.run_camp_cite_cli
 
-    def _counting_plan(*args: Any, **kwargs: Any) -> Any:
+    def _counting_run(*args: Any, **kwargs: Any) -> bytes:
         nonlocal calls
         calls += 1
-        return real_plan(*args, **kwargs)
+        return real_run(*args, **kwargs)
 
-    monkeypatch.setattr(_saved_line_runs, "plan_document_lean", _counting_plan)
+    monkeypatch.setattr(_lean_locator, "run_camp_cite_cli", _counting_run)
     styled_miss = style_reference_line(
         hand_edited,
         sources,
@@ -1494,10 +1494,10 @@ def test_style_reference_line_avoids_fanout_and_falls_back_without_cli(
 
     calls = 0
     styled_none = style_reference_line(hand_edited, sources, exact_lookup=None)
-    assert calls <= 1
+    assert calls == 1
     assert styled_none.text == hand_edited
 
-    monkeypatch.setattr(_saved_line_runs, "plan_document_lean", real_plan)
+    monkeypatch.setattr(_lean_locator, "run_camp_cite_cli", real_run)
     monkeypatch.setenv("CAMP_CITE_CACHE_DIR", str(tmp_path / "empty-cache"))
     monkeypatch.delenv("CAMP_CITE_CLI_PATH", raising=False)
     monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
@@ -1510,6 +1510,40 @@ def test_style_reference_line_avoids_fanout_and_falls_back_without_cli(
         format_reference(sources[0])
     with pytest.raises(LeanKernelUnavailableError):
         HarvardCtrPlugin().plan_document((_book_card("B1"),), ())
+
+
+def test_style_reference_line_bounds_and_huge_int_source_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_locator, style_reference_line
+    from camp_cite.styles.harvard_ctr._lean_wire import WIRE_MAX_ELEMENTS
+
+    calls = 0
+
+    def _fail_if_called(*args: Any, **kwargs: Any) -> bytes:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("camp-cite-cli must not be invoked when pre-validation fails")
+
+    monkeypatch.setattr(_lean_locator, "run_camp_cite_cli", _fail_if_called)
+    hand_edited = "Custom, Z. (2023) 'Hand edited article', Journal of Policy, 2(1), pp. 1\u20135."
+
+    many_sources = [
+        {"source_id": f"M{idx}", "author": "Lee, A.", "year": "2024", "title": f"Work {idx}"}
+        for idx in range(WIRE_MAX_ELEMENTS + 1)
+    ]
+    bounded = style_reference_line(hand_edited, many_sources, exact_lookup=None)
+    assert calls == 0
+    assert bounded.text == hand_edited
+    assert any(r.italic and r.text == "Journal of Policy" for r in bounded.runs)
+
+    huge_id_sources = [
+        {"source_id": 10**4400, "author": "Lee, A.", "year": "2024", "title": "Huge ID"}
+    ]
+    huge_fallback = style_reference_line(hand_edited, huge_id_sources, exact_lookup=None)
+    assert calls == 0
+    assert huge_fallback.text == hand_edited
+    assert any(r.italic and r.text == "Journal of Policy" for r in huge_fallback.runs)
 
 
 def test_encode_partial_date_rejects_conflicting_raw_year() -> None:

@@ -178,25 +178,28 @@ def _parse_authors(text: str) -> list[str]:
     matches = list(_CONJUNCTION.finditer(stripped))
     if not matches:
         return _comma_only(stripped)[:MAX_CONTRIBUTOR_COUNT]
-    last_right = stripped[matches[-1].end() :].strip()
-    if "," in last_right:
-        left = stripped[: matches[-1].start()].strip()
-        return (_inverted_pairs(left) + [_inverted_family(last_right)])[:MAX_CONTRIBUTOR_COUNT]
-    tail_reversed: list[str] = [_one_author(last_right)]
-    left_end = matches[-1].start()
-    for match in reversed(matches[:-1]):
-        if len(tail_reversed) >= MAX_CONTRIBUTOR_COUNT:
-            return list(reversed(tail_reversed))
-        seg = stripped[match.end() : left_end].strip()
-        if "," in seg:
-            tail_reversed.append(_inverted_family(seg))
-            left = stripped[: match.start()].strip()
-            return (_inverted_pairs(left) + list(reversed(tail_reversed)))[:MAX_CONTRIBUTOR_COUNT]
-        tail_reversed.append(_one_author(seg))
-        left_end = match.start()
-    left = stripped[:left_end].strip()
-    head_names = _parse_before_plain_final(left) if left else []
-    return (head_names + list(reversed(tail_reversed)))[:MAX_CONTRIBUTOR_COUNT]
+    comma_idx = -1
+    prev_end = len(stripped)
+    for idx in range(len(matches) - 1, -1, -1):
+        if stripped.find(",", matches[idx].end(), prev_end) >= 0:
+            comma_idx = idx
+            break
+        prev_end = matches[idx].start()
+    if comma_idx >= 0:
+        left = stripped[: matches[comma_idx].start()].strip()
+        names = _inverted_pairs(left)[:MAX_CONTRIBUTOR_COUNT]
+        start_idx = comma_idx
+    else:
+        left = stripped[: matches[0].start()].strip()
+        names = _parse_before_plain_final(left)[:MAX_CONTRIBUTOR_COUNT] if left else []
+        start_idx = 0
+    for idx in range(start_idx, len(matches)):
+        if len(names) >= MAX_CONTRIBUTOR_COUNT:
+            break
+        seg_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(stripped)
+        seg = stripped[matches[idx].end() : seg_end].strip()
+        names.append(_inverted_family(seg) if idx == comma_idx else _one_author(seg))
+    return names
 
 
 def _is_plain_organisation(author: str) -> bool:
@@ -338,19 +341,21 @@ def lead_surname(author: str) -> str:
     if not author:
         return ""
     cleaned = _ET_AL.sub("", author.strip()).strip()
-    if cleaned.endswith(")"):
-        candidate = cleaned
-        while candidate.endswith(")"):
-            open_idx = candidate.rfind("(")
-            if open_idx < 0:
-                break
-            if _SINGLE_TRAILING_AUTHOR_PAREN.fullmatch(candidate[open_idx:]) is None:
-                break
-            updated = candidate[:open_idx].rstrip()
-            if not updated:
-                break
-            candidate = updated
-        cleaned = candidate
+    end = len(cleaned)
+    while end > 0 and cleaned[end - 1] == ")":
+        open_idx = cleaned.rfind("(", 0, end)
+        if open_idx < 0:
+            break
+        if _SINGLE_TRAILING_AUTHOR_PAREN.fullmatch(cleaned, open_idx, end) is None:
+            break
+        next_end = open_idx
+        while next_end > 0 and cleaned[next_end - 1].isspace():
+            next_end -= 1
+        if next_end == 0:
+            break
+        end = next_end
+    if end < len(cleaned):
+        cleaned = cleaned[:end]
     if not cleaned:
         return ""
     if "," in cleaned:

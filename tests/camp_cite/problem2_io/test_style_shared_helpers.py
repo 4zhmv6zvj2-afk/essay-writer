@@ -646,7 +646,7 @@ def test_sort_name_many_conjunctions_no_recursion_error() -> None:
     t0 = time.process_time()
     result = sort_name({"author": many_authors})
     elapsed = time.process_time() - t0
-    assert result
+    assert result == "Author0"
     assert elapsed < 2.0
 
 
@@ -661,4 +661,10 @@ def test_lead_surname_repeated_parens_linear_time() -> None:
     elapsed = time.process_time() - t0
     assert result == "Smith"
     assert elapsed < 2.0
+    valid_many = "Smith, J. " + "(ABC) " * 10_000
+    t1 = time.process_time()
+    valid_result = lead_surname(valid_many)
+    valid_elapsed = time.process_time() - t1
+    assert valid_result == "Smith"
+    assert valid_elapsed < 2.0
     assert lead_surname("Smith, J. (WHO) (ed.)") == "Smith"
