@@ -27,6 +27,7 @@ __all__ = [
     "encode_locator_for_lean",
     "encode_page_string_for_lean",
     "encode_partial_date_for_lean",
+    "is_bce_date",
     "join_initials_first_names",
     "normalize_url_for_lean",
     "resolve_record_creators_and_editors",
@@ -70,6 +71,7 @@ _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$
 _UK_DMY_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{1,2})\s++([A-Za-z]+),?\s++(\d{4})$")
 _US_MDY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]+)\s++(\d{1,2}),?\s++(\d{4})$")
 _MY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]+)\s++(\d{4})$")
+_BCE_ERA_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:BCE|BC)\b", re.IGNORECASE)
 _MONTH_MAP: Final[dict[str, int]] = {
     **{m.casefold(): i for i, m in enumerate(MONTH_NAMES, start=1)},
     **{m[:3].casefold(): i for i, m in enumerate(MONTH_NAMES, start=1)},
@@ -214,6 +216,16 @@ def _parse_human_date(raw: str) -> tuple[int, int | None, int | None] | None:
     if text.isdigit() and len(text) == 4:
         return int(text), None, None
     return None
+
+
+def is_bce_date(date: PartialDate | None, raw_year: str = "") -> bool:
+    """True when a PartialDate or raw year string represents a BCE/BC or non-positive year."""
+    if date is not None:
+        if date.year is not None and date.year <= 0:
+            return True
+        if date.raw and _BCE_ERA_RE.search(date.raw) is not None:
+            return True
+    return bool(raw_year and _BCE_ERA_RE.search(raw_year) is not None)
 
 
 def encode_partial_date_for_lean(date: PartialDate | None) -> dict[str, Any] | None:

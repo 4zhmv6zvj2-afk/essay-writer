@@ -54,7 +54,7 @@ _STATUTE_TAIL_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
 _LEGAL_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:[\[\(（]\s*+(1[5-9]\d{2}|20\d{2})\s*+[\]\)）]|:(1[5-9]\d{2}|20\d{2}):|\b(1[5-9]\d{2}|20\d{2})\b)"
 )
-_TRAILING_PAREN_ABBR_RE: Final[re.Pattern[str]] = re.compile(r"\s++\([a-z0-9&.\-]{2,15}\)$")
+_TRAILING_PAREN_ABBR_RE: Final[re.Pattern[str]] = re.compile(r"\s++\(([a-z0-9&.\-]{2,15})\)$")
 _UNDATED_HINTS: Final[dict[str, str]] = {
     "harvard_ctr": "'(no date)'",
     "harvard_au": "'n.d.,'",
@@ -413,13 +413,31 @@ def _check_reference_formatting(
     issues.extend(plugin.check_reference_entry(ref, from_docx=from_docx))
 
 
+def _matches_org_abbr_citation(ref: ParsedReferenceInfo, cit: ExtractedCitationInfo) -> bool:
+    match = _TRAILING_PAREN_ABBR_RE.search(cit.lead_key)
+    if match is None:
+        return False
+    base_key = cit.lead_key[: match.start()].strip()
+    if ref.lead_key != base_key:
+        return False
+    abbr = match.group(1)
+    if ref.org_acronym and abbr == ref.org_acronym:
+        return True
+    base_acronym = "".join(
+        word[0] for word in base_key.split() if word and word not in {"of", "the", "and", "for"}
+    )
+    if len(base_acronym) >= 2 and abbr == base_acronym:
+        return True
+    slot_low = ref.author_slot.casefold()
+    return f"({abbr})" in slot_low or f"[{abbr}]" in slot_low
+
+
 def _reference_matches_citation(ref: ParsedReferenceInfo, cit: ExtractedCitationInfo) -> bool:
     if not cit.lead_key:
         return False
-    cit_key_no_abbr = _TRAILING_PAREN_ABBR_RE.sub("", cit.lead_key)
     author_match = (
         ref.lead_key == cit.lead_key
-        or ref.lead_key == cit_key_no_abbr
+        or _matches_org_abbr_citation(ref, cit)
         or (bool(ref.org_acronym) and ref.org_acronym == cit.lead_key)
     )
     if not author_match and len(cit.year_norm) >= 4 and cit.year_norm[:4].isdigit():

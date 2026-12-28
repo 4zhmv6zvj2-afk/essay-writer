@@ -18,6 +18,7 @@ from camp_cite.styles.harvard_ctr._lean_fields import (
     encode_date_status_for_lean,
     encode_page_string_for_lean,
     encode_partial_date_for_lean,
+    is_bce_date,
     join_initials_first_names,
     normalize_url_for_lean,
     resolve_record_creators_and_editors,
@@ -229,11 +230,29 @@ def encode_record_for_lean(
     ):
         title_text = card.container_title
         subtitle_text = f"{card.title}: {card.subtitle}" if card.subtitle.strip() else card.title
+    encoded_date = encode_date_status_for_lean(card)
+    if encoded_date.get("status") == "no_date" and is_bce_date(card.published_date):
+        raw_desc = (
+            clean_field_text(card.published_date.raw)
+            if (card.published_date is not None and card.published_date.raw.strip())
+            else str(card.published_date.year if card.published_date is not None else "")
+        )
+        diagnostics.append(
+            CheckIssue(
+                code="UNSUPPORTED_BCE_DATE",
+                severity="warning",
+                message=(
+                    f"Source '{card.source_id}' publication date '{raw_desc}' "
+                    "uses a BCE/BC era date that camp-cite-cli v0.1.x represents as 'no date'."
+                ),
+                source_id=card.source_id,
+            )
+        )
     preserve_legal = stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
     record: dict[str, Any] = {
         "id": clean_field_text(card.source_id),
         "section": section,
-        "date": encode_date_status_for_lean(card),
+        "date": encoded_date,
         "title": tokenize_title_for_lean(
             title_text,
             subtitle_text,

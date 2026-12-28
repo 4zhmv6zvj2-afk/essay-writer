@@ -478,7 +478,42 @@ def test_end_to_end_docx_generation_and_ooxml_audit(tmp_path: Path) -> None:
 
 
 def test_pr2c_narrow_classifiers_and_mutation_guards() -> None:
+    from camp_cite import CitationItem, Contributor, PartialDate
+
     tool = _load_tool()
+
+    anon_book = SourceCard(
+        source_id="core_b5",
+        source_type=SourceType.BOOK,
+        published_date=PartialDate(year=1998),
+        title="Atlas of coastal estuaries",
+        publisher="Maritime Archive Ltd",
+    )
+    anon_cluster = CitationCluster("cb5", "parenthetical", (CitationItem("core_b5"),), 0)
+    authored_book = SourceCard(
+        source_id="auth_b1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=1998),
+        title="Estuary guide",
+        publisher="Maritime Archive Ltd",
+    )
+    authored_cluster = CitationCluster("ca1", "parenthetical", (CitationItem("auth_b1"),), 0)
+    org_card = SourceCard(
+        source_id="org_1",
+        source_type=SourceType.REPORT,
+        authors=(
+            Contributor(
+                literal="National Transport Commission",
+                is_organisation=True,
+                organisation_abbreviation="NTC",
+            ),
+        ),
+        published_date=PartialDate(year=2024),
+        title="Annual rail reliability assessment",
+    )
+    org_cluster = CitationCluster("co1", "parenthetical", (CitationItem("org_1"),), 0)
+    cards_map = {c.source_id: c for c in (anon_book, authored_book, org_card)}
 
     py_cb5 = tool.RenderedOutput(
         text="(Atlas of coastal estuaries, 1998)",
@@ -492,7 +527,114 @@ def test_pr2c_narrow_classifiers_and_mutation_guards() -> None:
             TextRun(", 1998)"),
         ),
     )
-    assert tool.classify_diff("cite:cb5", py_cb5, ln_cb5).bucket == "old_python_bug"
+    assert (
+        tool.classify_diff(
+            "cite:cb5",
+            py_cb5,
+            ln_cb5,
+            cards_by_id=cards_map,
+            cluster=anon_cluster,
+        ).bucket
+        == "old_python_bug"
+    )
+
+    py_auth_it = tool.RenderedOutput(text="(Smith, 1998)", runs=(TextRun("(Smith, 1998)"),))
+    ln_auth_it = tool.RenderedOutput(
+        text="(Smith, 1998)",
+        runs=(TextRun("("), TextRun("Smith", italic=True), TextRun(", 1998)")),
+    )
+    assert (
+        tool.classify_diff(
+            "cite:ca1",
+            py_auth_it,
+            ln_auth_it,
+            cards_by_id=cards_map,
+            cluster=authored_cluster,
+        ).bucket
+        == "adapter_gap"
+    )
+
+    py_auth_q = tool.RenderedOutput(text="(Smith, 2020)", runs=(TextRun("(Smith, 2020)"),))
+    ln_auth_q = tool.RenderedOutput(text="('Smith', 2020)", runs=(TextRun("('Smith', 2020)"),))
+    assert (
+        tool.classify_diff(
+            "cite:ca1",
+            py_auth_q,
+            ln_auth_q,
+            cards_by_id=cards_map,
+            cluster=authored_cluster,
+        ).bucket
+        == "adapter_gap"
+    )
+
+    py_org = tool.RenderedOutput(
+        text="(National Transport Commission, 2024)",
+        runs=(TextRun("(National Transport Commission, 2024)"),),
+    )
+    ln_org_ok = tool.RenderedOutput(
+        text="(National Transport Commission (NTC), 2024)",
+        runs=(TextRun("(National Transport Commission (NTC), 2024)"),),
+    )
+    ln_org_bogus = tool.RenderedOutput(
+        text="(National Transport Commission (XYZ), 2024)",
+        runs=(TextRun("(National Transport Commission (XYZ), 2024)"),),
+    )
+    assert (
+        tool.classify_diff(
+            "cite:co1",
+            py_org,
+            ln_org_ok,
+            cards_by_id=cards_map,
+            cluster=org_cluster,
+        ).bucket
+        == "intentional_ctr13_rule"
+    )
+    assert (
+        tool.classify_diff(
+            "cite:co1",
+            py_org,
+            ln_org_bogus,
+            cards_by_id=cards_map,
+            cluster=org_cluster,
+        ).bucket
+        == "adapter_gap"
+    )
+
+    py_scotland = tool.RenderedOutput(
+        text="Transit Lab (2024) Rail Reform in Scotland.",
+        runs=(
+            TextRun("Transit Lab (2024) "),
+            TextRun("Rail Reform in Scotland", italic=True),
+            TextRun("."),
+        ),
+    )
+    ln_scotland_bug = tool.RenderedOutput(
+        text="Transit Lab (2024) Rail reform in scotland.",
+        runs=(
+            TextRun("Transit Lab (2024) "),
+            TextRun("Rail reform in scotland", italic=True),
+            TextRun("."),
+        ),
+    )
+    assert tool.classify_diff("ref:geo", py_scotland, ln_scotland_bug).bucket == "adapter_gap"
+
+    py_acronym = tool.RenderedOutput(
+        text="Transit Lab (2024) NASA and WHO Standards.",
+        runs=(
+            TextRun("Transit Lab (2024) "),
+            TextRun("NASA and WHO Standards", italic=True),
+            TextRun("."),
+        ),
+    )
+    ln_acronym_bug = tool.RenderedOutput(
+        text="Transit Lab (2024) Nasa and Who standards.",
+        runs=(
+            TextRun("Transit Lab (2024) "),
+            TextRun("Nasa and Who standards", italic=True),
+            TextRun("."),
+        ),
+    )
+    assert tool.classify_diff("ref:acr", py_acronym, ln_acronym_bug).bucket == "adapter_gap"
 
     py_url_dot = tool.RenderedOutput(
         text="Forum (no date) Guidance. Available at: https://example.org/p. (Accessed: 1 May 2025).",
@@ -586,6 +728,89 @@ def test_pr2c_narrow_classifiers_and_mutation_guards() -> None:
     assert (
         tool.classify_diff("cite:occ_12", py_eu_cluster, ln_eu_missing_act_italic).bucket
         == "adapter_gap"
+    )
+
+    py_film = tool.RenderedOutput(
+        text="Moving Cities (2022) Directed by Z. Khan [Film]. Metro Films.",
+        runs=(
+            TextRun("Moving Cities", italic=True),
+            TextRun(" (2022) Directed by Z. Khan [Film]. Metro Films."),
+        ),
+    )
+    ln_film_bad_director = tool.RenderedOutput(
+        text="Moving cities (2022) Directed by z. khan. [Feature film]. Metro Films.",
+        runs=(
+            TextRun("Moving cities", italic=True),
+            TextRun(" (2022) Directed by z. khan. [Feature film]. Metro Films."),
+        ),
+    )
+    assert tool.classify_diff("ref:film", py_film, ln_film_bad_director).bucket == "adapter_gap"
+
+    ndp_card = SourceCard(
+        source_id="NDP",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Meer", given="Hendrik", non_dropping_particle="van der"),),
+        published_date=PartialDate(year=2023),
+        title="Networks",
+    )
+    adams_card = SourceCard(
+        source_id="ADAMS",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Adams", given="Ada"),),
+        published_date=PartialDate(year=2023),
+        title="Transit",
+    )
+    zhou_card = SourceCard(
+        source_id="ZHOU",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Zhou", given="Mei"),),
+        published_date=PartialDate(year=2023),
+        title="Cities",
+    )
+    order_case = tool.ComparisonCase(
+        case_id="ndp_order_test",
+        suite="core",
+        description="NDP sort position validation",
+        cards=(ndp_card, adams_card, zhou_card),
+        clusters=(),
+    )
+    py_order_res = tool.BackendRunResult(
+        backend_name="python",
+        bibliography_order=("ADAMS", "NDP", "ZHOU"),
+    )
+    ln_order_misplaced = tool.BackendRunResult(
+        backend_name="lean",
+        bibliography_order=("NDP", "ADAMS", "ZHOU"),
+    )
+    assert (
+        tool._classify_bibliography_order_diff(order_case, py_order_res, ln_order_misplaced).bucket
+        == "adapter_gap"
+    )
+    uk_card = SourceCard(
+        source_id="UK",
+        source_type=SourceType.REPORT,
+        authors=(Contributor(literal="UK Rail Archive", is_organisation=True),),
+        published_date=PartialDate(year=2023),
+        title="Metrics",
+    )
+    order_case_4 = tool.ComparisonCase(
+        case_id="ndp_order_valid",
+        suite="core",
+        description="Valid NDP literal position between U and Z",
+        cards=(ndp_card, adams_card, uk_card, zhou_card),
+        clusters=(),
+    )
+    py_order_4 = tool.BackendRunResult(
+        backend_name="python",
+        bibliography_order=("ADAMS", "NDP", "UK", "ZHOU"),
+    )
+    ln_order_4 = tool.BackendRunResult(
+        backend_name="lean",
+        bibliography_order=("ADAMS", "UK", "NDP", "ZHOU"),
+    )
+    assert (
+        tool._classify_bibliography_order_diff(order_case_4, py_order_4, ln_order_4).bucket
+        == "intentional_ctr13_rule"
     )
 
 

@@ -1050,6 +1050,20 @@ def test_tokenize_hyphenated_compounds_and_legal_proper_noun_casing() -> None:
     assert non_legal_tokens[1] == {"kind": "plainWord", "text": "Action"}
     assert non_legal_tokens[2] == {"kind": "plainWord", "text": "Act"}
 
+    cap_connectors = tokenize_title_for_lean(
+        "R V Secretary Of State For Transport",
+        preserve_legal_casing=True,
+    )
+    assert [(t["kind"], t["text"]) for t in cap_connectors] == [
+        ("properNoun", "R"),
+        ("plainWord", "v"),
+        ("properNoun", "Secretary"),
+        ("plainWord", "of"),
+        ("properNoun", "State"),
+        ("plainWord", "for"),
+        ("properNoun", "Transport"),
+    ]
+
 
 def test_podcast_creator_title_tv_part_label_wiki_g24_7_social_handle_and_bce_warning() -> None:
     from camp_cite.styles.harvard_ctr._lean_wire import (
@@ -1163,6 +1177,45 @@ def test_podcast_creator_title_tv_part_label_wiki_g24_7_social_handle_and_bce_wa
         {"kind": "person", "surname": "@RailObserver", "initials": "", "role": "author"}
     ]
 
+    streamed_tv = SourceCard(
+        source_id="TV_STREAM",
+        source_type=SourceType.AUDIOVISUAL,
+        other_contributors=(Contributor(family="Benson", given="Gareth", role="director"),),
+        published_date=PartialDate(year=2024, month=4, day=9),
+        title="Rebuilding the Night Sleeper",
+        container_title="Civic Futures",
+        part_label="Series 2, Episode 4",
+        genre="TV series episode",
+        url="https://example.org/watch/civic-futures/s2e4",
+        accessed_date=PartialDate(year=2025, month=2, day=1),
+    )
+    primary_bce_raw = SourceCard(
+        source_id="BCE_RAW",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Plato", is_mononym=True),),
+        published_date=PartialDate(raw="380 BCE"),
+        title="The Republic",
+        publisher="Classic Press",
+    )
+    primary_bce_neg = SourceCard(
+        source_id="BCE_NEG",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Aristotle", is_mononym=True),),
+        published_date=PartialDate(year=-350),
+        title="Politics",
+        publisher="Classic Press",
+    )
+    encoded_extra = encode_document_for_lean((streamed_tv, primary_bce_raw, primary_bce_neg), ())
+    extra_recs = {r["id"]: r for r in encoded_extra.document["records"]}
+    assert extra_recs["TV_STREAM"]["section"] == "G22.2b"
+    assert extra_recs["TV_STREAM"]["series"] == "Series 2, Episode 4"
+    bce_diag_ids = {
+        d.source_id
+        for d in encoded_extra.diagnostics
+        if d.code == "UNSUPPORTED_BCE_DATE" and d.severity == "warning"
+    }
+    assert bce_diag_ids == {"BCE_RAW", "BCE_NEG"}
+
     encoded_bce = encode_document_for_lean((plato,), (bce_cluster,))
     assert any(
         d.code == "UNSUPPORTED_BCE_DATE" and d.severity == "warning" and d.source_id == "PLATO1"
@@ -1204,6 +1257,15 @@ def test_camp_cite_check_accepts_ctr13_org_abbr_quoted_eu_year_and_literal_parti
     )
     rep_bad = check(misordered_draft, style_id="harvard_ctr")
     assert "ref-alphabetical-order" in {iss.code for iss in rep_bad.issues}
+
+    bogus_abbr_draft = TextDraftInput(
+        body="Policy reviews cite the commission (National Transport Commission (BOGUS), 2024).",
+        references="National Transport Commission (2024) Annual rail assessment. NTC.",
+    )
+    rep_bogus = check(bogus_abbr_draft, style_id="harvard_ctr")
+    bogus_codes = {iss.code for iss in rep_bogus.issues}
+    assert "orphan-citation" in bogus_codes
+    assert "uncited-reference" in bogus_codes
 
 
 @pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")

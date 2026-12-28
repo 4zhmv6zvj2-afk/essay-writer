@@ -36,7 +36,6 @@ _HYPHEN_CHARS: Final[frozenset[str]] = frozenset({"-", "\u2010", "\u2011", "\u20
 _LEGAL_LOWER_CONNECTORS: Final[frozenset[str]] = frozenset(
     {"v", "v.", "vs", "vs.", "of", "for", "the", "and", "in", "on", "to", "by", "at", "or", "as"}
 )
-_LEGAL_VERSUS_TOKENS: Final[frozenset[str]] = frozenset({"v", "v.", "vs", "vs."})
 
 
 def _peel_word_punct(word: str) -> tuple[list[str], str, list[str]]:
@@ -66,13 +65,11 @@ def _is_pure_acronym(core: str, *, all_caps: bool) -> bool:
     return len(letters) >= 3 and not any(ch in "AEIOUY" for ch in letters)
 
 
-def _classify_legal_word_token(core: str) -> tuple[str, str]:
+def _classify_legal_word_token(core: str, *, is_first: bool) -> tuple[str, str]:
     if _is_pure_acronym(core, all_caps=False):
         return ("acronym", core)
-    if core.casefold() in _LEGAL_VERSUS_TOKENS:
+    if not is_first and core.casefold() in _LEGAL_LOWER_CONNECTORS:
         return ("plainWord", core.lower())
-    if core[0].islower() and core.casefold() in _LEGAL_LOWER_CONNECTORS:
-        return ("plainWord", core)
     if core[0].isupper() or any(ch.isdigit() for ch in core):
         return ("properNoun", core)
     return ("plainWord", core)
@@ -143,7 +140,7 @@ def _classify_word_token(
     preserve_legal_casing: bool,
 ) -> tuple[str, str]:
     if preserve_legal_casing and not all_caps:
-        return _classify_legal_word_token(core)
+        return _classify_legal_word_token(core, is_first=is_first)
     if _is_pure_acronym(core, all_caps=all_caps):
         return ("acronym", core)
     if any(ch in _HYPHEN_CHARS for ch in core):

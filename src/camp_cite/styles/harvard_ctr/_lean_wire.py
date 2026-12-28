@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any
 
 from camp_cite.coerce import contributors_from_raw, parse_partial_date
 from camp_cite.model import (
@@ -26,6 +25,7 @@ from camp_cite.styles.harvard_ctr._lean_fields import (
     encode_contributor_for_lean,
     encode_date_status_for_lean,
     encode_locator_for_lean,
+    is_bce_date,
     normalize_url_for_lean,
     validate_wire_bounds,
 )
@@ -54,8 +54,6 @@ __all__ = [
     "tokenize_title_for_lean",
     "validate_wire_bounds",
 ]
-
-_BCE_ERA_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:BCE|BC)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -86,7 +84,7 @@ def _build_secondary_primary_record(
     if (
         diagnostics is not None
         and encoded_date.get("status") == "no_date"
-        and _BCE_ERA_RE.search(secondary.year) is not None
+        and is_bce_date(parsed_date, secondary.year)
     ):
         diagnostics.append(
             CheckIssue(
