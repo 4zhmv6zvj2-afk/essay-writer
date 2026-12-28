@@ -13,7 +13,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 ALLOWED_ENVELOPES = frozenset({"data", "data.result", "data.health", "data.resume"})
-ALLOWED_FIELD_KINDS = frozenset({"text", "list", "url"})
+ALLOWED_FIELD_KINDS = frozenset({"text", "list", "url", "boolean"})
 CAMP_CITE_TOP_KEYS = frozenset(
     {"schemaVersion", "styles", "sourceTypeKey", "sourceTypes", "fields", "sourceTypeFields"}
 )
@@ -45,15 +45,17 @@ def _is_str_list(value: Any, *, nonempty: bool = False) -> bool:
     return all(isinstance(item, str) and bool(item) for item in value)
 
 
-def _check_root(name: str, contract: Any, raw_text: str | None) -> list[str]:
+def _check_root(
+    name: str, contract: Any, raw_text: str | None, *, expected_version: int = 1
+) -> list[str]:
     text = raw_text if raw_text is not None else json.dumps(contract, ensure_ascii=False)
     if "\u00b7" in text:
         return [f"{name}: contains literal U+00B7 middle dot"]
     if not isinstance(contract, Mapping):
         return [f"{name}: root must be a JSON object"]
     version = contract.get("schemaVersion")
-    if not TYPE_CHECKS["integer"](version) or version != 1:
-        return [f"{name}: schemaVersion must be integer 1"]
+    if not TYPE_CHECKS["integer"](version) or version != expected_version:
+        return [f"{name}: schemaVersion must be integer {expected_version}"]
     return []
 
 
@@ -250,7 +252,7 @@ def _check_camp_cite_fields(
 
 def validate_camp_cite_contract(contract: Any, *, raw_text: str | None = None) -> list[str]:
     """Validate ``contracts/camp-cite-schema.json`` structure and consistency."""
-    errors = _check_root("camp-cite-schema.json", contract, raw_text)
+    errors = _check_root("camp-cite-schema.json", contract, raw_text, expected_version=2)
     if errors:
         return errors
     if set(contract) != CAMP_CITE_TOP_KEYS:
