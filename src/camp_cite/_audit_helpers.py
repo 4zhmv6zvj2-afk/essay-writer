@@ -6,7 +6,8 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any, Final
 
-from camp_cite.model import TextRun
+from camp_cite.model import CheckIssue, TextRun
+from camp_cite.names import fold_sort_text, is_surname_particle
 
 _KNOWN_ABBREV_WORDS: Final[frozenset[str]] = frozenset(
     {
@@ -199,3 +200,65 @@ def etal_italic_state_in_runs(
     if not any(letter_flags):
         return False
     return None
+
+
+def _ctr_literal_particle_sort_key(
+    ref: Any, primary_key: tuple[Any, ...]
+) -> tuple[Any, ...] | None:
+    if ref.is_corporate_author or not ref.author_slot or not primary_key:
+        return None
+    author_tuple = primary_key[0]
+    if not isinstance(author_tuple, tuple) or len(author_tuple) < 3:
+        return None
+    lead_tuple = author_tuple[0]
+    if not isinstance(lead_tuple, tuple) or len(lead_tuple) != 3 or not lead_tuple[1]:
+        return None
+    first_chunk = ref.author_slot.split(",", 1)[0].strip()
+    words = first_chunk.split()
+    if len(words) < 2 or not is_surname_particle(words[0]):
+        return None
+    literal_lead = (fold_sort_text(first_chunk), "", lead_tuple[2])
+    return ((literal_lead, author_tuple[1], author_tuple[2]), *primary_key[1:])
+
+
+def check_reference_list_order(
+    parsed_refs: Sequence[Any],
+    plugin: Any,
+) -> list[CheckIssue]:
+    """Check monotonic alphabetical order across parsed references, accepting CTR 13th literal particles."""
+    issues: list[CheckIssue] = []
+    allow_literal_particle = plugin.metadata.style_id == "harvard_ctr"
+    prev_ref: Any | None = None
+    prev_keys: list[tuple[Any, ...]] = []
+    for ref in parsed_refs:
+        primary_key = plugin.reference_sort_key(ref)
+        cur_keys: list[tuple[Any, ...]] = [primary_key]
+        if allow_literal_particle:
+            alt_key = _ctr_literal_particle_sort_key(ref, primary_key)
+            if alt_key is not None and alt_key != primary_key:
+                cur_keys.append(alt_key)
+        if prev_keys and prev_ref is not None:
+            reachable = [ck for ck in cur_keys if any(pk <= ck for pk in prev_keys)]
+            if not reachable:
+                issues.append(
+                    CheckIssue(
+                        code="ref-alphabetical-order",
+                        severity="error",
+                        message=(
+                            f"{ref.location} ('{ref.author_slot[:40]}') is out of alphabetical order "
+                            f"after '{prev_ref.author_slot[:40]}'."
+                        ),
+                        location=ref.location,
+                        suggestion=(
+                            f"Sort the References list alphabetically per "
+                            f"{plugin.metadata.display_name} rules."
+                        ),
+                    )
+                )
+                prev_keys = cur_keys
+            else:
+                prev_keys = reachable
+        else:
+            prev_keys = cur_keys
+        prev_ref = ref
+    return issues
