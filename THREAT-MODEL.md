@@ -105,7 +105,7 @@ The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/*
 - sinks: zip decompression, staging and writing files into `Essay-writer/`, `uploads/`, and `KB1/`.
 
 ### S5 Bootstrap, Upload Installer & Release Self-Updater
-- paths: `bootstrap.sh`, `bootstrap.ps1`, `first_run.py`, `src/essay_writer/install/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/install/first_run*.py`, `src/essay_writer/install/mac_handoff.py`, `src/essay_writer/workspace/zip_guard.py`, `src/essay_writer/install/update.py`, `src/essay_writer/install/host_env.py`, `src/essay_writer/install/dsh_plugin/assets/launcher.mjs`, `tools/build_dsh_npm_package.py`
+- paths: `bootstrap.sh`, `bootstrap.ps1`, `first_run.py`, `src/essay_writer/install/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/install/first_run*.py`, `src/essay_writer/install/mac_handoff.py`, `src/essay_writer/workspace/zip_guard.py`, `src/essay_writer/install/update.py`, `src/essay_writer/install/host_env.py`, `src/essay_writer/install/camp_cite_bin.py`, `src/essay_writer/install/dsh_plugin/assets/launcher.mjs`, `tools/build_dsh_npm_package.py`
 - reached by: P1, P5
 - input: CLI flags, Stage 1 env overrides (`MCP_BOOTSTRAP_NO_UV_DOWNLOAD`, `MCP_BOOTSTRAP_STARTER`, `MCP_BOOTSTRAP_UV`), pinned `uv` release archives, `src/essay_writer/_vendor/VENDOR.json`, uploaded release zip + checksums, GitHub Releases JSON/Atom XML, downloaded `.tar.gz`/`.whl`, `SHA256SUMS`, `.sigstore.json`, `runtime-manifest.json`, remote `install.sh`.
 - invariants:

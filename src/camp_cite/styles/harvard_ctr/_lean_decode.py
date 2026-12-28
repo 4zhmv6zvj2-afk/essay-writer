@@ -25,7 +25,7 @@ from camp_cite.model import (
     Verdict,
 )
 from camp_cite.styles._style_common import validate_citation_form
-from camp_cite.styles.harvard_ctr._authors import given_initials
+from camp_cite.styles.harvard_ctr._author_text import given_initials
 from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
 from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument

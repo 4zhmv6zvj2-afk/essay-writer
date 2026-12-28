@@ -16,7 +16,7 @@ from camp_cite.model import (
 )
 from camp_cite.names import fold_sort_text
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
-from camp_cite.styles.harvard_ctr._authors import given_initials
+from camp_cite.styles.harvard_ctr._author_text import given_initials
 from camp_cite.styles.harvard_ctr._lean_fields import (
     WIRE_MAX_BYTES,
     WIRE_MAX_DEPTH,

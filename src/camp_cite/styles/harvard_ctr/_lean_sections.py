@@ -257,6 +257,20 @@ def _route_social_section(card: SourceCard) -> str:
     return "G26.2"
 
 
+def _route_other_container_section(card: SourceCard) -> str:
+    has_no_journal_meta = (
+        not card.volume.strip()
+        and not card.issue.strip()
+        and not card.article_number.strip()
+        and not has_journal_cue(card.container_title)
+    )
+    if card.editors or (card.publisher.strip() and has_no_journal_meta):
+        return "G1.6"
+    if card.url.strip() and not card.doi.strip() and has_no_journal_meta:
+        return "G2.7"
+    return _route_journal_section(card)
+
+
 def _route_other_section(card: SourceCard) -> str:
     genre = card.genre.strip().casefold()
     medium = card.medium.strip().casefold()
@@ -267,15 +281,7 @@ def _route_other_section(card: SourceCard) -> str:
     if "preprint" in genre:
         return "G2.2"
     if card.container_title.strip():
-        if card.editors or (
-            card.publisher.strip()
-            and not card.volume.strip()
-            and not card.issue.strip()
-            and not card.article_number.strip()
-            and not has_journal_cue(card.container_title)
-        ):
-            return "G1.6"
-        return _route_journal_section(card)
+        return _route_other_container_section(card)
     if card.url.strip() and not card.publisher.strip() and not card.doi.strip():
         return "G24.1" if card.authors else "G24.3"
     return _route_book_section(card)

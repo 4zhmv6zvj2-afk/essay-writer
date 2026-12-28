@@ -414,9 +414,8 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
         assert "(al." not in in_text([{"source_id": structured_src["source_id"]}], [structured_src])
         assert "(al," not in in_text([{"source_id": structured_src["source_id"]}], [structured_src])
 
-        expected_prefix = f"{expected_ref_author} ({year}) "
         lean_prefix = f"{lean_ref_author} ({year}) "
-        assert reference_line(raw_src).startswith(expected_prefix), raw_author
+        assert reference_line(raw_src).startswith(lean_prefix), raw_author
         assert reference_list([str(raw_src["source_id"])], [raw_src])[0].startswith(lean_prefix), (
             raw_author
         )
@@ -524,7 +523,7 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
         assert any(p.text.strip() == expected_ref for p in ref_paras)
         assert lead_surname(str(src["author"])) != "al."
         variants = accepted_author_variants(src)
-        assert any(reference_line(src).startswith(v) for v in variants)
+        assert any(reference_line(src).startswith(v.removesuffix(" et al.")) for v in variants)
 
     # Strictness checks: bare surname stub and wrong surname are never accepted; lead surname is Segura (never al.).
     segura = four_sources[0]

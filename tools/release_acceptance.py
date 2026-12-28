@@ -1083,11 +1083,6 @@ def _check_installed_package_data(*, allow_editable_checkout: bool) -> tuple[Pat
 def _check_installed_camp_cite_lean_smoke() -> None:
     import camp_cite
     from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
-    from camp_cite.styles.harvard_ctr._lean_bridge import resolve_ctr_backend
-
-    active_backend = resolve_ctr_backend()
-    if active_backend != "lean":
-        fail(f"expected default harvard_ctr backend 'lean', got {active_backend!r}")
 
     book = SourceCard(
         source_id="SMK_B1",

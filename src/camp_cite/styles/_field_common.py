@@ -270,15 +270,6 @@ def format_locator_common(
     return f"{label} {body}".strip()
 
 
-def normalize_ongoing_year_str(raw: str, *, dash: str) -> str | None:
-    """Normalize an ongoing year range like ``2020-present`` using ``dash``, or return ``None``."""
-    ongoing = ONGOING_YEAR_RANGE_RE.fullmatch(raw)
-    if ongoing is None:
-        return None
-    prefix = "ca. " if raw.casefold().startswith("ca.") else ""
-    return f"{prefix}{int(ongoing.group(1))}{dash}{ongoing.group(2).lower()}"
-
-
 def base_year_label_common(
     date: PartialDate | None,
     missing_year: str = "n.d.",

@@ -38,11 +38,10 @@ from camp_cite.styles.harvard_au import _parse as au_parse
 from camp_cite.styles.harvard_au._common import RunBuilder as AuRunBuilder
 from camp_cite.styles.harvard_au._common import attach_year_suffix as au_attach_suffix
 from camp_cite.styles.harvard_au._common import base_year_label as au_base_year
-from camp_cite.styles.harvard_ctr import _authors as ctr_authors
+from camp_cite.styles.harvard_ctr import _author_text as ctr_author_text
 from camp_cite.styles.harvard_ctr import _common as ctr_common
-from camp_cite.styles.harvard_ctr import _extended as ctr_ext
 from camp_cite.styles.harvard_ctr import _parse as ctr_parse
-from camp_cite.styles.harvard_ctr._audit import ctr_reference_sort_author_key
+from camp_cite.styles.harvard_ctr._raw_check import ctr_reference_sort_author_key
 
 
 @pytest.mark.parametrize(
@@ -613,22 +612,8 @@ def test_parse_regex_style_specific_boundaries() -> None:
     assert au_parse._THESIS_UNSW_RE.fullmatch("Honours thesis") is not None
 
 
-def test_ctr_inline_given_suffix_stripped_even_with_explicit_suffix() -> None:
-    record = {"family": "Smith", "given": "John Jr", "suffix": "II"}
-    assert ctr_authors.cite_author_slots({"authors": [record]}, {}) == ((("Smith", "J."),), False)
-    assert ctr_authors.reference_sort_key({"authors": [record]})[0][2] == "j."
-    assert ctr_authors.format_natural_initials_list([record]) == ("J. Smith II", 1)
-    assert ctr_authors._record_text(record) == "Smith, J.J., II"
-
-
-def test_ctr_single_pass_sanitization_for_genre_and_brackets() -> None:
-    assert ctr_authors.clean_genre_key("&amp;#65;") == "&#65;"
-    assert (
-        ctr_ext._stacked_brackets_ctr(
-            {"descriptors": ["&amp;#65;", "[Video]"], "genre": "&amp;#66;"}
-        )
-        == "[&#65;] [Video] [&#66;]"
-    )
+def test_ctr_single_pass_sanitization_for_genre() -> None:
+    assert ctr_author_text.clean_genre_key("&amp;#65;") == "&#65;"
 
 
 def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:

@@ -828,7 +828,7 @@ def contributors_from_raw(
     """Coerce a raw list/tuple or string of contributors into ``(contributors, has_et_al)``."""
     contributors: list[Contributor] = []
     has_et_al = False
-    if isinstance(raw_list, (list, tuple)) and raw_list:
+    if isinstance(raw_list := raw_list or raw_str, (list, tuple)) and raw_list:
         for item in raw_list:
             if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
                 break

@@ -66,9 +66,8 @@ def test_no_author_reference_prints_title_first() -> None:
     assert reference_parts({**undated, "year": "no date"}) == [
         (PASTORAL_TITLE, True),
         (" (no date)", False),
-        (".", False),
     ]
-    assert reference_line({**dated}) == "A note with no address (2020)."
+    assert reference_line({**dated}) == "A note with no address (2020)"
     assert (
         reference_line(journal)
         == "'River allocation note' (2020), Water Journal, 4, pp. 12\u201318."

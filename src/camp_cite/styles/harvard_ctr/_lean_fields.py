@@ -13,7 +13,7 @@ from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
 from camp_cite.styles._field_common import EN_DASH, MONTH_NAMES
 from camp_cite.styles._style_common import expand_numeric_page_range
-from camp_cite.styles.harvard_ctr._authors import given_initials
+from camp_cite.styles.harvard_ctr._author_text import given_initials
 from camp_cite.styles.harvard_ctr._common import extract_embedded_year
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
 
@@ -244,6 +244,10 @@ def encode_partial_date_for_lean(date: PartialDate | None) -> dict[str, Any] | N
         parsed = _parse_human_date(date.raw)
         if parsed is not None:
             year, month, day = parsed
+    elif year is not None and month is None and date.raw.strip():
+        parsed = _parse_human_date(date.raw) or _parse_human_date(f"{date.raw} {year}")
+        if parsed is not None:
+            _p_yr, month, day = parsed
     if year is None or not (1 <= year <= 9999):
         return None
     out: dict[str, Any] = {"year": year}

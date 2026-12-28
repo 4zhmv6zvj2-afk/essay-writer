@@ -454,7 +454,7 @@ def test_wire_bounds_enforced_before_cli_invocation(
     huge_cards = [
         _book_card(f"H{i}", description="d" * 12_000, title="Title", subtitle="") for i in range(95)
     ]
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     with pytest.raises(LeanWireBoundsError) as plan_exc:
         plugin.plan_document(huge_cards, ())
     assert plan_exc.value.code == "INPUT_TOO_LARGE"
@@ -498,7 +498,7 @@ def test_single_subprocess_plan_render_and_zero_subprocess_subset(
         }
 
     monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     card = _book_card("B1")
 
     plan = plugin.plan_document((card,), ())
@@ -523,49 +523,21 @@ def test_single_subprocess_plan_render_and_zero_subprocess_subset(
     assert sub_bib == bib
 
 
-def test_backend_routing_defaults_fail_closed_and_shadow_mode(
+def test_plugin_fails_closed_without_cli_and_rejects_backend_switch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("CAMP_CITE_CTR_BACKEND", raising=False)
     monkeypatch.setenv("CAMP_CITE_CACHE_DIR", str(tmp_path / "empty-cache"))
     monkeypatch.delenv("CAMP_CITE_CLI_PATH", raising=False)
     monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
 
     card = _book_card("B1")
+    plugin = HarvardCtrPlugin()
 
-    default_plugin = HarvardCtrPlugin()
+    with pytest.raises(TypeError):
+        HarvardCtrPlugin(backend="python")  # type: ignore[call-arg]
+
     with pytest.raises(LeanKernelUnavailableError):
-        default_plugin.plan_document((card,), ())
-
-    py_plugin = HarvardCtrPlugin(backend="python")
-    py_plan = py_plugin.plan_document((card,), ())
-    assert "lean_backend" not in py_plan.extra
-    assert "lean_shadow" not in py_plan.extra
-
-    monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "python")
-    env_py_plan = default_plugin.plan_document((card,), ())
-    assert "lean_backend" not in env_py_plan.extra
-    assert env_py_plan.bibliography_order == py_plan.bibliography_order
-
-    with pytest.raises(ValueError, match="CAMP_CITE_CTR_BACKEND"):
-        HarvardCtrPlugin(backend="invalid_backend")
-
-    monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "invalid_env_backend")
-    with pytest.raises(ValueError, match="CAMP_CITE_CTR_BACKEND"):
-        default_plugin.plan_document((card,), ())
-
-    monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "lean")
-    with pytest.raises(LeanKernelUnavailableError):
-        default_plugin.plan_document((card,), ())
-
-    monkeypatch.setenv("CAMP_CITE_CTR_BACKEND", "shadow")
-    shadow_plan = default_plugin.plan_document((card,), ())
-    assert shadow_plan.bibliography_order == py_plan.bibliography_order
-    assert shadow_plan.extra["lean_shadow"]["ok"] is False
-    assert shadow_plan.extra["lean_shadow"]["error_code"] in {
-        "missing_binary",
-        "unsupported_platform",
-    }
+        plugin.plan_document((card,), ())
 
 
 @pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
@@ -577,7 +549,7 @@ def test_live_cli_end_to_end_books_chapters_journals_disambiguation_secondary_an
     monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
     monkeypatch.setenv("CAMP_CITE_ALLOW_UNPINNED_CLI", "1")
 
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
 
     book = _book_card("B1")
     chapter = SourceCard(
@@ -689,7 +661,7 @@ def test_live_cli_end_to_end_books_chapters_journals_disambiguation_secondary_an
 
 
 @pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
-def test_live_cli_all_17_source_types_and_shadow_mode(
+def test_live_cli_all_17_source_types(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cli_path = _find_live_cli()
@@ -730,16 +702,11 @@ def test_live_cli_all_17_source_types_and_shadow_mode(
         for idx, stype in enumerate(SourceType, 1)
     ]
 
-    lean_plugin = HarvardCtrPlugin(backend="lean")
+    lean_plugin = HarvardCtrPlugin()
     lean_plan = lean_plugin.plan_document(cards, ())
     assert lean_plan.extra["lean_verdict"] == "ready"
     lean_bib = lean_plugin.render_bibliography(lean_plan)
     assert len(lean_bib) == 17
-
-    shadow_plugin = HarvardCtrPlugin(backend="shadow")
-    shadow_plan = shadow_plugin.plan_document(cards[:3], ())
-    assert shadow_plan.extra["lean_shadow"]["ok"] is True
-    assert shadow_plan.extra["lean_shadow"]["verdict"] == "ready"
 
 
 def test_decode_all_text_run_styles_and_invalid_url_prewire_diagnostics() -> None:
@@ -805,7 +772,7 @@ def test_ondemand_custom_cluster_memoized_omits_probes_and_enforces_cap(
 
     monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
     monkeypatch.setattr(bridge, "MAX_ONDEMAND_CLI_CALLS", 2)
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     plan = plugin.plan_document((_book_card("B1"), _book_card("B2")), ())
     assert len(requests_seen) == 1
     assert len(requests_seen[0]["clusters"]) == 4
@@ -886,7 +853,7 @@ def test_ondemand_custom_cluster_preserves_non_probe_base_clusters(
         }
 
     monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     initial_cluster = CitationCluster(
         "c1",
         "parenthetical",
@@ -932,13 +899,13 @@ def test_live_cli_ctr13_options_special_books_in_press_and_check_missing_fields(
         subtitle="",
         edition="",
     )
-    plugin_all = HarvardCtrPlugin(backend="lean", list_all_authors_in_refs=True)
+    plugin_all = HarvardCtrPlugin(list_all_authors_in_refs=True)
     plan_all = plugin_all.plan_document((four_author_book,), ())
     bib_all = plugin_all.render_bibliography(plan_all)[0].text
     assert "Alpha, A., Beta, B., Gamma, G. and Delta, D." in bib_all
     assert "et al." not in bib_all
 
-    plugin_etal = HarvardCtrPlugin(backend="lean", list_all_authors_in_refs=False)
+    plugin_etal = HarvardCtrPlugin(list_all_authors_in_refs=False)
     plan_etal = plugin_etal.plan_document((four_author_book,), ())
     bib_etal = plugin_etal.render_bibliography(plan_etal)[0].text
     assert "Alpha, A. et al." in bib_etal
@@ -990,7 +957,7 @@ def test_live_cli_ctr13_options_special_books_in_press_and_check_missing_fields(
         for d in plan_special.extra["lean_diagnostics"]
     )
 
-    strict_plugin = HarvardCtrPlugin(backend="lean", strict_accessed_date=True)
+    strict_plugin = HarvardCtrPlugin(strict_accessed_date=True)
     strict_plan = strict_plugin.plan_document((in_press,), ())
     assert strict_plan.extra["lean_verdict"] == "needs_input"
 
@@ -1364,7 +1331,7 @@ def test_live_cli_pr2c_adapter_fixes_and_particle_handling(
         CitationCluster("c_hyp", "parenthetical", (CitationItem("HYP1"),), 5),
         CitationCluster("c_wiki", "parenthetical", (CitationItem("WIKI1"),), 6),
     )
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     plan = plugin.plan_document(cards, clusters)
     assert plan.extra["lean_verdict"] == "ready"
     bib = {e.source_id: e.text for e in plugin.render_bibliography(plan)}
@@ -1423,7 +1390,7 @@ def test_comma_author_coercion_preserves_surnames_initials_and_generational_suff
 def test_uncited_plan_order_independence_and_handle_sort_check_parity() -> None:
     from camp_cite import TextDraftInput, check, generate
 
-    plugin = HarvardCtrPlugin(backend="lean")
+    plugin = HarvardCtrPlugin()
     apples = _book_card("A", authors=(Contributor(family="Smith", given="Ada"),), title="Apples")
     bananas = _book_card("B", authors=(Contributor(family="Smith", given="Ada"),), title="Bananas")
 

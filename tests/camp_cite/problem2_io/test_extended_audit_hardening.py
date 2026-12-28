@@ -638,13 +638,6 @@ def test_ctr_cluster_chronological_sort_and_yearless_case_disambiguation() -> No
     assert "(2019a)" in by_id["case_a"].text
     assert "(2019b)" in by_id["case_b"].text
 
-    # _is_explicit_year must treat "no date a" as non-explicit
-    from camp_cite.styles.harvard_ctr._extended import _is_explicit_year
-
-    assert _is_explicit_year("no date a") is False
-    assert _is_explicit_year("no date") is False
-    assert _is_explicit_year("2019a") is True
-
 
 def test_ctr_dirty_genre_broadcast_tv_episode_and_films_proceedings_dedup() -> None:
     dirty_film = SourceCard(
