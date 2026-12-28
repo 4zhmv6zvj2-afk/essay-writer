@@ -54,6 +54,7 @@ def plan_document_lean(
     *,
     list_all_authors_in_refs: bool = True,
     strict_accessed_date: bool = False,
+    force_accessed_with_doi: bool = False,
     style_id: str = "harvard_ctr",
 ) -> DocumentCitationPlan:
     """Encode, invoke ``camp-cite-cli`` once, and decode a ``DocumentCitationPlan``."""
@@ -63,6 +64,7 @@ def plan_document_lean(
         clusters,
         list_all_authors_in_refs=list_all_authors_in_refs,
         strict_accessed_date=strict_accessed_date,
+        force_accessed_with_doi=force_accessed_with_doi,
     )
     reply = run_camp_cite_cli_json(encoded.document)
     return decode_lean_plan(reply, encoded, card_map, style_id=style_id)
@@ -154,6 +156,7 @@ def render_cluster_lean(
         "clusters": base_clusters + anchor_clusters + [wire_cluster],
         "listAllAuthorsInRefs": bool(base_doc.get("listAllAuthorsInRefs", True)),
         "strictAccessedDate": bool(base_doc.get("strictAccessedDate", False)),
+        "forceAccessedWithDoi": bool(base_doc.get("forceAccessedWithDoi", False)),
     }
     validate_wire_bounds(request)
     reply = run_camp_cite_cli_json(request)
@@ -212,6 +215,7 @@ def check_missing_fields_lean(
     ignore_explicit_no_date: bool = False,
     list_all_authors_in_refs: bool = True,
     strict_accessed_date: bool = False,
+    force_accessed_with_doi: bool = False,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Run Lean kernel diagnostics for one card and return ``(missing_fields, notes)``."""
     plan = plan_document_lean(
@@ -219,6 +223,7 @@ def check_missing_fields_lean(
         (),
         list_all_authors_in_refs=list_all_authors_in_refs,
         strict_accessed_date=strict_accessed_date,
+        force_accessed_with_doi=force_accessed_with_doi,
     )
     raw_diags = plan.extra.get("lean_diagnostics", ())
     diags: tuple[CheckIssue, ...] = tuple(raw_diags) if isinstance(raw_diags, Sequence) else ()

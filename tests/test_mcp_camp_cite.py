@@ -1301,3 +1301,88 @@ def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
     assert resolver.resolve_query(title="Some Paper", author="Smith", year=2024) == ()
     assert resolver.lookups_used == 0
     assert resolver.budget_exhausted is False
+
+
+def test_camp_cite_generate_ctr13_toggles_and_schema_properties(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+
+    spec = _camp_cite_spec()
+    props = spec.input_schema["properties"]
+    for toggle in (
+        "list_all_authors_in_refs",
+        "strict_accessed_date",
+        "force_accessed_with_doi",
+    ):
+        assert toggle in props
+        assert props[toggle]["type"] == "boolean"
+
+    sources = [
+        {
+            "source_id": "S_FOUR",
+            "source_type": "book",
+            "authors": ["Alpha, Ann", "Beta, Ben", "Gamma, Gail", "Delta, Dan"],
+            "year": "2024",
+            "title": "Team methods",
+            "publisher": "Northbridge Press",
+        },
+        {
+            "source_id": "S_DOI_ACC",
+            "source_type": "journal_article",
+            "authors": ["Smith, John Jr."],
+            "year": "2024",
+            "title": "Signal clarity",
+            "journal": "Marine Review",
+            "volume": "12",
+            "issue": "3",
+            "pages": "10-20",
+            "doi": "10.5555/example.mr.2024.10",
+            "accessed_date": "2025-05-12",
+        },
+        {
+            "source_id": "S_DOI_NO_ACC",
+            "source_type": "journal_article",
+            "authors": ["Chen, Lin"],
+            "year": "2024",
+            "title": "Sensor drift",
+            "journal": "Marine Review",
+            "volume": "12",
+            "issue": "4",
+            "pages": "21-30",
+            "doi": "10.5555/example.mr.2024.21",
+        },
+    ]
+
+    res_default = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_ctr", "sources": sources},
+    )
+    sc_default = _assert_conforms(res_default)
+    assert sc_default["ok"] is True
+    default_entries = {e["source_id"]: e["text"] for e in sc_default["data"]["entries"]}
+    default_cits = {c["source_id"]: c for c in sc_default["data"]["citations"]}
+    assert "Alpha, A., Beta, B., Gamma, G. and Delta, D." in default_entries["S_FOUR"]
+    assert default_entries["S_DOI_ACC"].startswith("Smith, J., Jr. (2024)")
+    assert "(Accessed:" not in default_entries["S_DOI_ACC"]
+    assert "accessed_date" not in default_cits["S_DOI_NO_ACC"]["missing_fields"]
+
+    res_toggled = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "harvard_ctr",
+            "sources": sources,
+            "list_all_authors_in_refs": False,
+            "strict_accessed_date": True,
+            "force_accessed_with_doi": True,
+        },
+    )
+    sc_toggled = _assert_conforms(res_toggled)
+    assert sc_toggled["ok"] is True
+    toggled_entries = {e["source_id"]: e["text"] for e in sc_toggled["data"]["entries"]}
+    toggled_cits = {c["source_id"]: c for c in sc_toggled["data"]["citations"]}
+    assert "Alpha, A. et al." in toggled_entries["S_FOUR"]
+    assert "(Accessed: 12 May 2025)." in toggled_entries["S_DOI_ACC"]
+    assert "accessed_date" in toggled_cits["S_DOI_NO_ACC"]["missing_fields"]
+    assert any("S_DOI_NO_ACC" in item for item in sc_toggled["data"]["before_you_submit"])
