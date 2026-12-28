@@ -847,6 +847,61 @@ def test_ondemand_custom_cluster_memoized_omits_probes_and_enforces_cap(
     assert len(requests_seen) == 3
 
 
+def test_ondemand_custom_cluster_preserves_non_probe_base_clusters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
+
+    requests_seen: list[dict[str, Any]] = []
+
+    def fake_cli(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        requests_seen.append(request)
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": f"(rendered:{cl['id']})"}],
+                    "plain": f"(rendered:{cl['id']})",
+                }
+                for cl in request["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "B1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024) Book."}],
+                    "plain": "Patel, R. (2024) Book.",
+                }
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
+    plugin = HarvardCtrPlugin(backend="lean")
+    initial_cluster = CitationCluster(
+        "c1",
+        "parenthetical",
+        (CitationItem("B1", locator=Locator("page", "12")),),
+    )
+    plan = plugin.plan_document((_book_card("B1"),), (initial_cluster,))
+    assert len(requests_seen) == 1
+    assert any(c["id"].startswith("__probe_") for c in requests_seen[0]["clusters"])
+
+    custom = CitationCluster(
+        "c_custom",
+        "parenthetical",
+        (CitationItem("B1", locator=Locator("page", "77")),),
+    )
+    rendered = plugin.render_cluster(custom, plan)
+    assert rendered.inline_text == "(rendered:__ondemand_cluster)"
+    assert len(requests_seen) == 2
+    ondemand_clusters = requests_seen[1]["clusters"]
+    ondemand_ids = [cl["id"] for cl in ondemand_clusters]
+    assert ondemand_ids == ["c1", "__ondemand_cluster"]
+    assert ondemand_clusters[1]["items"][0]["locator"] == {"kind": "single", "page": 77}
+    assert not any(cid.startswith("__probe_") for cid in ondemand_ids)
+
+
 @pytest.mark.skipif(_find_live_cli() is None, reason="Local camp-cite-cli binary not built")
 def test_live_cli_ctr13_options_special_books_in_press_and_check_missing_fields(
     monkeypatch: pytest.MonkeyPatch,
