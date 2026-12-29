@@ -889,8 +889,8 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     assert rc == 0, out
     assert _read_invocations(log_path) == [
         ["check_release_version.py", "--tag", "v1.2.3"],
-        ["run_gates.py", "--e2e", "--allow-dirty"],
         ["run_gates.py", "--verify-stamp", code_sha],
+        ["run_gates.py", "--e2e", "--allow-dirty"],
     ]
 
     repo2, log2 = _setup_pre_push_repo(tmp_path / "case2", verify_stamp_rc=1)
@@ -901,9 +901,9 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     assert rc2 == 0, out2
     assert _read_invocations(log2) == [
         ["check_release_version.py", "--tag", "v1.2.3"],
-        ["run_gates.py", "--e2e", "--allow-dirty"],
         ["run_gates.py", "--verify-stamp", head2],
         ["run_gates.py", "--full"],
+        ["run_gates.py", "--e2e", "--allow-dirty"],
     ]
 
     (repo2 / "src" / "app.py").write_text("x = 99\n", encoding="utf-8")
@@ -913,6 +913,29 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     rc3, out3 = _run_pre_push(repo2, f"refs/tags/v1.2.3 {tag2} refs/tags/v1.2.3 {zero_sha}\n")
     assert rc3 != 0, out3
     assert ["run_gates.py", "--full"] not in _read_invocations(log2)
+    assert ["run_gates.py", "--e2e", "--allow-dirty"] not in _read_invocations(log2)
+
+    repo_cli, log_cli = _setup_pre_push_repo(tmp_path / "case_cli_missing", verify_stamp_rc=0)
+    locator_stub = repo_cli / "src" / "camp_cite" / "styles" / "harvard_ctr" / "_lean_locator.py"
+    locator_stub.parent.mkdir(parents=True, exist_ok=True)
+    for pkg in (
+        repo_cli / "src" / "camp_cite",
+        repo_cli / "src" / "camp_cite" / "styles",
+        repo_cli / "src" / "camp_cite" / "styles" / "harvard_ctr",
+    ):
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+    locator_stub.write_text(
+        "def locate_camp_cite_cli():\n    raise RuntimeError('missing camp-cite-cli')\n",
+        encoding="utf-8",
+    )
+    _git(repo_cli, "tag", "-a", "v1.2.3", "-m", "release v1.2.3")
+    tag_cli = _git(repo_cli, "rev-parse", "refs/tags/v1.2.3")
+    rc_cli, out_cli = _run_pre_push(
+        repo_cli, f"refs/tags/v1.2.3 {tag_cli} refs/tags/v1.2.3 {zero_sha}\n"
+    )
+    assert rc_cli != 0, out_cli
+    assert "camp-cite-cli pre-flight check" in out_cli
+    assert _read_invocations(log_cli) == []
 
     repo3, log3 = _setup_pre_push_repo(tmp_path / "case3", verify_stamp_rc=0, version_rc=1)
     _git(repo3, "tag", "v1.2.3")

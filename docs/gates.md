@@ -40,6 +40,6 @@ git config core.hooksPath .githooks
 - Skips deleted refs and docs-only pushes.
 - Runs `tools/run_gates.py --e2e --allow-dirty` on non-`main` code, UI, contract, tools, tests, or manifest pushes.
 - Runs `tools/run_gates.py` on non-docs `main` pushes.
-- Enforces `tools/check_release_version.py`, `--e2e`, and a fresh `--full` stamp on `refs/tags/v*` release tag pushes.
+- Enforces `tools/check_release_version.py`, a fast `camp-cite-cli` pre-flight check, a fresh `--full` stamp, and `--e2e` on `refs/tags/v*` release tag pushes.
 
 If the gate fails, the push stops and the message names the interpreter that ran it. `git push --no-verify` is the emergency path. Never use it to publish a tag.

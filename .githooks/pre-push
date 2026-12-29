@@ -129,12 +129,14 @@ fi
 
 if [ -n "$release_tags" ]; then
     head_sha=$(git rev-parse HEAD 2>/dev/null || printf '')
+    if [ -f "src/camp_cite/styles/harvard_ctr/_lean_locator.py" ]; then
+        PYTHONPATH=src run_py -c "from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli; locate_camp_cite_cli()" || fail_push "$?" "camp-cite-cli pre-flight check (set CAMP_CITE_CLI_PATH or install camp-cite-cli)"
+    fi
     while IFS= read -r entry; do
         [ -z "$entry" ] && continue
         tag_name="${entry%%:*}"
         tag_commit="${entry#*:}"
         run_py tools/check_release_version.py --tag "$tag_name" || fail_push "$?" "release version check for $tag_name"
-        run_py tools/run_gates.py --e2e --allow-dirty || fail_push "$?" "E2E gate for $tag_name"
         if ! run_py tools/run_gates.py --verify-stamp "$tag_commit"; then
             if [ -n "$head_sha" ] && [ "$head_sha" = "$tag_commit" ]; then
                 run_py tools/run_gates.py --full || fail_push "$?" "full release gate for $tag_name"
@@ -144,6 +146,7 @@ if [ -n "$release_tags" ]; then
                 fail_push 1 "release gate stamp check for $tag_name"
             fi
         fi
+        run_py tools/run_gates.py --e2e --allow-dirty || fail_push "$?" "E2E gate for $tag_name"
     done <<EOF
 $release_tags
 EOF
