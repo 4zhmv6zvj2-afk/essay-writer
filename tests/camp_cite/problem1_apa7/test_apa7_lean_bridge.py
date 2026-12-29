@@ -405,6 +405,22 @@ def test_locator_encoding_expands_pages_and_maps_apa_custom_labels() -> None:
         "kind": "statute",
         "pinpoint": "s. 12(1)",
     }
+    assert encode_apa_locator(Locator("statute_section", "s. 12", "15", raw="")) == {
+        "kind": "statute",
+        "pinpoint": "s. 12\u201315",
+    }
+    assert encode_apa_locator(Locator("statute_section", "ss. 13", "15", raw="")) == {
+        "kind": "statute",
+        "pinpoint": "ss. 13\u201315",
+    }
+    assert encode_apa_locator(Locator("statute_section", "s. 12-15", "15", raw="")) == {
+        "kind": "statute",
+        "pinpoint": "s. 12\u201315",
+    }
+    assert encode_apa_locator(Locator("statute_section", "s. 12", "15", raw="s. 12")) == {
+        "kind": "statute",
+        "pinpoint": "s. 12\u201315",
+    }
     assert encode_apa_locator(Locator("timestamp", "1:23", "1:45")) == {
         "kind": "timestamp",
         "value": "1:23\u20131:45",

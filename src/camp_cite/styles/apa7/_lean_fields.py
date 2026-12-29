@@ -443,6 +443,8 @@ def _encode_apa_statute_locator(val: str, end: str, raw: str) -> dict[str, Any]:
         if match is not None:
             prefix_lbl = match.group(1).strip()
             body = normalize_page_ranges(match.group(2).strip(), dash=EN_DASH, expand=False)
+            if end and EN_DASH not in body:
+                body = f"{body}{EN_DASH}{end}"
             return {"kind": "statute", "pinpoint": f"{prefix_lbl} {body}"}
     body = f"{val}{EN_DASH}{end}" if end else normalize_page_ranges(val, dash=EN_DASH, expand=False)
     lbl = "\u00a7\u00a7" if _is_plural_locator(val, end) else "\u00a7"
