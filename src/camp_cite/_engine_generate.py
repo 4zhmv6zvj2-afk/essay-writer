@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite._engine_convert_match import strip_placeholder_entry
+from camp_cite._title_casing_advisory import title_casing_advisories
 from camp_cite.coerce import mapping_to_source_card, normalize_source_type
 from camp_cite.docx_io import write_references_docx
 from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
@@ -356,6 +357,7 @@ def generate(
             card, was_bare_offline=sid in bare_offline_ids
         )
         before_you_submit.extend(checklist_items)
+        before_you_submit.extend(title_casing_advisories(card, entries_by_id[sid].text))
         if card.retracted:
             warnings.append(f"{sid}: Retracted work flagged.")
 
