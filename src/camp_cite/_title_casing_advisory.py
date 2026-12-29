@@ -1,273 +1,17 @@
-"""Common-word classification and student-visible title-casing advisories."""
+"""Student-visible title-casing advisories for uncertain lowered mid-title words."""
 
 from __future__ import annotations
 
 import re
-from typing import Final
 
-from camp_cite._title_common_words import COMMON_ENGLISH_ACADEMIC_WORDS
-from camp_cite._title_lexicon import SINGLE_LETTER_DESIGNATOR_STEMS
-from camp_cite.model import FieldProvenance, SourceCard, SourceType, TitleCasing
-
-_WORD_CHUNK: Final[re.Pattern[str]] = re.compile(r"(\s+)")
-_HYPHEN_SPLIT: Final[re.Pattern[str]] = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
-_LEAD_PUNCT: Final[str] = "([{\"'‘“"
-_TRAIL_PUNCT: Final[str] = ")]}\"'’”,.;:!?"
-_VERBATIM_ADVISORY_TYPES: Final[frozenset[SourceType]] = frozenset(
-    {SourceType.LEGISLATION, SourceType.CASE_LAW, SourceType.SOFTWARE, SourceType.SOCIAL_MEDIA}
+from camp_cite._title_casing_rules import is_common_english_academic_word
+from camp_cite.casing import (
+    _HYPHEN_SPLIT,
+    _WORD_CHUNK,
+    _is_all_caps_title,
+    _split_affixes,
 )
-_POSSESSIVE_COMMON_EXCLUSIONS: Final[frozenset[str]] = (
-    COMMON_ENGLISH_ACADEMIC_WORDS
-    | SINGLE_LETTER_DESIGNATOR_STEMS
-    | frozenset(
-        {
-            "he",
-            "here",
-            "how",
-            "it",
-            "let",
-            "she",
-            "that",
-            "there",
-            "what",
-            "when",
-            "where",
-            "who",
-            "why",
-        }
-    )
-)
-_COMMON_DERIVATIONAL_SUFFIXES: Final[tuple[str, ...]] = (
-    "isation",
-    "ization",
-    "ising",
-    "izing",
-    "ised",
-    "ized",
-    "tional",
-    "sional",
-    "ology",
-    "ological",
-    "graphy",
-    "graphic",
-    "metry",
-    "metric",
-    "pathy",
-    "scopy",
-    "ectomy",
-    "tomy",
-    "itis",
-    "osis",
-    "aemia",
-    "emia",
-    "genesis",
-    "stasis",
-    "lysis",
-    "protein",
-    "tron",
-    "oma",
-    "cracy",
-    "cratic",
-    "ency",
-    "ancy",
-    "ture",
-    "tion",
-    "sion",
-    "ment",
-    "ness",
-    "able",
-    "ible",
-    "ical",
-    "ically",
-    "iveness",
-    "ativity",
-    "ality",
-    "ility",
-    "osity",
-    "arity",
-    "ship",
-    "hood",
-    "less",
-    "ward",
-    "wards",
-    "ful",
-    "fully",
-    "ingly",
-    "edly",
-    "ative",
-    "itive",
-    "atory",
-    "tory",
-    "ance",
-    "ence",
-    "ious",
-    "eous",
-    "uous",
-    "ous",
-)
-_COMMON_PREFIXES: Final[tuple[str, ...]] = (
-    "archaeo",
-    "archeo",
-    "counter",
-    "electro",
-    "pseudo",
-    "psycho",
-    "techno",
-    "thermo",
-    "cardio",
-    "inter",
-    "intra",
-    "macro",
-    "micro",
-    "multi",
-    "neuro",
-    "paleo",
-    "proto",
-    "quasi",
-    "socio",
-    "super",
-    "trans",
-    "ultra",
-    "under",
-    "cyber",
-    "extra",
-    "hydro",
-    "hyper",
-    "infra",
-    "anti",
-    "auto",
-    "cross",
-    "down",
-    "hemi",
-    "hypo",
-    "mega",
-    "meta",
-    "mini",
-    "mono",
-    "nano",
-    "over",
-    "para",
-    "poly",
-    "post",
-    "self",
-    "semi",
-    "tele",
-    "bio",
-    "dis",
-    "eco",
-    "geo",
-    "mis",
-    "neo",
-    "non",
-    "out",
-    "pre",
-    "pro",
-    "sub",
-    "tri",
-    "uni",
-    "bi",
-    "co",
-    "de",
-    "ex",
-    "il",
-    "im",
-    "in",
-    "ir",
-    "re",
-    "un",
-    "up",
-)
-_INFLECTION_RULES: Final[tuple[tuple[str, str], ...]] = (
-    ("ies", "y"),
-    ("ied", "y"),
-    ("ves", "f"),
-    ("ves", "fe"),
-    ("ing", ""),
-    ("ing", "e"),
-    ("ed", ""),
-    ("ed", "e"),
-    ("es", ""),
-    ("s", ""),
-    ("er", ""),
-    ("er", "e"),
-    ("or", ""),
-    ("or", "e"),
-    ("est", ""),
-    ("est", "e"),
-    ("ly", ""),
-    ("ty", ""),
-    ("ic", ""),
-    ("al", ""),
-    ("ity", ""),
-    ("ity", "e"),
-    ("ist", ""),
-    ("ism", ""),
-    ("ize", ""),
-    ("ise", ""),
-)
-
-
-def _matches_stem_or_inflection(word_low: str) -> bool:
-    if word_low in _POSSESSIVE_COMMON_EXCLUSIONS:
-        return True
-    if len(word_low) >= 6 and word_low.endswith(_COMMON_DERIVATIONAL_SUFFIXES):
-        return True
-    for suffix, repl in _INFLECTION_RULES:
-        if len(word_low) > len(suffix) + 2 and word_low.endswith(suffix):
-            base = word_low[: -len(suffix)] + repl
-            if base in _POSSESSIVE_COMMON_EXCLUSIONS:
-                return True
-            if (
-                len(base) >= 3
-                and base[-1] == base[-2]
-                and base[:-1] in _POSSESSIVE_COMMON_EXCLUSIONS
-            ):
-                return True
-    return False
-
-
-def _is_common_word_stem(word_low: str) -> bool:
-    if _matches_stem_or_inflection(word_low):
-        return True
-    if len(word_low) >= 5 and word_low.endswith("s"):
-        if _matches_stem_or_inflection(word_low[:-1]):
-            return True
-        if word_low.endswith("es") and _matches_stem_or_inflection(word_low[:-2]):
-            return True
-    return False
-
-
-def is_common_english_academic_word(word: str) -> bool:
-    """Return True when ``word`` is a common English or academic word (not an uncertain proper noun)."""
-    low = word.replace("\u2019", "'").casefold()
-    if low.endswith("'s"):
-        low = low[:-2]
-    elif low.endswith("'"):
-        low = low[:-1]
-    if len(low) <= 2 or not low.isalpha():
-        return True
-    if _is_common_word_stem(low):
-        return True
-    for prefix in _COMMON_PREFIXES:
-        if len(low) > len(prefix) + 3 and low.startswith(prefix):
-            if _is_common_word_stem(low[len(prefix) :]):
-                return True
-    return False
-
-
-def _split_affixes_local(token: str) -> tuple[str, str, str]:
-    start = 0
-    end = len(token)
-    while start < end and token[start] in _LEAD_PUNCT:
-        start += 1
-    while end > start and token[end - 1] in _TRAIL_PUNCT:
-        end -= 1
-    return token[:start], token[start:end], token[end:]
-
-
-def _is_all_caps_local(title: str) -> bool:
-    words = [w for w in re.findall(r"[A-Za-z]+", title) if len(w) >= 2]
-    return len(words) >= 3 and all(w.isupper() for w in words)
+from camp_cite.model import FieldProvenance, SourceCard, TitleCasing
 
 
 def _is_uncertain_lowered_subtoken(sub_core: str, rendered_title: str) -> bool:
@@ -294,7 +38,7 @@ def _collect_uncertain_from_core(
     for sub in _HYPHEN_SPLIT.split(core):
         if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
             continue
-        _sl, sub_core, _st = _split_affixes_local(sub)
+        _sl, sub_core, _st = _split_affixes(sub)
         if sub_core not in seen and _is_uncertain_lowered_subtoken(sub_core, rendered_title):
             seen.add(sub_core)
             out.append(sub_core)
@@ -308,7 +52,7 @@ def uncertain_lowercased_title_words(
     title_casing: TitleCasing = "raw",
 ) -> tuple[str, ...]:
     """Return mid-title capitalized tokens lowered from Title Case that may be unlisted proper nouns."""
-    if not title or not rendered_title or _is_all_caps_local(title):
+    if not title or not rendered_title or _is_all_caps_title(title):
         return ()
     if (
         provenance == FieldProvenance.PARSED_REFERENCE
@@ -323,7 +67,7 @@ def uncertain_lowercased_title_words(
     for chunk in _WORD_CHUNK.split(title):
         if not chunk or chunk.isspace():
             continue
-        _lead, core, trail = _split_affixes_local(chunk)
+        _lead, core, trail = _split_affixes(chunk)
         if not is_first and not after_boundary and core:
             _collect_uncertain_from_core(core, rendered_title, seen, uncertain)
         is_first = False
@@ -333,7 +77,7 @@ def uncertain_lowercased_title_words(
 
 def title_casing_advisories(card: SourceCard, rendered_reference_text: str) -> tuple[str, ...]:
     """Return concise student-visible checklist notes when uncertain Title-Case words were lowered."""
-    if not rendered_reference_text or card.source_type in _VERBATIM_ADVISORY_TYPES:
+    if not rendered_reference_text:
         return ()
     clean_title = card.title.strip()
     clean_sub = card.subtitle.strip()

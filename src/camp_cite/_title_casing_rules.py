@@ -1,11 +1,11 @@
-"""Proper-noun, eponym, and scientific letter-designator title-casing protection rules."""
+"""Proper-noun, eponym, common-word, and scientific letter-designator title-casing rules."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Final, Literal
+from typing import Final
 
-from camp_cite._title_casing_advisory import is_common_english_academic_word
+from camp_cite._title_common_words import COMMON_ENGLISH_ACADEMIC_WORDS
 from camp_cite._title_lexicon import (
     EPONYM_PROPER_NOUNS,
     EXTRA_PROPER_NOUN_PHRASES,
@@ -16,14 +16,26 @@ from camp_cite._title_lexicon import (
     VERB_CAPABLE_A_STEMS,
     WORLD_CITY_AND_REGION_PROPER_NOUNS,
 )
-from camp_cite.proper_nouns import geographic_phrase_word_indices, is_geographic_proper_noun
+from camp_cite.proper_nouns import (
+    geographic_phrase_word_indices,
+    index_phrases,
+    is_geographic_proper_noun,
+    phrase_word_indices,
+)
 
-_PartCaseRule = Literal["first", "internal", "connector"]
 _HYPHEN_DASHES: Final[frozenset[str]] = frozenset({"-", "\u2010", "\u2011"})
 _APOSTROPHES: Final[tuple[str, str]] = ("'", "\u2019")
 _POSSESSIVE_S: Final[tuple[str, str]] = ("'s", "\u2019s")
 _OPENING_SINGLE_QUOTES: Final[frozenset[str]] = frozenset({"'", "\u2018"})
 _COORD_CONNECTORS: Final[frozenset[str]] = frozenset({"and", "or", "&", "/"})
+_DESIGNATOR_FOLLOW_WORDS: Final[frozenset[str]] = frozenset(
+    "about after and are as at before between by concerning during for from in into is of on or "
+    "regarding than through to under versus via vs was were with within without &".split()
+)
+_NOUN_PRECEDERS: Final[frozenset[str]] = frozenset(
+    "across among as at between both by each every for from in into of on per that the this "
+    "through under with within".split()
+)
 _BARE_PROPER_CASEFOLD: Final[frozenset[str]] = frozenset(
     word.casefold()
     for word in (
@@ -33,39 +45,229 @@ _BARE_PROPER_CASEFOLD: Final[frozenset[str]] = frozenset(
     )
 )
 _NON_VERB_A_STEMS: Final[frozenset[str]] = SINGLE_LETTER_DESIGNATOR_STEMS - VERB_CAPABLE_A_STEMS
+_EXTRA_PHRASES_BY_KEY, _EXTRA_PHRASE_LENGTHS = index_phrases(EXTRA_PROPER_NOUN_PHRASES)
 
-
-def _normalize_phrase_token(token: str) -> str:
-    return token.replace("\u2019", "'").casefold()
-
-
-def _part_case_rule(part: str) -> _PartCaseRule:
-    if part and part[0].isupper():
-        return "first"
-    if any(ch.isupper() for ch in part):
-        return "internal"
-    return "connector"
-
-
-def _matches_part_case(core: str, rule: _PartCaseRule) -> bool:
-    if rule == "connector":
-        return True
-    if not core:
-        return False
-    if rule == "first":
-        return core[0].isupper()
-    return any(ch.isupper() for ch in core)
-
-
-_EXTRA_PHRASES_BY_KEY: Final[dict[tuple[str, ...], tuple[_PartCaseRule, ...]]] = {
-    tuple(_normalize_phrase_token(part) for part in phrase.split()): tuple(
-        _part_case_rule(part) for part in phrase.split()
-    )
-    for phrase in EXTRA_PROPER_NOUN_PHRASES
-}
-_EXTRA_PHRASE_LENGTHS: Final[tuple[int, ...]] = tuple(
-    sorted({len(phrase) for phrase in _EXTRA_PHRASES_BY_KEY}, reverse=True)
+_POSSESSIVE_COMMON_EXCLUSIONS: Final[frozenset[str]] = (
+    COMMON_ENGLISH_ACADEMIC_WORDS
+    | SINGLE_LETTER_DESIGNATOR_STEMS
+    | frozenset("he here how it let she that there what when where who why".split())
 )
+_COMMON_DERIVATIONAL_SUFFIXES: Final[tuple[str, ...]] = (
+    "isation",
+    "ization",
+    "ising",
+    "izing",
+    "ised",
+    "ized",
+    "tional",
+    "sional",
+    "ology",
+    "ological",
+    "graphy",
+    "graphic",
+    "metry",
+    "metric",
+    "pathy",
+    "scopy",
+    "ectomy",
+    "tomy",
+    "itis",
+    "osis",
+    "aemia",
+    "emia",
+    "genesis",
+    "stasis",
+    "lysis",
+    "protein",
+    "tron",
+    "oma",
+    "cracy",
+    "cratic",
+    "ency",
+    "ancy",
+    "ture",
+    "tion",
+    "sion",
+    "ment",
+    "ness",
+    "able",
+    "ible",
+    "ical",
+    "ically",
+    "iveness",
+    "ativity",
+    "ality",
+    "ility",
+    "osity",
+    "arity",
+    "ship",
+    "hood",
+    "less",
+    "ward",
+    "wards",
+    "ful",
+    "fully",
+    "ingly",
+    "edly",
+    "ative",
+    "itive",
+    "atory",
+    "tory",
+    "ance",
+    "ence",
+    "ious",
+    "eous",
+    "uous",
+    "ous",
+)
+_COMMON_PREFIXES: Final[tuple[str, ...]] = (
+    "archaeo",
+    "archeo",
+    "counter",
+    "electro",
+    "pseudo",
+    "psycho",
+    "techno",
+    "thermo",
+    "cardio",
+    "inter",
+    "intra",
+    "macro",
+    "micro",
+    "multi",
+    "neuro",
+    "paleo",
+    "proto",
+    "quasi",
+    "socio",
+    "super",
+    "trans",
+    "ultra",
+    "under",
+    "cyber",
+    "extra",
+    "hydro",
+    "hyper",
+    "infra",
+    "anti",
+    "auto",
+    "cross",
+    "down",
+    "hemi",
+    "hypo",
+    "mega",
+    "meta",
+    "mini",
+    "mono",
+    "nano",
+    "over",
+    "para",
+    "poly",
+    "post",
+    "self",
+    "semi",
+    "tele",
+    "bio",
+    "dis",
+    "eco",
+    "geo",
+    "mis",
+    "neo",
+    "non",
+    "out",
+    "pre",
+    "pro",
+    "sub",
+    "tri",
+    "uni",
+    "bi",
+    "co",
+    "de",
+    "ex",
+    "il",
+    "im",
+    "in",
+    "ir",
+    "re",
+    "un",
+    "up",
+)
+_INFLECTION_RULES: Final[tuple[tuple[str, str], ...]] = (
+    ("ies", "y"),
+    ("ied", "y"),
+    ("ves", "f"),
+    ("ves", "fe"),
+    ("ing", ""),
+    ("ing", "e"),
+    ("ed", ""),
+    ("ed", "e"),
+    ("es", ""),
+    ("s", ""),
+    ("er", ""),
+    ("er", "e"),
+    ("or", ""),
+    ("or", "e"),
+    ("est", ""),
+    ("est", "e"),
+    ("ly", ""),
+    ("ty", ""),
+    ("ic", ""),
+    ("al", ""),
+    ("ity", ""),
+    ("ity", "e"),
+    ("ist", ""),
+    ("ism", ""),
+    ("ize", ""),
+    ("ise", ""),
+)
+
+
+def _matches_stem_or_inflection(word_low: str) -> bool:
+    if word_low in _POSSESSIVE_COMMON_EXCLUSIONS:
+        return True
+    if len(word_low) >= 6 and word_low.endswith(_COMMON_DERIVATIONAL_SUFFIXES):
+        return True
+    for suffix, repl in _INFLECTION_RULES:
+        if len(word_low) > len(suffix) + 2 and word_low.endswith(suffix):
+            base = word_low[: -len(suffix)] + repl
+            if base in _POSSESSIVE_COMMON_EXCLUSIONS:
+                return True
+            if (
+                len(base) >= 3
+                and base[-1] == base[-2]
+                and base[:-1] in _POSSESSIVE_COMMON_EXCLUSIONS
+            ):
+                return True
+    return False
+
+
+def _is_common_word_stem(word_low: str) -> bool:
+    if _matches_stem_or_inflection(word_low):
+        return True
+    if len(word_low) >= 5 and word_low.endswith("s"):
+        if _matches_stem_or_inflection(word_low[:-1]):
+            return True
+        if word_low.endswith("es") and _matches_stem_or_inflection(word_low[:-2]):
+            return True
+    return False
+
+
+def is_common_english_academic_word(word: str) -> bool:
+    """Return True when ``word`` is a common English or academic word (not an uncertain proper noun)."""
+    low = word.replace("\u2019", "'").casefold()
+    if low.endswith("'s"):
+        low = low[:-2]
+    elif low.endswith("'"):
+        low = low[:-1]
+    if len(low) <= 2 or not low.isalpha():
+        return True
+    if _is_common_word_stem(low):
+        return True
+    for prefix in _COMMON_PREFIXES:
+        if len(low) > len(prefix) + 3 and low.startswith(prefix):
+            if _is_common_word_stem(low[len(prefix) :]):
+                return True
+    return False
 
 
 def _strip_possessive_suffix(core: str) -> tuple[str, bool]:
@@ -136,6 +338,27 @@ def letter_hyphen_sub_indices(
     return protected
 
 
+def _is_verb_capable_a_designator(
+    chunks: list[str],
+    word_pos: list[int],
+    pos_i: int,
+    cur_trail: str,
+    split_affixes: Callable[[str], tuple[str, str, str]],
+) -> bool:
+    prev2_low = ""
+    if pos_i >= 2:
+        _l2, prev2_core, _t2 = split_affixes(chunks[word_pos[pos_i - 2]])
+        prev2_low = prev2_core.casefold()
+        if prev2_low == "to":
+            return False
+    if cur_trail or pos_i == len(word_pos) - 1:
+        return True
+    _ln, next_core, _tn = split_affixes(chunks[word_pos[pos_i + 1]])
+    if next_core.casefold() in _DESIGNATOR_FOLLOW_WORDS or any(ch.isdigit() for ch in next_core):
+        return True
+    return prev2_low in _NOUN_PRECEDERS
+
+
 def _designator_word_indices(
     chunks: list[str],
     word_pos: list[int],
@@ -152,9 +375,8 @@ def _designator_word_indices(
         prev_low = prev_core.casefold()
         if prev_low not in SINGLE_LETTER_DESIGNATOR_STEMS:
             continue
-        if cur_core == "A" and prev_low in VERB_CAPABLE_A_STEMS and pos_i >= 2:
-            _l2, prev2_core, _t2 = split_affixes(chunks[word_pos[pos_i - 2]])
-            if prev2_core.casefold() == "to":
+        if cur_core == "A" and prev_low in VERB_CAPABLE_A_STEMS:
+            if not _is_verb_capable_a_designator(chunks, word_pos, pos_i, cur_trail, split_affixes):
                 continue
         protected.add(cur_idx)
         scan = pos_i + 1
@@ -195,36 +417,6 @@ def _trailing_apostrophe_eponym_indices(
     return protected
 
 
-def _extra_phrase_indices(
-    chunks: list[str],
-    word_pos: list[int],
-    split_affixes: Callable[[str], tuple[str, str, str]],
-) -> set[int]:
-    protected: set[int] = set()
-    for pos_i in range(len(word_pos)):
-        for length in _EXTRA_PHRASE_LENGTHS:
-            if pos_i + length > len(word_pos):
-                continue
-            idxs = word_pos[pos_i : pos_i + length]
-            if any(split_affixes(chunks[idx])[2] for idx in idxs[:-1]):
-                continue
-            cores = [split_affixes(chunks[idx])[1] for idx in idxs]
-            key = tuple(
-                _normalize_phrase_token(
-                    _strip_possessive_suffix(core)[0] if k == length - 1 else core
-                )
-                for k, core in enumerate(cores)
-            )
-            rules = _EXTRA_PHRASES_BY_KEY.get(key)
-            if rules is None:
-                continue
-            if all(_matches_part_case(core, rule) for core, rule in zip(cores, rules, strict=True)):
-                protected.update(
-                    idx for idx, rule in zip(idxs, rules, strict=True) if rule != "connector"
-                )
-    return protected
-
-
 def phrase_indices(
     chunks: list[str],
     split_affixes: Callable[[str], tuple[str, str, str]],
@@ -237,6 +429,11 @@ def phrase_indices(
     if all_caps:
         return protected
     protected |= geographic_phrase_word_indices(chunks, split_affixes)
-    protected |= _extra_phrase_indices(chunks, word_pos, split_affixes)
+    protected |= phrase_word_indices(
+        chunks,
+        split_affixes,
+        phrases_by_key=_EXTRA_PHRASES_BY_KEY,
+        phrase_lengths=_EXTRA_PHRASE_LENGTHS,
+    )
     protected |= _trailing_apostrophe_eponym_indices(chunks, word_pos, split_affixes)
     return protected

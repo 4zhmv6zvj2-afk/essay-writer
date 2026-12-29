@@ -81,6 +81,18 @@ def test_to_sentence_case_reviewer_titles_initial_and_mid_position(raw: str, exp
             "How to schedule a meeting and plan a course",
         ),
         (
+            "Schedule A Meeting",
+            "Schedule a meeting",
+        ),
+        (
+            "Schedule A of the Companies Act",
+            "Schedule A of the companies act",
+        ),
+        (
+            "Schedule A: Transitional Provisions",
+            "Schedule A: Transitional provisions",
+        ),
+        (
             "Study of E-Commerce Platforms",
             "Study of e-commerce platforms",
         ),
@@ -185,6 +197,18 @@ def test_to_sentence_case_possessive_eponyms_and_common_noun_guards(
         (
             "From Westphalia and Versailles to Nuremberg, Maastricht, and Schengen",
             "From Westphalia and Versailles to Nuremberg, Maastricht, and Schengen",
+        ),
+        (
+            "Trade Policy After the Cold War and Great Depression",
+            "Trade policy after the Cold War and Great Depression",
+        ),
+        (
+            "Judicial Review After the Magna Carta and Bretton Woods",
+            "Judicial review after the Magna Carta and Bretton Woods",
+        ),
+        (
+            "Urban Transport in Silicon Valley and Mexico City",
+            "Urban transport in Silicon Valley and Mexico City",
         ),
     ],
 )
@@ -301,11 +325,123 @@ def test_uncertain_lowercased_mid_title_words_emit_student_advisory(style_id: st
         source_id="L1",
         source_type=SourceType.LEGISLATION,
         published_date=PartialDate(year=2024),
-        title="Zargoth Reform Act 2024",
+        title="Schedule A of the Companies Act",
         legal_citation="c. 12",
     )
     legal_res = generate((legal_card,), style_id=style_id)
+    assert "Schedule A of the Companies Act" in legal_res.entries[0].text
     assert not any("Lowercased" in note for note in legal_res.before_you_submit)
+
+    case_card = SourceCard(
+        source_id="C1",
+        source_type=SourceType.CASE_LAW,
+        published_date=PartialDate(year=2024),
+        title="Zargoth v Peloria Authority",
+        legal_citation="[2024] UKSC 5",
+    )
+    case_res = generate((case_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in case_res.before_you_submit)
+
+    software_card = SourceCard(
+        source_id="SW1",
+        source_type=SourceType.SOFTWARE,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2024),
+        title="Zargoth Peloria Studio",
+        version="2.0",
+        url="https://example.org/studio",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+    )
+    software_res = generate((software_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in software_res.before_you_submit)
+
+    social_card = SourceCard(
+        source_id="SM1",
+        source_type=SourceType.SOCIAL_MEDIA,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        handle="@smith",
+        published_date=PartialDate(year=2024, month=5, day=1),
+        title="Update on Zargoth and Peloria today",
+        url="https://example.org/post/1",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+    )
+    social_res = generate((social_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in social_res.before_you_submit)
+
+
+def test_title_casing_advisories_guards_subtitles_all_caps_parsed_and_sentence_mode() -> None:
+    from camp_cite._title_casing_advisory import (
+        title_casing_advisories,
+        uncertain_lowercased_title_words,
+    )
+    from camp_cite.model import FieldProvenance
+
+    sub_card = SourceCard(
+        source_id="SUB1",
+        source_type=SourceType.BOOK,
+        title="Modern Policy",
+        subtitle="Lessons from Zargoth and Peloria",
+    )
+    sub_adv = title_casing_advisories(sub_card, "Modern policy: lessons from zargoth and peloria.")
+    assert len(sub_adv) == 1
+    assert "'Zargoth', 'Peloria'" in sub_adv[0]
+
+    q_card = SourceCard(
+        source_id="Q1",
+        source_type=SourceType.BOOK,
+        title="Why Reform?",
+        subtitle="Evidence from Zargoth",
+    )
+    q_adv = title_casing_advisories(q_card, "Why reform? Evidence from zargoth.")
+    assert len(q_adv) == 1
+    assert "'Zargoth'" in q_adv[0]
+
+    all_caps_card = SourceCard(
+        source_id="AC1",
+        source_type=SourceType.BOOK,
+        title="STUDY OF ZARGOTH AND PELORIA",
+    )
+    assert title_casing_advisories(all_caps_card, "Study of zargoth and peloria.") == ()
+
+    parsed_card = SourceCard(
+        source_id="PR1",
+        source_type=SourceType.BOOK,
+        title="Study of Zargoth",
+        field_provenance={"title": FieldProvenance.PARSED_REFERENCE},
+    )
+    assert title_casing_advisories(parsed_card, "Study of zargoth.") == ()
+    assert (
+        uncertain_lowercased_title_words(
+            "Study of Zargoth",
+            rendered_title="Study of zargoth.",
+            provenance="parsed_reference",
+        )
+        == ()
+    )
+
+    sentence_card = SourceCard(
+        source_id="SC1",
+        source_type=SourceType.BOOK,
+        title="Study of Zargoth",
+        title_casing="sentence",
+    )
+    assert title_casing_advisories(sentence_card, "Study of zargoth.") == ()
+
+    academic_card = SourceCard(
+        source_id="AK1",
+        source_type=SourceType.BOOK,
+        title=(
+            "Study of Failure, Hegemony, Hermeneutics, Pathway, Dashboard, "
+            "Boson, Dystopia, and Guinea"
+        ),
+    )
+    assert (
+        title_casing_advisories(
+            academic_card,
+            "Study of failure, hegemony, hermeneutics, pathway, dashboard, boson, dystopia, and guinea.",
+        )
+        == ()
+    )
 
 
 @pytest.mark.parametrize("style_id", ALL_STYLES)
