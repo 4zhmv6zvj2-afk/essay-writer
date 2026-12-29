@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -22,7 +21,6 @@ from essay_writer.citations.camp_cite_adapter import (
 )
 from essay_writer.citations.cite_open import open_for_citation
 from essay_writer.citations.pdf_io import (
-    MAX_PAGE_IMAGE_PDF_BYTES,
     PdfReadError,
     read_regular_pdf,
 )
@@ -32,6 +30,43 @@ from essay_writer.domain.ir import (
     EvidenceRecord,
 )
 from essay_writer.domain.progress import report_progress
+from essay_writer.engine.add_pdf_fields import (
+    MAX_AUTHOR_CHARS as _MAX_AUTHOR_CHARS,
+)
+from essay_writer.engine.add_pdf_fields import (
+    MAX_META_CHARS as _MAX_META_CHARS,
+)
+from essay_writer.engine.add_pdf_fields import (
+    MAX_SHORT_META_CHARS as _MAX_SHORT_META_CHARS,
+)
+from essay_writer.engine.add_pdf_fields import (
+    MAX_TITLE_CHARS as _MAX_TITLE_CHARS,
+)
+from essay_writer.engine.add_pdf_fields import (
+    MAX_YEAR_CHARS as _MAX_YEAR_CHARS,
+)
+from essay_writer.engine.add_pdf_fields import (
+    build_pdf_evidence_record,
+    normalize_confirmed_pdf_fields,
+)
+from essay_writer.engine.add_pdf_fields import (
+    extract_author_from_filename as _extract_author_from_filename,
+)
+from essay_writer.engine.add_pdf_fields import (
+    extract_doi_from_text as _extract_doi_from_text,
+)
+from essay_writer.engine.add_pdf_fields import (
+    extract_title_from_text as _extract_title_from_text,
+)
+from essay_writer.engine.add_pdf_fields import (
+    extract_year_from_filename as _extract_year_from_filename,
+)
+from essay_writer.engine.add_pdf_fields import (
+    humanize_filename_title as _humanize_filename_title,
+)
+from essay_writer.engine.add_pdf_fields import (
+    sanitize_metadata_text as _sanitize_metadata_text,
+)
 from essay_writer.engine.evidence_verify import (
     check_locator_symlink_chain,
     cite_essay_id_for_target,
@@ -49,14 +84,13 @@ from essay_writer.research.sources import (
     assign_short_ids,
     canonical_doi,
     mint_source_id,
-    parse_calendar_year,
     same_source,
-    valid_doi,
 )
 from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
+    MAX_UPLOAD_FILE_BYTES,
     has_symlink_ancestor,
     is_archived,
     module_code,
@@ -68,61 +102,8 @@ from essay_writer.workspace.system_paths import refuse_system_source_path
 
 _UNSAFE_STEM_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"-{2,}")
-_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_DOI_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]+)")
-_PAGE_NUMBER_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:p{1,2}\.?\s*)?(?:\d{1,5}|[ivxlcdm]{1,8})(?:\s+of\s+\d{1,5})?$",
-    re.IGNORECASE,
-)
-_BOILERPLATE_TITLE_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:please\s+cite|to\s+cite|doi\s*:|https?://|www\.|abstract\b|keywords\b|"
-    r"open\s+access\b|research\s+article\b|original\s+article\b|review\s+article\b|"
-    r"downloaded\b|received\b|accepted\b|published\b|copyright\b|©)",
-    re.IGNORECASE,
-)
-_GENERIC_FILENAME_STEMS: Final[frozenset[str]] = frozenset(
-    {
-        "article",
-        "doc",
-        "document",
-        "download",
-        "draft",
-        "file",
-        "notes",
-        "paper",
-        "pdf",
-        "reading",
-        "scan",
-        "source",
-        "untitled",
-    }
-)
 _MAX_STEM_CHARS: Final[int] = 96
 _ADD_PDF_LOCK_NAME: Final[str] = ".add-pdf.lock"
-_MAX_TITLE_CHARS: Final[int] = 300
-_MAX_AUTHOR_CHARS: Final[int] = 150
-_MAX_META_CHARS: Final[int] = 200
-_MAX_SHORT_META_CHARS: Final[int] = 64
-_MAX_YEAR_CHARS: Final[int] = 32
-
-
-def _sanitize_metadata_text(value: str, *, max_chars: int = _MAX_META_CHARS) -> str:
-    """Strip C0/C1/DEL control chars and Unicode Cf format/BiDi chars, normalize spaces, and cap length."""
-    cleaned_chars: list[str] = []
-    for ch in value:
-        code = ord(ch)
-        if code <= 0x1F or 0x7F <= code <= 0x9F:
-            if ch in ("\t", "\n", "\r"):
-                cleaned_chars.append(" ")
-            continue
-        cat = unicodedata.category(ch)
-        if cat in ("Cc", "Cf"):
-            continue
-        cleaned_chars.append(ch)
-    collapsed = " ".join("".join(cleaned_chars).split()).strip()
-    if len(collapsed) > max_chars:
-        collapsed = collapsed[:max_chars].rstrip()
-    return collapsed
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,120 +389,6 @@ def _resolve_existing_locator_pdf(
     return target, canonical_locator, pdf_sha
 
 
-def _normalize_authors_arg(author: str | Sequence[str] | None) -> tuple[str, ...]:
-    raw_val: object = author
-    if raw_val is None:
-        return ()
-    if isinstance(raw_val, str):
-        raw = _sanitize_metadata_text(raw_val, max_chars=_MAX_AUTHOR_CHARS * 4)
-        if not raw:
-            return ()
-        if ";" in raw:
-            parts = tuple(
-                cleaned
-                for piece in raw.split(";")
-                if (cleaned := _sanitize_metadata_text(piece, max_chars=_MAX_AUTHOR_CHARS))
-            )
-            return parts
-        single = _sanitize_metadata_text(raw, max_chars=_MAX_AUTHOR_CHARS)
-        return (single,) if single else ()
-    if isinstance(raw_val, Sequence) and not isinstance(raw_val, (bytes, bytearray)):
-        out: list[str] = []
-        for item in raw_val:
-            if not isinstance(item, str):
-                raise ValueError("author entries must be strings.")
-            cleaned = _sanitize_metadata_text(item, max_chars=_MAX_AUTHOR_CHARS)
-            if cleaned:
-                out.append(cleaned)
-        return tuple(out)
-    raise ValueError("author must be a string or list of author strings.")
-
-
-def _normalize_year_arg(year: str | int | None) -> str:
-    if year is None:
-        return ""
-    if isinstance(year, bool):
-        raise ValueError("year cannot be a boolean; provide a 4-digit publication year.")
-    if isinstance(year, int):
-        if not (1000 <= year <= 2100):
-            raise ValueError(f"year must be a 4-digit year (1000-2100), got {year}.")
-        return str(year)
-    if isinstance(year, str):
-        cleaned = _sanitize_metadata_text(year, max_chars=_MAX_YEAR_CHARS)
-        if not cleaned:
-            return ""
-        parsed = parse_calendar_year(cleaned)
-        return parsed or cleaned
-    raise ValueError("year must be a 4-digit year string or integer.")
-
-
-def _normalize_optional_text(
-    value: str | None,
-    field_name: str,
-    *,
-    max_chars: int = _MAX_META_CHARS,
-) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be a string.")
-    cleaned = _sanitize_metadata_text(value, max_chars=max_chars)
-    return cleaned or None
-
-
-def _extract_doi_from_text(text: str) -> str | None:
-    head = text[:3000]
-    for match in _DOI_IN_TEXT_RE.finditer(head):
-        candidate = match.group(1).rstrip(".,;:)")
-        validated = valid_doi(candidate)
-        if validated:
-            return validated
-    return None
-
-
-def _extract_title_from_text(text: str) -> str:
-    for raw_line in text.splitlines()[:30]:
-        line = " ".join(raw_line.split()).strip()
-        if len(line) < 4 or len(line) > 220:
-            continue
-        if _PAGE_NUMBER_LINE_RE.fullmatch(line):
-            continue
-        if _BOILERPLATE_TITLE_LINE_RE.match(line):
-            continue
-        alpha_count = sum(1 for ch in line if ch.isalpha())
-        if alpha_count < 4:
-            continue
-        return line
-    return ""
-
-
-def _humanize_filename_title(stem: str) -> str:
-    cleaned = re.sub(r"[-_]+", " ", stem).strip()
-    cleaned = " ".join(cleaned.split())
-    if not cleaned:
-        return "Untitled PDF Source"
-    return cleaned.title()
-
-
-def _extract_author_from_filename(stem: str) -> tuple[str, ...]:
-    tokens = [tok for tok in re.split(r"[-_\s]+", stem) if tok]
-    if not tokens:
-        return ()
-    first = tokens[0]
-    if not first.isalpha() or len(first) < 2:
-        return ()
-    if first.casefold() in _GENERIC_FILENAME_STEMS:
-        return ()
-    if len(tokens) >= 2 and _YEAR_RE.fullmatch(tokens[1]):
-        return (first.capitalize(),)
-    return ()
-
-
-def _extract_year_from_filename(stem: str) -> str:
-    match = _YEAR_RE.search(stem)
-    return match.group(1) if match is not None else ""
-
-
 def _record_identity_dict(rec: EvidenceRecord) -> dict[str, Any]:
     return {
         "title": rec.title,
@@ -569,6 +436,7 @@ def add_verified_pdf_source(
     source_type: str | None = None,
     publisher: str | None = None,
     container_title: str | None = None,
+    extra_fields: Mapping[str, Any] | None = None,
     providers: ResearchProviders | None = None,
     base_dir: Path | None = None,
 ) -> AddPdfResult:
@@ -587,22 +455,20 @@ def add_verified_pdf_source(
     if source_raw and locator_raw:
         raise ValueError("Provide either source_path or locator, not both.")
 
-    supplied_authors = _normalize_authors_arg(author)
-    supplied_year = _normalize_year_arg(year)
-    supplied_title = _normalize_optional_text(title, "title", max_chars=_MAX_TITLE_CHARS)
-    supplied_doi_raw = _normalize_optional_text(doi, "doi", max_chars=_MAX_META_CHARS)
-    supplied_doi = canonical_doi(supplied_doi_raw) or supplied_doi_raw
-    supplied_source_type = _normalize_optional_text(
-        source_type, "source_type", max_chars=_MAX_SHORT_META_CHARS
-    )
-    supplied_publisher = _normalize_optional_text(publisher, "publisher", max_chars=_MAX_META_CHARS)
-    supplied_container = _normalize_optional_text(
-        container_title, "container_title", max_chars=_MAX_META_CHARS
+    confirmed = normalize_confirmed_pdf_fields(
+        author=author,
+        year=year,
+        title=title,
+        doi=doi,
+        source_type=source_type,
+        publisher=publisher,
+        container_title=container_title,
+        extra_fields=extra_fields,
     )
 
     report_progress(1, 4, "Checking PDF file")
 
-    max_bytes = MAX_PAGE_IMAGE_PDF_BYTES
+    max_bytes = MAX_UPLOAD_FILE_BYTES
     copied_new_file = False
     if source_raw is not None:
         target, canonical_locator, pdf_sha, copied_new_file = _stage_external_pdf(
@@ -659,8 +525,8 @@ def add_verified_pdf_source(
             if opened.author
             else ""
         )
-        if supplied_authors:
-            resolved_authors = supplied_authors
+        if confirmed.authors:
+            resolved_authors = confirmed.authors
             author_reliable = True
         elif extracted_author:
             resolved_authors = (extracted_author,)
@@ -676,8 +542,8 @@ def add_verified_pdf_source(
         extracted_year = (
             _sanitize_metadata_text(opened.year, max_chars=_MAX_YEAR_CHARS) if opened.year else ""
         )
-        if supplied_year:
-            resolved_year = supplied_year
+        if confirmed.year:
+            resolved_year = confirmed.year
             year_reliable = True
         elif extracted_year:
             resolved_year = extracted_year
@@ -689,14 +555,14 @@ def add_verified_pdf_source(
             year_reliable = False
 
         raw_title = (
-            supplied_title
+            confirmed.title
             or _extract_title_from_text(opened.text)
             or _humanize_filename_title(stem)
         )
         resolved_title = (
             _sanitize_metadata_text(raw_title, max_chars=_MAX_TITLE_CHARS) or "Untitled PDF Source"
         )
-        raw_doi = supplied_doi or _extract_doi_from_text(opened.text)
+        raw_doi = confirmed.doi or _extract_doi_from_text(opened.text)
         resolved_doi = (
             _sanitize_metadata_text(raw_doi, max_chars=_MAX_META_CHARS) or None if raw_doi else None
         )
@@ -709,19 +575,16 @@ def add_verified_pdf_source(
             opened.article_number or "", max_chars=_MAX_SHORT_META_CHARS
         )
 
-        candidate_record = EvidenceRecord(
-            source_id="S1",  # Placeholder replaced atomically by _mint_next_short_id
-            title=resolved_title,
-            authors=resolved_authors,
-            year=resolved_year,
-            doi=resolved_doi,
-            locator=canonical_locator,
+        candidate_record = build_pdf_evidence_record(
+            confirmed=confirmed,
+            resolved_title=resolved_title,
+            resolved_authors=resolved_authors,
+            resolved_year=resolved_year,
+            resolved_doi=resolved_doi,
+            canonical_locator=canonical_locator,
             printed_pages=clean_printed_pages,
             file_sha256=pdf_sha,
-            journal=supplied_container,
-            publisher=supplied_publisher,
-            source_type=supplied_source_type,
-            article_number=clean_article_number,
+            extracted_article_number=clean_article_number,
         )
 
         report_progress(3, 4, "Checking public source registries")

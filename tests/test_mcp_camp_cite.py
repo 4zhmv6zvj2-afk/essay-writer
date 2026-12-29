@@ -852,7 +852,15 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
             }
         return None
 
-    monkeypatch.setattr(resolvers_mod, "_lookup_json", _fake_lookup_json)
+    def _fake_open_url(url: str, **_kwargs: Any) -> Any:
+        import json as json_mod
+
+        payload = _fake_lookup_json(url)
+        if payload is None:
+            return safe_url_mod.Response(404, {}, b"{}")
+        return safe_url_mod.Response(200, {}, json_mod.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(safe_url_mod, "open_url", _fake_open_url)
 
     # 1. Direct resolver produces a complete SourceCard including authors, title, publisher, place, edition, retraction
     direct_card = _EssayWriterMetadataResolver().resolve_doi("10.1000/book1")
@@ -1198,7 +1206,15 @@ def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
             }
         return None
 
-    monkeypatch.setattr(resolvers_mod, "_lookup_json", _xml_safe_lookup)
+    def _xml_safe_open(url: str, **_kwargs: Any) -> Any:
+        import json as json_mod
+
+        payload = _xml_safe_lookup(url)
+        if payload is None:
+            return safe_url_mod.Response(404, {}, b"{}")
+        return safe_url_mod.Response(200, {}, json_mod.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(safe_url_mod, "open_url", _xml_safe_open)
     out_docx = ws / "camp-cite" / "sanitized.docx"
     res = dispatch_writer_tool(
         "camp_cite",
@@ -1230,14 +1246,14 @@ def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
     setup_workspace(tmp_path, monkeypatch)
 
     handlers = tool_camp_cite_mod._ACTION_HANDLERS
-    assert set(handlers) == {"styles", "generate", "check", "convert"}
+    assert set(handlers) == {"styles", "generate", "check", "convert", "extract_pdf"}
     assert handlers["styles"] is tool_camp_cite_mod._action_styles
     assert handlers["generate"] is tool_camp_cite_mod._action_generate
     assert handlers["check"] is tool_camp_cite_mod._action_check
     assert handlers["convert"] is tool_camp_cite_mod._action_convert
+    assert callable(handlers["extract_pdf"])
     assert all(callable(fn) for fn in handlers.values())
 
-    # Unknown action returns structured unknown-action refusal both directly and via writer dispatch
     for res in (
         tool_camp_cite_mod.handle_camp_cite({"action": "bogus"}),
         dispatch_writer_tool("camp_cite", {"action": "bogus"}),
@@ -1248,7 +1264,8 @@ def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
         assert sc["action"] == "bogus"
         assert sc["error_code"] == "unknown-action"
         assert sc["summary"] == (
-            "Unknown camp_cite action 'bogus'. Use 'styles', 'generate', 'check', or 'convert'."
+            "Unknown camp_cite action 'bogus'. "
+            "Use 'styles', 'generate', 'check', 'convert', or 'extract_pdf'."
         )
 
     # Missing/blank action preserves require_str validation
@@ -1301,6 +1318,26 @@ def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
     assert resolver.resolve_query(title="Some Paper", author="Smith", year=2024) == ()
     assert resolver.lookups_used == 0
     assert resolver.budget_exhausted is False
+
+
+def test_camp_cite_resolver_tags_doi_org_fallback_honestly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", lambda _d: None)
+    monkeypatch.setattr(
+        resolvers_mod,
+        "doi_org_lookup",
+        lambda d: {"doi": d, "url": "https://example.org/resolved-paper"},
+    )
+    card = _EssayWriterMetadataResolver().resolve_doi("10.1000/fallback-only")
+    assert card is not None
+    assert card.url == "https://example.org/resolved-paper"
+    assert card.field_provenance.get("url") == "doi_org"
+    assert card.field_provenance.get("doi") == "doi_org"
+    assert "crossref" not in card.field_provenance.values()
 
 
 def test_camp_cite_generate_ctr13_toggles_and_schema_properties(

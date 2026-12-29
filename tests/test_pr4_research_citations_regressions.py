@@ -381,7 +381,14 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
             return {"message": {"DOI": canonical}}
         return {"values": [{"type": "URL", "data": {"value": "https://example.org/paper"}}]}
 
-    monkeypatch.setattr(resolvers, "_lookup_json", fake_lookup)
+    def fake_open_url(target: str, **_kwargs: Any) -> Any:
+        import json as json_mod
+
+        return resolvers.safe_url.Response(
+            200, {}, json_mod.dumps(fake_lookup(target)).encode("utf-8")
+        )
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", fake_open_url)
     assert resolvers.crossref_doi_lookup(raw_doi) is not None
     assert resolvers.doi_org_lookup(raw_doi) == {
         "doi": canonical,

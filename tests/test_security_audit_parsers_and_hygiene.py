@@ -475,23 +475,20 @@ def test_research_integrity_retractions_downloads_dois_dns_search_and_url(
         "accessed": "2026-01-01",
     }
     monkeypatch.setattr(
-        resolvers,
-        "_lookup_json",
-        lambda url: (
-            {
-                "message": {
-                    "DOI": "10.5555/retracted-full",
-                    "updated-by": [
-                        {
-                            "DOI": "10.5555/retraction-notice",
-                            "type": "retraction",
-                            "source": "retraction-watch",
-                        }
-                    ],
-                }
-            }
+        resolvers.safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            resolvers.safe_url.Response(
+                200,
+                {},
+                (
+                    b'{"message": {"DOI": "10.5555/retracted-full", "updated-by": '
+                    b'[{"DOI": "10.5555/retraction-notice", "type": "retraction", '
+                    b'"source": "retraction-watch"}]}}'
+                ),
+            )
             if urllib.parse.urlparse(url).hostname == "api.crossref.org"
-            else None
+            else resolvers.safe_url.Response(404, {}, b"{}")
         ),
     )
     enriched, _, _ = resolvers.apply_lookup_fields(

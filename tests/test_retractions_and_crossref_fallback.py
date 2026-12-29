@@ -158,7 +158,15 @@ def test_crossref_doi_lookup_catches_retraction_watch_notice_in_lookup_chain(
             return None
         return None
 
-    monkeypatch.setattr(resolvers, "_lookup_json", fake_lookup)
+    def fake_open_url(url: str, **_kwargs: Any) -> Any:
+        import json as json_mod
+
+        payload = fake_lookup(url)
+        if payload is None:
+            return resolvers.safe_url.Response(404, {}, b"{}")
+        return resolvers.safe_url.Response(200, {}, json_mod.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", fake_open_url)
     source = {
         "id": "doi:10.5555/retracted-doi",
         "locator": "uploads/MOD1004AA/paper.pdf",

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.23.x | yes |
-| < 0.23 | no |
+| 0.24.x | yes |
+| < 0.24 | no |
 
 ## Reporting
 

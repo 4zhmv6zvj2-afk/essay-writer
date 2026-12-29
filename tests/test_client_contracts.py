@@ -101,6 +101,7 @@ EXPECTED_TEXT_FIELDS = frozenset(
         "medium",
         "recipient",
         "description",
+        "title_casing",
     }
 )
 SAMPLE_CTR_SECTIONS = {
@@ -160,6 +161,7 @@ def _sample_field_value(field_key: str, kind: str, *, source_type: str = "") -> 
         "issue": "3",
         "pages": "10-20",
         "version": "1.0",
+        "title_casing": "sentence",
     }
     return overrides.get(field_key, f"Sample {field_key.replace('_', ' ')}")
 
@@ -176,7 +178,7 @@ def test_camp_cite_schema_contract_integrity_and_runtime_parity() -> None:
     assert set(contract["styles"]) == {s.style_id for s in camp_cite.list_styles()}
 
     fields = contract["fields"]
-    assert len(fields) == 39
+    assert len(fields) == 40
     assert {k for k, v in fields.items() if v["kind"] == "list"} == EXPECTED_LIST_FIELDS
     assert {k for k, v in fields.items() if v["kind"] == "url"} == EXPECTED_URL_FIELDS
     assert {k for k, v in fields.items() if v["kind"] == "boolean"} == EXPECTED_BOOL_FIELDS
@@ -222,6 +224,17 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
                 assert card.in_text_only is False
             else:
                 assert getattr(card, key), f"{st}.{key} did not populate SourceCard.{key}"
+        assert card.title_casing == "sentence"
+        assert source_card_to_mapping(card)["title_casing"] == "sentence"
+        assert "title_casing" not in source_card_to_mapping(
+            mapping_to_source_card({**payload, "title_casing": "raw"})
+        )
+        assert (
+            source_card_to_mapping(mapping_to_source_card({**payload, "title_casing": "title"}))[
+                "title_casing"
+            ]
+            == "title"
+        )
 
         expected_extra = {"legacy_year": "2024"} if "year" in payload else {}
         assert dict(card.extra) == expected_extra, f"{st} unexpected extra: {dict(card.extra)}"

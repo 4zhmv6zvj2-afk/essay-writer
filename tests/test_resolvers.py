@@ -516,9 +516,13 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
     monkeypatch.setattr(
-        resolvers,
-        "_lookup_json",
-        lambda url: {"message": cr_msg} if "api.crossref.org/works/10.1000" in url else None,
+        resolvers.safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            resolvers.safe_url.Response(200, {}, json.dumps({"message": cr_msg}).encode("utf-8"))
+            if "api.crossref.org/works/10.1000" in url
+            else resolvers.safe_url.Response(404, {}, b"{}")
+        ),
     )
     gathered = {
         "id": "src-1",
@@ -1105,18 +1109,30 @@ def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
 
     # doi_org_lookup skips invalid, userinfo, BiDi, control-char, and secret-bearing URLs.
     monkeypatch.setattr(
-        resolvers,
-        "_lookup_json",
-        lambda _url: {
-            "values": [
-                {"type": "URL", "data": {"value": "javascript:alert(1)"}},
-                {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
-                {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
-                {"type": "URL", "data": {"value": "https://example.org/a?k=oa-secret-token-42"}},
-                {"type": "URL", "data": {"value": "https://example.org/a?e=reader@example.com"}},
-                {"type": "URL", "data": {"value": "https://example.org/clean"}},
-            ]
-        },
+        resolvers.safe_url,
+        "open_url",
+        lambda _url, **_kw: resolvers.safe_url.Response(
+            200,
+            {},
+            json.dumps(
+                {
+                    "values": [
+                        {"type": "URL", "data": {"value": "javascript:alert(1)"}},
+                        {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
+                        {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
+                        {
+                            "type": "URL",
+                            "data": {"value": "https://example.org/a?k=oa-secret-token-42"},
+                        },
+                        {
+                            "type": "URL",
+                            "data": {"value": "https://example.org/a?e=reader@example.com"},
+                        },
+                        {"type": "URL", "data": {"value": "https://example.org/clean"}},
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
     )
     assert resolvers.doi_org_lookup("10.1000/test") == {
         "doi": "10.1000/test",
@@ -1142,3 +1158,56 @@ def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
         "url": "https://europepmc.org/articles/PMC1/pdf/clean.pdf",
         "oa_urls": ["https://europepmc.org/articles/PMC1/pdf/clean.pdf"],
     }
+
+
+def test_crossref_and_doi_org_lookup_enforce_5s_pinning_and_strict_doi_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json as json_mod
+
+    from essay_writer.research import resolvers
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    responses: list[dict[str, Any]] = [
+        {"message": {"DOI": "10.1000/target", "title": ["Exact Match"]}},
+        {"message": {"title": ["Missing DOI"]}},
+        {"message": {"DOI": "not-a-doi", "title": ["Malformed DOI"]}},
+        {"message": {"DOI": "10.1000/other", "title": ["Wrong DOI"]}},
+        {"values": [{"type": "URL", "data": {"value": "https://example.org/landing"}}]},
+    ]
+
+    def _spy_open(url: str, **kwargs: Any) -> Any:
+        calls.append((url, kwargs))
+        body = json_mod.dumps(responses.pop(0)).encode("utf-8")
+        return resolvers.safe_url.Response(200, {}, body)
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _spy_open)
+
+    hit = resolvers.crossref_doi_lookup("10.1000/Target")
+    assert hit is not None and hit["doi"] == "10.1000/target"
+    assert resolvers.crossref_doi_lookup("10.1000/target") is None
+    assert resolvers.crossref_doi_lookup("10.1000/target") is None
+    assert resolvers.crossref_doi_lookup("10.1000/target") is None
+    assert resolvers.doi_org_lookup("10.1000/target") == {
+        "doi": "10.1000/target",
+        "url": "https://example.org/landing",
+    }
+
+    assert len(calls) == 5
+    for url, kw in calls[:4]:
+        assert url == "https://api.crossref.org/works/10.1000%2Ftarget"
+        assert kw["timeout"] == 5.0
+        assert kw["deadline_seconds"] == 5.0
+        assert kw["max_attempts"] == 1
+        assert kw["allowed_hosts"] == frozenset({"api.crossref.org"})
+
+    doi_url, doi_kw = calls[4]
+    assert doi_url == "https://doi.org/api/handles/10.1000/target"
+    assert doi_kw["timeout"] == 5.0
+    assert doi_kw["deadline_seconds"] == 5.0
+    assert doi_kw["max_attempts"] == 1
+    assert doi_kw["allowed_hosts"] == frozenset({"doi.org"})
