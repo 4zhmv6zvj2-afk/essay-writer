@@ -102,7 +102,12 @@ def _prepare_clean_home(
     return cache_dir
 
 
-def _seed_reviewed_essay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+def _seed_reviewed_essay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    referencing_style: str = "harvard_ctr",
+) -> str:
     setup_workspace(tmp_path, monkeypatch)
     created = handle_project({"action": "create", "module": "MOD2020"})
     assert not created.is_error and created.structured_content is not None
@@ -127,6 +132,7 @@ def _seed_reviewed_essay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str
             "max_words": 400,
             "target_words": 80,
             "gather_floor": 1,
+            "referencing_style": referencing_style,
             "required_headings": ["Introduction"],
             "rubric_criteria": [
                 {
@@ -234,6 +240,15 @@ def test_camp_cite_generate_autofetches_verified_binary_in_clean_home(
     assert second.is_error is False, second
     assert second.structured_content is not None
     assert second.structured_content["ok"] is True
+    assert len(fetch_urls) == 1
+
+    third = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_au", "sources": [_SAMPLE_BOOK]},
+    )
+    assert third.is_error is False, third
+    assert third.structured_content is not None
+    assert third.structured_content["ok"] is True
     assert len(fetch_urls) == 1
 
 
@@ -696,7 +711,7 @@ def test_staged_commit_section_autofetches_without_losing_pending_tx_or_duplicat
     assert len(fetches) == 1
 
 
-def test_harvard_au_and_styles_succeed_offline_without_autofetch(
+def test_styles_succeed_offline_and_harvard_au_follows_lean_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
@@ -704,19 +719,44 @@ def test_harvard_au_and_styles_succeed_offline_without_autofetch(
 
     def _forbid_download(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         downloads.append(1)
-        raise AssertionError("styles and harvard_au must not trigger camp-cite-cli auto-download")
+        raise AssertionError("auto-download must not run for styles or when disabled")
 
-    monkeypatch.setattr(camp_cite_bin, "ensure_camp_cite_cli", _forbid_download)
+    with monkeypatch.context() as mp:
+        mp.setattr(camp_cite_bin, "ensure_camp_cite_cli", _forbid_download)
+        styles_res = dispatch_writer_tool("camp_cite", {"action": "styles"})
+        assert styles_res.is_error is False
+        assert downloads == []
 
-    styles_res = dispatch_writer_tool("camp_cite", {"action": "styles"})
-    assert styles_res.is_error is False
+        mp.setenv("CAMP_CITE_NO_AUTO_DOWNLOAD", "1")
+        au_disabled = dispatch_writer_tool(
+            "camp_cite",
+            {"action": "generate", "style_id": "harvard_au", "sources": [_SAMPLE_BOOK]},
+        )
+        assert downloads == []
+        assert au_disabled.is_error is True and au_disabled.structured_content is not None
+        sc_disabled = au_disabled.structured_content
+        assert sc_disabled["error_code"] == "camp-cite-cli-unavailable"
+        assert "something unexpected happened" not in sc_disabled["summary"].lower()
+        assert sc_disabled["data"]["reason"] == "auto_download_disabled"
+        assert sc_disabled["data"]["auto_download_attempted"] is False
 
-    au_res = dispatch_writer_tool(
+    reset_autofetch_state()
+
+    def _offline_opener(url: str, max_bytes: int, timeout: float) -> Any:
+        del url, max_bytes, timeout
+        raise urllib.error.URLError("offline: network unreachable")
+
+    monkeypatch.setattr(camp_cite_bin, "_default_opener", _offline_opener)
+    au_offline = dispatch_writer_tool(
         "camp_cite",
         {"action": "generate", "style_id": "harvard_au", "sources": [_SAMPLE_BOOK]},
     )
-    assert au_res.is_error is False
-    assert downloads == []
+    assert au_offline.is_error is True and au_offline.structured_content is not None
+    sc_offline = au_offline.structured_content
+    assert sc_offline["error_code"] == "camp-cite-cli-unavailable"
+    assert "something unexpected happened" not in sc_offline["summary"].lower()
+    assert sc_offline["data"]["reason"] == "download_failed"
+    assert sc_offline["data"]["auto_download_attempted"] is True
 
 
 def test_resolvers_off_blocks_auto_download_and_refuses_cleanly(
@@ -832,36 +872,22 @@ def test_unsupported_platform_surfaces_early_warning_in_styles_and_intake(
     assert not created.is_error and created.structured_content is not None
     essay_id = str(created.structured_content["essay_id"])
 
-    saved_ctr = handle_intake(
-        {
-            "action": "save_contract",
-            "essay_id": essay_id,
-            "question": "How does transit shape urban mobility?",
-            "genre": "essay",
-            "min_words": 500,
-            "max_words": 1500,
-            "target_words": 1000,
-            "referencing_style": "harvard_ctr",
-        }
-    )
-    assert saved_ctr.is_error is False and saved_ctr.structured_content is not None
-    assert "Intel Mac" in saved_ctr.structured_content["summary"]
-    assert "Intel Mac" in saved_ctr.structured_content["data"]["platform_warning"]
-
-    saved_au = handle_intake(
-        {
-            "action": "save_contract",
-            "essay_id": essay_id,
-            "question": "How does transit shape urban mobility?",
-            "genre": "essay",
-            "min_words": 500,
-            "max_words": 1500,
-            "target_words": 1000,
-            "referencing_style": "harvard_au",
-        }
-    )
-    assert saved_au.is_error is False and saved_au.structured_content is not None
-    assert "platform_warning" not in saved_au.structured_content["data"]
+    for style_id in ("harvard_ctr", "harvard_au", "apa7"):
+        saved = handle_intake(
+            {
+                "action": "save_contract",
+                "essay_id": essay_id,
+                "question": "How does transit shape urban mobility?",
+                "genre": "essay",
+                "min_words": 500,
+                "max_words": 1500,
+                "target_words": 1000,
+                "referencing_style": style_id,
+            }
+        )
+        assert saved.is_error is False and saved.structured_content is not None, style_id
+        assert "Intel Mac" in saved.structured_content["summary"], style_id
+        assert "Intel Mac" in saved.structured_content["data"]["platform_warning"], style_id
 
 
 def test_supported_platform_omits_early_warning_in_styles_and_intake(
@@ -879,21 +905,22 @@ def test_supported_platform_omits_early_warning_in_styles_and_intake(
     assert not created.is_error and created.structured_content is not None
     essay_id = str(created.structured_content["essay_id"])
 
-    saved_ctr = handle_intake(
-        {
-            "action": "save_contract",
-            "essay_id": essay_id,
-            "question": "How does transit shape urban mobility?",
-            "genre": "essay",
-            "min_words": 500,
-            "max_words": 1500,
-            "target_words": 1000,
-            "referencing_style": "harvard_ctr",
-        }
-    )
-    assert saved_ctr.is_error is False and saved_ctr.structured_content is not None
-    assert "platform_warning" not in saved_ctr.structured_content["data"]
-    assert "Note:" not in saved_ctr.structured_content["summary"]
+    for style_id in ("harvard_ctr", "harvard_au", "apa7"):
+        saved = handle_intake(
+            {
+                "action": "save_contract",
+                "essay_id": essay_id,
+                "question": "How does transit shape urban mobility?",
+                "genre": "essay",
+                "min_words": 500,
+                "max_words": 1500,
+                "target_words": 1000,
+                "referencing_style": style_id,
+            }
+        )
+        assert saved.is_error is False and saved.structured_content is not None, style_id
+        assert "platform_warning" not in saved.structured_content["data"], style_id
+        assert "Note:" not in saved.structured_content["summary"], style_id
 
 
 @pytest.mark.parametrize(
@@ -965,10 +992,13 @@ def test_unsupported_platform_local_override_requires_allow_unpinned_and_enforce
     assert refused_link.structured_content["data"]["reason"] == "symlink_refused"
 
 
+@pytest.mark.parametrize("referencing_style", ["harvard_ctr", "harvard_au", "apa7"])
 def test_acknowledge_word_count_preflights_without_mutating_when_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    referencing_style: str,
 ) -> None:
-    essay_id = _seed_reviewed_essay(tmp_path, monkeypatch)
+    essay_id = _seed_reviewed_essay(tmp_path, monkeypatch, referencing_style=referencing_style)
     store = SequenceStore(essay_id, read_only=True)
     manuscript = store.load_latest_manuscript()
     assert manuscript is not None

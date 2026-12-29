@@ -19,7 +19,7 @@ from essay_writer.research import safe_url
 CAMP_CITE_UNAVAILABLE_CODE: Final[str] = "camp-cite-cli-unavailable"
 ENV_NO_AUTO_DOWNLOAD: Final[str] = "CAMP_CITE_NO_AUTO_DOWNLOAD"
 _DISABLED_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
-LEAN_BACKED_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
+LEAN_BACKED_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "harvard_au", "apa7"})
 
 DEFAULT_UNAVAILABLE_NEXT_STEP: Final[str] = (
     "Connect to the internet and try again so Essay Writer can download and verify "
