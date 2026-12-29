@@ -21,10 +21,7 @@ from essay_ui import (
     build_activity_view,
     build_sources_view,
 )
-from essay_writer.citations.camp_cite_adapter import (
-    format_reference_for_style,
-    style_display_name,
-)
+from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.decisions import audit_cache
 from essay_writer.decisions import provenance_summary as ps
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
@@ -57,6 +54,7 @@ from essay_writer.engine.ui_delete_archived import (
     compute_archived_trash_plan,
     desktop_trash_supported,
 )
+from essay_writer.engine.ui_sources_casing import format_sources_with_advisories
 from essay_writer.engine.ui_sources_scrub import (
     scrub_claim_graph_dict,
     scrub_contract_dict,
@@ -64,6 +62,7 @@ from essay_writer.engine.ui_sources_scrub import (
     scrub_manuscript_dict,
     scrub_project_options,
     scrub_string_map,
+    scrub_title_casing_advisories_map,
     scrub_ui_text,
 )
 from essay_writer.engine.ui_sources_scrub import (
@@ -110,25 +109,6 @@ class SourcesViewState:
     phase: str
     source_count: int
     project_count: int
-
-
-def _format_sources_references(
-    evidence: EvidenceCatalog | None,
-    referencing_style: str,
-) -> dict[str, str]:
-    if evidence is None:
-        return {}
-    formatted: dict[str, str] = {}
-    for rec in evidence.records:
-        try:
-            text, _runs = format_reference_for_style(
-                rec.to_dict(),
-                referencing_style=referencing_style,
-            )
-            formatted[rec.source_id] = text.strip()
-        except (ValueError, TypeError, KeyError, AttributeError):
-            formatted[rec.source_id] = ""
-    return formatted
 
 
 def _count_cited_sources(manuscript: ManuscriptIR) -> int:
@@ -694,7 +674,9 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if evidence is not None and len(evidence.records) > MAX_UI_SOURCES
         else evidence
     )
-    formatted_refs = _format_sources_references(capped_evidence, raw_style)
+    formatted_refs, raw_title_advisories = format_sources_with_advisories(
+        capped_evidence, raw_style
+    )
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     pdf_page_index_maps, pdf_total_pages = load_verified_pdf_ui_page_maps(
         seq_id,
@@ -769,6 +751,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         decision_verdicts_by_id=decision_verdicts,
         ui_language=ui_lang,
         ai_use_declaration=ai_use_declaration,
+        title_casing_advisories_by_id=scrub_title_casing_advisories_map(raw_title_advisories),
     )
     decision_checks_dict = _build_decision_checks_dict(
         raw_check_details,

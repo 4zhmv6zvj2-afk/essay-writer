@@ -45,6 +45,7 @@ from camp_cite.styles.harvard_ctr import (
     sort_name,
 )
 from camp_cite.styles.harvard_ctr import style_reference_line as _style_harvard_reference_line
+from essay_writer.citations.record_mapping import evidence_record_to_mapping
 from essay_writer.citations.writer_markers import MarkerSpan, marker_ids
 from essay_writer.domain.ir import (
     DEFAULT_REFERENCING_STYLE,
@@ -304,105 +305,7 @@ def source_mapping_to_card(
 
 def evidence_record_to_source_card(record: EvidenceRecord) -> SourceCard:
     """Convert an ``EvidenceRecord`` cleanly into a universal ``camp_cite.SourceCard``."""
-    mapping: dict[str, Any] = {
-        "source_id": record.source_id,
-        "title": record.title,
-        "authors": list(record.authors),
-        "year": record.year,
-    }
-    if record.editors:
-        mapping["editors"] = list(record.editors)
-    if record.translators:
-        mapping["translators"] = list(record.translators)
-    if record.other_contributors:
-        mapping["other_contributors"] = [
-            {"name": name, "role": role} for name, role in record.other_contributors
-        ]
-    if record.published_date:
-        mapping["published_date"] = record.published_date
-    if record.journal:
-        mapping["container"] = record.journal
-    if record.container_title_short:
-        mapping["container_title_short"] = record.container_title_short
-    if record.subtitle:
-        mapping["subtitle"] = record.subtitle
-    if record.short_title:
-        mapping["short_title"] = record.short_title
-    if record.volume:
-        mapping["volume"] = record.volume
-    if record.issue:
-        mapping["issue"] = record.issue
-    if record.pages:
-        mapping["pages"] = record.pages
-    if record.article_number:
-        mapping["article_number"] = record.article_number
-    if record.edition:
-        mapping["edition"] = record.edition
-    if record.publisher:
-        mapping["publisher"] = record.publisher
-    if record.place:
-        mapping["place"] = record.place
-    if record.institution:
-        mapping["institution"] = record.institution
-    if record.genre:
-        mapping["genre"] = record.genre
-    if record.report_number:
-        mapping["report_number"] = record.report_number
-    if record.organisation_abbreviation:
-        mapping["organisation_abbreviation"] = record.organisation_abbreviation
-    if record.is_dynamic_web:
-        mapping["is_dynamic_web"] = True
-    if record.doi:
-        mapping["doi"] = record.doi
-    if record.url:
-        mapping["url"] = record.url
-    if record.accessed:
-        mapping["accessed"] = record.accessed
-    if record.source_type:
-        mapping["source_type"] = record.source_type
-    if record.isbn:
-        mapping["isbn"] = record.isbn
-    if record.issn:
-        mapping["issn"] = record.issn
-    if record.pmid:
-        mapping["pmid"] = record.pmid
-    if record.arxiv_id:
-        mapping["arxiv_id"] = record.arxiv_id
-    if record.version:
-        mapping["version"] = record.version
-    if record.archive:
-        mapping["archive"] = record.archive
-    if record.archive_id:
-        mapping["archive_id"] = record.archive_id
-    if record.conference_name:
-        mapping["conference_name"] = record.conference_name
-    if record.conference_location:
-        mapping["conference_location"] = record.conference_location
-    if record.conference_date:
-        mapping["conference_date"] = record.conference_date
-    if record.original_date:
-        mapping["original_date"] = record.original_date
-    if record.original_title:
-        mapping["original_title"] = record.original_title
-    if record.handle:
-        mapping["handle"] = record.handle
-    if record.descriptors:
-        mapping["descriptors"] = list(record.descriptors)
-    if record.translated_title:
-        mapping["translated_title"] = record.translated_title
-    if record.part_label:
-        mapping["part_label"] = record.part_label
-    if record.jurisdiction:
-        mapping["jurisdiction"] = record.jurisdiction
-    if record.legal_citation:
-        mapping["legal_citation"] = record.legal_citation
-    if record.court:
-        mapping["court"] = record.court
-    if record.locator:
-        mapping["locator"] = record.locator
-    if record.retracted:
-        mapping["retracted"] = True
-    return source_mapping_to_card(mapping, source_id=record.source_id)
+    return source_mapping_to_card(evidence_record_to_mapping(record), source_id=record.source_id)
 
 
 def marker_span_to_cluster(

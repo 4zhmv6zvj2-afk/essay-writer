@@ -243,6 +243,8 @@ function makeFixtures() {
         printed_pages: ["12"],
         pdf_page_index_map: { "12": 1 },
         pdf_total_pages: 1,
+        title_casing: "raw",
+        title_casing_advisories: [],
       },
       {
         source_id: "S2",
@@ -282,6 +284,8 @@ function makeFixtures() {
         printed_pages: ["45"],
         pdf_page_index_map: {},
         pdf_total_pages: null,
+        title_casing: "raw",
+        title_casing_advisories: [],
       },
     ],
     activity: {

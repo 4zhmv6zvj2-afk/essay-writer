@@ -38,6 +38,10 @@ def test_reexport_identity_on_domain_ir() -> None:
         "content_sha256",
         "is_valid_source_id",
         "normalize_referencing_style",
+        "normalize_title_casing",
+        "TitleCasing",
+        "VALID_TITLE_CASINGS",
+        "DEFAULT_TITLE_CASING",
         "WordBand",
     )
     for name in shared_names:
@@ -243,3 +247,73 @@ def test_normalize_field_values_mapping_sequence_and_errors() -> None:
         prim.normalize_field_values("a=1")
     with pytest.raises(TypeError, match="pair of strings"):
         prim.normalize_field_values([("only_one",)])
+
+
+def test_title_casing_normalization_and_evidence_record_hash_preservation() -> None:
+    assert prim.DEFAULT_TITLE_CASING == "raw"
+    assert prim.VALID_TITLE_CASINGS == frozenset({"raw", "sentence", "title"})
+    assert prim.normalize_title_casing(None) == "raw"
+    assert prim.normalize_title_casing("") == "raw"
+    assert prim.normalize_title_casing("   ") == "raw"
+    assert prim.normalize_title_casing("raw") == "raw"
+    assert prim.normalize_title_casing(" sentence ") == "sentence"
+    assert prim.normalize_title_casing("title") == "title"
+    with pytest.raises(ValueError, match="title_casing"):
+        prim.normalize_title_casing("upper")
+    with pytest.raises(TypeError, match="title_casing"):
+        prim.normalize_title_casing(123)
+
+    legacy_dict = {
+        "source_id": "S1",
+        "title": "The African Union and Climate Policy",
+        "authors": ["Smith, J."],
+        "year": "2024",
+        "doi": None,
+        "locator": "",
+        "printed_pages": [],
+        "quotes": [],
+        "key_findings": [],
+        "retracted": False,
+        "file_sha256": "",
+        "journal": "African Affairs",
+        "volume": None,
+        "issue": None,
+        "pages": None,
+        "publisher": None,
+        "place": None,
+        "edition": None,
+        "url": None,
+        "accessed": None,
+        "source_type": "journal_article",
+    }
+    legacy_hash = prim.content_sha256({"records": [legacy_dict]})
+    legacy_catalog = ir.EvidenceCatalog.from_dict(
+        {"records": [legacy_dict], "catalog_sha256": legacy_hash}
+    )
+    rec = legacy_catalog.by_id("S1")
+    assert rec.title_casing == "raw"
+    assert "title_casing" not in rec.to_dict()
+    assert legacy_catalog.catalog_sha256 == legacy_hash
+
+    blank_rec = ir.EvidenceRecord.from_dict({**legacy_dict, "title_casing": "   "})
+    assert blank_rec.title_casing == "raw"
+    assert "title_casing" not in blank_rec.to_dict()
+
+    none_rec = ir.EvidenceRecord.from_dict({**legacy_dict, "title_casing": None})
+    assert none_rec.title_casing == "raw"
+
+    sentence_rec = ir.EvidenceRecord.from_dict({**legacy_dict, "title_casing": "sentence"})
+    assert sentence_rec.title_casing == "sentence"
+    assert sentence_rec.to_dict()["title_casing"] == "sentence"
+    sentence_catalog = ir.EvidenceCatalog(records=(sentence_rec,))
+    assert sentence_catalog.catalog_sha256 != legacy_hash
+    assert (
+        ir.EvidenceCatalog.from_dict(sentence_catalog.to_dict()).by_id("S1").title_casing
+        == "sentence"
+    )
+
+    title_rec = ir.EvidenceRecord.from_dict({**legacy_dict, "title_casing": "title"})
+    assert title_rec.to_dict()["title_casing"] == "title"
+
+    with pytest.raises(ValueError, match="title_casing"):
+        ir.EvidenceRecord.from_dict({**legacy_dict, "title_casing": "upper"})

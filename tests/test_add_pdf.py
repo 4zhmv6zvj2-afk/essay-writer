@@ -931,6 +931,82 @@ def test_store_append_evidence_record_atomic_contract(
     assert store.is_draft_approved_for_compile(appended.ir_sha256) is False
 
 
+def test_merge_evidence_record_preserves_and_updates_title_casing() -> None:
+    from essay_writer.store.evidence_merge import merge_evidence_record
+
+    sha_a = hashlib.sha256(b"paper-a").hexdigest()
+    sha_b = hashlib.sha256(b"paper-b").hexdigest()
+    existing = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        doi="10.1000/au.2024",
+        locator="sources/au.pdf",
+        file_sha256=sha_a,
+        title_casing="sentence",
+    )
+    catalog = EvidenceCatalog(records=(existing,))
+
+    same_raw = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        doi="10.1000/au.2024",
+        locator="sources/au.pdf",
+        file_sha256=sha_a,
+    )
+    plan_preserve = merge_evidence_record(catalog, same_raw)
+    assert plan_preserve.duplicate is True
+    assert plan_preserve.mutated is False
+    assert plan_preserve.record.title_casing == "sentence"
+
+    same_raw_new_pages = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        doi="10.1000/au.2024",
+        locator="sources/au.pdf",
+        file_sha256=sha_a,
+        printed_pages=("1", "2"),
+    )
+    plan_pages = merge_evidence_record(catalog, same_raw_new_pages)
+    assert plan_pages.mutated is True
+    assert plan_pages.record.title_casing == "sentence"
+    assert plan_pages.record.printed_pages == ("1", "2")
+
+    explicit_title_diff_sha = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        doi="10.1000/au.2024",
+        locator="sources/other.pdf",
+        file_sha256=sha_b,
+        title_casing="title",
+    )
+    plan_update = merge_evidence_record(
+        catalog,
+        explicit_title_diff_sha,
+        same_source_fn=lambda a, b: bool(a.doi and a.doi == b.doi),
+    )
+    assert plan_update.duplicate is False
+    assert plan_update.mutated is True
+    assert plan_update.record.title_casing == "title"
+    assert plan_update.record.file_sha256 == sha_a
+
+    plan_same_explicit = merge_evidence_record(
+        plan_update.catalog,
+        explicit_title_diff_sha,
+        same_source_fn=lambda a, b: bool(a.doi and a.doi == b.doi),
+    )
+    assert plan_same_explicit.duplicate is True
+    assert plan_same_explicit.mutated is False
+    assert plan_same_explicit.record.title_casing == "title"
+
+
 # ---------------------------------------------------------------------------
 # 5. Rematch Security & Edge-Case Regressions
 # ---------------------------------------------------------------------------

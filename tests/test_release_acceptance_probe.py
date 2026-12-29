@@ -487,3 +487,10 @@ def test_workflows_and_threat_model_wire_shared_wheel_smoke_and_hardened_release
     s8_block = threat_text.split("### S8 ", 1)[1].split("## Global invariants", 1)[0]
     assert "`tools/release_acceptance.py`" in s8_block
     assert "`ui/sources/browser_test.mjs`" in s8_block
+
+
+def test_expected_wheel_writer_tools_matches_live_specs() -> None:
+    from essay_writer.mcp.schemas import ALL_WRITER_TOOL_NAMES
+
+    acceptance = _load_release_acceptance()
+    assert acceptance.EXPECTED_WHEEL_WRITER_TOOLS == list(ALL_WRITER_TOOL_NAMES)

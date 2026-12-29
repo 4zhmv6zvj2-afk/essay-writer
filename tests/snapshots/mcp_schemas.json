@@ -205,6 +205,44 @@
       ]
     },
     {
+      "name": "essay_ui_source_set_title_casing",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "title_casing": {
+          "enum": [
+            "raw",
+            "sentence",
+            "title"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "essay_id",
+        "source_id",
+        "title_casing"
+      ],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
       "name": "essay_ui_sources_state",
       "output_properties": [
         "action",

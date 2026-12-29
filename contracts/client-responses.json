@@ -227,7 +227,12 @@
           "type": "object",
           "additionalProperties": { "type": "integer" }
         },
-        "pdf_total_pages": { "type": ["integer", "null"] }
+        "pdf_total_pages": { "type": ["integer", "null"] },
+        "title_casing": { "type": "string", "enum": ["raw", "sentence", "title"] },
+        "title_casing_advisories": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
       },
       "required": [
         "source_id",
@@ -524,6 +529,64 @@
         "pdf_total_pages": { "type": ["integer", "null"] }
       },
       "required": ["source_id", "formatted", "page", "title", "summary", "excerpt"],
+      "additionalProperties": true
+    },
+    "SourcesStatePayload": {
+      "type": "object",
+      "properties": {
+        "schema_version": { "type": "integer" },
+        "ui_language": { "type": "string" },
+        "active_essay_id": { "type": ["string", "null"] },
+        "essay_title": { "type": "string" },
+        "essay_question": { "type": "string" },
+        "phase": { "type": "string" },
+        "referencing_style": { "type": "string" },
+        "referencing_style_label": { "type": "string" },
+        "read_only": { "type": "boolean" },
+        "review_passed": { "type": ["boolean", "null"] },
+        "review_is_current": { "type": "boolean" },
+        "projects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiProjectOption" }
+        },
+        "counts": { "$ref": "#/$defs/SourcesCounts" },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SourceAuditItem" }
+        },
+        "empty_reason": { "type": ["string", "null"] },
+        "manuscript_revision": { "type": ["integer", "null"] },
+        "manuscript_sha_short": { "type": "string" },
+        "review_sha_short": { "type": "string" },
+        "decision_ai_audit": {
+          "anyOf": [
+            { "$ref": "#/$defs/DecisionAuditSummary" },
+            { "type": "null" }
+          ]
+        },
+        "activity": { "type": ["object", "null"] },
+        "can_trash_archived": { "type": "boolean" },
+        "trash_scope": { "type": "string" },
+        "trash_state_sha256": { "type": "string" },
+        "ai_use_declaration": { "type": ["object", "null"] }
+      },
+      "required": [
+        "schema_version",
+        "ui_language",
+        "active_essay_id",
+        "essay_title",
+        "essay_question",
+        "phase",
+        "referencing_style",
+        "referencing_style_label",
+        "read_only",
+        "review_passed",
+        "review_is_current",
+        "projects",
+        "counts",
+        "sources",
+        "empty_reason"
+      ],
       "additionalProperties": true
     },
     "DraftSentenceNote": {
@@ -1340,62 +1403,11 @@
     },
     "essay_ui_sources_state:state": {
       "x-envelope": "data",
-      "type": "object",
-      "properties": {
-        "schema_version": { "type": "integer" },
-        "ui_language": { "type": "string" },
-        "active_essay_id": { "type": ["string", "null"] },
-        "essay_title": { "type": "string" },
-        "essay_question": { "type": "string" },
-        "phase": { "type": "string" },
-        "referencing_style": { "type": "string" },
-        "referencing_style_label": { "type": "string" },
-        "read_only": { "type": "boolean" },
-        "review_passed": { "type": ["boolean", "null"] },
-        "review_is_current": { "type": "boolean" },
-        "projects": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/UiProjectOption" }
-        },
-        "counts": { "$ref": "#/$defs/SourcesCounts" },
-        "sources": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/SourceAuditItem" }
-        },
-        "empty_reason": { "type": ["string", "null"] },
-        "manuscript_revision": { "type": ["integer", "null"] },
-        "manuscript_sha_short": { "type": "string" },
-        "review_sha_short": { "type": "string" },
-        "decision_ai_audit": {
-          "anyOf": [
-            { "$ref": "#/$defs/DecisionAuditSummary" },
-            { "type": "null" }
-          ]
-        },
-        "activity": { "type": ["object", "null"] },
-        "can_trash_archived": { "type": "boolean" },
-        "trash_scope": { "type": "string" },
-        "trash_state_sha256": { "type": "string" },
-        "ai_use_declaration": { "type": ["object", "null"] }
-      },
-      "required": [
-        "schema_version",
-        "ui_language",
-        "active_essay_id",
-        "essay_title",
-        "essay_question",
-        "phase",
-        "referencing_style",
-        "referencing_style_label",
-        "read_only",
-        "review_passed",
-        "review_is_current",
-        "projects",
-        "counts",
-        "sources",
-        "empty_reason"
-      ],
-      "additionalProperties": true
+      "$ref": "#/$defs/SourcesStatePayload"
+    },
+    "essay_ui_source_set_title_casing:set_title_casing": {
+      "x-envelope": "data",
+      "$ref": "#/$defs/SourcesStatePayload"
     },
     "essay_ui_draft_state:load": {
       "x-envelope": "data",

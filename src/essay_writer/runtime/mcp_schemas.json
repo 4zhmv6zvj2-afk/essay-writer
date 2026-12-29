@@ -1353,6 +1353,58 @@
       }
     },
     {
+      "name": "essay_ui_source_set_title_casing",
+      "title": "Set Source Title Casing",
+      "description": "Update how a single saved source title is cased ('raw', 'sentence', or 'title') and return the refreshed Sources & Citations state.",
+      "annotations": {
+        "title": "Set Source Title Casing",
+        "read_only_hint": false,
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "essay_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Essay version ID containing the source to update."
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "^S[1-9][0-9]*$",
+            "description": "Source ID (such as S1) whose title casing setting should be updated."
+          },
+          "title_casing": {
+            "type": "string",
+            "enum": [
+              "raw",
+              "sentence",
+              "title"
+            ],
+            "description": "Title casing mode: 'raw' (default automatic casing with advisories), 'sentence' (keep title as written and clear advisories), or 'title' (disable automatic sentence-case preservation while keeping advisories)."
+          }
+        },
+        "required": [
+          "essay_id",
+          "source_id",
+          "title_casing"
+        ],
+        "additionalProperties": false
+      },
+      "meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
       "name": "essay_ui_writing_sheet",
       "title": "Writing Sheet",
       "description": "Load, save, autosave, or skip the guided Writing Sheet companion view.",

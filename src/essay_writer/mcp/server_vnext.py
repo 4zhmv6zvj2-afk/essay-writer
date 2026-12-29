@@ -93,7 +93,7 @@ from essay_writer.mcp.tool_ui_draft import (
     handle_ui_draft_save_section,
     handle_ui_draft_state,
 )
-from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
+from essay_writer.mcp.tool_ui_sources import dispatch_ui_sources_tool
 from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.mcp.tx_fallback import (
@@ -217,8 +217,8 @@ def _dispatch_writer_tool_inner(
             )
         if name == "camp_cite":
             return handle_camp_cite(args)
-        if name == "essay_ui_sources_state":
-            return handle_ui_sources_state(args)
+        if (ui_sources_res := dispatch_ui_sources_tool(name, args)) is not None:
+            return ui_sources_res
         if name == "essay_ui_writing_sheet":
             return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
         if name == "essay_ui_draft_state":

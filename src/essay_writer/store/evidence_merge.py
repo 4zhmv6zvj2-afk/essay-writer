@@ -67,6 +67,71 @@ def _find_matching_record_index(
     return None
 
 
+def _can_update_file_binding(existing: EvidenceRecord, record: EvidenceRecord) -> bool:
+    same_locator = bool(
+        existing.locator.strip()
+        and record.locator.strip()
+        and _norm_locator(existing.locator) == _norm_locator(record.locator)
+    )
+    same_sha = bool(
+        existing.file_sha256 and record.file_sha256 and existing.file_sha256 == record.file_sha256
+    )
+    return not existing.file_sha256 or not existing.locator.strip() or same_locator or same_sha
+
+
+def _merge_existing_record(
+    existing_records: Sequence[EvidenceRecord],
+    match_idx: int,
+    record: EvidenceRecord,
+) -> EvidenceMergePlan:
+    existing = existing_records[match_idx]
+    can_update_file_binding = _can_update_file_binding(existing, record)
+    sha_covered = (
+        not record.file_sha256
+        or existing.file_sha256 == record.file_sha256
+        or not can_update_file_binding
+    )
+    pages_covered = (
+        not record.printed_pages or bool(existing.printed_pages) or not can_update_file_binding
+    )
+    retracted_covered = (not record.retracted) or existing.retracted
+    casing_covered = record.title_casing == "raw" or record.title_casing == existing.title_casing
+    if sha_covered and pages_covered and retracted_covered and casing_covered:
+        return EvidenceMergePlan(
+            record=existing,
+            catalog=EvidenceCatalog(records=tuple(existing_records)),
+            duplicate=True,
+            mutated=False,
+        )
+    merged_title_casing = (
+        record.title_casing if record.title_casing != "raw" else existing.title_casing
+    )
+    if can_update_file_binding:
+        final_record = replace(
+            existing,
+            file_sha256=record.file_sha256 or existing.file_sha256,
+            locator=existing.locator or record.locator,
+            printed_pages=existing.printed_pages or record.printed_pages,
+            retracted=existing.retracted or record.retracted,
+            title_casing=merged_title_casing,
+        )
+    else:
+        final_record = replace(
+            existing,
+            retracted=existing.retracted or record.retracted,
+            title_casing=merged_title_casing,
+        )
+    merged_records = tuple(
+        final_record if idx == match_idx else item for idx, item in enumerate(existing_records)
+    )
+    return EvidenceMergePlan(
+        record=final_record,
+        catalog=EvidenceCatalog(records=merged_records),
+        duplicate=False,
+        mutated=True,
+    )
+
+
 def merge_evidence_record(
     existing_catalog: EvidenceCatalog,
     record: EvidenceRecord,
@@ -77,60 +142,16 @@ def merge_evidence_record(
     """Deduplicate or append ``record`` onto ``existing_catalog`` without mutating existing IDs."""
     existing_records = existing_catalog.records
     match_idx = _find_matching_record_index(existing_records, record, same_source_fn)
-
     if match_idx is not None:
-        existing = existing_records[match_idx]
-        same_locator = bool(
-            existing.locator.strip()
-            and record.locator.strip()
-            and _norm_locator(existing.locator) == _norm_locator(record.locator)
-        )
-        same_sha = bool(
-            existing.file_sha256
-            and record.file_sha256
-            and existing.file_sha256 == record.file_sha256
-        )
-        can_update_file_binding = (
-            not existing.file_sha256 or not existing.locator.strip() or same_locator or same_sha
-        )
-        sha_covered = (
-            not record.file_sha256
-            or existing.file_sha256 == record.file_sha256
-            or not can_update_file_binding
-        )
-        pages_covered = (
-            not record.printed_pages or bool(existing.printed_pages) or not can_update_file_binding
-        )
-        retracted_covered = (not record.retracted) or existing.retracted
-        if sha_covered and pages_covered and retracted_covered:
+        plan = _merge_existing_record(existing_records, match_idx, record)
+        if not plan.mutated:
             return EvidenceMergePlan(
-                record=existing,
+                record=plan.record,
                 catalog=existing_catalog,
                 duplicate=True,
                 mutated=False,
             )
-        if can_update_file_binding:
-            final_record = replace(
-                existing,
-                file_sha256=record.file_sha256 or existing.file_sha256,
-                locator=existing.locator or record.locator,
-                printed_pages=existing.printed_pages or record.printed_pages,
-                retracted=existing.retracted or record.retracted,
-            )
-        else:
-            final_record = replace(
-                existing,
-                retracted=existing.retracted or record.retracted,
-            )
-        merged_records = tuple(
-            final_record if idx == match_idx else item for idx, item in enumerate(existing_records)
-        )
-        return EvidenceMergePlan(
-            record=final_record,
-            catalog=EvidenceCatalog(records=merged_records),
-            duplicate=False,
-            mutated=True,
-        )
+        return plan
 
     next_id = (
         mint_id_fn(existing_records, record)
