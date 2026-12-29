@@ -148,21 +148,82 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "card.paperSays": ["Paper says:", "論文原文：", "论文原文："],
   "card.suggestedEdit": ["Suggested edit:", "建議修改：", "建议修改："],
   "card.reference": ["Reference", "參考文獻", "参考文献"],
-  "origin.crossref": ["Crossref", "Crossref", "Crossref"],
-  "origin.openalex": ["OpenAlex", "OpenAlex", "OpenAlex"],
-  "origin.pdf": ["PDF", "PDF", "PDF"],
-  "origin.user_entered": ["User-entered", "手動輸入", "手动输入"],
-  "origin.unverified": ["Unverified", "未核實", "未核实"],
-  "cite.verdictReady": ["Citation ready", "引用已就緒", "引用已就绪"],
-  "cite.verdictNeedsInput": ["Needs details", "需要補充資料", "需要补充资料"],
-  "cite.verdictRefused": ["Unsupported rule", "不支援的格式規則", "不支持的格式规则"],
-  "cite.diagnosticsHeading": ["Citation checks", "引用檢查", "引用检查"],
-  "cite.refusedHeading": ["Citation rule refused", "引用規則已拒絕", "引用规则已拒绝"],
-  "cite.missingFieldsPrefix": ["Missing: ", "缺少欄位：", "缺少字段："],
-  "cite.unverifiedWarning": [
-    "Unverified metadata: confirm these details against the original source.",
-    "資料尚未核實：請對照原始文獻確認這些詳情。",
-    "信息尚未核实：请对照原始文献确认这些详情。",
+  "cite.prov.rule": ["{style}, rule {rule}", "{style}，規則 {rule}", "{style}，规则 {rule}"],
+  "cite.prov.line": ["{rule}, {origin}", "{rule}，{origin}", "{rule}，{origin}"],
+  "cite.origin.crossref": ["from Crossref", "資料來自 Crossref", "资料来自 Crossref"],
+  "cite.origin.openalex": ["from OpenAlex", "資料來自 OpenAlex", "资料来自 OpenAlex"],
+  "cite.origin.pdf": ["from the PDF", "資料來自 PDF", "资料来自 PDF"],
+  "cite.origin.userEntered": ["details typed by you", "資料由你輸入", "资料由你输入"],
+  "cite.origin.unverified": ["Unverified details", "資料未核實", "资料未核实"],
+  "cite.origin.manual": [
+    "Entered by you, not checked",
+    "由你輸入，未經檢查",
+    "由你输入，未经检查",
+  ],
+  "cite.needsInput.title": ["Needs input", "需要補充", "需要补充"],
+  "cite.needsInput.missing": [
+    "Add {fields} to finish this citation.",
+    "補上{fields}即可完成這項引用。",
+    "补上{fields}即可完成这条引用。",
+  ],
+  "cite.refused.unsupportedTitle": [
+    "Not supported in {style}",
+    "{style} 未支援此類來源",
+    "{style} 暂不支持此类来源",
+  ],
+  "cite.refused.unsupportedFallback": [
+    "Camp Cite has no checked rule for this source type yet.",
+    "Camp Cite 暫時未有此類來源的已核實規則。",
+    "Camp Cite 暂时没有此类来源的已核实规则。",
+  ],
+  "cite.refused.otherTitle": ["Couldn't format", "未能格式化", "无法格式化"],
+  "cite.refused.otherFallback": [
+    "Something in the details stopped this citation. Check them and try again.",
+    "來源資料有問題，請檢查後再試。",
+    "来源资料有问题，请检查后再试。",
+  ],
+  "cite.unverified.fallback": [
+    "We couldn't match these details to a published record. Check them against the source.",
+    "未能將這些資料對應到已發表紀錄，請對照原文檢查。",
+    "未能将这些资料对应到已发表记录，请对照原文检查。",
+  ],
+  "cite.moreIssues": ["{count} more", "另外 {count} 項", "另外 {count} 项"],
+  "manual.open": ["Enter manually", "手動輸入", "手动输入"],
+  "manual.hint": [
+    "Write it the way your style guide shows. Camp Cite won't check it.",
+    "請按你的引用格式指南填寫，Camp Cite 不會檢查。",
+    "请按你的引用格式指南填写，Camp Cite 不会检查。",
+  ],
+  "manual.inText": ["In-text citation", "文內引用", "文内引用"],
+  "manual.reference": ["Reference list entry", "參考文獻條目", "参考文献条目"],
+  "manual.count": ["{n} / {max}", "{n} / {max}", "{n} / {max}"],
+  "manual.tooLong": [
+    "Keep it under {max} characters.",
+    "請保持在 {max} 字以內。",
+    "请控制在 {max} 字以内。",
+  ],
+  "manual.empty": ["Fill in both fields.", "請填寫兩個欄位。", "请填写两个字段。"],
+  "manual.badge": ["Manual / unverified", "手動（未核實）", "手动（未核实）"],
+  "manual.inTextRow": ["In text", "文內", "文内"],
+  "manual.cancel": ["Cancel", "取消", "取消"],
+  "manual.edit": ["Edit", "編輯", "编辑"],
+  "manual.clear": ["Clear", "清除", "清除"],
+  "manual.keep": ["Keep", "保留", "保留"],
+  "manual.clearConfirm": [
+    "Clear this manual citation?",
+    "要清除這項手動引用嗎？",
+    "要清除这条手动引用吗？",
+  ],
+  "manual.saved": ["Saved", "已儲存", "已保存"],
+  "manual.saveFailed": [
+    "Couldn't save. Try again.",
+    "未能儲存，請再試。",
+    "未能保存，请重试。",
+  ],
+  "manual.readOnly": [
+    "Open the current version to enter it.",
+    "請開啟目前版本再輸入。",
+    "请打开当前版本再输入。",
   ],
   "card.copy": ["Copy", "複製", "复制"],
   "card.copyList": ["Copy list", "複製清單", "复制列表"],
@@ -1813,52 +1874,114 @@ export function fmtFinalWordNotReady(lang: UiLang, changeCount: number): string 
   return t(lang, "stepper.notReadyGeneric");
 }
 
-export function localizeSourceOrigin(lang: UiLang, origin: string): string {
+const CITATION_FIELD_LABELS: Record<string, LangTuple> = {
+  authors: ["authors", "作者", "作者"],
+  editors: ["editors", "編者", "编者"],
+  translators: ["translators", "譯者", "译者"],
+  descriptors: ["descriptors", "說明", "说明"],
+  year: ["year", "年份", "年份"],
+  title: ["title", "標題", "标题"],
+  translated_title: ["translated title", "譯題", "译题"],
+  container_title: ["journal or source title", "期刊或來源名稱", "期刊或来源名称"],
+  collection_title: ["collection title", "叢書或合集名稱", "丛书或合集名称"],
+  volume: ["volume", "卷號", "卷号"],
+  issue: ["issue", "期號", "期号"],
+  pages: ["pages", "頁碼", "页码"],
+  article_number: ["article number", "文章編號", "文章编号"],
+  edition: ["edition", "版次", "版次"],
+  publisher: ["publisher", "出版社", "出版社"],
+  publisher_place: ["place of publication", "出版地", "出版地"],
+  institution: ["institution", "機構", "机构"],
+  genre: ["type", "類型", "类型"],
+  report_number: ["report number", "報告編號", "报告编号"],
+  conference_name: ["conference name", "會議名稱", "会议名称"],
+  conference_location: ["conference location", "會議地點", "会议地点"],
+  conference_date: ["conference date", "會議日期", "会议日期"],
+  version: ["version", "版本", "版本"],
+  archive: ["archive", "典藏機構", "典藏机构"],
+  archive_id: ["archive ID", "典藏編號", "典藏编号"],
+  handle: ["handle", "識別碼", "识别码"],
+  jurisdiction: ["jurisdiction", "司法管轄區", "司法管辖区"],
+  court: ["court", "法院", "法院"],
+  legal_citation: ["legal citation", "法律引註", "法律引注"],
+  ctr_section: ["source type rule", "來源類型規則", "来源类型规则"],
+  original_language: ["original language", "原文語言", "原文语言"],
+  reprint_note: ["reprint note", "重印說明", "重印说明"],
+  medium: ["medium", "載體", "载体"],
+  recipient: ["recipient", "收件人", "收件人"],
+  description: ["description", "說明", "说明"],
+  doi: ["DOI", "DOI", "DOI"],
+  url: ["URL", "網址", "网址"],
+  accessed_date: ["access date", "檢索日期", "访问日期"],
+};
+
+export function localizeCiteOrigin(lang: UiLang, origin: string): string {
   const key = origin.trim().toLowerCase();
   if (key === "crossref") {
-    return t(lang, "origin.crossref");
+    return t(lang, "cite.origin.crossref");
   }
   if (key === "openalex") {
-    return t(lang, "origin.openalex");
+    return t(lang, "cite.origin.openalex");
   }
   if (key === "pdf") {
-    return t(lang, "origin.pdf");
+    return t(lang, "cite.origin.pdf");
   }
   if (key === "user_entered") {
-    return t(lang, "origin.user_entered");
+    return t(lang, "cite.origin.userEntered");
   }
   if (key === "unverified") {
-    return t(lang, "origin.unverified");
+    return t(lang, "cite.origin.unverified");
   }
   return "";
 }
 
-export function localizeCitationVerdict(lang: UiLang, verdict: string): string {
-  const key = verdict.trim().toLowerCase();
-  if (key === "ready") {
-    return t(lang, "cite.verdictReady");
+export function localizeCitationField(lang: UiLang, field: string): string {
+  const key = field.trim().toLowerCase();
+  if (!key) {
+    return "";
   }
-  if (key === "needs_input") {
-    return t(lang, "cite.verdictNeedsInput");
+  if (hasKey(CITATION_FIELD_LABELS, key)) {
+    return pick(lang, CITATION_FIELD_LABELS[key]);
   }
-  if (key === "refused") {
-    return t(lang, "cite.verdictRefused");
-  }
-  return "";
+  return key.replace(/[_-]+/g, " ");
 }
 
-export function fmtCitationRuleLabel(
-  lang: UiLang,
-  styleId: string,
-  fallbackStyleLabel: string,
-  sectionRuleId: string,
-): string {
-  const styleLabel = styleId
-    ? localizeReferencingStyle(lang, styleId, fallbackStyleLabel || styleId)
-    : fallbackStyleLabel;
-  const rule = sectionRuleId.trim();
-  if (styleLabel && rule) {
-    return `${styleLabel}, ${rule}`;
+type ListFormatCtor = new (
+  locales?: string | string[],
+  options?: { type?: "conjunction" | "disjunction" | "unit" },
+) => { format: (list: Iterable<string>) => string };
+
+export function fmtCiteMissingFields(lang: UiLang, fields: string[]): string {
+  const labels = fields.map((f) => localizeCitationField(lang, f)).filter(Boolean);
+  if (labels.length === 0) {
+    return "";
   }
-  return styleLabel || rule;
+  const listFmtCtor = (
+    typeof Intl !== "undefined" ? (Intl as { ListFormat?: ListFormatCtor }).ListFormat : undefined
+  );
+  const formatted =
+    typeof listFmtCtor === "function"
+      ? new listFmtCtor(lang, { type: "conjunction" }).format(labels)
+      : labels.join(", ");
+  return t(lang, "cite.needsInput.missing").replace("{fields}", formatted);
+}
+
+export function fmtCiteUnsupportedTitle(lang: UiLang, styleLabel: string): string {
+  return t(lang, "cite.refused.unsupportedTitle").replace("{style}", styleLabel);
+}
+
+export function fmtCiteMoreIssues(lang: UiLang, count: number): string {
+  return t(lang, "cite.moreIssues").replace("{count}", String(count));
+}
+
+export function fmtManualCount(lang: UiLang, count: number, max: number): string {
+  const loc = lang === "en" ? "en-US" : lang;
+  return t(lang, "manual.count")
+    .replace("{n}", count.toLocaleString(loc))
+    .replace("{max}", max.toLocaleString(loc));
+}
+
+export function fmtManualTooLong(lang: UiLang, max: number): string {
+  const loc = lang === "en" ? "en-US" : lang;
+  return t(lang, "manual.tooLong").replace("{max}", max.toLocaleString(loc));
 }

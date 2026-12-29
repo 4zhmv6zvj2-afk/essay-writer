@@ -1709,6 +1709,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "index.html",
         "main.ts",
         "progress_views.ts",
+        "citation_details.ts",
         "i18n.ts",
         "styles.css",
         "writing_sheet.ts",
@@ -2624,6 +2625,7 @@ class NodeBase {
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  removeAttribute(k) { this.attrs.delete(k); if (k === "id") this.id = ""; if (k === "class") this.className = ""; if (k.startsWith("data-")) { delete this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())]; } }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
   contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
@@ -3368,6 +3370,7 @@ class NodeBase {
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  removeAttribute(k) { this.attrs.delete(k); if (k === "id") this.id = ""; if (k === "class") this.className = ""; if (k.startsWith("data-")) { delete this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())]; } }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
   contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
@@ -3776,6 +3779,7 @@ class NodeBase {
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  removeAttribute(k) { this.attrs.delete(k); if (k === "id") this.id = ""; if (k === "class") this.className = ""; if (k.startsWith("data-")) { delete this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())]; } }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
   contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
@@ -4389,45 +4393,56 @@ const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)))
 
   const row1 = findRow("S1");
   assert.ok(row1, "S1 row rendered");
-  const meta1 = row1.querySelector(".source-cite-meta");
-  assert.ok(meta1, "S1 citation metadata rendered");
-  assert.ok(meta1.textContent.includes("G2.1"), "S1 shows section rule ID");
-  assert.ok(meta1.textContent.includes("Crossref"), "S1 shows Crossref origin");
-  assert.ok(meta1.textContent.includes("Citation ready"), "S1 shows ready verdict");
-  assert.ok(!meta1.textContent.includes("\u00b7"), "S1 metadata uses no U+00B7");
-  assert.strictEqual(row1.querySelector(".source-cite-callout"), null, "S1 ready has no callout");
+  const prov1 = row1.querySelector(".cite-prov");
+  assert.ok(prov1, "S1 provenance line rendered");
+  assert.ok(prov1.textContent.includes("Harvard"), "S1 shows style label");
+  assert.ok(prov1.textContent.includes("rule G2.1"), "S1 shows rule ID");
+  assert.ok(prov1.textContent.includes("from Crossref"), "S1 shows Crossref origin");
+  assert.ok(!prov1.textContent.includes("\u00b7"), "S1 provenance line uses no U+00B7");
+  assert.strictEqual(row1.querySelector(".source-cite-meta"), null, "legacy .source-cite-meta removed");
+  assert.strictEqual(row1.querySelector(".source-cite-callout"), null, "legacy .source-cite-callout removed");
+  assert.strictEqual(row1.querySelector(".attention-item"), null, "S1 ready has no note");
 
   const row2 = findRow("S2");
   assert.ok(row2, "S2 row rendered");
   row2.querySelector(".source-row-toggle").click();
   await flushMicro();
   const row2Open = findRow("S2");
-  const meta2 = row2Open.querySelector(".source-cite-meta");
-  const callout2 = row2Open.querySelector(".source-cite-callout");
-  assert.ok(meta2 && callout2, "S2 metadata and diagnostic callout rendered");
-  assert.ok(meta2.textContent.includes("G1.1"), "S2 shows section rule ID");
-  assert.ok(meta2.textContent.includes("Unverified"), "S2 shows Unverified origin");
-  assert.ok(meta2.textContent.includes("Needs details"), "S2 shows needs_input verdict");
-  assert.ok(!meta2.textContent.includes("\u00b7"), "S2 metadata uses no U+00B7");
-  assert.ok(callout2.textContent.includes("Missing publisher name"), "S2 shows diagnostic text");
+  const prov2 = row2Open.querySelector(".cite-prov");
+  const note2 = row2Open.querySelector(".attention-item");
+  assert.ok(prov2 && note2, "S2 provenance line and single note rendered");
+  assert.ok(prov2.textContent.includes("rule G1.1"), "S2 shows rule ID");
+  assert.ok(!prov2.textContent.includes("\u00b7"), "S2 provenance line uses no U+00B7");
+  assert.ok(note2.textContent.includes("Needs input"), "S2 shows Needs input heading");
+  assert.ok(
+    note2.textContent.includes("Add publisher to finish this citation."),
+    "S2 synthesizes missing fields sentence",
+  );
+  assert.ok(
+    note2.textContent.includes("We couldn't match these details to a published record."),
+    "S2 includes unverified line inside the same single note",
+  );
+  assert.strictEqual(row2Open.querySelectorAll(".attention-item").length, 1, "S2 renders one note");
 
   const row3 = findRow("S3");
   assert.ok(row3, "S3 row rendered");
   row3.querySelector(".source-row-toggle").click();
   await flushMicro();
   const row3Open = findRow("S3");
-  const meta3 = row3Open.querySelector(".source-cite-meta");
-  const callout3 = row3Open.querySelector(".source-cite-callout-refused");
-  assert.ok(meta3 && callout3, "S3 metadata and refused callout rendered");
-  assert.ok(meta3.textContent.includes("G19.18"), "S3 shows refused section rule ID");
-  assert.ok(meta3.textContent.includes("User-entered"), "S3 shows User-entered origin");
-  assert.ok(meta3.textContent.includes("Unsupported rule"), "S3 shows refused verdict");
-  assert.ok(!meta3.textContent.includes("\u00b7"), "S3 metadata uses no U+00B7");
-  assert.ok(callout3.textContent.includes("UNSUPPORTED_SECTION"), "S3 shows UNSUPPORTED_SECTION");
+  const prov3 = row3Open.querySelector(".cite-prov");
+  const note3 = row3Open.querySelector(".attention-item");
+  const manualDetails = row3Open.querySelector("details.manual-entry");
+  assert.ok(prov3 && note3 && manualDetails, "S3 provenance, note, and Enter manually disclosure rendered");
+  assert.ok(!prov3.textContent.includes("rule "), "S3 unsupported section omits rule ID");
+  assert.ok(!prov3.textContent.includes("\u00b7"), "S3 provenance line uses no U+00B7");
+  assert.ok(note3.textContent.includes("Not supported in Harvard"), "S3 shows refusal title");
   assert.ok(
-    callout3.textContent.includes("not supported by the verified citation kernel"),
+    note3.textContent.includes("not supported by the verified citation kernel"),
     "S3 shows plain-English refusal reason",
   );
+  assert.strictEqual(row3Open.querySelector(".source-ref-block"), null, "S3 hides reference box");
+  assert.strictEqual(note3.contains(manualDetails), false, "Enter manually sits below the note");
+  assert.ok(manualDetails.textContent.includes("Enter manually"), "Enter manually summary visible");
 })().catch((err) => { console.error(err); process.exit(1); });
 """
     )

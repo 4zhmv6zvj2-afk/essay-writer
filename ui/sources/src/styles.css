@@ -2029,113 +2029,181 @@ body {
   overflow-wrap: anywhere;
 }
 
-.source-cite-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 12px;
-  color: var(--ui-text-secondary);
+.source-ref-multiline {
+  white-space: pre-wrap;
 }
 
-.source-cite-rule {
-  color: var(--ui-text-secondary);
-  font-weight: 500;
-}
-
-.source-cite-origin {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--ui-bg-secondary);
-  border: 1px solid var(--ui-border-secondary);
-  color: var(--ui-text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.source-cite-origin-unverified {
-  background: var(--ui-bg-warning);
-  border-color: var(--ui-border-warning);
-  color: var(--ui-text-warning);
-}
-
-.source-cite-verdict {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.cite-prov {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--ui-text-tertiary);
-  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
-.source-cite-verdict-warn {
+.cite-prov .cite-key-mono {
+  font-size: 13px;
+}
+
+.cite-prov-warn {
   color: var(--ui-text-warning);
-  font-weight: 500;
 }
 
-.source-cite-verdict-danger {
+.attention-item-error {
+  border-left-color: var(--ui-text-danger);
+}
+
+.attention-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ui-text-primary);
+}
+
+.attention-item-error .attention-title {
   color: var(--ui-text-danger);
-  font-weight: 500;
 }
 
-.source-cite-callout {
-  padding: 8px 12px;
-  border-radius: 4px;
-  border-left: 2px solid var(--ui-flag);
-  background: var(--ui-bg-secondary);
+.attention-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.attention-diag-suggestion {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ui-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.attention-more-body {
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12.5px;
-  color: var(--ui-text-primary);
 }
 
-.source-cite-callout-refused {
-  border-left-color: var(--ui-text-danger);
-  background: var(--ui-bg-danger);
+.source-row-manual {
+  color: var(--ui-text-warning);
+  margin-left: 8px;
 }
 
-.source-cite-callout-head {
-  display: flex;
+.status-dot-manual {
+  background: transparent;
+  border: 1.5px solid var(--ui-text-warning);
+}
+
+.manual-head-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.manual-badge {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 500;
-  color: var(--ui-text-primary);
+  font-size: 13px;
+  color: var(--ui-text-warning);
 }
 
-.source-cite-callout-refused .source-cite-callout-head {
-  color: var(--ui-text-danger);
+.manual-intext-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
 }
 
-.source-cite-missing {
-  margin: 0;
-  font-size: 12px;
+.manual-intext-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.manual-intext-label {
+  font-size: 13px;
   color: var(--ui-text-secondary);
 }
 
-.source-cite-diag-list {
+.manual-intext-value {
+  font-size: 14px;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.manual-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manual-form {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.manual-hint {
   margin: 0;
-  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ui-text-secondary);
+}
+
+.manual-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.source-cite-diag-item {
-  font-size: 12.5px;
-  line-height: 1.45;
+.ws-textarea.manual-field-textarea {
+  min-height: 0;
+  padding: 8px 10px;
+}
+
+.char-count {
+  align-self: flex-end;
+  font-size: 13px;
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.char-count.is-over {
+  color: var(--ui-text-danger);
+}
+
+.manual-field-error {
+  font-size: 13px;
+  color: var(--ui-text-danger);
+}
+
+.manual-actions,
+.manual-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.manual-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 13px;
   color: var(--ui-text-primary);
-  overflow-wrap: anywhere;
 }
 
-.source-cite-diag-code {
-  font-size: 11px;
-  color: var(--ui-text-secondary);
-}
-
-.source-cite-diag-suggestion {
-  color: var(--ui-text-secondary);
+.btn-danger-text {
+  color: var(--ui-text-danger);
 }
 
 .source-copy-ref-btn {
