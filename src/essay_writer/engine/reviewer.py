@@ -3,8 +3,8 @@
 Inspection opens ``sequence.db`` via ``SequenceStore.open_readonly``
 (SQLite ``?mode=ro`` + ``PRAGMA query_only = ON``), blocking manuscript
 mutation during inspection, while ``record_review_verdict`` writes only sealed
-verdicts and provenance events. Verdicts are cryptographically sealed to
-``manuscript.ir_sha256`` and hard gate blockers can never be rubber-stamped.
+verdicts and provenance events. Verdicts are bound to
+``manuscript.ir_sha256`` with SHA-256 and hard gate blockers can never be rubber-stamped.
 
 Zero MCP transport or server imports.
 """
