@@ -311,7 +311,6 @@ def action_voice_profile_clear(
             previewFingerprint=fp,
         ),
         requested_step=requested_step,
-        preview_fingerprint=optional_str(args, "previewFingerprint"),
         auto_save=True,
     )
     clear_completed = (

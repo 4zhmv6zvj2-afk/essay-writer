@@ -315,7 +315,7 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/mcp/tool_camp_cite.py", "_action_convert"): 21,
     ("src/essay_writer/mcp/tool_camp_cite.py", "_validate_camp_cite_output_path"): 24,
     ("src/essay_writer/mcp/tool_intake.py", "_action_read_brief"): 21,
-    ("src/essay_writer/mcp/tool_intake.py", "_build_contract_from_args"): 46,
+    ("src/essay_writer/mcp/tool_intake.py", "_build_contract_from_args"): 44,
     ("src/essay_writer/mcp/tool_project.py", "_action_delete"): 35,
     ("src/essay_writer/mcp/tool_review.py", "_parse_review_rubric_rows"): 33,
     ("src/essay_writer/mcp/tool_system.py", "_action_copy_to_documents"): 26,

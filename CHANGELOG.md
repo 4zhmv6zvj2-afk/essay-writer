@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.23.0 — 2026-12-29
+
+- **MCP tool schema documentation and `approve_draft` optimistic concurrency**: documented 12 previously undeclared live options across `essay_project` (`localPaths`), `essay_intake` (`brief_text`, `tolerance`, `cover_spec`, `layout_justified`), `essay_research` (`question`, `backfill_abstracts`, `source_id`), `essay_draft` (`note`), and `essay_system` (`acknowledge_skipped_searches`, `consensus_plan`, `reason`), plus optional `ir_sha256` on `essay_compile(action="approve_draft")` for optimistic concurrency (reusing `unreviewed-manuscript` on hash mismatch and `invalid-input` on blank/non-string values), with synced `tests/snapshots/mcp_schemas.json`.
+- **Tool-door hygiene and `layout_justified` default fix**: aligned `essay_intake(action="save_contract")` default `layout_justified` with `CoverSpec` (`True`), and removed 8 redundant/legacy AI tool-door keys from MCP handlers (`field_values`, top-level `brief_sha256`/`rubric_sha256` on `essay_intake`; caller-supplied `previewFingerprint` on `voice_profile_clear`; `install_grokbuild` forwarding on `essay_system`; and top-level `sources`/`claims`/`reviews` on `essay_research` `summarize`/`critical_review`) while keeping nested contracts, internal preview-to-save forwarding, and Python research helpers intact.
+
 ## 0.22.0 — 2026-12-29
 
 - **APA 7th Lean 4 kernel cutover and `camp-cite-cli` `v0.3.2` pin** (PRs #860, #861): added the APA 7th Lean 4 wire bridge behind `Apa7Plugin` (`v0.3.1`), then switched `Apa7Plugin` to run on the verified Lean 4 `camp-cite-cli` `v0.3.2` kernel (`6d9c0b7476c625d744ac3241b9d76b6c34093598`) by default, adding `isOngoing` encoding for open-ended publication year ranges, `camp-cite-cli v0.3.2` ordinal edition support, and an updated `unsupported_platform_message` noting that both `harvard_ctr` and `apa7` require the Lean kernel while `harvard_au` remains available on unsupported platforms.

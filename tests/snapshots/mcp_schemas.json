@@ -383,6 +383,9 @@
             "string"
           ]
         },
+        "ir_sha256": {
+          "type": "string"
+        },
         "output_dir": {
           "type": "string"
         },
@@ -455,6 +458,9 @@
           "type": "boolean"
         },
         "markdown": {
+          "type": "string"
+        },
+        "note": {
           "type": "string"
         },
         "other_stage": {
@@ -548,6 +554,9 @@
         "anonymous_marking": {
           "type": "boolean"
         },
+        "brief_text": {
+          "type": "string"
+        },
         "contract": {
           "type": "object"
         },
@@ -556,6 +565,9 @@
         },
         "cover_fields": {
           "type": "array"
+        },
+        "cover_spec": {
+          "type": "object"
         },
         "create": {
           "type": "boolean"
@@ -579,6 +591,9 @@
             "report"
           ],
           "type": "string"
+        },
+        "layout_justified": {
+          "type": "boolean"
         },
         "max_words": {
           "type": "integer"
@@ -664,6 +679,9 @@
         "title_localized": {
           "type": "string"
         },
+        "tolerance": {
+          "type": "number"
+        },
         "version": {
           "type": "string"
         }
@@ -730,6 +748,12 @@
         },
         "fresh_start": {
           "type": "boolean"
+        },
+        "localPaths": {
+          "type": [
+            "array",
+            "string"
+          ]
         },
         "module": {
           "type": "string"
@@ -810,6 +834,9 @@
             "string"
           ]
         },
+        "backfill_abstracts": {
+          "type": "boolean"
+        },
         "candidate_papers": {
           "type": "array"
         },
@@ -858,6 +885,9 @@
         "query": {
           "type": "string"
         },
+        "question": {
+          "type": "string"
+        },
         "records": {
           "type": "array"
         },
@@ -866,6 +896,9 @@
         },
         "smallerQuestions": {
           "type": "array"
+        },
+        "source_id": {
+          "type": "string"
         },
         "source_ids": {
           "type": "array"
@@ -917,6 +950,9 @@
         "tool"
       ],
       "properties": {
+        "acknowledge_skipped_searches": {
+          "type": "boolean"
+        },
         "action": {
           "enum": [
             "backups",
@@ -938,6 +974,9 @@
         "consensus_api_key": {
           "type": "string"
         },
+        "consensus_plan": {
+          "type": "string"
+        },
         "documents_dir": {
           "type": "string"
         },
@@ -957,6 +996,9 @@
           "type": "string"
         },
         "output_path": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "snapshot": {

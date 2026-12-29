@@ -214,7 +214,6 @@ def _action_health(ctx: _SystemContext) -> types.CallToolResult:
 
 
 def _action_setup(ctx: _SystemContext) -> types.CallToolResult:
-    install_gb = coerce_bool(ctx.args.get("install_grokbuild"), default=False)
     app_path = optional_str(ctx.args, "app_path")
     kb1_path = optional_str(ctx.args, "kb1_path")
     for raw_folder, label in ((app_path, "app_path"), (kb1_path, "kb1_path")):
@@ -241,7 +240,6 @@ def _action_setup(ctx: _SystemContext) -> types.CallToolResult:
     consensus_plan = optional_str(ctx.args, "consensus_plan")
     setup_res = run_two_step_action(
         lambda step, _fp: ctx.essay_setup_fn(
-            install_grokbuild=install_gb,
             app_path=app_path,
             kb1_path=kb1_path,
             step=step,

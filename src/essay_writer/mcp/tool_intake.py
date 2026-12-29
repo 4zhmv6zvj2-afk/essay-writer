@@ -185,8 +185,10 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
             }
     for flag in ("registration_required", "layout_justified", "anonymous_marking"):
         if flag not in normalized_cover and (flag == "layout_justified" or flag in args):
-            normalized_cover[flag] = coerce_bool(args.get(flag), default=False)
-    raw_top_values = args.get("cover_field_values") or args.get("field_values")
+            normalized_cover[flag] = coerce_bool(
+                args.get(flag), default=(flag == "layout_justified")
+            )
+    raw_top_values = args.get("cover_field_values")
     if raw_top_values is not None:
         merged_fv = _extract_field_values_dict(
             normalized_cover.get("field_values"), field_name="cover_spec.field_values"
@@ -204,9 +206,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
             if isinstance(item, Mapping):
                 rubric_rows.append(parse_rubric_row(item))
 
-    brief_sha = optional_str(args, "brief_sha256") or content_sha256(
-        {"question": question, "genre": genre}
-    )
+    brief_sha = content_sha256({"question": question, "genre": genre})
     raw_gather_floor = args.get("gather_floor")
     gather_floor = (
         int(raw_gather_floor)
@@ -224,7 +224,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
 
     return AssignmentContract(
         brief_sha256=brief_sha,
-        rubric_sha256=optional_str(args, "rubric_sha256"),
+        rubric_sha256=None,
         genre=genre,  # type: ignore[arg-type]
         question=question,
         word_band=WordBand(

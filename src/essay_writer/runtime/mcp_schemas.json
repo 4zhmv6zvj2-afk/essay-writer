@@ -73,6 +73,16 @@
           "where": {
             "type": "string"
           },
+          "localPaths": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional full path(s) to local Word deliverable or archive files to include when deleting with where='local' or where='both'."
+          },
           "version": {
             "type": "string"
           },
@@ -179,6 +189,10 @@
           "contract": {
             "type": "object"
           },
+          "brief_text": {
+            "type": "string",
+            "description": "Optional pasted assignment brief text used by read_brief to detect referencing-style instructions alongside uploaded files."
+          },
           "question": {
             "type": "string"
           },
@@ -210,6 +224,12 @@
           },
           "target_words": {
             "type": "integer"
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Optional word-band tolerance fraction between 0 and 1 (defaults to 0.1) used to compute min_words and max_words from target_words when bounds are omitted."
           },
           "exclude_in_text_citations": {
             "type": "boolean"
@@ -258,6 +278,14 @@
           },
           "cover_field_values": {
             "type": "object"
+          },
+          "cover_spec": {
+            "type": "object",
+            "description": "Optional structured cover-page specification (required_fields, optional_fields, title_required, registration_required, layout_justified, anonymous_marking, field_values)."
+          },
+          "layout_justified": {
+            "type": "boolean",
+            "description": "Optional Word body alignment toggle for save_contract; defaults to true (justified) matching CoverSpec. Set false for left-aligned text."
           },
           "anonymous_marking": {
             "type": "boolean"
@@ -382,6 +410,14 @@
           "query": {
             "type": "string"
           },
+          "question": {
+            "type": "string",
+            "description": "Optional assignment question override for search relevance scoring; defaults to the saved contract question."
+          },
+          "backfill_abstracts": {
+            "type": "boolean",
+            "description": "Optional toggle for search to backfill missing paper abstracts during live search (defaults to true)."
+          },
           "smallerQuestions": {
             "type": "array",
             "items": {
@@ -429,6 +465,10 @@
           },
           "locator": {
             "type": "string"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Optional saved source ID (for example 'S1') used by open_source when locator is omitted."
           },
           "source_path": {
             "type": "string"
@@ -778,6 +818,10 @@
           "tx_id": {
             "type": "string"
           },
+          "note": {
+            "type": "string",
+            "description": "Optional student note recorded when resolving a staged preview via confirm_action or discard_action."
+          },
           "start_stage": {
             "type": [
               "string",
@@ -906,6 +950,10 @@
           "essay_id": {
             "type": "string"
           },
+          "ir_sha256": {
+            "type": "string",
+            "description": "Optional exact manuscript IR SHA-256 returned by essay_compile(action='preview') for optimistic concurrency on approve_draft. Omit to approve the current verified draft; when supplied, it must match the saved draft hash."
+          },
           "from_version": {
             "type": [
               "integer",
@@ -1014,6 +1062,18 @@
           },
           "openalex_api_key": {
             "type": "string"
+          },
+          "acknowledge_skipped_searches": {
+            "type": "boolean",
+            "description": "Optional confirmation flag for setup when saving despite skipped optional search-provider configuration (defaults to false)."
+          },
+          "consensus_plan": {
+            "type": "string",
+            "description": "Optional Consensus plan tier for setup ('free', 'pro', 'teams', 'deep', or 'enterprise')."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional label describing why a backup snapshot is created (backups mode='create', defaults to 'manual')."
           },
           "ui_language": {
             "type": "string"
