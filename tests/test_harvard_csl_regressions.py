@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from helpers import harvard_cite, harvard_reference_entries
 
-from camp_cite.pages import page_prefix
 from camp_cite.styles.harvard_ctr import (
     edition_label,
     format_harvard_author,
@@ -354,12 +353,6 @@ def test_elocator_fallback_emits_article_number_and_passes_verification() -> Non
 
 
 def test_roman_page_ranges_format_with_pp_and_verify_cleanly() -> None:
-    assert page_prefix("xi-xv") == "pp."
-    assert page_prefix("i-iv") == "pp."
-    assert page_prefix("XI-XV") == "pp."
-    assert page_prefix("xi") == "p."
-    assert page_prefix("iv, vi") == "pp."
-
     preface = {
         "source_id": "rom-1",
         "author": "Brown, C.",
