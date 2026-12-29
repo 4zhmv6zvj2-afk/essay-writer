@@ -270,46 +270,44 @@ def test_backup_restore_rejects_instant_overwrite_shortcut_and_requires_confirma
     ).manuscript
     assert rev2.revision == 2
 
-    # 3a. confirm=True must NOT overwrite sequence.db directly — must stage pending_tx!
-    res_confirm_flag = dispatch_writer_tool(
-        "essay_system",
-        {
-            "action": "backups",
-            "essay_id": seq_id,
-            "mode": "restore",
-            "snapshot": snap_id,
-            "confirm": True,
-        },
-    )
-    assert res_confirm_flag.is_error is False, res_confirm_flag
-    assert res_confirm_flag.structured_content is not None
-    assert res_confirm_flag.structured_content["data"]["staged"] is True
-    tx_id_1 = res_confirm_flag.structured_content["data"]["tx_id"]
-    assert isinstance(tx_id_1, str) and tx_id_1
-    latest_still_rev2 = store.load_latest_manuscript()
-    assert latest_still_rev2 is not None
-    assert latest_still_rev2.ir_sha256 == rev2.ir_sha256
-    pending_row = store.load_pending_tx(tx_id_1)
-    assert pending_row is not None
-    assert pending_row.payload.get("sequence_db_sha256")
+    for bad_extra in ({"confirm": True}, {"step": "save"}):
+        res_bad_restore = dispatch_writer_tool(
+            "essay_system",
+            {
+                "action": "backups",
+                "essay_id": seq_id,
+                "mode": "restore",
+                "snapshot": snap_id,
+                **bad_extra,
+            },
+        )
+        assert res_bad_restore.is_error is True
+        assert res_bad_restore.structured_content is not None
+        assert res_bad_restore.structured_content["error_code"] == "invalid-input"
+        latest_still_rev2 = store.load_latest_manuscript()
+        assert latest_still_rev2 is not None
+        assert latest_still_rev2.ir_sha256 == rev2.ir_sha256
 
-    # 3b. step="save" must ALSO NOT overwrite sequence.db directly — must stage pending_tx!
-    res_save_step = dispatch_writer_tool(
+    res_stage = dispatch_writer_tool(
         "essay_system",
         {
             "action": "backups",
             "essay_id": seq_id,
             "mode": "restore",
             "snapshot": snap_id,
-            "step": "save",
         },
     )
-    assert res_save_step.is_error is False, res_save_step
-    assert res_save_step.structured_content is not None
-    assert res_save_step.structured_content["data"]["staged"] is True
+    assert res_stage.is_error is False, res_stage
+    assert res_stage.structured_content is not None
+    assert res_stage.structured_content["data"]["staged"] is True
+    tx_id_1 = res_stage.structured_content["data"]["tx_id"]
+    assert isinstance(tx_id_1, str) and tx_id_1
     latest_still_rev2_again = store.load_latest_manuscript()
     assert latest_still_rev2_again is not None
     assert latest_still_rev2_again.ir_sha256 == rev2.ir_sha256
+    pending_row = store.load_pending_tx(tx_id_1)
+    assert pending_row is not None
+    assert pending_row.payload.get("sequence_db_sha256")
 
     # 3c. Explicit confirm_action on staged tx_id restores rev1 cleanly!
     res_confirm_tx = dispatch_writer_tool(
@@ -376,7 +374,6 @@ def test_backup_restore_rejects_instant_overwrite_shortcut_and_requires_confirma
                     "essay_id": seq_id,
                     "mode": "restore",
                     "snapshot": snap_id,
-                    "confirm": True,
                 },
             ),
         )
@@ -401,7 +398,6 @@ def test_backup_restore_rejects_instant_overwrite_shortcut_and_requires_confirma
                     "essay_id": seq_id,
                     "mode": "restore",
                     "snapshot": snap_id,
-                    "confirm": True,
                 },
             ),
         )

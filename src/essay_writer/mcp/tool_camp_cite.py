@@ -353,7 +353,7 @@ def _action_styles(args: Mapping[str, Any]) -> types.CallToolResult:
 
 
 def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
-    style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
+    style_id = optional_str(args, "style_id") or "harvard_ctr"
     raw_sources, sources_err = _validate_sources_arg(args.get("sources"), required=True)
     if sources_err is not None:
         return error_result("camp_cite", "generate", "invalid-input", sources_err)
@@ -406,7 +406,7 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
 
 
 def _action_check(args: Mapping[str, Any]) -> types.CallToolResult:
-    style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
+    style_id = optional_str(args, "style_id") or "harvard_ctr"
     target = _parse_camp_cite_target(args, verb="check")
 
     sources_seq, sources_err = _validate_sources_arg(args.get("sources"), required=False)
@@ -437,11 +437,7 @@ def _action_check(args: Mapping[str, Any]) -> types.CallToolResult:
 
 
 def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
-    target_style = (
-        optional_str(args, "target_style")
-        or optional_str(args, "style_id")
-        or optional_str(args, "style")
-    )
+    target_style = optional_str(args, "target_style") or optional_str(args, "style_id")
     if not target_style:
         raise ValueError(
             "Please provide 'target_style' ('harvard_ctr', 'harvard_au', or 'apa7') to convert."

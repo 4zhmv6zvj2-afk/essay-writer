@@ -446,11 +446,7 @@ def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
 def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
     raw_override = ctx.override_stage
     if raw_override is None and not ctx.elicitation_resolved:
-        raw_override = (
-            ctx.raw_args.get("start_stage")
-            if ctx.raw_args.get("start_stage") is not None
-            else ctx.raw_args.get("other_stage")
-        )
+        raw_override = ctx.raw_args.get("start_stage")
     other_stage_display = (
         raw_override.strip()
         if isinstance(raw_override, str) and raw_override.strip()

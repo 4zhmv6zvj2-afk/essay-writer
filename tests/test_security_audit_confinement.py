@@ -984,7 +984,7 @@ def test_project_export_archived_and_delete_staging(
     SequenceStore(del_id).initialize()
     res_del = dispatch_writer_tool(
         "essay_project",
-        {"action": "delete", "module": "SEC3042", "version": "1", "confirm": True},
+        {"action": "delete", "module": "SEC3042", "version": "1"},
     )
     assert res_del.is_error is False
     assert res_del.structured_content is not None
@@ -1051,7 +1051,6 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
 
     ms_rev = store.load_latest_manuscript()
     assert ms_rev is not None
-    # Untrusted reviewer caller passing word_count_acknowledged=True cannot seal PASS
     res_rev = dispatch_reviewer_tool(
         "essay_review",
         {
@@ -1064,9 +1063,25 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
             "rubric_rows": [{"criterion": "Evidence", "feedback": "Uses verified sources."}],
         },
     )
-    assert res_rev.is_error is False
+    assert res_rev.is_error is True
     assert res_rev.structured_content is not None
-    assert res_rev.structured_content["data"]["verdict"]["passed"] is False
+    assert res_rev.structured_content["error_code"] == "invalid-input"
+    assert store.load_latest_review_verdict() is None
+
+    res_rev_unacked = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": ms_rev.ir_sha256,
+            "passed": True,
+            "examiner_summary": "Word count acknowledgement must come from persisted state.",
+            "rubric_rows": [{"criterion": "Evidence", "feedback": "Uses verified sources."}],
+        },
+    )
+    assert res_rev_unacked.is_error is False
+    assert res_rev_unacked.structured_content is not None
+    assert res_rev_unacked.structured_content["data"]["verdict"]["passed"] is False
 
     # Persisted student acknowledgement unlocks review + approve_draft + compile
     res_ack = dispatch_writer_tool(
@@ -1091,9 +1106,16 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
     with closing(sqlite3.connect(str(store.db_path))) as conn:
         conn.execute("DELETE FROM meta WHERE key = 'word_count_acknowledged_ir_sha256'")
         conn.commit()
-    res_app = dispatch_writer_tool(
+    res_app_alias = dispatch_writer_tool(
         "essay_compile",
         {"action": "approve_draft", "essay_id": seq_id, "word_count_acknowledged": True},
+    )
+    assert res_app_alias.is_error is True
+    assert res_app_alias.structured_content is not None
+    assert res_app_alias.structured_content["error_code"] == "invalid-input"
+    res_app = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id},
     )
     assert res_app.is_error is True
 

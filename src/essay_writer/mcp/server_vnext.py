@@ -12,7 +12,7 @@ and backwards-compatible re-export facade over the per-tool modules in
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Final, Literal
 
 import anyio
@@ -32,15 +32,18 @@ from essay_writer.engine.fsm import resume_status
 from essay_writer.engine.research_ops import ResearchProviders
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
+from essay_writer.mcp.action_keys import (
+    INTERNAL_DEFERRED_KEYS,
+    reject_unknown_tool_args,
+    reject_wire_or_schema_args,
+)
 from essay_writer.mcp.capabilities import (
     extract_protocol_version as _extract_protocol_version,
 )
 from essay_writer.mcp.capabilities import (
     extract_request_capabilities as _extract_request_capabilities,
 )
-from essay_writer.mcp.capabilities import (
-    supports_elicitation,
-)
+from essay_writer.mcp.capabilities import supports_elicitation
 from essay_writer.mcp.common import (
     error_result,
     exception_result,
@@ -57,10 +60,7 @@ from essay_writer.mcp.elicitation import (
     build_mrtr_input_required,
     parse_elicitation_response,
 )
-from essay_writer.mcp.progress import (
-    build_request_progress_reporter,
-    run_sync_with_progress,
-)
+from essay_writer.mcp.progress import build_request_progress_reporter, run_sync_with_progress
 from essay_writer.mcp.resources import (
     list_reviewer_resources,
     list_writer_resources,
@@ -96,11 +96,7 @@ from essay_writer.mcp.tool_ui_draft import (
 from essay_writer.mcp.tool_ui_sources import dispatch_ui_sources_tool
 from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
-from essay_writer.mcp.tx_fallback import (
-    safe_mark_chat_fallback,
-    safe_record_dispatch_chat_fallback,
-)
-from essay_writer.mcp.wire_guards import reject_wire_db_path as _reject_wire_db_path
+from essay_writer.mcp.tx_fallback import safe_mark_chat_fallback, safe_record_dispatch_chat_fallback
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import check_two_registry_existence
@@ -108,15 +104,9 @@ from essay_writer.research.search import essay_dig
 from essay_writer.research.snowball import openalex_snowball
 from essay_writer.workspace.paths import sequence_number
 from essay_writer.workspace.sequence_handoff import essay_handoff
-from essay_writer.workspace.vnext_projects import (
-    normalize_version_target,
-)
-from essay_writer.workspace.vnext_projects import (
-    vnext_project_delete as essay_project_delete,
-)
-from essay_writer.workspace.vnext_projects import (
-    vnext_upload_unassigned as upload_unassigned_file,
-)
+from essay_writer.workspace.vnext_projects import normalize_version_target
+from essay_writer.workspace.vnext_projects import vnext_project_delete as essay_project_delete
+from essay_writer.workspace.vnext_projects import vnext_upload_unassigned as upload_unassigned_file
 from essay_writer.workspace.voice_profile import essay_voice_profile
 
 __all__ = [
@@ -139,6 +129,16 @@ __all__ = [
     "vnext_instructions",
     "vnext_reviewer_instructions",
 ]
+
+
+_SIMPLE_UI_WRITER_HANDLERS: Final[
+    dict[str, Callable[[Mapping[str, Any]], types.CallToolResult]]
+] = {
+    "essay_ui_draft_state": handle_ui_draft_state,
+    "essay_ui_draft_edit_sentence": handle_ui_draft_edit_sentence,
+    "essay_ui_draft_save_section": handle_ui_draft_save_section,
+    "essay_ui_delete_archived": handle_ui_delete_archived,
+}
 
 
 def _dispatch_writer_tool_inner(
@@ -164,6 +164,11 @@ def _dispatch_writer_tool_inner(
             ),
             essay_id=essay_id,
         )
+
+    if (
+        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
+    ) is not None:
+        return refused
 
     try:
         if name == "essay_project":
@@ -221,14 +226,8 @@ def _dispatch_writer_tool_inner(
             return ui_sources_res
         if name == "essay_ui_writing_sheet":
             return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
-        if name == "essay_ui_draft_state":
-            return handle_ui_draft_state(args)
-        if name == "essay_ui_draft_edit_sentence":
-            return handle_ui_draft_edit_sentence(args)
-        if name == "essay_ui_draft_save_section":
-            return handle_ui_draft_save_section(args)
-        if name == "essay_ui_delete_archived":
-            return handle_ui_delete_archived(args)
+        if (ui_handler := _SIMPLE_UI_WRITER_HANDLERS.get(name)) is not None:
+            return ui_handler(args)
         return error_result(
             name,
             action or "unknown",
@@ -677,6 +676,11 @@ def dispatch_reviewer_tool(
             essay_id=essay_id,
         )
 
+    if (
+        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
+    ) is not None:
+        return refused
+
     try:
         return handle_review(args)
     except Exception as exc:
@@ -744,7 +748,7 @@ def build_vnext_writer_server() -> Server[Any]:
                     "essay_compile, essay_system, or camp_cite."
                 ),
             )
-        refused = _reject_wire_db_path(params.name, params.arguments)
+        refused = reject_wire_or_schema_args(params.name, params.arguments)
         if refused is not None:
             return refused
         caps = _extract_request_capabilities(ctx)
@@ -843,7 +847,7 @@ def build_vnext_reviewer_server() -> Server[Any]:
                     "and project tools."
                 ),
             )
-        refused = _reject_wire_db_path(params.name, params.arguments)
+        refused = reject_wire_or_schema_args(params.name, params.arguments)
         if refused is not None:
             return refused
         progress_reporter = build_request_progress_reporter(ctx)

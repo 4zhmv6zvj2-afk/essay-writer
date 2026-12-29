@@ -66,12 +66,11 @@ def _parse_review_craft_findings(raw_findings: Any) -> tuple[GateFinding, ...]:
             continue
         if isinstance(item, Mapping):
             normalized = dict(item)
-            if "message" not in normalized:
-                for alias in ("note", "finding", "text", "comment"):
-                    val = normalized.get(alias)
-                    if isinstance(val, str) and val.strip():
-                        normalized["message"] = val.strip()
-                        break
+            for alias in ("note", "finding", "text", "comment"):
+                if alias in normalized:
+                    raise ValueError(
+                        f"craft_findings[{idx}] field '{alias}' is not supported; use 'message'."
+                    )
             normalized.setdefault("code", "review-craft")
             normalized.setdefault("severity", "advisory")
             normalized.setdefault("gate_group", "stylometry")
@@ -82,6 +81,19 @@ def _parse_review_craft_findings(raw_findings: Any) -> tuple[GateFinding, ...]:
             f"got {type(item).__name__}."
         )
     return tuple(parsed)
+
+
+_REMOVED_RUBRIC_ALIASES: tuple[str, ...] = ("score", "assessment", "comments")
+
+
+def _reject_removed_rubric_aliases(item: Mapping[str, Any], idx: int) -> None:
+    for alias in _REMOVED_RUBRIC_ALIASES:
+        if alias in item:
+            raise ValueError(
+                f"rubric_rows[{idx}] field '{alias}' is not supported; "
+                "use qualitative fields ('band', 'status', 'weakness', 'fix_first', "
+                "'section_refs', 'evidence', or 'feedback')."
+            )
 
 
 def _parse_review_rubric_rows(
@@ -101,15 +113,12 @@ def _parse_review_rubric_rows(
     parsed: list[RubricRow] = []
     assessment_fields: tuple[tuple[str, str], ...] = (
         ("band", "Band"),
-        ("score", "Score"),
         ("status", "Status"),
         ("weakness", "Weakness"),
         ("fix_first", "Fix first"),
         ("section_refs", "Sections"),
         ("evidence", "Evidence"),
         ("feedback", "Feedback"),
-        ("assessment", "Assessment"),
-        ("comments", "Comments"),
     )
     for idx, item in enumerate(raw_rubric):
         if not isinstance(item, Mapping):
@@ -117,6 +126,7 @@ def _parse_review_rubric_rows(
                 f"rubric_rows[{idx}] must be an object with 'criterion', got {type(item).__name__}."
             )
         normalized = dict(item)
+        _reject_removed_rubric_aliases(normalized, idx)
         raw_criterion = normalized.get("criterion")
         if not isinstance(raw_criterion, str) or not raw_criterion.strip():
             raise ValueError(f"rubric_rows[{idx}] must include a non-empty 'criterion' string.")
@@ -180,33 +190,31 @@ def _parse_review_tickets(raw_tickets: Any) -> tuple[RevisionTicket, ...]:
     return tuple(parsed)
 
 
-def _parse_claim_support_notes(
-    raw_notes: Any,
-    raw_alias: Any = None,
-) -> tuple[ClaimSupportNote, ...]:
-    combined_raw: list[Any] = []
-    for label, raw in (("claim_support_notes", raw_notes), ("claim_support_findings", raw_alias)):
-        if raw is None:
-            continue
-        if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
-            raise ValueError(f"{label} must be a list of claim support note objects.")
-        combined_raw.extend(raw)
-    if not combined_raw:
+def _parse_claim_support_notes(raw_notes: Any) -> tuple[ClaimSupportNote, ...]:
+    if raw_notes is None:
+        return ()
+    if isinstance(raw_notes, (str, bytes)) or not isinstance(raw_notes, Sequence):
+        raise ValueError("claim_support_notes must be a list of claim support note objects.")
+    if not raw_notes:
         return ()
 
     parsed: list[ClaimSupportNote] = []
-    for idx, item in enumerate(combined_raw):
+    for idx, item in enumerate(raw_notes):
         if not isinstance(item, Mapping):
             raise ValueError(
                 f"claim_support_notes[{idx}] must be an object, got {type(item).__name__}."
             )
         normalized = dict(item)
-        if "essay_claim" not in normalized and isinstance(normalized.get("claim"), str):
-            normalized["essay_claim"] = normalized["claim"]
-        if "source_says" not in normalized and isinstance(normalized.get("paper_says"), str):
-            normalized["source_says"] = normalized["paper_says"]
-        if "suggested_fix" not in normalized and isinstance(normalized.get("fix"), str):
-            normalized["suggested_fix"] = normalized["fix"]
+        for alias, canonical in (
+            ("claim", "essay_claim"),
+            ("paper_says", "source_says"),
+            ("fix", "suggested_fix"),
+        ):
+            if alias in normalized:
+                raise ValueError(
+                    f"claim_support_notes[{idx}] field '{alias}' is not supported; "
+                    f"use '{canonical}'."
+                )
         if isinstance(normalized.get("source_id"), str):
             normalized["source_id"] = normalized["source_id"].strip().lstrip("@")
         parsed.append(ClaimSupportNote.from_dict(normalized))
@@ -309,10 +317,7 @@ def _action_record_verdict(
     rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)
     extra_findings = _parse_review_craft_findings(args.get("craft_findings"))
     revision_tickets = _parse_review_tickets(args.get("revision_tickets"))
-    claim_support_notes = _parse_claim_support_notes(
-        args.get("claim_support_notes"),
-        args.get("claim_support_findings"),
-    )
+    claim_support_notes = _parse_claim_support_notes(args.get("claim_support_notes"))
 
     verdict = build_review_verdict(
         ctx,

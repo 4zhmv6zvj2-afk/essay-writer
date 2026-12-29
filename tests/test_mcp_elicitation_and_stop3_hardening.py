@@ -179,8 +179,7 @@ def test_confirm_action_gated_on_elicitation_host_until_chat_fallback(
     tx_id = str(staged.structured_content["data"]["tx_id"])
     assert is_chat_fallback(tx_id) is False
 
-    # Direct confirm_action on elicitation host MUST be refused (even with forged args)
-    refused = dispatch_writer_tool(
+    forged = dispatch_writer_tool(
         "essay_draft",
         {
             "action": "confirm_action",
@@ -189,6 +188,20 @@ def test_confirm_action_gated_on_elicitation_host_until_chat_fallback(
             "chat_fallback": True,
             "mode": "chat_fallback",
             "fallback": True,
+        },
+        client_capabilities=elicit_caps,
+    )
+    assert forged.is_error is True
+    assert forged.structured_content is not None
+    assert forged.structured_content["error_code"] == "invalid-input"
+    assert store.load_pending_tx(tx_id) is not None
+
+    refused = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "confirm_action",
+            "essay_id": seq_id,
+            "tx_id": tx_id,
         },
         client_capabilities=elicit_caps,
     )

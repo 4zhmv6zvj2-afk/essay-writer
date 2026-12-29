@@ -113,23 +113,12 @@ def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
 
 
 def _resolve_expected_sha(args: Mapping[str, Any]) -> tuple[str | None, str | None]:
-    """Validate ``expected_ir_sha256`` / ``expected_version`` aliases strictly.
-
-    Returns ``(expected_sha, error_message)``.
-    """
-    present: list[str] = []
-    for key in ("expected_ir_sha256", "expected_version"):
-        if key not in args:
-            continue
-        raw = args[key]
-        if not isinstance(raw, str) or not raw.strip():
-            return None, "The draft version token was missing or invalid."
-        present.append(raw.strip().lower())
-    if not present:
+    if "expected_ir_sha256" not in args:
         return None, "The draft version token is required."
-    if len(present) == 2 and present[0] != present[1]:
-        return None, "Conflicting draft version tokens were provided."
-    return present[0], None
+    raw = args["expected_ir_sha256"]
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "The draft version token was missing or invalid."
+    return raw.strip().lower(), None
 
 
 def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResult:

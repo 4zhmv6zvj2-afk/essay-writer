@@ -179,7 +179,7 @@ def test_app_only_schema_and_ai_delete_stays_locked(
     # AI essay_project(action="delete") still refuses archived versions.
     res = dispatch_writer_tool(
         "essay_project",
-        {"action": "delete", "module": "URB7010", "essay_id": "URB7010-1", "confirm": True},
+        {"action": "delete", "module": "URB7010", "essay_id": "URB7010-1"},
     )
     assert res.is_error is True
     assert isinstance(res.structured_content, dict)

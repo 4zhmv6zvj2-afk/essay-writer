@@ -476,7 +476,6 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
             "essay_id": seq_id,
             "mode": "restore",
             "snapshot": snap_id,
-            "confirm": True,
         },
     )
     assert res_corrupt.is_error is True

@@ -762,13 +762,28 @@ def test_preset_ignores_custom_ceiling_and_strips_control_bidi_and_bounds_sample
     assert saved["ceiling"] == list(PRESETS["esl_plain"]["ceiling"])
     assert saved["excerpts"] == []
 
-    res_tool = dispatch_writer_tool(
+    res_injected = dispatch_writer_tool(
         "essay_intake",
         {
             "action": "voice_profile_save",
             "mode": "preset",
             "preset": "standard",
             "ceiling": ["Injected override rule."],
+        },
+    )
+    assert res_injected.is_error is True
+    assert res_injected.structured_content is not None
+    assert res_injected.structured_content["error_code"] == "invalid-input"
+    still_esl = load_voice_profile()
+    assert still_esl is not None
+    assert still_esl["ceiling"] == list(PRESETS["esl_plain"]["ceiling"])
+
+    res_tool = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "mode": "preset",
+            "preset": "standard",
         },
     )
     assert res_tool.is_error is False, res_tool

@@ -334,7 +334,7 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
     # Phase 0: Create project
     res_create = dispatch_writer_tool(
         "essay_project",
-        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+        {"action": "create", "module": "URB7010", "number": 1},
     )
     sc_create = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_project"), res_create)
     assert sc_create["ok"] is True
@@ -2196,7 +2196,7 @@ def test_voice_profile_save_sample_paths_docx_txt_md_and_sync(
 
     res_create = dispatch_writer_tool(
         "essay_project",
-        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+        {"action": "create", "module": "URB7010", "number": 1},
     )
     assert res_create.is_error is False
     seq_id = "URB7010-1"
@@ -2327,7 +2327,7 @@ def test_voice_profile_save_sample_paths_refusals_leave_state_unchanged(
     workspace = setup_workspace(tmp_path, monkeypatch)
     dispatch_writer_tool(
         "essay_project",
-        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+        {"action": "create", "module": "URB7010", "number": 1},
     )
     seq_id = "URB7010-1"
 
@@ -2432,7 +2432,7 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
     setup_workspace(tmp_path, monkeypatch)
     dispatch_writer_tool(
         "essay_project",
-        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+        {"action": "create", "module": "URB7010", "number": 1},
     )
     seq_id = "URB7010-1"
     store = SequenceStore(seq_id)
@@ -2711,7 +2711,7 @@ def test_mcp_tool_door_twelve_documented_options(
     seq_id = "URB7012-1"
     res_create = dispatch_writer_tool(
         "essay_project",
-        {"action": "create", "module": "URB7012", "direct": True, "number": 1},
+        {"action": "create", "module": "URB7012", "number": 1},
     )
     assert res_create.is_error is False
     folder = sequence_dir("URB7012", 1)
@@ -2952,7 +2952,7 @@ def test_approve_draft_optimistic_ir_sha256_check(
     assert (
         dispatch_writer_tool(
             "essay_project",
-            {"action": "create", "module": "URB7013", "direct": True, "number": 1},
+            {"action": "create", "module": "URB7013", "number": 1},
         ).is_error
         is False
     )
@@ -3146,7 +3146,7 @@ def test_approve_draft_optimistic_ir_sha256_check(
     assert res_match.structured_content["data"]["ir_sha256"] == sha_v2
 
 
-def test_dropped_eight_mcp_tool_door_keys_are_ignored(
+def test_dropped_eight_mcp_tool_door_keys_are_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
@@ -3154,30 +3154,30 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert (
         dispatch_writer_tool(
             "essay_project",
-            {"action": "create", "module": "URB7014", "direct": True, "number": 1},
+            {"action": "create", "module": "URB7014", "number": 1},
         ).is_error
         is False
     )
 
-    res_intake = dispatch_writer_tool(
-        "essay_intake",
-        {
-            "action": "save_contract",
-            "essay_id": seq_id,
-            "question": "Does pricing ease peak congestion?",
-            "target_words": 1500,
-            "gather_floor": 1,
-            "field_values": {"Student Name": "Should Be Ignored"},
-            "brief_sha256": "b" * 64,
-            "rubric_sha256": "c" * 64,
-        },
-    )
-    assert res_intake.is_error is False
-    assert res_intake.structured_content is not None
-    contract = res_intake.structured_content["data"]["contract"]
-    assert contract["cover_spec"]["field_values"] == {}
-    assert contract["brief_sha256"] != "b" * 64
-    assert contract["rubric_sha256"] is None
+    for bad_intake_key, bad_intake_val in (
+        ("field_values", {"Student Name": "Should Be Rejected"}),
+        ("brief_sha256", "b" * 64),
+        ("rubric_sha256", "c" * 64),
+    ):
+        res_bad = dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": seq_id,
+                "question": "Does pricing ease peak congestion?",
+                "target_words": 1500,
+                "gather_floor": 1,
+                bad_intake_key: bad_intake_val,
+            },
+        )
+        assert res_bad.is_error is True, bad_intake_key
+        assert res_bad.structured_content is not None
+        assert res_bad.structured_content["error_code"] == "invalid-input"
 
     res_declared = dispatch_writer_tool(
         "essay_intake",
@@ -3243,13 +3243,22 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
         return {"ok": True, "step": "save", "stored": True, "next": "Cleared."}
 
     monkeypatch.setattr(server_vnext, "essay_voice_profile", _fake_voice_profile)
-    res_clear = dispatch_writer_tool(
+    res_clear_forged = dispatch_writer_tool(
         "essay_intake",
         {
             "action": "voice_profile_clear",
             "step": "save",
             "previewFingerprint": "forged-caller-fp",
         },
+    )
+    assert res_clear_forged.is_error is True
+    assert res_clear_forged.structured_content is not None
+    assert res_clear_forged.structured_content["error_code"] == "invalid-input"
+    assert vp_calls == []
+
+    res_clear = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "voice_profile_clear", "step": "save"},
     )
     assert res_clear.is_error is False
     assert [call["step"] for call in vp_calls] == ["preview", "save"]
@@ -3263,8 +3272,10 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
         lambda **kw: setup_calls.append(dict(kw)) or {"ok": True, "next": "Preview."},
     )
     res_setup = dispatch_writer_tool("essay_system", {"action": "setup", "install_grokbuild": True})
-    assert res_setup.is_error is False
-    assert "install_grokbuild" not in setup_calls[-1]
+    assert res_setup.is_error is True
+    assert res_setup.structured_content is not None
+    assert res_setup.structured_content["error_code"] == "invalid-input"
+    assert setup_calls == []
 
     summary_calls: list[dict[str, Any]] = []
     full_calls: list[dict[str, Any]] = []
@@ -3278,36 +3289,39 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
         "essay_research_full",
         lambda **kw: full_calls.append(dict(kw)) or {"ok": True, "next": "Review preview."},
     )
-    assert (
-        dispatch_writer_tool(
-            "essay_research",
-            {
-                "action": "summarize",
-                "essay_id": seq_id,
-                "sources": [{"id": "fake"}],
-                "claims": [{"text": "fake"}],
-            },
-        ).is_error
-        is False
-    )
-    assert (
-        dispatch_writer_tool(
-            "essay_research",
-            {
-                "action": "critical_review",
-                "essay_id": seq_id,
-                "sources": [{"id": "fake"}],
-                "claims": [{"text": "fake"}],
-                "reviews": [{"note": "fake"}],
-            },
-        ).is_error
-        is False
-    )
-    assert summary_calls[-1].get("sources") is None
-    assert summary_calls[-1].get("claims") is None
-    assert full_calls[-1].get("sources") is None
-    assert full_calls[-1].get("claims") is None
-    assert full_calls[-1].get("reviews") is None
+    for bad_res_args in (
+        {
+            "action": "summarize",
+            "essay_id": seq_id,
+            "sources": [{"id": "fake"}],
+        },
+        {
+            "action": "summarize",
+            "essay_id": seq_id,
+            "claims": [{"text": "fake"}],
+        },
+        {
+            "action": "critical_review",
+            "essay_id": seq_id,
+            "sources": [{"id": "fake"}],
+        },
+        {
+            "action": "critical_review",
+            "essay_id": seq_id,
+            "claims": [{"text": "fake"}],
+        },
+        {
+            "action": "critical_review",
+            "essay_id": seq_id,
+            "reviews": [{"note": "fake"}],
+        },
+    ):
+        res_bad_research = dispatch_writer_tool("essay_research", bad_res_args)
+        assert res_bad_research.is_error is True, bad_res_args
+        assert res_bad_research.structured_content is not None
+        assert res_bad_research.structured_content["error_code"] == "invalid-input"
+    assert summary_calls == []
+    assert full_calls == []
 
 
 @pytest.mark.contract

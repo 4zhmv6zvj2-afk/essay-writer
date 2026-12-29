@@ -647,8 +647,7 @@ def test_save_evidence_ergonomic_year_int_and_findings_alias(
         [["12", "Congestion tolls cut central peak traffic."]],
     )
 
-    # Positive: integer year 2023 -> "2023" and findings alias -> key_findings
-    res = dispatch_writer_tool(
+    res_alias = dispatch_writer_tool(
         "essay_research",
         {
             "action": "save_evidence",
@@ -662,6 +661,28 @@ def test_save_evidence_ergonomic_year_int_and_findings_alias(
                     "locator": "sources/paper.pdf",
                     "printed_pages": ["12"],
                     "findings": ["Congestion tolls cut peak traffic."],
+                }
+            ],
+        },
+    )
+    assert res_alias.is_error is True
+    assert res_alias.structured_content is not None
+    assert res_alias.structured_content["error_code"] == "invalid-input"
+
+    res = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": "Transit Study",
+                    "authors": ["Smith, A."],
+                    "year": 2023,
+                    "locator": "sources/paper.pdf",
+                    "printed_pages": ["12"],
+                    "key_findings": ["Congestion tolls cut peak traffic."],
                 }
             ],
         },
