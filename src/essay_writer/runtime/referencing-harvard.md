@@ -17,7 +17,7 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 - This note is the checked handbook.
 - EndNote style to select: **Harvard**
 - CSL file: none checked in. Do not invent a CSL file from memory or from an old script.
-- The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns across 17 `SourceType` templates. For `harvard_ctr`, formatting, disambiguation, and diagnostics execute through the pinned Lean 4 `camp-cite-cli` (`v0.3.1`) kernel (`camp_cite.styles.harvard_ctr`), while Python retains Problem 2 raw-text checking, saved-line styling fallback, parsing, and `.docx` I/O.
+- The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns across 17 `SourceType` templates. For `harvard_ctr`, formatting, disambiguation, and diagnostics execute through the pinned Lean 4 `camp-cite-cli` (`v0.3.2`) kernel (`camp_cite.styles.harvard_ctr`), while Python retains Problem 2 raw-text checking, saved-line styling fallback, parsing, and `.docx` I/O.
   - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Cite Them Right* (13th ed.) rules to the formal Lean specification — a documented review process, not a mathematical proof of an English-language book.
   - **Link 2 (spec to engine):** Lean 4 proofs inside `camp-cite-cli` checking that the compiled formatting and disambiguation engine obeys that formal specification for all bounded structured inputs.
 
@@ -114,7 +114,7 @@ Older guides and worked examples occasionally show `et al.` in a reference-list 
 
 ## What the Word file prints today
 
-The `harvard_ctr` plugin in `src/camp_cite/styles/harvard_ctr/` executes formatting, disambiguation, and missing-field diagnostics through the pinned Lean 4 `camp-cite-cli` (`v0.3.1`) binary (wired into Essay Writer via `src/essay_writer/citations/camp_cite_adapter.py` and `src/essay_writer/word/render.py`), while Python handles Problem 2 raw-text checks, saved-line run styling fallback, parsing, and `.docx` I/O. Every compiled student-facing Word deliverable (`<module>-final.docx`) using `harvard_ctr` uses this same list. A surname alone is not an entry.
+The `harvard_ctr` plugin in `src/camp_cite/styles/harvard_ctr/` executes formatting, disambiguation, and missing-field diagnostics through the pinned Lean 4 `camp-cite-cli` (`v0.3.2`) binary (wired into Essay Writer via `src/essay_writer/citations/camp_cite_adapter.py` and `src/essay_writer/word/render.py`), while Python handles Problem 2 raw-text checks, saved-line run styling fallback, parsing, and `.docx` I/O. Every compiled student-facing Word deliverable (`<module>-final.docx`) using `harvard_ctr` uses this same list. A surname alone is not an entry.
 
 - Heading: **References**.
 - A journal title, law report/database name, book title, report title, film title, legislation title, software/standard title, or conference proceedings title is italic. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic.
