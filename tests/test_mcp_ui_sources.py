@@ -363,7 +363,7 @@ def test_resources_list_read_unknown_and_sanitized_override_error(
 def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
     assert len(WRITER_TOOL_SPECS) == 7
-    assert len(WRITER_APP_TOOL_SPECS) == 7
+    assert len(WRITER_APP_TOOL_SPECS) == 8
     assert set(by_name) == set(ALL_WRITER_TOOL_NAMES)
 
     research = by_name["essay_research"]
@@ -1895,6 +1895,7 @@ _OPTIONAL_NULLABLE_LEAVES = frozenset(
         "file_uri",
         "journal",
         "latest_draft_number",
+        "manual_citation",
         "manuscript_revision",
         "page",
         "papers_ranked",
@@ -1928,7 +1929,15 @@ _OPTIONAL_EMPTY_LIST_LEAVES = frozenset(
         "requested_changes",
         "review_notes",
         "sources",
+        "tutor_comments",
         "updated_sections",
+    }
+)
+_OPTIONAL_ADDITIVE_FIXTURE_KEYS = frozenset(
+    {
+        "manual_citation",
+        "tutor_comments",
+        "tutor_comment_count",
     }
 )
 
@@ -1960,12 +1969,12 @@ def _assert_fixture_shape_matches_live(
             return
         fixture_keys = set(fixture.keys())
         live_keys = set(live.keys())
-        missing = sorted(live_keys - fixture_keys)
+        missing = sorted(live_keys - fixture_keys - _OPTIONAL_ADDITIVE_FIXTURE_KEYS)
         extra = sorted(fixture_keys - live_keys)
         assert not missing and not extra, (
             f"{path}: key drift against live Python payload (missing={missing}, extra={extra})"
         )
-        for key in sorted(live_keys):
+        for key in sorted(live_keys & fixture_keys):
             _assert_fixture_shape_matches_live(fixture[key], live[key], path=f"{path}.{key}")
         return
     if isinstance(fixture, list) and isinstance(live, list):

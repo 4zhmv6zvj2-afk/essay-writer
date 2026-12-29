@@ -19,10 +19,22 @@ from essay_writer.domain.ir import (
     ManuscriptIR,
 )
 from essay_writer.engine.ui_access import strip_forbidden_unicode_chars
+from essay_writer.store.sequence_codecs import (
+    MAX_TUTOR_AUTHOR_CHARS,
+    MAX_TUTOR_COMMENT_CHARS,
+    MAX_TUTOR_COMMENTS,
+    MAX_TUTOR_DATE_CHARS,
+    MAX_TUTOR_EXCERPT_CHARS,
+    MAX_TUTOR_HEADING_CHARS,
+    filter_displayable_tutor_comments,
+)
+from essay_writer.student_voice import scrub_local_paths_preserving_urls
 
 MAX_CITATION_DIAGNOSTICS_PER_SOURCE: Final[int] = 20
 MAX_MISSING_FIELDS_PER_SOURCE: Final[int] = 20
-_VALID_CITATION_VERDICTS: Final[frozenset[str]] = frozenset({"ready", "needs_input", "refused"})
+_VALID_CITATION_VERDICTS: Final[frozenset[str]] = frozenset(
+    {"ready", "needs_input", "refused", "manual_unverified"}
+)
 _VALID_DIAG_SEVERITIES: Final[frozenset[str]] = frozenset({"error", "warning", "info"})
 
 
@@ -97,6 +109,24 @@ def _scrub_citation_diagnostic(item: Any) -> dict[str, str] | None:
     }
 
 
+def _scrub_manual_citation(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    in_text = " ".join(scrub_ui_text(str(raw.get("in_text") or "")).split()).strip()[:200]
+    raw_ref = strip_forbidden_unicode_chars(
+        str(raw.get("reference_text") or ""), allow_multiline_ws=True
+    )
+    ref_text = (
+        scrub_local_paths_preserving_urls(raw_ref)
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .strip()[:2000]
+    )
+    if not in_text or not ref_text:
+        return None
+    return {"in_text": in_text, "reference_text": ref_text}
+
+
 def _scrub_single_citation_meta(raw: Mapping[str, Any]) -> dict[str, Any]:
     style_id = scrub_ui_text(str(raw.get("citation_style_id") or "")).strip()[:64]
     rule_id = scrub_ui_text(str(raw.get("citation_section_rule_id") or "")).strip()[:64]
@@ -125,6 +155,7 @@ def _scrub_single_citation_meta(raw: Mapping[str, Any]) -> dict[str, Any]:
         "source_origin": origin,
         "missing_fields": missing,
         "citation_diagnostics": diags_out,
+        "manual_citation": _scrub_manual_citation(raw.get("manual_citation")),
     }
 
 
@@ -329,3 +360,62 @@ def scrub_verdict_dict(verdict: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(n, Mapping)
     ]
     return out
+
+
+def scrub_tutor_comments(comments: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Filter to displayable top-level unresolved comments, redact local paths/secrets, and bound sizes."""
+    out: list[dict[str, Any]] = []
+    for item in filter_displayable_tutor_comments(comments):
+        if len(out) >= MAX_TUTOR_COMMENTS:
+            break
+        comment_text = scrub_ui_text(
+            str(item.get("comment_text") or ""), allow_multiline_ws=True
+        ).strip()[:MAX_TUTOR_COMMENT_CHARS]
+        if not comment_text:
+            continue
+        idx = len(out) + 1
+        comment_id = (
+            scrub_ui_text(str(item.get("comment_id") or "")).strip()[:64] or f"tutor-comment-{idx}"
+        )
+        author = (
+            scrub_ui_text(str(item.get("author") or "")).strip()[:MAX_TUTOR_AUTHOR_CHARS] or "Tutor"
+        )
+        raw_date = item.get("date")
+        date_val = (
+            scrub_ui_text(raw_date).strip()[:MAX_TUTOR_DATE_CHARS] or None
+            if isinstance(raw_date, str)
+            else None
+        )
+        out.append(
+            {
+                "comment_id": comment_id,
+                "author": author,
+                "date": date_val,
+                "comment_text": comment_text,
+                "quoted_excerpt": scrub_ui_text(str(item.get("quoted_excerpt") or "")).strip()[
+                    :MAX_TUTOR_EXCERPT_CHARS
+                ],
+                "section_heading": scrub_ui_text(str(item.get("section_heading") or "")).strip()[
+                    :MAX_TUTOR_HEADING_CHARS
+                ],
+                "resolved": False,
+            }
+        )
+    return out
+
+
+STUDENT_DELIVERABLE_KEYS: Final[tuple[tuple[str, str], ...]] = (
+    ("docx_path", "Final essay (.docx)"),
+    ("findings_path", "Review findings (.docx)"),
+    ("comments_path", "Comments copy (.docx)"),
+    ("track_changes_path", "Tracked changes (.docx)"),
+)
+
+
+def format_sources_state_summary(
+    seq_id: str, total: int, cited: int, planned: int, unused: int
+) -> str:
+    return (
+        f"Loaded {total} source(s) for {seq_id} "
+        f"({cited} cited, {planned} planned, {unused} unused)."
+    )

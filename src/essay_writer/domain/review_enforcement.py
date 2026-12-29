@@ -230,3 +230,55 @@ def build_claim_check_line(
         "(no paper contradictions were flagged).",
         False,
     )
+
+
+def manual_citation_summary_note(advisories: Sequence[Any]) -> tuple[int, str]:
+    """Return ``(manual_count, plain_english_note)`` from gate advisories."""
+    manual_count = sum(
+        1 for a in advisories if getattr(a, "code", None) == "citation-manual-unverified"
+    )
+    if manual_count == 1:
+        return 1, "1 citation entered manually, not checked."
+    if manual_count > 1:
+        return manual_count, f"{manual_count} citations entered manually, not checked."
+    return 0, ""
+
+
+def build_file_check_line(
+    gate_passed: bool,
+    blockers: Sequence[Any],
+    citation_blockers: Sequence[Any],
+    manual_note: str,
+) -> str:
+    """Render the File Check line for the student-facing two-line status summary."""
+    if gate_passed:
+        file_line = (
+            "File check: opened PDFs, real page numbers, and word-for-word direct quotes "
+            "all check out."
+        )
+    elif citation_blockers:
+        first_msg = str(getattr(citation_blockers[0], "message", "citation check failed")).strip()
+        noun = "check" if len(citation_blockers) == 1 else "checks"
+        file_line = (
+            f"File check: {len(citation_blockers)} source or citation {noun} still need fixing "
+            f"({first_msg})."
+        )
+    else:
+        first_msg = (
+            str(getattr(blockers[0], "message", "assignment check failed")).strip()
+            if blockers
+            else "assignment check failed"
+        )
+        noun = "check" if len(blockers) == 1 else "checks"
+        file_line = (
+            "File check: opened PDFs, real page numbers, and direct quotes check out, "
+            f"but {len(blockers)} assignment {noun} still need fixing ({first_msg})."
+        )
+    return f"{file_line} {manual_note}" if manual_note else file_line
+
+
+def criterion_label(criterion: str, weight_percent: float) -> str:
+    if weight_percent > 0:
+        pct = int(weight_percent) if weight_percent.is_integer() else round(weight_percent, 1)
+        return f"{criterion} ({pct}%)"
+    return criterion

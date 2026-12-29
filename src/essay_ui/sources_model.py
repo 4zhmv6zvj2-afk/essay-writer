@@ -34,7 +34,16 @@ from essay_ui._model_helpers import (
 )
 from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
 from essay_ui._sources_card_codec import (
+    AUDIT_STAGE_ORDER as _AUDIT_STAGE_ORDER,
+)
+from essay_ui._sources_card_codec import (
+    STYLE_LABELS as _STYLE_LABELS,
+)
+from essay_ui._sources_card_codec import (
     SourceCitationDiagnostic as SourceCitationDiagnostic,
+)
+from essay_ui._sources_card_codec import (
+    SourceManualCitation as SourceManualCitation,
 )
 from essay_ui._sources_card_codec import (
     citation_meta_for as _citation_meta_for,
@@ -107,17 +116,6 @@ _CORP_CONNECTOR_TOKENS: Final[frozenset[str]] = frozenset(
 )
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 
-_STYLE_LABELS: Final[dict[str, str]] = {
-    "harvard_ctr": "Harvard (Cite Them Right)",
-    "harvard_au": "Harvard (Australian / UNSW)",
-    "apa7": "APA 7th Edition",
-}
-_AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
-    "claim_audit_text",
-    "claim_audit_visual",
-    "plan_audit",
-    "discovery_rerank",
-)
 _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 _MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
 _MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
@@ -263,6 +261,7 @@ class SourceCardView:
     source_origin: str = ""
     missing_fields: tuple[str, ...] = ()
     citation_diagnostics: tuple[SourceCitationDiagnostic, ...] = ()
+    manual_citation: SourceManualCitation | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)

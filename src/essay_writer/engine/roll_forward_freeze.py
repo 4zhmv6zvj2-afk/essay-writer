@@ -8,7 +8,10 @@ from typing import Any
 
 from essay_writer.engine.word_import import WordImportResult
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.store.sequence_codecs import ArchivedSequenceError
+from essay_writer.store.sequence_codecs import (
+    ArchivedSequenceError,
+    filter_displayable_tutor_comments,
+)
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
@@ -108,11 +111,14 @@ def build_roll_forward_result(
         except (OSError, ValueError, RuntimeError):
             warnings.append(f"Could not compute phase for {child_id}.")
         try:
-            persisted_tutor_comments = run_readonly_safe(ro_child.load_tutor_comments)
+            persisted_tutor_comments = filter_displayable_tutor_comments(
+                run_readonly_safe(ro_child.load_tutor_comments)
+            )
         except (OSError, ValueError, RuntimeError):
             warnings.append(f"Could not read tutor comments for {child_id}.")
     except (OSError, ValueError, RuntimeError):
         warnings.append(f"Could not reopen {child_id} read-only.")
+    persisted_tutor_comments = filter_displayable_tutor_comments(persisted_tutor_comments)
 
     parent_archived = False
     try:
@@ -151,3 +157,16 @@ def build_roll_forward_result(
         result["untrusted"] = True
         result["untrusted_notice"] = UNTRUSTED_FENCE
     return result
+
+
+def extract_displayable_tutor_comments(
+    word_result: WordImportResult | None,
+) -> list[dict[str, Any]]:
+    """Return top-level unresolved tutor comment dicts from an edited Word import."""
+    if word_result is None or not word_result.tutor_comments:
+        return []
+    return [
+        comment.to_dict()
+        for comment in word_result.tutor_comments
+        if not comment.resolved and not comment.is_reply
+    ]

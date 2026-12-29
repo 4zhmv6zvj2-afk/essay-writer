@@ -624,6 +624,7 @@ def test_live_core_handlers_match_client_responses_contract(
         handle_ui_draft_state,
     )
     from essay_writer.mcp.tool_ui_sources import (
+        handle_ui_source_set_manual_citation,
         handle_ui_source_set_title_casing,
         handle_ui_sources_state,
     )
@@ -856,6 +857,12 @@ def test_live_core_handlers_match_client_responses_contract(
         "essay_ui_source_set_title_casing:set_title_casing",
         handle_ui_source_set_title_casing(
             {"essay_id": seq_id, "source_id": "S1", "title_casing": "raw"}
+        ),
+    )
+    _assert_matches(
+        "essay_ui_source_set_manual_citation:set_manual_citation",
+        handle_ui_source_set_manual_citation(
+            {"essay_id": seq_id, "source_id": "S1", "clear": True}
         ),
     )
     draft_sha = str(loaded_draft["data"]["ir_sha256"])

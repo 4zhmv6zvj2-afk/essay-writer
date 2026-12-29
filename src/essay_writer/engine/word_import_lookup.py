@@ -382,12 +382,15 @@ def build_citation_lookup(
     evidence: EvidenceCatalog,
     *,
     referencing_style: str = "harvard_ctr",
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> CitationLookup:
     """Build an unambiguous author-year lookup index for ``evidence``."""
     canon_style = normalize_essay_style(referencing_style)
     active = evidence.active_records()
     source_rows = evidence_to_harvard_sources(active)
-    surfaces_by_id = plan_citation_surfaces(active, referencing_style=canon_style)
+    surfaces_by_id = plan_citation_surfaces(
+        active, referencing_style=canon_style, manual_citations=manual_citations
+    )
 
     buckets: dict[tuple[str, str], list[str]] = {}
     title_only_buckets: dict[str, list[str]] = {}

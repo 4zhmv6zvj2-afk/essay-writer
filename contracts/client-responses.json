@@ -237,7 +237,7 @@
         "citation_section_rule_id": { "type": "string" },
         "citation_verdict": {
           "type": "string",
-          "enum": ["", "ready", "needs_input", "refused"]
+          "enum": ["", "ready", "needs_input", "refused", "manual_unverified"]
         },
         "source_origin": {
           "type": "string",
@@ -250,6 +250,12 @@
         "citation_diagnostics": {
           "type": "array",
           "items": { "$ref": "#/$defs/CampCiteIssueItem" }
+        },
+        "manual_citation": {
+          "anyOf": [
+            { "$ref": "#/$defs/SourceManualCitation" },
+            { "type": "null" }
+          ]
         }
       },
       "required": [
@@ -273,6 +279,37 @@
         "quotes",
         "printed_pages",
         "draft_citations"
+      ],
+      "additionalProperties": true
+    },
+    "SourceManualCitation": {
+      "type": "object",
+      "properties": {
+        "in_text": { "type": "string" },
+        "reference_text": { "type": "string" }
+      },
+      "required": ["in_text", "reference_text"],
+      "additionalProperties": false
+    },
+    "ActivityTutorComment": {
+      "type": "object",
+      "properties": {
+        "comment_id": { "type": "string" },
+        "author": { "type": "string" },
+        "date": { "type": ["string", "null"] },
+        "comment_text": { "type": "string" },
+        "quoted_excerpt": { "type": "string" },
+        "section_heading": { "type": "string" },
+        "resolved": { "type": "boolean" }
+      },
+      "required": [
+        "comment_id",
+        "author",
+        "date",
+        "comment_text",
+        "quoted_excerpt",
+        "section_heading",
+        "resolved"
       ],
       "additionalProperties": true
     },
@@ -593,7 +630,22 @@
             { "type": "null" }
           ]
         },
-        "activity": { "type": ["object", "null"] },
+        "activity": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "tutor_comments": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/ActivityTutorComment" }
+                },
+                "tutor_comment_count": { "type": "integer" }
+              },
+              "additionalProperties": true
+            },
+            { "type": "null" }
+          ]
+        },
         "can_trash_archived": { "type": "boolean" },
         "trash_scope": { "type": "string" },
         "trash_state_sha256": { "type": "string" },
@@ -1435,6 +1487,10 @@
       "$ref": "#/$defs/SourcesStatePayload"
     },
     "essay_ui_source_set_title_casing:set_title_casing": {
+      "x-envelope": "data",
+      "$ref": "#/$defs/SourcesStatePayload"
+    },
+    "essay_ui_source_set_manual_citation:set_manual_citation": {
       "x-envelope": "data",
       "$ref": "#/$defs/SourcesStatePayload"
     },

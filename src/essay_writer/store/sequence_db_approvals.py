@@ -13,6 +13,10 @@ from typing import Any
 import essay_writer.store.sequence_codecs as _codecs
 import essay_writer.store.sequence_db_ops as _ops
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, canonical_json
+from essay_writer.store.sequence_db_manual_citations import (
+    manual_citations_digest_tx,
+    manual_digest_matches_tx,
+)
 from essay_writer.store.sequence_db_schema import (
     extract_compiled_deliverable_hashes,
     resolve_compiled_deliverable_path,
@@ -247,6 +251,11 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
                     "Your draft changed since you checked it. Review the latest draft before approving."
                 )
             _ops.set_meta_tx(conn, _codecs.DRAFT_APPROVED_META_KEY, target_sha)
+            _ops.set_meta_tx(
+                conn,
+                _codecs.DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+                manual_citations_digest_tx(conn),
+            )
             self._insert_provenance(
                 conn,
                 event_type="draft_approved_for_compile",
@@ -259,7 +268,12 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
 
     def is_draft_approved_for_compile(self, ir_sha256: str | None = None) -> bool:
         """Return True when the given (or latest) manuscript revision has explicit student compile approval."""
-        return self._is_meta_matching_ir(_codecs.DRAFT_APPROVED_META_KEY, ir_sha256)
+        if not self._is_meta_matching_ir(_codecs.DRAFT_APPROVED_META_KEY, ir_sha256):
+            return False
+        with self._read_conn() as conn:
+            return conn is not None and manual_digest_matches_tx(
+                conn, _codecs.DRAFT_APPROVED_MANUAL_DIGEST_KEY
+            )
 
     def record_compiled(
         self,

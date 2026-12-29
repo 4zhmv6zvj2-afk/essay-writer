@@ -52,6 +52,8 @@ from essay_writer.word.docx_ooxml import paragraph_page_break_flags as paragraph
 from essay_writer.word.docx_ooxml import read_docx_bytes_bounded as _read_docx_bytes_bounded
 from essay_writer.word.docx_ooxml import strip_control_and_bidi as strip_control_and_bidi
 from essay_writer.word.docx_ooxml import validate_docx_archive as _validate_docx_archive
+from essay_writer.word.tutor_comments import TutorComment
+from essay_writer.word.tutor_comments import build_tutor_comment as _build_tutor_comment
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 
 if TYPE_CHECKING:
@@ -815,30 +817,6 @@ _W15_PARA_ID_PARENT: Final[str] = f"{{{_W15_NS}}}paraIdParent"
 _W15_DONE: Final[str] = f"{{{_W15_NS}}}done"
 
 
-@dataclass(frozen=True)
-class TutorComment:
-    """One sanitized Microsoft Word margin comment extracted from ``word/comments.xml``."""
-
-    comment_id: str
-    author: str
-    date: str | None
-    comment_text: str
-    quoted_excerpt: str
-    section_heading: str
-    resolved: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "comment_id": self.comment_id,
-            "author": self.author,
-            "date": self.date,
-            "comment_text": self.comment_text,
-            "quoted_excerpt": self.quoted_excerpt,
-            "section_heading": self.section_heading,
-            "resolved": self.resolved,
-        }
-
-
 def normalize_heading_key(text: str) -> str:
     """Normalize a heading line by stripping markdown hashes, numeric prefixes, and colons."""
     cleaned = _LEADING_HEADING_PREFIX_RE.sub("", text.strip())
@@ -1271,14 +1249,16 @@ def extract_docx_comments_from_bytes(
                     para_ids_by_raw_id=para_ids_by_raw_id,
                 )
                 extracted.append(
-                    TutorComment(
-                        comment_id=f"tutor-comment-{idx}",
+                    _build_tutor_comment(
+                        idx,
                         author=author,
                         date=date_val,
                         comment_text=comment_text,
                         quoted_excerpt=quoted_excerpt,
                         section_heading=section_heading,
                         resolved=is_resolved,
+                        para_ids=para_ids,
+                        parent_by_para=parent_by_para,
                     )
                 )
             return tuple(extracted)

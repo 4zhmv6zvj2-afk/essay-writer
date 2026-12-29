@@ -24,7 +24,6 @@ from essay_ui import (
 from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.decisions import audit_cache
 from essay_writer.decisions import provenance_summary as ps
-from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -33,9 +32,11 @@ from essay_writer.domain.ir import (
     ManuscriptIR,
     ReviewVerdict,
 )
+from essay_writer.engine.compiler_paths import (
+    build_ui_compiled_ai_declaration as _build_ui_compiled_ai_declaration,
+)
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_ui_page_maps,
-    resolve_verified_pdf_uri,
 )
 from essay_writer.engine.gates import count_manuscript_words
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
@@ -54,9 +55,23 @@ from essay_writer.engine.ui_delete_archived import (
     desktop_trash_supported,
 )
 from essay_writer.engine.ui_sources_casing import (
+    count_cited_manual_sources as _count_cited_manual_sources,
+)
+from essay_writer.engine.ui_sources_casing import (
     count_cited_sources as _count_cited_sources,
 )
-from essay_writer.engine.ui_sources_casing import format_sources_with_guardrails
+from essay_writer.engine.ui_sources_casing import (
+    format_sources_with_guardrails,
+)
+from essay_writer.engine.ui_sources_casing import (
+    resolve_sources_pdfs as _resolve_sources_pdfs,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    STUDENT_DELIVERABLE_KEYS as _STUDENT_DELIVERABLE_KEYS,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    format_sources_state_summary as _format_sources_state_summary,
+)
 from essay_writer.engine.ui_sources_scrub import (
     scrub_citation_meta_map,
     scrub_claim_graph_dict,
@@ -66,6 +81,7 @@ from essay_writer.engine.ui_sources_scrub import (
     scrub_project_options,
     scrub_string_map,
     scrub_title_casing_advisories_map,
+    scrub_tutor_comments,
     scrub_ui_text,
 )
 from essay_writer.engine.ui_sources_scrub import (
@@ -93,12 +109,6 @@ MAX_ACTIVITY_VERDICTS = 40
 _OOXML_ZIP_MAGIC = b"PK\x03\x04"
 _MAX_DELIVERABLE_BYTES = 100 * 1024 * 1024
 _READ_CHUNK_BYTES = 65536
-_STUDENT_DELIVERABLE_KEYS: tuple[tuple[str, str], ...] = (
-    ("docx_path", "Final essay (.docx)"),
-    ("findings_path", "Review findings (.docx)"),
-    ("comments_path", "Comments copy (.docx)"),
-    ("track_changes_path", "Tracked changes (.docx)"),
-)
 
 
 @dataclass(frozen=True)
@@ -119,65 +129,25 @@ def _build_compiled_ai_declaration(
     snapshot: _SelectedSnapshot,
     *,
     referencing_style: str,
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    if not snapshot.is_compiled or snapshot.manuscript is None:
-        return None
-    contract = snapshot.contract
-    manuscript = snapshot.manuscript
-    evidence = snapshot.evidence
-    verdict = snapshot.verdict
-    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
-    body_words = count_manuscript_words(
-        manuscript,
-        evidence=evidence,
-        referencing_style=referencing_style,
-        exclude_in_text_citations=exclude_cites,
-    )
-    raw_question = (
-        contract.question
-        if contract is not None and contract.question.strip()
-        else manuscript.title
-    )
-    review_passed = bool(
-        verdict is not None and verdict.passed and verdict.ir_sha256 == manuscript.ir_sha256
-    )
-    decl = build_ai_use_declaration(
-        essay_id=seq_id,
-        question=scrub_ui_text(raw_question),
-        genre=contract.genre if contract is not None else "essay",
-        body_words=body_words,
-        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
-        cited_source_count=_count_cited_sources(manuscript),
-        student_seed_count=len(manuscript.seed_notes),
+    return _build_ui_compiled_ai_declaration(
+        seq_id,
+        is_compiled=snapshot.is_compiled,
+        contract=snapshot.contract,
+        manuscript=snapshot.manuscript,
+        evidence=snapshot.evidence,
+        verdict=snapshot.verdict,
         provenance_events=snapshot.provenance_events,
-        review_passed=review_passed,
-        student_approved=bool(snapshot.draft_approved or snapshot.is_compiled),
+        draft_approved=snapshot.draft_approved,
+        manual_citations=snapshot.manual_citations,
+        referencing_style=referencing_style,
+        citation_meta_by_id=citation_meta_by_id,
+        count_words_fn=count_manuscript_words,
+        count_cited_fn=_count_cited_sources,
+        count_manual_fn=_count_cited_manual_sources,
+        scrub_fn=scrub_ui_text,
     )
-    decl["essay_id"] = scrub_ui_text(str(decl.get("essay_id", "")))
-    decl["question"] = scrub_ui_text(str(decl.get("question", "")))
-    decl["statement"] = scrub_ui_text(str(decl.get("statement", "")), allow_multiline_ws=True)
-    return decl
-
-
-def _resolve_sources_pdfs(
-    essay_id: str,
-    evidence: EvidenceCatalog | None,
-) -> tuple[dict[str, str], set[str]]:
-    if evidence is None:
-        return {}, set()
-    pdf_uris: dict[str, str] = {}
-    missing_ids: set[str] = set()
-    for rec in evidence.records:
-        uri, missing = resolve_verified_pdf_uri(
-            essay_id,
-            rec.locator,
-            source_id=rec.source_id,
-        )
-        if uri is not None:
-            pdf_uris[rec.source_id] = uri
-        if missing:
-            missing_ids.add(rec.source_id)
-    return pdf_uris, missing_ids
 
 
 def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
@@ -373,6 +343,8 @@ class _SelectedSnapshot:
     is_compiled: bool
     raw_deliverables: dict[str, str]
     deliverable_hashes: dict[str, str]
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]]
+    tutor_comments: list[dict[str, Any]]
 
 
 def _build_decision_checks_dict(
@@ -602,6 +574,8 @@ def _read_selected_snapshot(
             is_compiled=is_compiled,
             raw_deliverables=raw_deliverables,
             deliverable_hashes=deliverable_hashes,
+            manual_citations=snap.manual_citations,
+            tutor_comments=ro_store.load_tutor_comments(),
         )
 
     return read_readonly_sequence(seq_id, db_file, _read)
@@ -654,7 +628,9 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if evidence is not None and len(evidence.records) > MAX_UI_SOURCES
         else evidence
     )
-    guardrails = format_sources_with_guardrails(capped_evidence, raw_style)
+    guardrails = format_sources_with_guardrails(
+        capped_evidence, raw_style, manual_citations=snapshot.manual_citations
+    )
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     pdf_page_index_maps, pdf_total_pages = load_verified_pdf_ui_page_maps(
         seq_id,
@@ -664,6 +640,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         seq_id,
         snapshot,
         referencing_style=raw_style,
+        citation_meta_by_id=guardrails.citation_meta_by_id,
     )
     try:
         decision_ai_audit = ps.summarize_decision_audit_provenance(selected.db_file.parent)
@@ -752,6 +729,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         deliverables=verified_deliverables,
         ui_language=ui_lang,
         decision_checks=decision_checks_dict,
+        tutor_comments=scrub_tutor_comments(snapshot.tutor_comments),
     )
     can_trash_archived = False
     trash_scope = ""
@@ -774,10 +752,12 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         trash_state_sha256=trash_state_sha256,
     )
     source_count = payload.counts.total
-    summary = (
-        f"Loaded {source_count} source(s) for {seq_id} "
-        f"({payload.counts.cited} cited, {payload.counts.planned} planned, "
-        f"{payload.counts.unused} unused)."
+    summary = _format_sources_state_summary(
+        seq_id,
+        source_count,
+        payload.counts.cited,
+        payload.counts.planned,
+        payload.counts.unused,
     )
     return SourcesViewState(
         payload=payload,

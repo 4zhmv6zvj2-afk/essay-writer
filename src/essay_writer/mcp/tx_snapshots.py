@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import content_sha256
+from essay_writer.engine.compiler import CompileError, verify_ready_for_compile
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import is_link
 from essay_writer.workspace.paths import (
@@ -255,3 +256,49 @@ def scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, A
             }
         out["action"] = clean_action
     return out
+
+
+def execute_approve_draft_payload(
+    store: SequenceStore,
+    payload: Mapping[str, Any],
+    *,
+    tx_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute a confirmed ``approve_draft`` staged payload against live review/gate state."""
+    raw_target = payload.get("ir_sha256")
+    expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
+    raw_contract_sha = payload.get("contract_sha256")
+    expected_contract_sha = raw_contract_sha.strip() if isinstance(raw_contract_sha, str) else None
+    raw_evidence_sha = payload.get("evidence_sha256")
+    expected_evidence_sha = raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
+    raw_manual_sha = payload.get("manual_citations_sha256")
+    expected_manual_sha = raw_manual_sha.strip() if isinstance(raw_manual_sha, str) else None
+
+    try:
+        readiness = verify_ready_for_compile(
+            store,
+            require_student_approval=False,
+            expected_ir_sha256=expected_ir_sha,
+            expected_contract_sha256=expected_contract_sha,
+            expected_evidence_sha256=expected_evidence_sha,
+            expected_manual_citations_sha256=expected_manual_sha,
+            word_count_acknowledged=None,
+        )
+    except CompileError as exc:
+        if tx_id and exc.code in {
+            "missing-manuscript",
+            "unreviewed-manuscript",
+            "plan-approval-required",
+            "gate-blockers",
+        }:
+            store.discard_pending_tx(tx_id)
+        raise
+
+    approved_sha = store.approve_draft_for_compile(readiness.manuscript.ir_sha256, actor="student")
+    return {
+        "ready": True,
+        "student_approved": True,
+        "draft_approved_for_compile": True,
+        "ir_sha256": approved_sha,
+        "phase": readiness.evaluation.phase_after_draft_approval().value,
+    }

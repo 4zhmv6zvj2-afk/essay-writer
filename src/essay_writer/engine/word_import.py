@@ -19,6 +19,7 @@ roll-forward into a new version without touching the archived parent version:
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,7 +56,6 @@ from essay_writer.word.docx_primitives import (
     MAX_TUTOR_DATE_CHARS,
     MAX_TUTOR_EXCERPT_CHARS,
     MAX_TUTOR_HEADING_CHARS,
-    TutorComment,
     docx_style_names,
     extract_docx_comments,
     extract_docx_comments_from_bytes,
@@ -63,6 +63,7 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     read_docx_bytes_bounded,
 )
+from essay_writer.word.tutor_comments import TutorComment
 
 __all__ = [
     "MAX_COMMENTS_XML_BYTES",
@@ -143,6 +144,7 @@ def import_edited_word_manuscript(
     parent_manuscript: ManuscriptIR | None,
     referencing_style: str | None = None,
     docx_bytes: bytes | None = None,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> WordImportResult:
     """Import a student-edited ``.docx`` file into a clean, re-linked ``ManuscriptIR``."""
     if not isinstance(sequence_id, str) or not sequence_id.strip():
@@ -164,7 +166,9 @@ def import_edited_word_manuscript(
         if referencing_style is not None
         else (contract.referencing_style if contract is not None else None)
     )
-    lookup = _build_citation_lookup(evidence, referencing_style=active_style)
+    lookup = _build_citation_lookup(
+        evidence, referencing_style=active_style, manual_citations=manual_citations
+    )
     extracted, field_relinked = _extract_paragraphs(document, lookup)
     note_items, note_field_relinked = extract_note_entries(
         raw_bytes,

@@ -22,6 +22,7 @@ from essay_writer.store import sequence_codecs, sequence_db
 from essay_writer.store.sequence_codecs import (
     COMPILED_DELIVERABLES_META_KEY,
     COMPILED_IR_META_KEY,
+    DRAFT_APPROVED_MANUAL_DIGEST_KEY,
     DRAFT_APPROVED_META_KEY,
     FORGED_IMPORT_META_KEYS,
     MAX_TUTOR_AUTHOR_CHARS,
@@ -32,6 +33,7 @@ from essay_writer.store.sequence_codecs import (
     MAX_TUTOR_HEADING_CHARS,
     PLAN_APPROVED_META_KEY,
     PRE_DRAFT_AUTOSAVE_SHA_KEY,
+    REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
     SCHEMA_SQL,
     VERSION_ARCHIVED_AT_META_KEY,
     VERSION_ARCHIVED_IR_META_KEY,
@@ -314,6 +316,8 @@ def test_schema_sql_and_forged_meta_keys_constants() -> None:
     assert len(SCHEMA_SQL) == 10
     assert FORGED_IMPORT_META_KEYS == (
         DRAFT_APPROVED_META_KEY,
+        DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+        REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
         PLAN_APPROVED_META_KEY,
         WORD_COUNT_ACK_META_KEY,
         "word_count_acknowledged",

@@ -34,8 +34,11 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.domain.review_enforcement import (
     build_claim_check_line,
+    build_file_check_line,
     format_claim_support_note_text,
+    manual_citation_summary_note,
 )
+from essay_writer.domain.review_enforcement import criterion_label as _criterion_label
 from essay_writer.domain.source_relevance import (
     SourceGroundingIndex,
     tokenize_academic_terms,
@@ -1133,32 +1136,11 @@ def format_two_line_verification_note(
 ) -> dict[str, Any]:
     """Return an honest two-line split separating mechanical file checks from claim checks."""
     blockers = tuple(getattr(gate_report, "blockers", ()) or ())
+    advisories = tuple(getattr(gate_report, "advisories", ()) or ())
     gate_passed = bool(getattr(gate_report, "passed", False))
     citation_blockers = [b for b in blockers if getattr(b, "gate_group", None) == "citation"]
-
-    if gate_passed:
-        file_line = (
-            "File check: opened PDFs, real page numbers, and word-for-word direct quotes "
-            "all check out."
-        )
-    elif citation_blockers:
-        first_msg = str(getattr(citation_blockers[0], "message", "citation check failed")).strip()
-        noun = "check" if len(citation_blockers) == 1 else "checks"
-        file_line = (
-            f"File check: {len(citation_blockers)} source or citation {noun} still need fixing "
-            f"({first_msg})."
-        )
-    else:
-        first_msg = (
-            str(getattr(blockers[0], "message", "assignment check failed")).strip()
-            if blockers
-            else "assignment check failed"
-        )
-        noun = "check" if len(blockers) == 1 else "checks"
-        file_line = (
-            "File check: opened PDFs, real page numbers, and direct quotes check out, "
-            f"but {len(blockers)} assignment {noun} still need fixing ({first_msg})."
-        )
+    manual_count, manual_note = manual_citation_summary_note(advisories)
+    file_line = build_file_check_line(gate_passed, blockers, citation_blockers, manual_note)
 
     def _format_note(note: ClaimSupportNote) -> str:
         rec = evidence.get(note.source_id) if evidence is not None else None
@@ -1169,20 +1151,17 @@ def format_two_line_verification_note(
 
     claim_line, claim_passed = build_claim_check_line(verdict, _format_note)
 
-    return {
+    out: dict[str, Any] = {
         "file_check": file_line,
         "claim_check": claim_line,
         "file_check_passed": gate_passed,
         "claim_check_passed": claim_passed,
         "lines": [file_line, claim_line],
     }
-
-
-def _criterion_label(criterion: str, weight_percent: float) -> str:
-    if weight_percent > 0:
-        pct = int(weight_percent) if weight_percent.is_integer() else round(weight_percent, 1)
-        return f"{criterion} ({pct}%)"
-    return criterion
+    if manual_count > 0:
+        out["manual_citation_count"] = manual_count
+        out["manual_citation_note"] = manual_note
+    return out
 
 
 def build_examiner_briefing(

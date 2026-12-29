@@ -15,7 +15,10 @@ from typing import Any, Final
 
 import essay_writer.store.sequence_codecs as _codecs
 import essay_writer.store.sequence_db_ops as _ops
-from essay_writer.domain.ir import SCHEMA_VERSION, ManuscriptIR, canonical_json
+from essay_writer.domain.ir import SCHEMA_VERSION, EvidenceCatalog, ManuscriptIR, canonical_json
+from essay_writer.store.sequence_db_manual_citations import (
+    prune_manual_citations_for_catalog_tx,
+)
 from essay_writer.workspace.paths import sequence_number
 
 _PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.[1-9][0-9]*\.partial\Z")
@@ -40,6 +43,13 @@ _SINGLETON_SNAPSHOT_SQL: Final[dict[_ops.SingletonTable, tuple[str, str | None]]
 }
 
 
+def _prune_child_manual_citations_tx(conn: Any) -> None:
+    ev_cat = _ops.load_singleton_tx(conn, "evidence_catalogs", EvidenceCatalog.from_dict)
+    prune_manual_citations_for_catalog_tx(
+        conn, {rec.source_id for rec in ev_cat.records} if ev_cat is not None else set()
+    )
+
+
 def _snapshot_singleton(conn: Any, table: _ops.SingletonTable) -> dict[str, Any] | None:
     sql, sha_key = _SINGLETON_SNAPSHOT_SQL[table]
     row = conn.execute(sql).fetchone()
@@ -48,6 +58,28 @@ def _snapshot_singleton(conn: Any, table: _ops.SingletonTable) -> dict[str, Any]
     if sha_key is None:
         return {"payload": json.loads(row[0]), "updated_at": str(row[1])}
     return {sha_key: str(row[0]), "payload": json.loads(row[1]), "updated_at": str(row[2])}
+
+
+def _reset_roll_forward_base_tx(conn: Any, child_id: str) -> None:
+    _ops.set_meta_tx(conn, "sequence_id", child_id)
+    _ops.delete_meta_tx(
+        conn,
+        _codecs.VERSION_ARCHIVED_META_KEY,
+        _codecs.VERSION_ARCHIVED_AT_META_KEY,
+        _codecs.VERSION_ARCHIVED_IR_META_KEY,
+        _codecs.VERSION_ARCHIVED_REASON_META_KEY,
+        _codecs.COMPILED_IR_META_KEY,
+        _codecs.COMPILED_DELIVERABLES_META_KEY,
+        _codecs.DRAFT_APPROVED_META_KEY,
+        _codecs.DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+        _codecs.REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
+        _codecs.WORD_COUNT_ACK_META_KEY,
+        "word_count_acknowledged",
+        _codecs.TUTOR_COMMENTS_META_KEY,
+    )
+    _prune_child_manual_citations_tx(conn)
+    conn.execute("DELETE FROM review_verdicts")
+    conn.execute("DELETE FROM pending_tx")
 
 
 class SequenceLifecycleMixin(_ops.StoreSessionBase):
@@ -123,22 +155,7 @@ class SequenceLifecycleMixin(_ops.StoreSessionBase):
         now = _codecs.utc_now_iso()
 
         with self._write_tx(_allow_archived_reset=True) as conn:
-            _ops.set_meta_tx(conn, "sequence_id", child_id)
-            _ops.delete_meta_tx(
-                conn,
-                _codecs.VERSION_ARCHIVED_META_KEY,
-                _codecs.VERSION_ARCHIVED_AT_META_KEY,
-                _codecs.VERSION_ARCHIVED_IR_META_KEY,
-                _codecs.VERSION_ARCHIVED_REASON_META_KEY,
-                _codecs.COMPILED_IR_META_KEY,
-                _codecs.COMPILED_DELIVERABLES_META_KEY,
-                _codecs.DRAFT_APPROVED_META_KEY,
-                _codecs.WORD_COUNT_ACK_META_KEY,
-                "word_count_acknowledged",
-                _codecs.TUTOR_COMMENTS_META_KEY,
-            )
-            conn.execute("DELETE FROM review_verdicts")
-            conn.execute("DELETE FROM pending_tx")
+            _reset_roll_forward_base_tx(conn, child_id)
 
             saved_ir_sha: str | None = None
             if fresh_start:

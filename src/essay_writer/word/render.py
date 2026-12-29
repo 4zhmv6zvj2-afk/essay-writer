@@ -12,7 +12,7 @@ import io
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from docx import Document
@@ -35,6 +35,7 @@ from essay_writer.citations.camp_cite_adapter import (
     normalize_essay_style,
     source_mapping_to_card,
 )
+from essay_writer.citations.manual_citations import PartitionedCitationPlan
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
 from essay_writer.research.sources import is_retracted_source
@@ -74,7 +75,22 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
 from essay_writer.word.render_references import (
+    extract_manual_citations_opt as _extract_manual_citations_opt,
+)
+from essay_writer.word.render_references import (
     extract_reference_lines as _extract_reference_lines,
+)
+from essay_writer.word.render_references import (
+    index_render_sources as _index_render_sources,
+)
+from essay_writer.word.render_references import (
+    plan_render_citations as _plan_render_citations,
+)
+from essay_writer.word.render_references import (
+    render_cluster_scrubbed as _render_cluster_scrubbed,
+)
+from essay_writer.word.render_references import (
+    render_partitioned_bibliography_rows as _render_partitioned_bibliography_rows,
 )
 from essay_writer.word.render_references import (
     style_explicit_reference_lines as _style_explicit_reference_lines,
@@ -436,6 +452,7 @@ class _PreparedRender:
     referencing_style: str
     plugin: StylePlugin
     plan: DocumentCitationPlan
+    partitioned: PartitionedCitationPlan
     id_map: Mapping[str, str]
     span_occurrence_ids: Mapping[tuple[int, int], str]
     word_count: int
@@ -477,7 +494,7 @@ class _PreparedRender:
             position_index=0,
             id_map=self.id_map,
         )
-        rendered = self.plugin.render_cluster(cluster, self.plan)
+        rendered = _render_cluster_scrubbed(cluster, self.partitioned)
         raw_visible = rendered.inline_text
         full_org_name = _sole_org_name_for_cluster(cluster, self.plan)
         visible = _strip_redundant_narrative_author(
@@ -503,56 +520,9 @@ class _PreparedRender:
             for row in self.sources
             if row.get("omit_reference") is True
         }
-        filtered_order = tuple(sid for sid in self.plan.bibliography_order if sid not in omitted)
-        if not filtered_order:
-            return []
-        bib_plan = replace(self.plan, bibliography_order=filtered_order)
-        entries = self.plugin.render_bibliography(bib_plan)
-        rows: list[tuple[TextRun, ...]] = []
-        for entry in entries:
-            if strip_control_and_bidi(entry.text).strip():
-                rows.append(entry.runs)
-        return rows
-
-
-def _index_render_sources(
-    sources: Sequence[Mapping[str, Any]],
-) -> tuple[
-    tuple[dict[str, Any], ...],
-    dict[str, dict[str, Any]],
-    set[str],
-    str | None,
-]:
-    if not _is_seq(sources):
-        return (), {}, set(), "Sources must be a sequence."
-    if any(not isinstance(item, Mapping) for item in sources):
-        return (), {}, set(), "Each source must be an object."
-
-    prepared: list[dict[str, Any]] = []
-    by_lookup: dict[str, dict[str, Any]] = {}
-    dups: set[str] = set()
-    canons: set[str] = set()
-    dup_canon_error: str | None = None
-
-    for src in sources:
-        row = dict(src)
-        short_id = _clean_text(row.get("short_id"))
-        canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
-        if canon:
-            if canon in canons:
-                if dup_canon_error is None:
-                    dup_canon_error = f"{canon}: two sources share one source id."
-            else:
-                canons.add(canon)
-            row["source_id"] = canon
-        prepared.append(row)
-        key = short_id or canon
-        if key in by_lookup:
-            dups.add(key)
-        elif key:
-            by_lookup[key] = row
-
-    return tuple(prepared), by_lookup, dups, dup_canon_error
+        return _render_partitioned_bibliography_rows(
+            self.partitioned, cited_ids=self.cited_ids, omitted_ids=omitted
+        )
 
 
 def _single_visual_text_chunks(visual: Mapping[str, Any]) -> list[str]:
@@ -627,7 +597,7 @@ def _render_surface_text(
     text: str,
     scan: MarkerScan,
     *,
-    plugin: StylePlugin,
+    partitioned: PartitionedCitationPlan,
     plan: DocumentCitationPlan,
     id_map: Mapping[str, str],
     span_occurrence_ids: Mapping[tuple[int, int], str],
@@ -643,7 +613,10 @@ def _render_surface_text(
             replacement = " "
         else:
             if any(
-                item.source_id in duplicate_keys or item.source_id not in by_lookup
+                item.source_id in duplicate_keys
+                or item.source_id not in by_lookup
+                or id_map.get(item.source_id, item.source_id)
+                in partitioned.refused_without_manual_ids
                 for item in span.items
             ):
                 continue
@@ -654,7 +627,7 @@ def _render_surface_text(
                 position_index=0,
                 id_map=id_map,
             )
-            rendered = plugin.render_cluster(cluster, plan)
+            rendered = _render_cluster_scrubbed(cluster, partitioned)
             full_org_name = _sole_org_name_for_cluster(cluster, plan)
             replacement = _strip_redundant_narrative_author(
                 span, rendered.inline_text, text[: span.start], full_org_name=full_org_name
@@ -670,6 +643,7 @@ def _prepare_render_draft(
     visuals: Sequence[Mapping[str, Any]],
     exclude_citations: bool,
     referencing_style: str = "harvard_ctr",
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> _PreparedRender:
     canon_style = normalize_essay_style(referencing_style)
     plugin = get_essay_style(canon_style)
@@ -858,7 +832,15 @@ def _prepare_render_draft(
     for v_scan in trailing_visual_scans:
         _register_scan_clusters(v_scan)
 
-    plan = plugin.plan_document(cards, clusters)
+    partitioned, plan, render_error = _plan_render_citations(
+        plugin,
+        cards,
+        clusters,
+        canon_style=canon_style,
+        cited_ids=cited_ids,
+        manual_citations=manual_citations,
+        render_error=render_error,
+    )
     frozen_dups = frozenset(dups)
 
     evaluated_sections: list[_RenderSection] = []
@@ -887,7 +869,7 @@ def _prepare_render_draft(
             rendered = _render_surface_text(
                 surface_text,
                 surf_scan,
-                plugin=plugin,
+                partitioned=partitioned,
                 plan=plan,
                 id_map=id_map,
                 span_occurrence_ids=span_occurrence_ids,
@@ -925,6 +907,7 @@ def _prepare_render_draft(
         referencing_style=canon_style,
         plugin=plugin,
         plan=plan,
+        partitioned=partitioned,
         id_map=id_map,
         span_occurrence_ids=span_occurrence_ids,
         word_count=total_words,
@@ -1344,6 +1327,7 @@ def count_rendered_word_breakdown(
         visuals=visuals,
         exclude_citations=excl is True,
         referencing_style=str(raw_style),
+        manual_citations=_extract_manual_citations_opt(req),
     )
     return prepared.word_count, {
         sec.section_id: sec.word_count for sec in prepared.sections if sec.section_id
@@ -1377,6 +1361,7 @@ def render_word_document(
         visuals=visuals,
         exclude_citations=excl is True,
         referencing_style=str(raw_style),
+        manual_citations=_extract_manual_citations_opt(requirements),
     )
     if strict_body_markers:
         prepared = prepared.require_renderable()

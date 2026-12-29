@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
@@ -171,20 +172,20 @@ def count_manuscript_word_breakdown(
     evidence: EvidenceCatalog | None = None,
     referencing_style: str = "harvard_ctr",
     exclude_in_text_citations: bool = False,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> tuple[int, dict[str, int]]:
     """Canonical rendered body word count and per-section breakdown for ManuscriptIR."""
     if not manuscript.sections:
         return 0, {}
     draft_record = pack_to_render_draft(manuscript, referencing_style=referencing_style)
     word_sources = evidence_to_word_sources(evidence)
-    return count_rendered_word_breakdown(
-        draft_record,
-        word_sources,
-        {
-            "referencing_style": referencing_style,
-            "exclude_in_text_citations": exclude_in_text_citations,
-        },
-    )
+    req: dict[str, Any] = {
+        "referencing_style": referencing_style,
+        "exclude_in_text_citations": exclude_in_text_citations,
+    }
+    if manual_citations:
+        req["manual_citations"] = manual_citations
+    return count_rendered_word_breakdown(draft_record, word_sources, req)
 
 
 def count_manuscript_words(
@@ -193,6 +194,7 @@ def count_manuscript_words(
     evidence: EvidenceCatalog | None = None,
     referencing_style: str = "harvard_ctr",
     exclude_in_text_citations: bool = False,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> int:
     """Canonical rendered body word counter for ManuscriptIR (excludes title and headings)."""
     return count_manuscript_word_breakdown(
@@ -200,6 +202,7 @@ def count_manuscript_words(
         evidence=evidence,
         referencing_style=referencing_style,
         exclude_in_text_citations=exclude_in_text_citations,
+        manual_citations=manual_citations,
     )[0]
 
 
@@ -405,3 +408,50 @@ def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
         if mapped_pack and blocked_identity_keys_from_record(record, mapped_pack):
             blocked.append(raw_key)
     return blocked
+
+
+_DOTTED_ANY_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\b(?:e\.\s+g|i\.\s+e)\.")
+_DOTTED_PAIR: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
+    (re.compile(r"(?i)\be\.\s+g\."), "e.g."),
+    (re.compile(r"(?i)\bi\.\s+e\."), "i.e."),
+)
+_FRAGMENT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)^(?:[a-z]\.|e\.g\.|i\.e\.|etc\.|et\s+al\.|cf\.|vs\.)$"
+)
+_NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
+
+
+def inside_quote(spans: Sequence[tuple[int, int]], start: int, end: int) -> bool:
+    return any(left <= start and end <= right for left, right in spans)
+
+
+def wrapped_in_quotes(body: str, start: int, end: int) -> bool:
+    if start < 1 or end >= len(body):
+        return False
+    return body[start - 1] in '"“' and body[end] in '"”'
+
+
+def rejoin_dotted(text: str) -> str:
+    if ("e." not in text and "E." not in text and "i." not in text and "I." not in text) or (
+        _DOTTED_ANY_RE.search(text) is None
+    ):
+        return text
+    for pat, repl in _DOTTED_PAIR:
+        text = pat.sub(repl, text)
+    return text
+
+
+def is_fragment_sentence(sentence: str) -> bool:
+    text = sentence.strip()
+    if _FRAGMENT_SENTENCE_RE.fullmatch(text):
+        return True
+    letters = _NON_LETTER_RE.sub("", text)
+    return len(letters) <= 1
+
+
+def short_mid_token(body: str, start: int, end: int) -> bool:
+    if end - start > 4:
+        return False
+    if start > 0 and (body[start - 1].isalnum() or body[start - 1] == "."):
+        return True
+    return end < len(body) and body[end].isalnum()

@@ -37,6 +37,23 @@ def _plural(count: int, singular: str, plural: str) -> str:
     return f"{count} {singular if count == 1 else plural}"
 
 
+def _build_citation_sentence(pdf_clause: str, cited_clause: str, unverified_count: int) -> str:
+    if unverified_count <= 0:
+        return (
+            f"All cited sources were opened locally ({pdf_clause}, {cited_clause}), "
+            "and zero unverified citations were exported."
+        )
+    manual_clause = (
+        "1 citation entered manually and not checked"
+        if unverified_count == 1
+        else f"{unverified_count} citations entered manually and not checked"
+    )
+    return (
+        f"All cited sources were opened locally ({pdf_clause}, {cited_clause}), "
+        f"with {manual_clause}."
+    )
+
+
 def build_ai_use_declaration(
     *,
     essay_id: str,
@@ -49,6 +66,7 @@ def build_ai_use_declaration(
     provenance_events: Sequence[Mapping[str, Any]],
     review_passed: bool,
     student_approved: bool,
+    unverified_citations_exported: int = 0,
 ) -> dict[str, Any]:
     """Build a deterministic, chat-only University AI-Use Acknowledgement Statement.
 
@@ -65,6 +83,7 @@ def build_ai_use_declaration(
     opened_pdfs = max(0, int(verified_source_count))
     cited_sources = max(0, int(cited_source_count))
     seed_notes = max(0, int(student_seed_count))
+    unverified_count = max(0, int(unverified_citations_exported))
 
     last_rf_idx = -1
     for idx, ev in enumerate(provenance_events):
@@ -112,6 +131,8 @@ def build_ai_use_declaration(
     pdf_clause = _plural(opened_pdfs, "verified PDF", "verified PDFs")
     cited_clause = f"{cited_sources} cited"
 
+    citation_sentence = _build_citation_sentence(pdf_clause, cited_clause, unverified_count)
+
     sentences: list[str] = [
         (
             f"I used Essay Writer, a local academic planning and verification assistant, "
@@ -119,10 +140,7 @@ def build_ai_use_declaration(
             f"quotations and page numbers against opened local PDFs, and run pre-submission "
             f"structural and consistency checks."
         ),
-        (
-            f"All cited sources were opened locally ({pdf_clause}, {cited_clause}), "
-            f"and zero unverified citations were exported."
-        ),
+        citation_sentence,
     ]
 
     if seed_notes > 0:
@@ -157,5 +175,5 @@ def build_ai_use_declaration(
         "student_voice_notes_used": seed_notes,
         "review_passed": bool(review_passed),
         "student_approved": bool(student_approved),
-        "unverified_citations_exported": 0,
+        "unverified_citations_exported": unverified_count,
     }

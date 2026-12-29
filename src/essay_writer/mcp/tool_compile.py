@@ -14,6 +14,7 @@ from essay_writer.domain.claim_audit import (
     format_claim_support_notes_payload,
     format_two_line_verification_note,
 )
+from essay_writer.domain.manual_citation_codec import manual_citations_digest
 from essay_writer.engine.compiler import (
     CompileError,
     compile_deliverables,
@@ -167,6 +168,8 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "advisories": gate_dict["advisories"],
             "polish_highlights": gate_dict["polish_highlights"],
             "two_line_check": two_line_check,
+            "manual_citation_count": int(two_line_check.get("manual_citation_count", 0)),
+            "manual_citation_note": str(two_line_check.get("manual_citation_note", "")),
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
             "rubric_feedback": rubric_feedback,
@@ -245,6 +248,9 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "ir_sha256": manuscript.ir_sha256,
                 "contract_sha256": contract.content_sha256() if contract is not None else "",
                 "evidence_sha256": evidence.catalog_sha256 if evidence is not None else "",
+                "manual_citations_sha256": manual_citations_digest(
+                    readiness.evaluation.snapshot.manual_citations
+                ),
             },
         )
         return staged_preview_result(

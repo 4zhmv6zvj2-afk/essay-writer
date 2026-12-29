@@ -46,11 +46,11 @@ from essay_writer.domain.manuscript_codec import manuscript_to_markdown
 from essay_writer.engine.word_import import import_edited_word_manuscript
 from essay_writer.word.docx_primitives import (
     MAX_COMMENTS_XML_BYTES,
-    TutorComment,
     extract_docx_comments,
     extract_docx_comments_from_bytes,
     validate_docx_archive,
 )
+from essay_writer.word.tutor_comments import TutorComment
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"

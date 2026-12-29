@@ -117,6 +117,7 @@ class SequenceSnapshot:
     writing_sheet_status: WritingSheetStatus = "pending"
     pending_actions: tuple[PendingAction, ...] = ()
     open_revision_tickets: tuple[RevisionTicket, ...] = ()
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] = MappingProxyType({})
 
     @property
     def is_compiled_archived(self) -> bool:
@@ -275,6 +276,7 @@ def load_sequence_snapshot(
             False if skip_archived_gate_queries else store.is_contract_reopen_required()
         )
         evidence = store.load_evidence()
+        manual_citations = store.load_manual_citations()
         claim_graph = store.load_claim_graph()
         plan_approved = store.is_plan_approved()
         drafting_reopen_required = (
@@ -334,6 +336,7 @@ def load_sequence_snapshot(
         writing_sheet_status=writing_sheet_status,
         pending_actions=pending_actions,
         open_revision_tickets=open_tickets,
+        manual_citations=MappingProxyType(manual_citations),
     )
 
 
@@ -471,6 +474,7 @@ def evaluate_snapshot(snapshot: SequenceSnapshot) -> SequenceEvaluation:
         disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=snapshot.word_count_acknowledged,
         use_default_stylometry_profile=snapshot.use_default_stylometry_profile,
+        manual_citations=snapshot.manual_citations,
     )
     return SequenceEvaluation(
         snapshot=snapshot,

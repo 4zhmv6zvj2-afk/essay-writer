@@ -905,7 +905,7 @@ def test_free_edit_mcp_visibility_schema_dispatch_and_reviewer_isolation(
     reloaded = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
     assert reloaded.payload.ir_sha256 == data["draft_version"]
     assert "Street canopy lowers afternoon heat" in json.dumps(reloaded.payload_dict)
-    assert len(WRITER_APP_TOOL_SPECS) == 7
+    assert len(WRITER_APP_TOOL_SPECS) == 8
 
 
 def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(

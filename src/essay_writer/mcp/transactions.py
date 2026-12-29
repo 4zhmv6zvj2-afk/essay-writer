@@ -20,7 +20,6 @@ from mcp import types
 
 from essay_writer.diagnostics.pack_backup import restore_sequence_backup
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
-from essay_writer.engine.compiler import CompileError, verify_ready_for_compile
 from essay_writer.engine.fsm import (
     WorkflowGateError,
     commit_section,
@@ -77,6 +76,7 @@ from essay_writer.mcp.tx_snapshots import (
     PASSTHROUGH_STAGED_KEYS,
     PROMOTED_RESULT_KEYS,
     cleanup_delete_preview_ledger,
+    execute_approve_draft_payload,
     module_delete_snapshot_sha256,
     scrub_module_delete_resolution,
 )
@@ -164,46 +164,7 @@ def execute_confirmed_payload(
         }
 
     if kind == "approve_draft":
-        raw_target = payload.get("ir_sha256")
-        expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
-        raw_contract_sha = payload.get("contract_sha256")
-        expected_contract_sha = (
-            raw_contract_sha.strip() if isinstance(raw_contract_sha, str) else None
-        )
-        raw_evidence_sha = payload.get("evidence_sha256")
-        expected_evidence_sha = (
-            raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
-        )
-
-        try:
-            readiness = verify_ready_for_compile(
-                store,
-                require_student_approval=False,
-                expected_ir_sha256=expected_ir_sha,
-                expected_contract_sha256=expected_contract_sha,
-                expected_evidence_sha256=expected_evidence_sha,
-                word_count_acknowledged=None,
-            )
-        except CompileError as exc:
-            if tx_id and exc.code in {
-                "missing-manuscript",
-                "unreviewed-manuscript",
-                "plan-approval-required",
-                "gate-blockers",
-            }:
-                store.discard_pending_tx(tx_id)
-            raise
-
-        approved_sha = store.approve_draft_for_compile(
-            readiness.manuscript.ir_sha256, actor="student"
-        )
-        return {
-            "ready": True,
-            "student_approved": True,
-            "draft_approved_for_compile": True,
-            "ir_sha256": approved_sha,
-            "phase": readiness.evaluation.phase_after_draft_approval().value,
-        }
+        return execute_approve_draft_payload(store, payload, tx_id=tx_id)
 
     if kind == "delete_project":
         module = str(payload["module"])

@@ -14,6 +14,10 @@ from typing import Any
 import essay_writer.store.sequence_codecs as _codecs
 import essay_writer.store.sequence_db_ops as _ops
 from essay_writer.domain.ir import PendingAction, ReviewVerdict
+from essay_writer.store.sequence_db_manual_citations import (
+    manual_citations_digest_tx,
+    manual_digest_matches_tx,
+)
 
 
 class SequenceReviewsTxMixin(_ops.StoreSessionBase):
@@ -37,7 +41,13 @@ class SequenceReviewsTxMixin(_ops.StoreSessionBase):
                 (stored.ir_sha256, 1 if stored.passed else 0, stored.canonical_json(), now),
             )
             row_id = int(cursor.lastrowid or 0)
-            if not stored.passed:
+            if stored.passed:
+                _ops.set_meta_tx(
+                    conn,
+                    _codecs.REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
+                    manual_citations_digest_tx(conn),
+                )
+            else:
                 pruned_tx_ids = _ops.invalidate_review_compile_tx(conn)
             self._insert_provenance(
                 conn,
@@ -105,6 +115,8 @@ class SequenceReviewsTxMixin(_ops.StoreSessionBase):
                 (ir_sha256,),
             ).fetchone()
             if row is None or int(row[0]) != 1:
+                return None
+            if not manual_digest_matches_tx(conn, _codecs.REVIEW_MANUAL_CITATIONS_DIGEST_KEY):
                 return None
             verdict = ReviewVerdict.from_dict(json.loads(row[1]))
             return verdict if verdict.passed else None

@@ -36,7 +36,6 @@ from essay_writer.domain.claim_audit import (
 )
 from essay_writer.domain.ir import (
     AssignmentContract,
-    ClaimGraph,
     ClaimSupportNote,
     EvidenceCatalog,
     GateFinding,
@@ -47,12 +46,18 @@ from essay_writer.domain.ir import (
     StylometricProfile,
 )
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
-from essay_writer.domain.source_relevance import sanitize_evidence_text
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_page_visual_metrics,
     load_verified_source_page_maps,
 )
 from essay_writer.engine.gates import GateReport
+from essay_writer.engine.reviewer_context import (
+    build_planned_claims_by_section as _build_planned_claims_by_section,
+)
+from essay_writer.engine.reviewer_context import (
+    build_reviewer_manual_summary_for_eval,
+    should_include_verdict_advisory,
+)
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import safe_url
@@ -82,46 +87,6 @@ class RubricNumericScoreError(ValueError):
         self.offending_field = offending_field
 
 
-def _build_planned_claims_by_section(
-    claim_graph: ClaimGraph | None,
-) -> Mapping[str, tuple[Mapping[str, Any], ...]]:
-    if claim_graph is None or not claim_graph.nodes:
-        return MappingProxyType({})
-    grouped: dict[str, list[Mapping[str, Any]]] = {}
-    for node in claim_graph.nodes:
-        sec_key = sanitize_evidence_text(node.section_id, max_chars=80) or "unassigned"
-        sec_claims = grouped.setdefault(sec_key, [])
-        if len(sec_claims) >= 20:
-            continue
-        refs = tuple(
-            MappingProxyType(
-                {
-                    "source_id": sanitize_evidence_text(ref.source_id, max_chars=40),
-                    "page": sanitize_evidence_text(ref.page, max_chars=40) if ref.page else None,
-                    "quote_or_fact": sanitize_evidence_text(ref.quote_or_fact, max_chars=200),
-                }
-            )
-            for ref in node.evidence_refs[:6]
-        )
-        sec_claims.append(
-            MappingProxyType(
-                {
-                    "claim_id": sanitize_evidence_text(node.claim_id, max_chars=80),
-                    "rhetorical_move": node.rhetorical_move,
-                    "claim_text": sanitize_evidence_text(node.claim_text, max_chars=300),
-                    "student_note": (
-                        sanitize_evidence_text(node.student_note, max_chars=200)
-                        if node.student_note
-                        else None
-                    ),
-                    "evidence_refs": refs,
-                    "untrusted": True,
-                }
-            )
-        )
-    return MappingProxyType({sec_id: tuple(items) for sec_id, items in grouped.items()})
-
-
 @dataclass(frozen=True)
 class ReviewContext:
     """Immutable read-only snapshot inspected by the independent reviewer seat."""
@@ -143,6 +108,7 @@ class ReviewContext:
     )
     untrusted_source_warnings: tuple[str, ...] = ()
     decision_fallback: Mapping[str, Any] | None = None
+    manual_citations: tuple[Mapping[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         planned_out: dict[str, list[dict[str, Any]]] = {}
@@ -181,6 +147,8 @@ class ReviewContext:
         }
         if self.decision_fallback is not None:
             payload["decision_fallback"] = dict(self.decision_fallback)
+        if self.manual_citations:
+            payload["manual_citations"] = [dict(item) for item in self.manual_citations]
         return payload
 
 
@@ -338,6 +306,12 @@ def inspect_for_review(
         for row in (contract.rubric_criteria if contract is not None else ())
     )
 
+    manual_summary = build_reviewer_manual_summary_for_eval(
+        gate_report.cited_ids,
+        contract=contract,
+        evidence=evidence,
+        manual_citations=evaluation.snapshot.manual_citations,
+    )
     return ReviewContext(
         essay_id=ro_store.essay_id,
         manuscript=manuscript,
@@ -354,6 +328,7 @@ def inspect_for_review(
         semantic_audit_coverage=semantic_coverage,
         untrusted_source_warnings=untrusted_source_warnings,
         decision_fallback=decision_fallback,
+        manual_citations=manual_summary,
     )
 
 
@@ -450,7 +425,7 @@ def build_review_verdict(
             )
         )
     for finding in context.gate_report.advisories:
-        if finding.gate_group in {"preservation", "stylometry"}:
+        if should_include_verdict_advisory(finding):
             _add_finding(finding)
     for finding in extra_craft_findings:
         _add_finding(finding)

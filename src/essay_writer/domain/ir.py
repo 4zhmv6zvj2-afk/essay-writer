@@ -531,7 +531,7 @@ class EvidenceRecord(_p.IRModel):
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EvidenceRecord:
-        m = _p.require_mapping(data, "EvidenceRecord")
+        m = _p.require_evidence_mapping(data, "EvidenceRecord")
 
         def _opt_str(key: str) -> str:
             val = m.get(key)

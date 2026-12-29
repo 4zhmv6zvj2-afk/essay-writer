@@ -9,7 +9,10 @@ from mcp import types
 
 from essay_writer.engine.ui_access import UiActionError, has_forbidden_single_line_chars
 from essay_writer.engine.ui_sources import load_sources_view_state
-from essay_writer.engine.ui_sources_casing import set_source_title_casing
+from essay_writer.engine.ui_sources_casing import (
+    set_source_manual_citation,
+    set_source_title_casing,
+)
 from essay_writer.mcp.camp_cite_autofetch import (
     preflight_camp_cite_cli_for_essay_id,
     run_with_camp_cite_autofetch,
@@ -146,6 +149,63 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
     return refreshed
 
 
+def handle_ui_source_set_manual_citation(args: Mapping[str, Any]) -> types.CallToolResult:
+    """Handle app-only ``essay_ui_source_set_manual_citation`` requests."""
+    tool = "essay_ui_source_set_manual_citation"
+    action = "set_manual_citation"
+    essay_id = args.get("essay_id")
+    source_id = args.get("source_id")
+    if (
+        not isinstance(essay_id, str)
+        or not essay_id.strip()
+        or has_forbidden_single_line_chars(essay_id)
+    ):
+        return invalid_essay_id_result(tool, action)
+    if not isinstance(source_id, str) or not source_id.strip():
+        return error_result(
+            tool,
+            action,
+            "invalid-input",
+            "Use a valid source ID such as S1.",
+            next_step="Refresh the Sources tab and select a valid source.",
+        )
+
+    in_text = args.get("in_text", "")
+    reference_text = args.get("reference_text", "")
+    clear = args.get("clear", False)
+    clean_eid = essay_id.strip()
+
+    def _run() -> types.CallToolResult:
+        preflight_camp_cite_cli_for_essay_id(clean_eid)
+        try:
+            updated_id = set_source_manual_citation(
+                essay_id=essay_id,
+                source_id=source_id,
+                in_text=in_text,
+                reference_text=reference_text,
+                clear=clear,
+            )
+            state = load_sources_view_state(essay_id=updated_id)
+        except UiActionError as exc:
+            return ui_action_error_result(tool, action, exc)
+        return make_result(
+            tool=tool,
+            action=action,
+            ok=True,
+            summary=state.summary,
+            essay_id=state.active_essay_id,
+            phase=state.phase or None,
+            data=state.payload_dict,
+        )
+
+    return run_with_camp_cite_autofetch(
+        tool,
+        action,
+        _run,
+        essay_id=clean_eid,
+    )
+
+
 def dispatch_ui_sources_tool(
     name: str,
     args: Mapping[str, Any],
@@ -155,4 +215,6 @@ def dispatch_ui_sources_tool(
         return handle_ui_sources_state(args)
     if name == "essay_ui_source_set_title_casing":
         return handle_ui_source_set_title_casing(args)
+    if name == "essay_ui_source_set_manual_citation":
+        return handle_ui_source_set_manual_citation(args)
     return None

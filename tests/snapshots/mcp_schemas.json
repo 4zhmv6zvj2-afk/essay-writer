@@ -197,6 +197,44 @@
       ]
     },
     {
+      "name": "essay_ui_source_set_manual_citation",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "clear": {
+          "type": "boolean"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "in_text": {
+          "type": "string"
+        },
+        "reference_text": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "essay_id",
+        "source_id"
+      ],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
       "name": "essay_ui_source_set_title_casing",
       "output_properties": [
         "action",

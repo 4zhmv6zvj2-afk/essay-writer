@@ -29,13 +29,17 @@ from essay_ui._model_helpers import (
 from essay_ui.activity_text import strip_control_and_bidi as _strip_control_and_bidi
 
 VALID_TITLE_CASINGS: Final[frozenset[str]] = frozenset({"raw", "sentence", "title"})
-VALID_CITATION_VERDICTS: Final[frozenset[str]] = frozenset({"", "ready", "needs_input", "refused"})
+VALID_CITATION_VERDICTS: Final[frozenset[str]] = frozenset(
+    {"", "ready", "needs_input", "refused", "manual_unverified"}
+)
 VALID_SOURCE_ORIGINS: Final[frozenset[str]] = frozenset(
     {"", "crossref", "openalex", "pdf", "user_entered", "unverified"}
 )
 VALID_DIAG_SEVERITIES: Final[frozenset[str]] = frozenset({"error", "warning", "info"})
 MAX_CITATION_DIAGNOSTICS: Final[int] = 20
 MAX_MISSING_FIELDS: Final[int] = 20
+MAX_MANUAL_IN_TEXT_CHARS: Final[int] = 200
+MAX_MANUAL_REFERENCE_CHARS: Final[int] = 2_000
 _MAX_DECLARATION_QUESTION_CHARS: Final[int] = 1_000
 _MAX_DECLARATION_STATEMENT_CHARS: Final[int] = 2_000
 _MAX_DECLARATION_LIST_ITEMS: Final[int] = 16
@@ -51,6 +55,15 @@ _DECL_LOCAL_PATH_RE: Final[re.Pattern[str]] = re.compile(
 _DECL_HEX_HASH_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])"
 )
+
+
+@dataclass(frozen=True)
+class SourceManualCitation:
+    in_text: str
+    reference_text: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"in_text": self.in_text, "reference_text": self.reference_text}
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,26 @@ def coerce_source_origin(raw: object) -> str:
     if isinstance(raw, str):
         return clean_enum(raw.strip().casefold(), VALID_SOURCE_ORIGINS, "")
     return ""
+
+
+def coerce_manual_citation(raw: object) -> SourceManualCitation | None:
+    """Coerce an optional active manual citation mapping into a frozen model."""
+    m = as_mapping(raw)
+    if m is None:
+        return None
+    in_text = " ".join(_strip_control_and_bidi(_str(m.get("in_text"))).split()).strip()
+    ref_text = (
+        _strip_control_and_bidi(_str(m.get("reference_text")))
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .strip()
+    )
+    if not in_text or not ref_text:
+        return None
+    return SourceManualCitation(
+        in_text=in_text[:MAX_MANUAL_IN_TEXT_CHARS],
+        reference_text=ref_text[:MAX_MANUAL_REFERENCE_CHARS],
+    )
 
 
 def coerce_citation_diagnostics(raw: object) -> tuple[SourceCitationDiagnostic, ...]:
@@ -130,6 +163,7 @@ def citation_meta_for(
             "source_origin": coerce_source_origin(fallback_origin),
             "missing_fields": (),
             "citation_diagnostics": (),
+            "manual_citation": None,
         }
     origin = coerce_source_origin(raw.get("source_origin")) or coerce_source_origin(fallback_origin)
     return {
@@ -139,6 +173,7 @@ def citation_meta_for(
         "source_origin": origin,
         "missing_fields": _str_tuple(raw.get("missing_fields"))[:MAX_MISSING_FIELDS],
         "citation_diagnostics": coerce_citation_diagnostics(raw.get("citation_diagnostics")),
+        "manual_citation": coerce_manual_citation(raw.get("manual_citation")),
     }
 
 
@@ -286,4 +321,19 @@ def parse_source_card_fields(
         "source_origin": coerce_source_origin(m.get("source_origin")),
         "missing_fields": _str_tuple(m.get("missing_fields"))[:MAX_MISSING_FIELDS],
         "citation_diagnostics": coerce_citation_diagnostics(m.get("citation_diagnostics")),
+        "manual_citation": coerce_manual_citation(m.get("manual_citation")),
     }
+
+
+STYLE_LABELS: Final[dict[str, str]] = {
+    "harvard_ctr": "Harvard (Cite Them Right)",
+    "harvard_au": "Harvard (Australian / UNSW)",
+    "apa7": "APA 7th Edition",
+}
+
+AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
+    "claim_audit_text",
+    "claim_audit_visual",
+    "plan_audit",
+    "discovery_rerank",
+)
