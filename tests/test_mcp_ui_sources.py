@@ -272,7 +272,7 @@ def _isolated_stdio_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
 # ---------------------------------------------------------------------------
 
 
-def test_writer_advertises_resources_and_reviewer_does_not() -> None:
+def test_writer_and_reviewer_advertise_only_own_resources() -> None:
     writer = build_vnext_writer_server()
     reviewer = build_vnext_reviewer_server()
 
@@ -282,9 +282,25 @@ def test_writer_advertises_resources_and_reviewer_does_not() -> None:
     assert w_caps.resources.list_changed is False
 
     r_caps = reviewer.create_initialization_options().capabilities
-    assert r_caps.resources is None
-    assert reviewer.get_request_handler("resources/list") is None
-    assert reviewer.get_request_handler("resources/read") is None
+    assert r_caps.resources is not None
+    assert r_caps.resources.subscribe is False
+    assert r_caps.resources.list_changed is False
+    r_list = reviewer.get_request_handler("resources/list")
+    r_read = reviewer.get_request_handler("resources/read")
+    assert r_list is not None and r_read is not None
+
+    async def _check_reviewer_has_no_ui_resource() -> None:
+        listed = await r_list.handler(None, None)  # type: ignore[arg-type]
+        assert isinstance(listed, types.ListResourcesResult)
+        assert [str(res.uri) for res in listed.resources] == ["essay-writer://reviewer/rules"]
+        with pytest.raises(MCPError) as exc:
+            await r_read.handler(
+                None,  # type: ignore[arg-type]
+                types.ReadResourceRequestParams(uri=UI_SOURCES_URI),
+            )
+        assert exc.value.code == -32002
+
+    anyio.run(_check_reviewer_has_no_ui_resource)
 
 
 def test_resources_list_read_unknown_and_sanitized_override_error(
@@ -1375,7 +1391,13 @@ def test_live_stdio_ui_sources_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         async with stdio_client(reviewer_params) as (r_read, r_write):
             async with ClientSession(r_read, r_write) as reviewer:
                 r_init = await reviewer.initialize()
-                assert r_init.capabilities.resources is None
+                assert r_init.capabilities.resources is not None
+                r_resources = await reviewer.list_resources()
+                assert [str(r.uri) for r in r_resources.resources] == [
+                    "essay-writer://reviewer/rules"
+                ]
+                with pytest.raises(MCPError):
+                    await reviewer.read_resource(UI_SOURCES_URI)
                 with pytest.raises(MCPError):
                     await reviewer.call_tool("essay_ui_sources_state", {})
 

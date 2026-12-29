@@ -15,6 +15,7 @@ import anyio
 import pytest
 from helpers import make_standard_pdf, setup_workspace
 from mcp import types
+from mcp.shared.exceptions import MCPError
 
 import essay_writer.mcp.common as mcp_common
 import essay_writer.mcp.server_vnext as server_vnext
@@ -44,6 +45,7 @@ from essay_writer.engine.reviewer import (
     record_review_verdict,
 )
 from essay_writer.mcp.confirm_mw import resolve_pending_action, stage_pending_action
+from essay_writer.mcp.schemas import vnext_reviewer_rules
 from essay_writer.mcp.server_vnext import (
     ALL_WRITER_TOOL_NAMES,
     ALL_WRITER_TOOL_SPECS,
@@ -58,6 +60,7 @@ from essay_writer.mcp.server_vnext import (
     dispatch_writer_tool,
     sanitize_student_text,
     vnext_instructions,
+    vnext_reviewer_instructions,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
@@ -3304,3 +3307,76 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert full_calls[-1].get("sources") is None
     assert full_calls[-1].get("claims") is None
     assert full_calls[-1].get("reviews") is None
+
+
+@pytest.mark.contract
+def test_reviewer_server_exposes_rules_resource_and_preserves_instructions() -> None:
+    reviewer_srv = build_vnext_reviewer_server()
+    assert reviewer_srv.instructions == vnext_reviewer_instructions()
+    assert vnext_reviewer_rules() in (reviewer_srv.instructions or "")
+
+    list_handler = reviewer_srv.get_request_handler("resources/list")
+    read_handler = reviewer_srv.get_request_handler("resources/read")
+    assert list_handler is not None
+    assert read_handler is not None
+
+    async def _check_resources() -> None:
+        listed = await list_handler.handler(None, None)  # type: ignore[arg-type]
+        assert isinstance(listed, types.ListResourcesResult)
+        assert len(listed.resources) == 1
+        resource = listed.resources[0]
+        assert str(resource.uri) == "essay-writer://reviewer/rules"
+        assert resource.mime_type == "text/plain; charset=utf-8"
+        assert isinstance(resource.name, str) and resource.name.strip()
+        assert isinstance(resource.description, str) and resource.description.strip()
+
+        read_res = await read_handler.handler(
+            None,  # type: ignore[arg-type]
+            types.ReadResourceRequestParams(uri="essay-writer://reviewer/rules"),
+        )
+        assert isinstance(read_res, types.ReadResourceResult)
+        assert len(read_res.contents) == 1
+        content = read_res.contents[0]
+        assert isinstance(content, types.TextResourceContents)
+        assert str(content.uri) == "essay-writer://reviewer/rules"
+        assert content.mime_type == "text/plain; charset=utf-8"
+        assert content.text == vnext_reviewer_rules()
+        text_low = content.text.casefold()
+        for choreography in (
+            "essay_review",
+            "action='inspect'",
+            'action="inspect"',
+            "action='record_verdict'",
+            'action="record_verdict"',
+        ):
+            assert choreography not in text_low, choreography
+
+        with pytest.raises(MCPError) as exc_info:
+            await read_handler.handler(
+                None,  # type: ignore[arg-type]
+                types.ReadResourceRequestParams(uri="essay-writer://reviewer/unknown"),
+            )
+        assert exc_info.value.code == -32002
+
+    anyio.run(_check_resources)
+
+
+@pytest.mark.contract
+def test_all_14_mcp_tools_document_every_top_level_parameter() -> None:
+    all_specs = (*WRITER_TOOL_SPECS, *WRITER_APP_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
+    assert len(all_specs) == 14
+
+    missing: list[str] = []
+    middle_dot_hits: list[str] = []
+    for spec in all_specs:
+        props = spec.input_schema.get("properties", {})
+        assert isinstance(props, dict)
+        for param_name, prop_schema in props.items():
+            desc = prop_schema.get("description") if isinstance(prop_schema, dict) else None
+            if not isinstance(desc, str) or not desc.strip():
+                missing.append(f"{spec.name}.{param_name}")
+            elif "\u00b7" in desc:
+                middle_dot_hits.append(f"{spec.name}.{param_name}")
+
+    assert not missing, f"Missing parameter descriptions ({len(missing)}): {missing}"
+    assert not middle_dot_hits, f"Middle dot U+00B7 found in: {middle_dot_hits}"

@@ -534,7 +534,12 @@ def test_ui_language_store_mcp_and_security_guards(
 
     sys_spec = _tool_spec("essay_system")
     assert "set_language" in sys_spec.input_schema["properties"]["action"]["enum"]
-    assert sys_spec.input_schema["properties"]["ui_language"] == {"type": "string"}
+    ui_lang_schema = sys_spec.input_schema["properties"]["ui_language"]
+    assert ui_lang_schema["type"] == "string"
+    assert set(ui_lang_schema) <= {"type", "description"}
+    assert (
+        isinstance(ui_lang_schema.get("description"), str) and ui_lang_schema["description"].strip()
+    )
 
     record = canonical_record_path()
     record.parent.mkdir(parents=True, exist_ok=True)

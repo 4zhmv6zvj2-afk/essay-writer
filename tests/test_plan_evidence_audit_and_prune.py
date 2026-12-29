@@ -1108,7 +1108,11 @@ def test_mcp_surface_preserves_exact_tool_count_and_exposes_prune_evidence() -> 
     research_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_research")
     props = research_spec.input_schema["properties"]
     assert "prune_evidence" in props["action"]["enum"]
-    assert props["drop_source_ids"] == {"type": "array", "items": {"type": "string"}}
+    drop_schema = props["drop_source_ids"]
+    assert drop_schema["type"] == "array"
+    assert drop_schema["items"] == {"type": "string"}
+    assert set(drop_schema) <= {"type", "items", "description"}
+    assert isinstance(drop_schema.get("description"), str) and drop_schema["description"].strip()
     assert "prune" in (research_spec.description or "").casefold()
 
 
