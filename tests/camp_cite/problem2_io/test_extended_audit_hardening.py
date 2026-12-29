@@ -20,7 +20,6 @@ from camp_cite import (
 )
 from camp_cite.coerce import MAX_PROVENANCE_KEYS, parse_partial_date
 from camp_cite.pages import format_locator
-from camp_cite.styles.apa7._format import format_locator_apa
 
 
 def _italic_spans(runs: tuple[Any, ...]) -> list[str]:
@@ -421,20 +420,40 @@ def test_apa_social_media_expanded_emojis_and_20_word_truncation() -> None:
 
 def test_apa_t2_polish_fixes_and_locators() -> None:
     # 1. No-space statute locators, double-prefix guard, timestamp en-dash
+    apa = get_style("apa7")
+    loc_card = SourceCard(
+        source_id="loc_src",
+        source_type=SourceType.LEGISLATION,
+        title="Equality Act 2010",
+        legal_citation="c. 15",
+        published_date=PartialDate(year=2010),
+    )
     loc_sec = parse_locator("§12101")
     assert loc_sec is not None and loc_sec.kind == "statute_section"
-    assert format_locator_apa(loc_sec) == "§ 12101"
 
     loc_s12 = parse_locator("s.12")
     assert loc_s12 is not None and loc_s12.kind == "statute_section"
-    assert format_locator_apa(loc_s12) == "s. 12"
 
     loc_manual = Locator("statute_section", "s. 5", raw="")
-    assert format_locator_apa(loc_manual) == "s. 5"
     assert format_locator(loc_manual) == "s. 5"
 
     loc_ts = Locator("timestamp", "2:15-3:40", raw="2:15-3:40")
-    assert format_locator_apa(loc_ts) == "2:15\u20133:40"
+    loc_clusters = (
+        CitationCluster("ls1", "parenthetical", (CitationItem("loc_src", loc_sec),)),
+        CitationCluster("ls2", "parenthetical", (CitationItem("loc_src", loc_s12),)),
+        CitationCluster("ls3", "parenthetical", (CitationItem("loc_src", loc_manual),)),
+        CitationCluster("ls4", "parenthetical", (CitationItem("loc_src", loc_ts),)),
+    )
+    loc_plan = apa.plan_document((loc_card,), loc_clusters)
+    assert (
+        apa.render_cluster(loc_clusters[0], loc_plan).inline_text == "(Equality Act 2010, § 12101)"
+    )
+    assert apa.render_cluster(loc_clusters[1], loc_plan).inline_text == "(Equality Act 2010, s. 12)"
+    assert apa.render_cluster(loc_clusters[2], loc_plan).inline_text == "(Equality Act 2010, s. 5)"
+    assert (
+        apa.render_cluster(loc_clusters[3], loc_plan).inline_text
+        == "(Equality Act 2010, 2:15\u20133:40)"
+    )
 
     # 2. append_stacked_brackets no leading space on untitled anonymous work
     untitled_anon = SourceCard(

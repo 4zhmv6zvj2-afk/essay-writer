@@ -1,4 +1,4 @@
-"""Self-contained APA 7th Edition audit, sorting, missing-field, and style-detection rules."""
+"""Problem 2 raw-text checking, sorting, and style-detection rules for APA 7th Edition."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import re
 from typing import Any, Final
 
 from camp_cite._audit_helpers import split_after_title_sentence
-from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
+from camp_cite.coerce import strip_control_and_bidi
 from camp_cite.identifiers import is_doi_url
-from camp_cite.model import CheckIssue, SourceCard
+from camp_cite.model import CheckIssue
 from camp_cite.names import fold_sort_text, is_organisation_name
 from camp_cite.styles._audit_common import (
     ACCESSED_RE,
@@ -26,13 +26,13 @@ from camp_cite.styles._audit_common import (
     issue,
     parse_sort_author_slot,
 )
+from camp_cite.styles._author_common import strip_leading_article
 from camp_cite.styles._parse_common import (
     base_year_key,
     looks_like_legal_reference_line,
     strip_sort_prefix,
 )
-from camp_cite.styles.apa7._authors import format_initials, strip_leading_article
-from camp_cite.styles.apa7._format import RESERVED_SOURCE_TYPES, is_supported_source_type
+from camp_cite.styles.apa7._author_text import format_initials
 from camp_cite.styles.base import (
     ExtractedCitationInfo,
     InTextCheckContext,
@@ -40,6 +40,15 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
+
+__all__ = [
+    "apa_reference_sort_author_key",
+    "apa_reference_sort_key",
+    "check_apa_in_text_citation",
+    "check_apa_reference_entry",
+    "is_apa_reference_italic_exempt",
+    "score_apa_style_detection",
+]
 
 _URL_TRAILING_PERIOD_RE: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s()]{4,180}\.(?:\s*+$|\s*+\(Accessed)",
@@ -67,26 +76,11 @@ _SINGLE_QUOTED_TITLE_AFTER_DATE_RE: Final[re.Pattern[str]] = re.compile(
 _APA_JOURNAL_PP_RE: Final[re.Pattern[str]] = re.compile(
     r"\b\d{1,5}(?:\(\d{1,4}[A-Za-z]?\))?,\s*+pp?\.\s*+\d{1,6}"
 )
+_CITY_FALSE_POSITIVES: Final[frozenset[str]] = frozenset({"available at", "accessed", "doi", "in"})
 
 
 def _apa_fold_sort(text: str) -> str:
     return fold_sort_text(strip_sort_prefix(text)).replace("'", "").replace("\u2019", "")
-
-
-def check_apa_missing_fields(
-    card: SourceCard,
-    missing: tuple[str, ...],
-    checklist: tuple[str, ...],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Add APA 7th fallback-template guidance when a reserved/unsupported type is used."""
-    stype = normalize_source_type(card.source_type)
-    if stype in RESERVED_SOURCE_TYPES or not is_supported_source_type(stype):
-        note = (
-            f"{card.source_id}: Source type '{stype.value}' used the general APA 7th "
-            "fallback template — verify formatting against the APA 7th manual."
-        )
-        return missing, (*checklist, note)
-    return missing, checklist
 
 
 def apa_reference_sort_author_key(author_slot: str) -> tuple[Any, ...]:
@@ -182,66 +176,89 @@ def is_apa_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
     return looks_like_legal_reference_line(ref.raw)
 
 
-def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
-    """Run APA 7th Edition reference-list formatting lint rules."""
+def _check_apa_non_legal_reference(ref: ParsedReferenceInfo) -> list[CheckIssue]:
     issues: list[CheckIssue] = []
     loc = ref.location
+    if ref.has_unparen_year and not ref.has_paren_year:
+        issues.append(
+            issue(
+                "ref-unparenthesized-year-in-apa",
+                f"{loc} uses an unparenthesized publication year.",
+                loc,
+                "Enclose the publication year in parentheses followed by a period in APA 7th, e.g. 'Smith, A. (2023).'.",
+            )
+        )
+    if ref.has_paren_year:
+        date_pos_m = REF_DATE_PAREN_RE.search(
+            ref.raw, max(0, len(ref.author_slot))
+        ) or REF_DATE_PAREN_RE.search(ref.raw)
+        if date_pos_m is not None and not ref.raw[date_pos_m.end() :].startswith("."):
+            issues.append(
+                issue(
+                    "ref-missing-period-after-year-apa",
+                    f"{loc} is missing a period after '({strip_control_and_bidi(ref.year_raw)})'.",
+                    loc,
+                    "Place a period after the publication year in APA 7th references, e.g. '(2023).'.",
+                )
+            )
+    if _SINGLE_QUOTED_TITLE_AFTER_DATE_RE.match(ref.after_date.lstrip(". ")):
+        issues.append(
+            issue(
+                "ref-single-quoted-title-in-apa",
+                f"{loc} encloses the article/chapter title in single quotation marks (Harvard style).",
+                loc,
+                "Remove single quotation marks around titles in APA 7th Edition.",
+            )
+        )
+    if UNSW_VOL_LABEL_RE.search(ref.after_date):
+        issues.append(
+            issue(
+                "ref-vol-label-in-apa",
+                f"{loc} uses 'vol.' label before volume number (UNSW Harvard style).",
+                loc,
+                "Format journal volume and issue without 'vol.' or 'no.' in APA 7th, e.g. '12(3)'.",
+            )
+        )
+    if _APA_JOURNAL_PP_RE.search(ref.after_date):
+        issues.append(
+            issue(
+                "ref-journal-page-prefix-in-apa",
+                f"{loc} uses 'p.'/'pp.' before journal page numbers (Harvard style).",
+                loc,
+                "Omit 'p.'/'pp.' before journal article page ranges in APA 7th Edition.",
+            )
+        )
+    return issues
+
+
+def _check_apa_publisher_city(ref: ParsedReferenceInfo) -> CheckIssue | None:
+    date_m = REF_DATE_PAREN_RE.search(ref.raw)
+    if date_m is None:
+        return None
+    after_date = ref.raw[date_m.end() :].lstrip(". ")
+    post_title = split_after_title_sentence(after_date)
+    if not post_title:
+        return None
+    post_title_no_url = re.sub(r"https?://\S+", "", post_title)
+    post_title_no_url = AVAILABLE_AT_RE.sub("", post_title_no_url)
+    post_title_no_url = ACCESSED_RE.sub("", post_title_no_url).lstrip()
+    city_m = _PUBLISHER_CITY_RE.search(post_title_no_url)
+    if city_m is None or city_m.group(1).strip().casefold() in _CITY_FALSE_POSITIVES:
+        return None
+    city = strip_control_and_bidi(city_m.group(1)).strip()
+    return issue(
+        "ref-publisher-city-in-apa",
+        f"{ref.location} includes a publisher city ('{city}:').",
+        ref.location,
+        "Omit publisher location/city in APA 7th Edition.",
+    )
+
+
+def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
+    """Run APA 7th Edition reference-list formatting lint rules."""
+    loc = ref.location
     is_legal = looks_like_legal_reference_line(ref.raw)
-
-    if not is_legal:
-        if ref.has_unparen_year and not ref.has_paren_year:
-            issues.append(
-                issue(
-                    "ref-unparenthesized-year-in-apa",
-                    f"{loc} uses an unparenthesized publication year.",
-                    loc,
-                    "Enclose the publication year in parentheses followed by a period in APA 7th, e.g. 'Smith, A. (2023).'.",
-                )
-            )
-
-        if ref.has_paren_year:
-            date_pos_m = REF_DATE_PAREN_RE.search(
-                ref.raw, max(0, len(ref.author_slot))
-            ) or REF_DATE_PAREN_RE.search(ref.raw)
-            if date_pos_m is not None and not ref.raw[date_pos_m.end() :].startswith("."):
-                issues.append(
-                    issue(
-                        "ref-missing-period-after-year-apa",
-                        f"{loc} is missing a period after '({strip_control_and_bidi(ref.year_raw)})'.",
-                        loc,
-                        "Place a period after the publication year in APA 7th references, e.g. '(2023).'.",
-                    )
-                )
-
-        if _SINGLE_QUOTED_TITLE_AFTER_DATE_RE.match(ref.after_date.lstrip(". ")):
-            issues.append(
-                issue(
-                    "ref-single-quoted-title-in-apa",
-                    f"{loc} encloses the article/chapter title in single quotation marks (Harvard style).",
-                    loc,
-                    "Remove single quotation marks around titles in APA 7th Edition.",
-                )
-            )
-
-        if UNSW_VOL_LABEL_RE.search(ref.after_date):
-            issues.append(
-                issue(
-                    "ref-vol-label-in-apa",
-                    f"{loc} uses 'vol.' label before volume number (UNSW Harvard style).",
-                    loc,
-                    "Format journal volume and issue without 'vol.' or 'no.' in APA 7th, e.g. '12(3)'.",
-                )
-            )
-
-        if _APA_JOURNAL_PP_RE.search(ref.after_date):
-            issues.append(
-                issue(
-                    "ref-journal-page-prefix-in-apa",
-                    f"{loc} uses 'p.'/'pp.' before journal page numbers (Harvard style).",
-                    loc,
-                    "Omit 'p.'/'pp.' before journal article page ranges in APA 7th Edition.",
-                )
-            )
+    issues = [] if is_legal else _check_apa_non_legal_reference(ref)
 
     if AVAILABLE_AT_RE.search(ref.raw):
         issues.append(
@@ -252,7 +269,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove 'Available at:' and provide the direct https://doi.org/... or URL.",
             )
         )
-
     if ACCESSED_RE.search(ref.raw):
         issues.append(
             issue(
@@ -262,7 +278,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove '(Accessed: ...)'; APA 7th only uses 'Retrieved Month Day, Year, from ...' for dynamic pages.",
             )
         )
-
     if BARE_DOI_RE.search(ref.raw):
         issues.append(
             issue(
@@ -272,7 +287,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Format DOIs as full 'https://doi.org/...' URLs in APA 7th.",
             )
         )
-
     if _URL_TRAILING_PERIOD_RE.search(ref.raw):
         issues.append(
             issue(
@@ -282,7 +296,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Remove the trailing period after a DOI or URL in APA 7th Edition.",
             )
         )
-
     if ref.year_raw.strip().casefold().startswith("no date"):
         issues.append(
             issue(
@@ -292,7 +305,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use '(n.d.).' in APA 7th Edition.",
             )
         )
-
     if has_forbidden_ref_author_conj(ref, AUTHOR_AND_RE):
         issues.append(
             issue(
@@ -302,31 +314,9 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 "Use '&' before the final author in APA 7th references.",
             )
         )
-
-    date_m = REF_DATE_PAREN_RE.search(ref.raw)
-    if date_m is not None:
-        after_date = ref.raw[date_m.end() :].lstrip(". ")
-        post_title = split_after_title_sentence(after_date)
-        if post_title:
-            post_title_no_url = re.sub(r"https?://\S+", "", post_title)
-            post_title_no_url = AVAILABLE_AT_RE.sub("", post_title_no_url)
-            post_title_no_url = ACCESSED_RE.sub("", post_title_no_url).lstrip()
-            city_m = _PUBLISHER_CITY_RE.search(post_title_no_url)
-            if city_m is not None and city_m.group(1).strip().casefold() not in {
-                "available at",
-                "accessed",
-                "doi",
-                "in",
-            }:
-                issues.append(
-                    issue(
-                        "ref-publisher-city-in-apa",
-                        f"{loc} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
-                        loc,
-                        "Omit publisher location/city in APA 7th Edition.",
-                    )
-                )
-
+    city_issue = _check_apa_publisher_city(ref)
+    if city_issue is not None:
+        issues.append(city_issue)
     if (
         not is_legal
         and ref.raw
@@ -343,7 +333,6 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 severity="warning",
             )
         )
-
     return tuple(issues)
 
 

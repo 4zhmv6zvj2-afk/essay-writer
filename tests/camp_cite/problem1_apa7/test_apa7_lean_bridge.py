@@ -80,13 +80,11 @@ def _requires_cli() -> pytest.MarkDecorator:
     return pytest.mark.skipif(not _HAS_CLI, reason="APA 7th-capable camp-cite-cli is not set")
 
 
-def test_apa7_plugin_defaults_to_lean_and_validates_backend() -> None:
-    default_plugin = Apa7Plugin()
-    assert default_plugin._backend == "lean"
-    py_plugin = Apa7Plugin(backend="python")
-    assert py_plugin._backend == "python"
-    with pytest.raises(ValueError, match="backend"):
-        Apa7Plugin(backend="invalid")  # type: ignore[arg-type]
+def test_apa7_plugin_rejects_backend_switch() -> None:
+    plugin = Apa7Plugin()
+    assert plugin.metadata.style_id == "apa7"
+    with pytest.raises(TypeError):
+        Apa7Plugin(backend="python")  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize(
@@ -632,7 +630,7 @@ def test_ondemand_render_sends_apa7_style_and_uses_cache(monkeypatch: pytest.Mon
 def test_missing_binary_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CAMP_CITE_CLI_PATH", "/nonexistent/camp-cite-cli")
     monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
-    plugin = Apa7Plugin(backend="lean")
+    plugin = Apa7Plugin()
     card = SourceCard(
         "j1",
         SourceType.JOURNAL_ARTICLE,
@@ -647,8 +645,7 @@ def test_missing_binary_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @_requires_cli()
 def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> None:
-    py_plugin = Apa7Plugin(backend="python")
-    lean_plugin = Apa7Plugin(backend="lean")
+    lean_plugin = Apa7Plugin()
     cards = (
         SourceCard(
             "j1",
@@ -719,21 +716,40 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
             5,
         ),
     )
-    py_plan = py_plugin.plan_document(cards, clusters)
     lean_plan = lean_plugin.plan_document(cards, clusters)
     assert lean_plan.extra["lean_verdict"] == "ready"
+    expected_inlines = {
+        "c1": "(Patel & Chen, 2024, p. 48)",
+        "c2": "Patel and Chen (2024)",
+        "c3": "(Avery, 1920/2023)",
+        "c4": "(World Health Organization [WHO], 2024)",
+        "c5": "(WHO, 2024)",
+    }
     for cl in clusters[:5]:
         assert (
             lean_plugin.render_cluster(cl, lean_plan).inline_text
-            == py_plugin.render_cluster(cl, py_plan).inline_text
+            == expected_inlines[cl.occurrence_id]
         )
     assert (
         lean_plugin.render_cluster(clusters[5], lean_plan).inline_text
         == "(Miller, 1995, as cited in Patel & Chen, 2024, p. 51)"
     )
-    py_bib = {e.source_id: e.text for e in py_plugin.render_bibliography(py_plan)}
+    expected_bib = {
+        "b1": (
+            "Avery, M. (2023). Foundations of acoustics "
+            "(E. Nolan, Ed.; T. Silva, Trans.; 2nd ed., Vol. 2). "
+            "Northbridge Press. https://example.org/books/acoustics "
+            "(Original work published 1920)"
+        ),
+        "j1": (
+            "Patel, R. K., & Chen, L. (2024). Coastal models: A review. "
+            "Journal of Marine Science, 14(2), 45\u201362. "
+            "https://doi.org/10.5555/example.jms.2024.45"
+        ),
+        "org1": "World Health Organization. (2024). Global guidance.",
+    }
     lean_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(lean_plan)}
-    assert lean_bib == py_bib
+    assert lean_bib == expected_bib
 
     subset = lean_plugin.plan_subset(lean_plan, ("j1",))
     assert [e.source_id for e in lean_plugin.render_bibliography(subset)] == ["j1"]

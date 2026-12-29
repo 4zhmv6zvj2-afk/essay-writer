@@ -23,14 +23,9 @@ from camp_cite.styles import (
     harvard_au,
     harvard_ctr,
 )
-from camp_cite.styles.apa7 import _authors as apa_authors
-from camp_cite.styles.apa7 import _common as apa_common
-from camp_cite.styles.apa7 import _extended as apa_ext
-from camp_cite.styles.apa7 import _format as apa_fmt
+from camp_cite.styles.apa7 import _author_text as apa_author_text
+from camp_cite.styles.apa7 import _classify as apa_classify
 from camp_cite.styles.apa7 import _parse as apa_parse
-from camp_cite.styles.apa7._common import RunBuilder as ApaRunBuilder
-from camp_cite.styles.apa7._common import attach_year_suffix as apa_attach_suffix
-from camp_cite.styles.apa7._common import base_year_label as apa_base_year
 from camp_cite.styles.harvard_au import _authors as au_authors
 from camp_cite.styles.harvard_au import _common as au_common
 from camp_cite.styles.harvard_au import _extended as au_ext
@@ -97,25 +92,26 @@ def test_legal_citation_contains_year(legal_cit: str, year_str: str, expected: b
 
 
 def test_court_is_encoded_in_citation_respects_style_tokens() -> None:
+    non_au_tokens = ("uksc", "hca")
     assert _shared_helpers.court_is_encoded_in_citation(
-        "", "[2020] UKSC 1", encoded_tokens=apa_ext._COURT_ENCODED_TOKENS
+        "", "[2020] UKSC 1", encoded_tokens=non_au_tokens
     )
     assert not _shared_helpers.court_is_encoded_in_citation(
-        "High Court", "", encoded_tokens=apa_ext._COURT_ENCODED_TOKENS
+        "High Court", "", encoded_tokens=non_au_tokens
     )
     assert _shared_helpers.court_is_encoded_in_citation(
-        "Supreme Court", "347 U.S. 483", encoded_tokens=apa_ext._COURT_ENCODED_TOKENS
+        "Supreme Court", "347 U.S. 483", encoded_tokens=non_au_tokens
     )
     assert _shared_helpers.court_is_encoded_in_citation(
         "Supreme Court", "347 U.S. 483", encoded_tokens=au_ext._COURT_ENCODED_TOKENS
     )
     assert _shared_helpers.court_is_encoded_in_citation(
-        "Court of Appeal", "Court of Appeal 12/2020", encoded_tokens=apa_ext._COURT_ENCODED_TOKENS
+        "Court of Appeal", "Court of Appeal 12/2020", encoded_tokens=non_au_tokens
     )
     assert not _shared_helpers.court_is_encoded_in_citation(
         "High Court of Australia",
         "(1992) 175 CLR 1",
-        encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
+        encoded_tokens=non_au_tokens,
     )
     assert _shared_helpers.court_is_encoded_in_citation(
         "High Court of Australia",
@@ -125,7 +121,14 @@ def test_court_is_encoded_in_citation_respects_style_tokens() -> None:
 
 
 def test_append_case_law_court_year_paren_cases() -> None:
-    builder = ApaRunBuilder()
+    def _hyphen_suffix(base: str, suffix: str) -> str:
+        return f"{base}-{suffix}" if suffix else base
+
+    def _base_nd(date_obj: PartialDate | None, missing_year: str) -> str:
+        return _field_common.base_year_label_common(date_obj, missing_year)
+
+    non_au_tokens = ("uksc", "hca")
+    builder = AuRunBuilder()
     card_dated = SourceCard(
         source_id="S1",
         source_type="case_law",
@@ -140,26 +143,26 @@ def test_append_case_law_court_year_paren_cases() -> None:
         case_name="Alpha v Beta",
         legal_cit="347 U.S. 483",
         year_suffix="",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
-        base_year_label_fn=apa_base_year,
-        attach_year_suffix_fn=apa_attach_suffix,
+        court_encoded_tokens=non_au_tokens,
+        base_year_label_fn=_base_nd,
+        attach_year_suffix_fn=_hyphen_suffix,
     )
     assert builder.build().text == " (1954)"
 
-    builder_suffix = ApaRunBuilder()
+    builder_suffix = AuRunBuilder()
     _shared_helpers.append_case_law_court_year_paren(
         builder_suffix,
         card_dated,
         case_name="Alpha v Beta",
         legal_cit="123 F.3d 456",
         year_suffix="a",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
-        base_year_label_fn=apa_base_year,
-        attach_year_suffix_fn=apa_attach_suffix,
+        court_encoded_tokens=non_au_tokens,
+        base_year_label_fn=_base_nd,
+        attach_year_suffix_fn=_hyphen_suffix,
     )
-    assert builder_suffix.build().text == " (U.S. Supreme Court 1954a)"
+    assert builder_suffix.build().text == " (U.S. Supreme Court 1954-a)"
 
-    builder_embedded = ApaRunBuilder()
+    builder_embedded = AuRunBuilder()
     card_no_date_embedded = SourceCard(
         source_id="S2",
         source_type="case_law",
@@ -173,26 +176,26 @@ def test_append_case_law_court_year_paren_cases() -> None:
         case_name="Gamma v Delta",
         legal_cit="[2021] UKSC 9",
         year_suffix="",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
-        base_year_label_fn=apa_base_year,
-        attach_year_suffix_fn=apa_attach_suffix,
+        court_encoded_tokens=non_au_tokens,
+        base_year_label_fn=_base_nd,
+        attach_year_suffix_fn=_hyphen_suffix,
     )
     assert builder_embedded.build().text == ""
 
-    builder_embedded_suffix = ApaRunBuilder()
+    builder_embedded_suffix = AuRunBuilder()
     _shared_helpers.append_case_law_court_year_paren(
         builder_embedded_suffix,
         card_no_date_embedded,
         case_name="Gamma v Delta",
         legal_cit="[2021] UKSC 9",
         year_suffix="b",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
-        base_year_label_fn=apa_base_year,
-        attach_year_suffix_fn=apa_attach_suffix,
+        court_encoded_tokens=non_au_tokens,
+        base_year_label_fn=_base_nd,
+        attach_year_suffix_fn=_hyphen_suffix,
     )
-    assert builder_embedded_suffix.build().text == " (2021b)"
+    assert builder_embedded_suffix.build().text == " (2021-b)"
 
-    builder_nd_apa = ApaRunBuilder()
+    builder_nd_hyphen = AuRunBuilder()
     card_nd = SourceCard(
         source_id="S3",
         source_type="case_law",
@@ -200,16 +203,16 @@ def test_append_case_law_court_year_paren_cases() -> None:
         court="District Court",
     )
     _shared_helpers.append_case_law_court_year_paren(
-        builder_nd_apa,
+        builder_nd_hyphen,
         card_nd,
         case_name="Unreported Case",
         legal_cit="",
         year_suffix="a",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
-        base_year_label_fn=apa_base_year,
-        attach_year_suffix_fn=apa_attach_suffix,
+        court_encoded_tokens=non_au_tokens,
+        base_year_label_fn=_base_nd,
+        attach_year_suffix_fn=_hyphen_suffix,
     )
-    assert builder_nd_apa.build().text == " (District Court n.d.-a)"
+    assert builder_nd_hyphen.build().text == " (District Court n.d.-a)"
 
     builder_nd_au = AuRunBuilder()
     _shared_helpers.append_case_law_court_year_paren(
@@ -224,14 +227,14 @@ def test_append_case_law_court_year_paren_cases() -> None:
     )
     assert builder_nd_au.build().text == " (District Court n.d.a)"
 
-    builder_default = ApaRunBuilder()
+    builder_default = AuRunBuilder()
     _shared_helpers.append_case_law_court_year_paren(
         builder_default,
         card_nd,
         case_name="Unreported Case",
         legal_cit="",
         year_suffix="",
-        court_encoded_tokens=apa_ext._COURT_ENCODED_TOKENS,
+        court_encoded_tokens=non_au_tokens,
     )
     assert builder_default.build().text == " (District Court n.d.)"
 
@@ -401,36 +404,24 @@ def test_is_general_ai_tool(card: SourceCard, expected: bool) -> None:
 
 
 def test_style_modules_reexport_shared_helpers() -> None:
-    assert apa_authors.group_in_text_name is _shared_helpers.group_in_text_name
     assert au_authors.group_in_text_name is _shared_helpers.group_in_text_name
-    assert apa_authors.surname_block is _shared_helpers.surname_block
     assert au_authors.surname_block is _shared_helpers.surname_block
-    assert apa_common.clean_genre_key is _shared_helpers.clean_genre_key
     assert au_common.clean_genre_key is _shared_helpers.clean_genre_key
-    assert apa_common.is_ai_chat_software is _shared_helpers.is_ai_chat_software
+    assert apa_classify.is_ai_chat_software is _shared_helpers.is_ai_chat_software
     assert au_common.is_ai_chat_software is _shared_helpers.is_ai_chat_software
-    assert apa_common.is_general_ai_tool is _shared_helpers.is_general_ai_tool
+    assert apa_classify.is_general_ai_tool is _shared_helpers.is_general_ai_tool
     assert au_common.is_general_ai_tool is _shared_helpers.is_general_ai_tool
-    assert apa_common.extract_embedded_year is _shared_helpers.extract_embedded_year
     assert au_common.extract_embedded_year is _shared_helpers.extract_embedded_year
-    assert apa_common.EMBEDDED_YEAR_RE is _shared_helpers.EMBEDDED_YEAR_RE
 
 
 def test_style_common_reexports_and_run_builder() -> None:
-    assert apa_common.merge_runs is _style_common.merge_runs
     assert au_common.merge_runs is _style_common.merge_runs
     assert ctr_common.merge_runs is _style_common.merge_runs
-    assert issubclass(ApaRunBuilder, _style_common.BaseRunBuilder)
     assert issubclass(AuRunBuilder, _style_common.BaseRunBuilder)
-    assert apa_common.ordinal_suffix is _style_common.ordinal_suffix
     assert au_common.ordinal_suffix is _style_common.ordinal_suffix
-    assert apa_common.expand_numeric_page_range is _style_common.expand_numeric_page_range
     assert ctr_common.expand_numeric_page_range is _style_common.expand_numeric_page_range
-    assert apa_common.strip_stray_trailing_period is _style_common.strip_stray_trailing_period
     assert au_common.strip_stray_trailing_period is _style_common.strip_stray_trailing_period
-    assert apa_common.title_provenance is _style_common.title_provenance
     assert au_common.title_provenance is _style_common.title_provenance
-    assert apa_common.container_provenance is _style_common.container_provenance
     assert au_common.container_provenance is _style_common.container_provenance
     assert au_common.combined_title is _style_common.combined_title
     assert au_common.is_unpublished_conference is _style_common.is_unpublished_conference
@@ -457,20 +448,15 @@ def test_merge_runs_coalesces_and_strips_controls() -> None:
 
 
 def test_run_builder_style_specific_ensure_period() -> None:
-    apa_b = ApaRunBuilder()
-    apa_b.append('"Title"')
-    apa_b.ensure_period()
-    assert apa_b.build().text == '"Title."'
-
     au_b = AuRunBuilder()
     au_b.append("Title, ")
     au_b.ensure_period()
     assert au_b.build().text == "Title."
 
 
-def test_clean_str_policy_preserved_in_apa_vs_au() -> None:
+def test_clean_str_policy_preserved_in_default_vs_au() -> None:
     tagged_doi = "10.1000/<b>xyz</b>"
-    assert apa_common.display_doi(tagged_doi) == tagged_doi
+    assert _style_common.display_doi(tagged_doi, clean_fn=apa_author_text.clean_str) == tagged_doi
     assert au_common.display_doi(tagged_doi) == "10.1000/xyz"
     tag_only_conf = SourceCard(
         source_id="C1",
@@ -478,7 +464,9 @@ def test_clean_str_policy_preserved_in_apa_vs_au() -> None:
         title="Paper",
         container_title="<b></b>",
     )
-    assert not apa_common.is_unpublished_conference(tag_only_conf)
+    assert not _style_common.is_unpublished_conference(
+        tag_only_conf, clean_fn=apa_author_text.clean_str
+    )
     assert au_common.is_unpublished_conference(tag_only_conf)
 
 
@@ -507,7 +495,7 @@ def test_render_bibliography_entries_preserves_order_and_skips_missing() -> None
         plan,
         style={"missing_year": "n.d."},
         format_reference_styled_fn=lambda c, *, year_suffix, style: (
-            ApaRunBuilder().build()
+            AuRunBuilder().build()
             if not c.title
             else _style_common.StyledText((TextRun(f"{c.title} ({year_suffix})"),))
         ),
@@ -522,7 +510,6 @@ def test_render_bibliography_entries_preserves_order_and_skips_missing() -> None
 
 
 def test_field_common_helpers_and_reexports() -> None:
-    assert apa_common.EN_DASH == _field_common.EN_DASH
     assert ctr_common.EN_DASH == _field_common.EN_DASH
     assert _field_common.format_edition_value("2", suffix="ed.") == "2nd ed."
     assert _field_common.format_edition_value("1st", suffix="edn", omit_first=True) == ""
@@ -554,7 +541,7 @@ def test_author_common_helpers_and_reexports() -> None:
     ) == ["J.-P."]
     assert (
         _author_common.format_reference_contributor_common(
-            alice, initials_fn=apa_authors.format_initials
+            alice, initials_fn=apa_author_text.format_initials
         )
         == "Smith, A. J."
     )
@@ -617,7 +604,7 @@ def test_ctr_single_pass_sanitization_for_genre() -> None:
 
 
 def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
-    assert apa_common.format_edition_apa("12345th") == "12345th"
+    assert _field_common.format_edition_value("12345th", suffix="ed.") == "12345th"
     assert au_common.format_edition_unsw("12345th") == "12345th"
     assert ctr_common.edition_label("12345th") == "12345th edn."
     assert (
@@ -625,7 +612,13 @@ def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
         == "pp. pp. 12-15"
     )
     assert (
-        apa_fmt.format_locator_apa(Locator(kind="page_range", value="pp. 12-15"))
+        _field_common.format_locator_common(
+            Locator(kind="page_range", value="pp. 12-15"),
+            dash=_field_common.EN_DASH,
+            expand_pages=True,
+            default_statute_labels=("\u00a7", "\u00a7\u00a7"),
+            kind_labels={},
+        )
         == "pp. 12\u201315"
     )
 
@@ -633,7 +626,7 @@ def test_edition_digit_cap_and_au_page_range_prefix_parity() -> None:
 def test_edition_non_ascii_numeric_parity() -> None:
     assert ctr_common.edition_label("\u0662") == "2nd edn."
     assert ctr_common.edition_label("\u0662 edn") == "2nd edn."
-    assert apa_common.format_edition_apa("\u0662") == "\u0662"
+    assert _field_common.format_edition_value("\u0662", suffix="ed.") == "\u0662"
     assert au_common.format_edition_unsw("\u0662") == "\u0662"
 
 

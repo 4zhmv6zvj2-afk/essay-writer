@@ -14,7 +14,7 @@ from camp_cite.styles._field_common import (
     VOLUME_PREFIX_RE,
 )
 from camp_cite.styles._style_common import combined_title, container_provenance, title_provenance
-from camp_cite.styles.apa7._authors import clean_str
+from camp_cite.styles.apa7._author_text import clean_str
 from camp_cite.styles.apa7._lean_fields import (
     encode_apa_contributor,
     encode_apa_date_status,

@@ -1,4 +1,4 @@
-"""Lean 4 execution bridge for ``Apa7Plugin(backend="lean")``."""
+"""Lean 4 execution bridge for ``Apa7Plugin``."""
 
 from __future__ import annotations
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Lean-only `apa7` cleanup**: deleted the legacy Python `apa7` Problem 1 formatting modules (`_format.py`, `_extended.py`, `_authors.py`, `_audit.py`, `_common.py`, `_et_al.py`), relocated surviving helpers into slim `_author_text.py`, `_classify.py`, and `_raw_check.py` modules matching `harvard_ctr`, removed the `backend="python"` switch from `Apa7Plugin`, dropped all legacy `apa7` entries from `tools/check_complexity.py` and `tools/check_file_sizes.py`, and updated APA documentation to reflect Lean 4 `camp-cite-cli` `v0.3.2` execution.
 - **Decision-audit constant cleanup**: removed the unused `CLAIM_MIN_PASSAGE_CHARS` and `PLAN_MIN_EXCERPT_CHARS` floor constants (the live floors are the `400` passage budget in `CLAIM_SHRINK_BUDGETS` and the `300` excerpt budget in `PLAN_SHRINK_BUDGETS`), pruned narrating comments in `plan_audit.py` (ceiling `591 -> 585`), and updated `docs/verification-methodology.md` to describe those floors without naming the deleted constants. No audit behaviour, version, tag, or release change.
 
 ## 0.21.0 — 2026-12-28
