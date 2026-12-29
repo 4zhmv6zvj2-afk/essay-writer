@@ -6,6 +6,7 @@ import calendar
 import re
 from typing import Any, Final
 
+from camp_cite._coerce_ctr import join_non_dropping_particle
 from camp_cite.identifiers import (
     canonical_url,
     is_valid_lean_url,
@@ -105,8 +106,8 @@ def _encode_role(role: str) -> str | dict[str, str]:
 def _resolve_apa_person_surname(contributor: Contributor) -> str:
     family = normalize_surname_case(clean_field_text(contributor.family))
     ndp = clean_field_text(contributor.non_dropping_particle)
-    if ndp and family and not family.casefold().startswith(ndp.casefold() + " "):
-        return f"{ndp} {family}"
+    if ndp and family:
+        return join_non_dropping_particle(ndp, family)
     return family or ndp or clean_field_text(contributor.literal)
 
 

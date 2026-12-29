@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
+from camp_cite._coerce_ctr import join_non_dropping_particle
 from camp_cite.coerce import normalize_source_type
 from camp_cite.identifiers import normalize_lean_doi, normalize_lean_http_url
 from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
@@ -98,8 +99,8 @@ def _resolve_person_surname(contributor: Contributor) -> str:
     if contributor.given.strip():
         raw_family = normalize_surname_case(raw_family)
     ndp = clean_field_text(contributor.non_dropping_particle)
-    if ndp and raw_family and not raw_family.startswith(ndp + " "):
-        return f"{ndp} {raw_family}"
+    if ndp and raw_family:
+        return join_non_dropping_particle(ndp, raw_family)
     return raw_family or ndp or clean_field_text(contributor.literal)
 
 
@@ -180,8 +181,8 @@ def _format_initials_first_person(contributor: Contributor) -> str:
     dp = clean_field_text(contributor.dropping_particle)
     raw_fam = clean_field_text(contributor.family or contributor.literal)
     family = normalize_surname_case(raw_fam) if contributor.given.strip() else raw_fam
-    parts = [p for p in (dp, ndp, family) if p and not family.startswith(p + " ")]
-    surname = " ".join(parts) if parts else family
+    joined_ndp = join_non_dropping_particle(ndp, family)
+    surname = join_non_dropping_particle(dp, joined_ndp) if dp else joined_ndp
     if not surname:
         return ""
     inits = sanitize_clean_text(given_initials(contributor.given))

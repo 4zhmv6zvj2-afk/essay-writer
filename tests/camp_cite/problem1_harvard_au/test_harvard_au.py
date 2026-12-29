@@ -719,7 +719,7 @@ def test_harvard_au_all_17_source_types_templates_and_runs() -> None:
 
     # 10. software (UNSW Feb 2025 AI + generic)
     assert bib["t10a"].text == (
-        "OpenAI. 2025, ChatGPT [Large language model], Retrieved February 27, 2025, from https://chatgpt.com/"
+        "OpenAI. 2025, ChatGPT [Large language model], Retrieved February 27, 2025, from https://chatgpt.com/."
     )
     assert [r.text for r in bib["t10a"].runs if r.italic] == ["ChatGPT"]
     assert bib["t10b"].text == (

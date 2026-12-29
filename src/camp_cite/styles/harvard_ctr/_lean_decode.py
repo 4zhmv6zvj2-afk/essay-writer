@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, Final
 
+from camp_cite._coerce_ctr import join_non_dropping_particle
 from camp_cite.coerce import normalize_source_type
 from camp_cite.model import (
     CheckIssue,
@@ -165,11 +166,7 @@ def _detect_initial_disambiguation(
             continue
         raw_fam = clean_field_text(lead.family)
         ndp = clean_field_text(lead.non_dropping_particle)
-        surname = (
-            f"{ndp} {raw_fam}".strip()
-            if (ndp and raw_fam and not raw_fam.startswith(ndp + " "))
-            else raw_fam
-        )
+        surname = join_non_dropping_particle(ndp, raw_fam) if (ndp and raw_fam) else raw_fam
         if not surname:
             continue
         p_rend = probe_rendered.get((sid, "parenthetical"))

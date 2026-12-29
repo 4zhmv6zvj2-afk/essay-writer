@@ -259,6 +259,50 @@ def normalize_container_title(text: str) -> str:
     return collapsed if _TRAILING_ABBREV_RE.search(collapsed) else head.rstrip()
 
 
+_ATTACHED_PARTICLE_ENDINGS: Final[tuple[str, ...]] = ("-", "\u2010", "'", "\u2019")
+_ATTACHED_SURNAME_PARTICLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:al|el|ul|ben|ibn)[-\u2010]|[dlo]['\u2019])(?=[A-Z\u00C0-\u00D6\u00D8-\u00DE])"
+)
+
+
+def is_author_start_token(token: str) -> bool:
+    """True when ``token`` starts with an uppercase/caseless letter or attached particle surname."""
+    if not token:
+        return False
+    first = token[0]
+    if first.isalpha() and not first.islower():
+        return True
+    return _ATTACHED_SURNAME_PARTICLE_RE.match(token) is not None
+
+
+def join_non_dropping_particle(particle: str, family: str) -> str:
+    """Join a surname particle to ``family`` without inserting a space after hyphens or apostrophes."""
+    if not particle:
+        return family
+    if not family:
+        return particle
+    if particle.endswith(_ATTACHED_PARTICLE_ENDINGS):
+        if family.casefold().startswith(particle.casefold()):
+            return family
+        return f"{particle}{family}"
+    if family.casefold().startswith(particle.casefold() + " "):
+        return family
+    return f"{particle} {family}"
+
+
+def strip_non_dropping_particle(particle: str, family: str) -> str:
+    """Strip a leading ``particle`` off ``family`` matching ``join_non_dropping_particle``."""
+    if not particle or not family:
+        return family
+    if particle.endswith(_ATTACHED_PARTICLE_ENDINGS):
+        if family.casefold().startswith(particle.casefold()) and len(family) > len(particle):
+            return family[len(particle) :].strip()
+        return family
+    if family.casefold().startswith(particle.casefold() + " "):
+        return family[len(particle) + 1 :].strip()
+    return family
+
+
 def apply_card_id_output_fields(
     card: SourceCard,
     out: dict[str, Any],

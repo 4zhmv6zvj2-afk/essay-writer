@@ -18,8 +18,10 @@ from camp_cite._coerce_ctr import (
     apply_card_id_output_fields,
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
+    join_non_dropping_particle,
     split_author_string_parts,
     strip_author_editor_role,
+    strip_non_dropping_particle,
 )
 from camp_cite._coerce_ctr import (
     collapse_trailing_redundant_dots as _collapse_trailing_redundant_dots,
@@ -686,12 +688,7 @@ def contributor_to_dict(contributor: Contributor, *, include_role: bool = False)
 
     raw_family = contributor.family.strip()
     ndp = contributor.non_dropping_particle.strip()
-    display_family = raw_family
-    if ndp:
-        if raw_family and not raw_family.startswith(ndp + " "):
-            display_family = f"{ndp} {raw_family}"
-        elif not raw_family:
-            display_family = ndp
+    display_family = join_non_dropping_particle(ndp, raw_family) if ndp else raw_family
     raw_given = contributor.given.strip()
     dp = contributor.dropping_particle.strip()
     display_given = f"{raw_given} {dp}".strip() if (dp and raw_given) else raw_given
@@ -822,8 +819,8 @@ def contributor_from_mapping(
 
     raw_family = sanitize_text_field(clean_scalar(item.get("raw_family")), max_len=240)
     family = raw_family or sanitize_text_field(clean_scalar(item.get("family")), max_len=240)
-    if non_dropping and not raw_family and family.startswith(non_dropping + " "):
-        family = family[len(non_dropping) + 1 :].strip()
+    if non_dropping and not raw_family:
+        family = strip_non_dropping_particle(non_dropping, family)
     raw_given = sanitize_text_field(clean_scalar(item.get("raw_given")), max_len=240)
     given = raw_given or sanitize_text_field(clean_scalar(item.get("given")), max_len=240)
     if dropping and not raw_given and given.endswith(" " + dropping):
