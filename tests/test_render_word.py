@@ -587,3 +587,304 @@ def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
         == "World Health Organization"
     )
     assert _formatted_author_lead({"author": "\x00\u202e\n"}) == ""
+
+
+@pytest.mark.parametrize(
+    ("style", "expected_after_twips", "expected_line_twips", "expected_align"),
+    [
+        ("harvard_ctr", "120", "360", "left"),
+        ("apa7", "0", "480", "center"),
+        ("harvard_au", "120", "360", "left"),
+    ],
+)
+def test_render_word_ooxml_roundtrip_all_styles_verbatim_and_spacing(
+    tmp_path: Path,
+    style: str,
+    expected_after_twips: str,
+    expected_line_twips: str,
+    expected_align: str,
+) -> None:
+    from lxml import etree
+    from openxml_audit import OpenXmlValidator
+
+    sources = [
+        {
+            "source_id": "s1",
+            "short_id": "S1",
+            "author": "Smith, A.",
+            "year": "2024",
+            "title": "How to dig and Confirm field evidence",
+            "container": "Journal of Testing",
+            "volume": "12",
+            "issue": "1",
+            "pages": "1-10",
+            "doi": "10.1000/private/dig/Confirm/42",
+            "url": "https://example.org/private/dig/Confirm/report.pdf",
+        }
+    ]
+    draft = {
+        "title": "Fidelity Check",
+        "sections": [
+            {
+                "heading": "Introduction",
+                "paragraphs": ["Claim\u202e\x00 [@S1, p. 4]."],
+            }
+        ],
+    }
+    raw = render_word(
+        draft,
+        sources,
+        {"module": "TST101", "referencing_style": style},
+    )
+    out = tmp_path / f"essay-{style}.docx"
+    out.write_bytes(raw)
+    validation = OpenXmlValidator().validate(str(out))
+    assert validation.is_valid, [str(err) for err in validation.errors]
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        doc_xml = zf.read("word/document.xml")
+        rels_xml = zf.read("word/_rels/document.xml.rels").decode("utf-8")
+    root = etree.fromstring(doc_xml)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    xml_space = "{http://www.w3.org/XML/1998/namespace}space"
+
+    assert root.findall(".//w:hyperlink", ns) == []
+    assert "relationships/hyperlink" not in rels_xml
+    doc_text = doc_xml.decode("utf-8")
+    for ch in ("\x00", "\u202e", "\u2066", "\u2069", "\U000e0001"):
+        assert ch not in doc_text
+
+    empty_runs = [
+        r
+        for r in root.findall(".//w:r", ns)
+        if any((t.text or "") == "" for t in r.findall("w:t", ns))
+    ]
+    assert empty_runs == []
+
+    for t_el in root.findall(".//w:t", ns):
+        txt = t_el.text or ""
+        if txt and (txt[0].isspace() or txt[-1].isspace()):
+            assert t_el.get(xml_space) == "preserve", f"Missing xml:space on {txt!r}"
+
+    body_p = next(
+        p
+        for p in root.findall(".//w:p", ns)
+        if "Claim" in "".join(t.text or "" for t in p.findall(".//w:t", ns))
+    )
+    assert body_p.find(".//w:fldChar[@w:fldCharType='begin']", ns) is not None
+    assert body_p.find(".//w:instrText", ns) is not None
+    assert "Claim " in "".join(t.text or "" for t in body_p.findall(".//w:t", ns))
+    assert "(Smith" in "".join(t.text or "" for t in body_p.findall(".//w:t", ns))
+
+    ref_h = next(
+        p
+        for p in root.findall(".//w:p", ns)
+        if "".join(t.text or "" for t in p.findall(".//w:t", ns)).strip() == "References"
+    )
+    assert ref_h.find("w:pPr/w:jc", ns).get(qn("w:val")) == expected_align
+
+    ref_p = next(
+        p
+        for p in root.findall(".//w:p", ns)
+        if "Journal of Testing" in "".join(t.text or "" for t in p.findall(".//w:t", ns))
+    )
+    spacing = ref_p.find("w:pPr/w:spacing", ns)
+    assert spacing is not None
+    assert spacing.get(qn("w:after")) == expected_after_twips
+    assert spacing.get(qn("w:line")) == expected_line_twips
+
+    ind = ref_p.find("w:pPr/w:ind", ns)
+    assert ind is not None
+    assert ind.get(qn("w:left")) == "720"
+    assert ind.get(qn("w:hanging")) == "720"
+
+    ref_text = "".join(t.text or "" for t in ref_p.findall(".//w:t", ns))
+    assert "dig" in ref_text
+    assert "Confirm" in ref_text
+    assert "look-up" not in ref_text
+    assert "approve" not in ref_text
+    assert "10.1000/private/dig/Confirm/42" in ref_text
+
+    italic_texts = [
+        "".join(t.text or "" for t in r.findall("w:t", ns))
+        for r in ref_p.findall("w:r", ns)
+        if (i_el := r.find("w:rPr/w:i", ns)) is not None
+        and (i_el.get(qn("w:val")) is None or i_el.get(qn("w:val")) not in {"0", "false"})
+    ]
+    assert "Journal of Testing" in "".join(italic_texts)
+
+    override_raw = render_word(
+        draft,
+        sources,
+        {
+            "module": "TST101",
+            "referencing_style": style,
+            "references_layout": {"space_after_pt": 18.0},
+        },
+    )
+    with zipfile.ZipFile(io.BytesIO(override_raw)) as zf:
+        ov_root = etree.fromstring(zf.read("word/document.xml"))
+    ov_ref = next(
+        p
+        for p in ov_root.findall(".//w:p", ns)
+        if "Journal of Testing" in "".join(t.text or "" for t in p.findall(".//w:t", ns))
+    )
+    assert ov_ref.find("w:pPr/w:spacing", ns).get(qn("w:after")) == "360"
+
+    zero_override_raw = render_word(
+        draft,
+        sources,
+        {
+            "module": "TST101",
+            "referencing_style": "harvard_ctr",
+            "references_layout": {"space_after_pt": 0.0},
+        },
+    )
+    with zipfile.ZipFile(io.BytesIO(zero_override_raw)) as zf:
+        zero_root = etree.fromstring(zf.read("word/document.xml"))
+    zero_ref = next(
+        p
+        for p in zero_root.findall(".//w:p", ns)
+        if "Journal of Testing" in "".join(t.text or "" for t in p.findall(".//w:t", ns))
+    )
+    assert zero_ref.find("w:pPr/w:spacing", ns).get(qn("w:after")) == "0"
+
+
+def test_render_word_explicit_lean_match_verbatim_while_fallback_keeps_strip_word_labels() -> None:
+    from camp_cite.model import TextRun
+    from essay_writer.word import render as word_render
+
+    sources = [
+        {
+            "source_id": "s1",
+            "short_id": "S1",
+            "author": "Smith, A.",
+            "year": "2024",
+            "title": "How to dig and Confirm evidence",
+            "container": "Journal of Testing",
+            "volume": "12",
+            "issue": "1",
+            "pages": "1-10",
+            "url": "https://example.org/private/dig/Confirm/report.pdf",
+        }
+    ]
+    exact_line = reference_list(["s1"], sources)[0]
+    assert "dig" in exact_line and "Confirm" in exact_line
+    fallback_line = (
+        "Jones, K. (2022) 'Essay Bot dig notes', Available at: /Users/alice/Private/notes.pdf."
+    )
+    draft = {
+        "title": "Explicit Refs",
+        "sections": [{"heading": "Intro", "paragraphs": ["Claim [@S1]."]}],
+        "references_markdown": f"{exact_line}\n{fallback_line}",
+    }
+    raw = render_word(draft, sources, {"module": "TST101", "referencing_style": "harvard_ctr"})
+    doc = Document(io.BytesIO(raw))
+    _body, refs = _split_refs(doc)
+    ref_texts = [p.text for p in refs if p.text.strip()]
+    assert ref_texts[0] == exact_line
+    assert "dig" in ref_texts[0] and "Confirm" in ref_texts[0]
+    assert "look-up" not in ref_texts[0] and "approve" not in ref_texts[0]
+    assert "alice" not in ref_texts[1]
+    assert "Essay Bot" not in ref_texts[1]
+    assert "look-up" in ref_texts[1]
+
+    prepared = word_render._prepare_render_draft(
+        [{"heading": "Intro", "paragraphs": ["Claim [@S1]."]}],
+        sources=sources,
+        visuals=(),
+        exclude_citations=False,
+        referencing_style="harvard_ctr",
+    )
+    styled = word_render._style_explicit_reference_lines([exact_line, fallback_line], prepared)
+    assert "".join(r.text for r in styled[0]) == exact_line
+
+    from camp_cite.model import ReferenceEntry, RenderedCitation
+
+    doc_ctrl = Document()
+    para_ctrl = doc_ctrl.add_paragraph()
+
+    class _CtrlPlugin:
+        metadata = prepared.plugin.metadata
+
+        def plan_document(self, *args: Any, **kwargs: Any) -> Any:
+            return prepared.plugin.plan_document(*args, **kwargs)
+
+        def render_cluster(self, *args: Any, **kwargs: Any) -> RenderedCitation:
+            del args, kwargs
+            return RenderedCitation(
+                inline_runs=(
+                    TextRun("\u202e\x00"),
+                    TextRun("(Smith\u202e, 2024)"),
+                    TextRun("\x07\u2066"),
+                )
+            )
+
+        def render_bibliography(self, *args: Any, **kwargs: Any) -> Any:
+            entries = prepared.plugin.render_bibliography(*args, **kwargs)
+            return (
+                ReferenceEntry(
+                    source_id="ctrl-only", text="\u202e\x00", runs=(TextRun("\u202e\x00"),)
+                ),
+                *(
+                    ReferenceEntry(
+                        source_id=e.source_id,
+                        text=e.text,
+                        runs=(TextRun("\u202e\x00"), *e.runs, TextRun("\x07\u2066")),
+                    )
+                    for e in entries
+                ),
+            )
+
+    from dataclasses import replace as dc_replace
+
+    ctrl_prepared = dc_replace(prepared, plugin=_CtrlPlugin())
+    word_render._render_span_text(para_ctrl, "A\x00 [@S1] \u202e\x00 [@S1].", ctrl_prepared, 12)
+    p_xml = para_ctrl._p.xml
+    assert "\x00" not in p_xml and "\u202e" not in p_xml and "\u2066" not in p_xml
+    assert all(
+        (t.text or "") != "" for r in para_ctrl._p.findall(qn("w:r")) for t in r.findall(qn("w:t"))
+    )
+
+    bib_doc = Document()
+    word_render._render_references_section(
+        bib_doc,
+        ctrl_prepared,
+        {
+            "references_markdown": exact_line,
+            "sections": [],
+        },
+        {"referencing_style": "harvard_ctr"},
+        head_pt=14,
+        body_pt=12,
+    )
+    from lxml import etree
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    assert len(bib_doc.paragraphs) == 2
+    bib_xml = bib_doc.paragraphs[-1]._p
+    assert bib_xml.find("w:pPr/w:spacing", ns).get(qn("w:after")) == "120"
+    assert "\x00" not in etree.tostring(bib_xml, encoding="unicode")
+    assert "\u202e" not in etree.tostring(bib_xml, encoding="unicode")
+    assert "\u2066" not in etree.tostring(bib_xml, encoding="unicode")
+    assert all(
+        (t.text or "") != "" for r in bib_xml.findall("w:r", ns) for t in r.findall("w:t", ns)
+    )
+    assert "".join(t.text or "" for t in bib_xml.findall(".//w:t", ns)) == exact_line
+
+    auto_bib_doc = Document()
+    word_render._render_references_section(
+        auto_bib_doc,
+        ctrl_prepared,
+        {"sections": []},
+        {"referencing_style": "harvard_ctr"},
+        head_pt=14,
+        body_pt=12,
+    )
+    assert len(auto_bib_doc.paragraphs) == 2
+    auto_bib_xml = auto_bib_doc.paragraphs[-1]._p
+    assert auto_bib_xml.find("w:pPr/w:spacing", ns).get(qn("w:after")) == "120"
+    assert "".join(t.text or "" for t in auto_bib_xml.findall(".//w:t", ns)) == exact_line
+    assert all(
+        (t.text or "") != "" for r in auto_bib_xml.findall("w:r", ns) for t in r.findall("w:t", ns)
+    )

@@ -16,6 +16,14 @@ from types import MappingProxyType
 from typing import Any, Final
 
 import camp_cite._docx_security as _sec
+from camp_cite._docx_runs import (
+    DocxRunToolkit,
+    _append_replacement_runs,
+    _append_styled_runs_to_paragraph,
+    _bool_prop,
+    _clone_run_with_text,
+    _is_superscript,
+)
 from camp_cite._docx_zip_guard import COMPRESSION_RATIO_MIN_BYTES as COMPRESSION_RATIO_MIN_BYTES
 from camp_cite._docx_zip_guard import MAX_COMPRESSION_RATIO as MAX_COMPRESSION_RATIO
 from camp_cite._docx_zip_guard import MAX_DOCX_ENTRIES as MAX_DOCX_ENTRIES
@@ -59,7 +67,6 @@ _W_PROOF_ERR: Final[str] = f"{{{_W_NS}}}proofErr"
 _W_SECT_PR: Final[str] = f"{{{_W_NS}}}sectPr"
 _W_I: Final[str] = f"{{{_W_NS}}}i"
 _W_B: Final[str] = f"{{{_W_NS}}}b"
-_W_VERT_ALIGN: Final[str] = f"{{{_W_NS}}}vertAlign"
 _W_SMALL_CAPS: Final[str] = f"{{{_W_NS}}}smallCaps"
 _W_VAL: Final[str] = f"{{{_W_NS}}}val"
 _W_TYPE: Final[str] = f"{{{_W_NS}}}type"
@@ -360,27 +367,6 @@ def _style_name_map(styles_xml: bytes | None) -> dict[str, str]:
     if not styles_xml:
         return {}
     return _style_name_map_from_root(_parse_xml_safe(styles_xml))
-
-
-def _bool_prop(rpr: Any, tag: str) -> bool:
-    if rpr is None:
-        return False
-    el = rpr.find(tag)
-    if el is None:
-        return False
-    val = el.get(_W_VAL)
-    if val is None:
-        return True
-    return str(val).strip().casefold() not in {"0", "false", "off", "none"}
-
-
-def _is_superscript(rpr: Any) -> bool:
-    if rpr is None:
-        return False
-    el = rpr.find(_W_VERT_ALIGN)
-    if el is None:
-        return False
-    return str(el.get(_W_VAL) or "").strip().casefold() == "superscript"
 
 
 def _merge_runs(runs: list[TextRun]) -> tuple[TextRun, ...]:
@@ -1009,6 +995,19 @@ def _save_docx_atomic(
     _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
 
 
+def _docx_run_toolkit() -> DocxRunToolkit:
+    from docx.oxml import OxmlElement
+    from docx.shared import Pt, RGBColor
+    from docx.text.run import Run
+
+    return DocxRunToolkit(
+        oxml_element=OxmlElement,
+        run_cls=Run,
+        pt_cls=Pt,
+        rgb_color_cls=RGBColor,
+    )
+
+
 def write_references_docx(
     entries: Sequence[ReferenceEntry],
     output_path: Path | str,
@@ -1046,6 +1045,7 @@ def write_references_docx(
     h_run.font.size = Pt(12)
     h_run.font.color.rgb = RGBColor(0, 0, 0)
 
+    toolkit = _docx_run_toolkit()
     for entry in entries:
         p = doc.add_paragraph()
         _apply_entry_format(p, layout)
@@ -1056,6 +1056,7 @@ def write_references_docx(
             default_font_name="Arial",
             default_font_size_pt=12.0,
             default_rgb=(0, 0, 0),
+            toolkit=toolkit,
         )
 
     doc.core_properties.author = ""
@@ -1068,7 +1069,6 @@ def write_references_docx(
     return dest
 
 
-_XML_SPACE_ATTR: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
 _STALE_STYLES_WITH_EFFECTS_REL: Final[str] = (
     "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
 )
@@ -1155,99 +1155,6 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
 
     _walk(p_el)
     return segments
-
-
-def _build_run_element(text: str, base_rpr: Any | None) -> Any:
-    from copy import deepcopy
-
-    from docx.oxml import OxmlElement
-
-    clean_text = _strip_control_and_bidi(text)
-    r_el = OxmlElement("w:r")
-    if base_rpr is not None:
-        r_el.append(deepcopy(base_rpr))
-    t_el = OxmlElement("w:t")
-    t_el.text = clean_text
-    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
-        t_el.set(_XML_SPACE_ATTR, "preserve")
-    r_el.append(t_el)
-    return r_el
-
-
-def _make_styled_run_element(
-    text: str,
-    *,
-    base_rpr: Any | None,
-    italic: bool,
-    bold: bool,
-    superscript: bool,
-    small_caps: bool,
-    parent_para: Any,
-) -> Any:
-    """Create a schema-valid ``<w:r>`` element inheriting font properties from ``base_rpr``."""
-    from docx.text.run import Run
-
-    r_el = _build_run_element(text, base_rpr)
-    run_obj = Run(r_el, parent_para)
-    run_obj.italic = italic
-    if bold:
-        run_obj.bold = True
-    elif base_rpr is not None and _bool_prop(base_rpr, _W_B):
-        run_obj.bold = False
-    if superscript:
-        run_obj.font.superscript = True
-    elif base_rpr is not None and _is_superscript(base_rpr):
-        run_obj.font.superscript = False
-    if small_caps:
-        run_obj.font.small_caps = True
-    elif base_rpr is not None and _bool_prop(base_rpr, _W_SMALL_CAPS):
-        run_obj.font.small_caps = False
-    return r_el
-
-
-def _clone_run_with_text(orig_r: Any, text: str) -> Any:
-    return _build_run_element(text, orig_r.find(_W_RPR))
-
-
-def _append_styled_runs_to_paragraph(
-    para_obj: Any,
-    runs: Sequence[TextRun],
-    *,
-    base_rpr: Any | None = None,
-    default_font_name: str | None = None,
-    default_font_size_pt: float | None = None,
-    default_rgb: tuple[int, int, int] | None = None,
-) -> None:
-    """Append styled ``TextRun`` elements to ``para_obj`` (shared by write & convert writers)."""
-    from docx.shared import Pt, RGBColor
-
-    for tr in runs:
-        clean_text = _strip_control_and_bidi(tr.text)
-        if not clean_text:
-            continue
-        if base_rpr is not None:
-            r_el = _make_styled_run_element(
-                clean_text,
-                base_rpr=base_rpr,
-                italic=tr.italic,
-                bold=tr.bold,
-                superscript=tr.superscript,
-                small_caps=tr.small_caps,
-                parent_para=para_obj,
-            )
-            para_obj._p.append(r_el)
-        else:
-            r = para_obj.add_run(clean_text)
-            r.italic = tr.italic
-            r.bold = tr.bold
-            r.font.superscript = tr.superscript
-            r.font.small_caps = tr.small_caps
-            if default_font_name:
-                r.font.name = default_font_name
-            if default_font_size_pt is not None:
-                r.font.size = Pt(default_font_size_pt)
-            if default_rgb is not None:
-                r.font.color.rgb = RGBColor(*default_rgb)
 
 
 def _apply_span_replacements_to_paragraph(
@@ -1353,7 +1260,7 @@ def _apply_span_replacements_to_paragraph(
         else:
             groups.append((list(touched_runs), [(rep, base_rpr)], parent))
 
-    from docx.oxml import OxmlElement
+    toolkit = _docx_run_toolkit()
 
     applied = 0
     for grp_runs, grp_reps, parent in groups:
@@ -1383,33 +1290,32 @@ def _apply_span_replacements_to_paragraph(
                     run_cursor_idx += 1
                 new_nodes.append(
                     _clone_run_with_text(
-                        grp_runs[run_cursor_idx], grp_text[rel_cursor:rep_rel_start]
+                        grp_runs[run_cursor_idx],
+                        grp_text[rel_cursor:rep_rel_start],
+                        oxml_element=toolkit.oxml_element,
                     )
                 )
-            for tr in rep.replacement_runs:
-                if not tr.text:
-                    continue
-                new_nodes.append(
-                    _make_styled_run_element(
-                        tr.text,
-                        base_rpr=base_rpr,
-                        italic=tr.italic,
-                        bold=tr.bold,
-                        superscript=tr.superscript,
-                        small_caps=tr.small_caps,
-                        parent_para=para_obj,
-                    )
-                )
+            _append_replacement_runs(
+                new_nodes,
+                rep.replacement_runs,
+                base_rpr=base_rpr,
+                parent_para=para_obj,
+                toolkit=toolkit,
+            )
             rel_cursor = rep_rel_end
             applied += 1
 
         if rel_cursor < len(grp_text):
-            new_nodes.append(_clone_run_with_text(last_r, grp_text[rel_cursor:]))
+            new_nodes.append(
+                _clone_run_with_text(
+                    last_r, grp_text[rel_cursor:], oxml_element=toolkit.oxml_element
+                )
+            )
 
         if had_page_break_hint and new_nodes:
             first_new = new_nodes[0]
             insert_pos = 1 if first_new.find(_W_RPR) is not None else 0
-            first_new.insert(insert_pos, OxmlElement("w:lastRenderedPageBreak"))
+            first_new.insert(insert_pos, toolkit.oxml_element("w:lastRenderedPageBreak"))
 
         # O(1) linked-list sibling insertions via addprevious + O(1) removals
         for node in new_nodes:
@@ -1693,7 +1599,9 @@ def convert_docx_copy(
             new_p = doc.add_paragraph()
             _apply_entry_format(new_p, target_layout)
             runs = entry.runs if entry.runs else (TextRun(entry.text),)
-            _append_styled_runs_to_paragraph(new_p, runs, base_rpr=template_rpr)
+            _append_styled_runs_to_paragraph(
+                new_p, runs, base_rpr=template_rpr, toolkit=_docx_run_toolkit()
+            )
 
             if anchor_el is not None:
                 anchor_el.addprevious(new_p._p)
@@ -1711,6 +1619,7 @@ def convert_docx_copy(
                     if preserved_br_appendix_rpr is not None
                     else template_rpr
                 ),
+                toolkit=_docx_run_toolkit(),
             )
             if anchor_el is not None:
                 anchor_el.addprevious(app_p._p)

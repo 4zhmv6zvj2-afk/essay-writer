@@ -1217,3 +1217,232 @@ def test_convert_legal_cases_and_statutes_all_six_directed_pairs() -> None:
             assert rep.citations_converted == 2, f"{src}->{tgt}: {rep.issues}"
             assert "s. 4(2)" in rep.converted_text
             assert "para. 15" in rep.converted_text
+
+
+def test_docx_io_resets_inherited_base_rpr_and_skips_control_only_replacements(
+    tmp_path: Path,
+) -> None:
+    from docx.text.run import Run
+    from lxml import etree
+
+    from camp_cite._docx_runs import _make_styled_run_element
+    from camp_cite.docx_io import (
+        DocxConvertedReference,
+        DocxSpanReplacement,
+        _apply_span_replacements_to_paragraph,
+        convert_docx_copy,
+        write_references_docx,
+    )
+    from camp_cite.model import ReferenceEntry, TextRun
+
+    doc = Document()
+    para = doc.add_paragraph()
+    w_ns = nsdecls("w")
+
+    for vert_val in ("subscript", "superscript", "baseline", "custom"):
+        base_rpr = parse_xml(
+            f"<w:rPr {w_ns}>"
+            '<w:rStyle w:val="Hyperlink"/>'
+            '<w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/>'
+            "<w:b/>"
+            "<w:i/>"
+            "<w:smallCaps/>"
+            '<w:color w:val="0563C1"/>'
+            '<w:sz w:val="22"/>'
+            '<w:szCs w:val="22"/>'
+            '<w:highlight w:val="yellow"/>'
+            '<w:u w:val="single"/>'
+            f'<w:vertAlign w:val="{vert_val}"/>'
+            '<w:lang w:val="en-GB"/>'
+            "</w:rPr>"
+        )
+        r_el = _make_styled_run_element(
+            " (Smith, 2024)",
+            base_rpr=base_rpr,
+            italic=False,
+            bold=False,
+            superscript=False,
+            small_caps=False,
+            parent_para=para,
+            oxml_element=OxmlElement,
+            run_cls=Run,
+        )
+        rpr = r_el.find(qn("w:rPr"))
+        assert rpr is not None
+        assert rpr.find(qn("w:rStyle")) is None
+        assert rpr.find(qn("w:u")) is None
+        assert rpr.find(qn("w:color")) is None
+        assert rpr.find(qn("w:highlight")) is None
+        assert rpr.find(qn("w:vertAlign")) is None
+        assert rpr.find(qn("w:rFonts")).get(qn("w:ascii")) == "Georgia"
+        assert rpr.find(qn("w:sz")).get(qn("w:val")) == "22"
+        assert rpr.find(qn("w:szCs")).get(qn("w:val")) == "22"
+        assert rpr.find(qn("w:lang")).get(qn("w:val")) == "en-GB"
+        assert r_el.find(qn("w:t")).get("{http://www.w3.org/XML/1998/namespace}space") == "preserve"
+
+        sup_el = _make_styled_run_element(
+            "2",
+            base_rpr=base_rpr,
+            italic=False,
+            bold=False,
+            superscript=True,
+            small_caps=False,
+            parent_para=para,
+            oxml_element=OxmlElement,
+            run_cls=Run,
+        )
+        assert sup_el.find(qn("w:rPr")).find(qn("w:vertAlign")).get(qn("w:val")) == "superscript"
+
+    repl_para = doc.add_paragraph("Keep (old) end.")
+    applied = _apply_span_replacements_to_paragraph(
+        repl_para._p,
+        repl_para,
+        [
+            DocxSpanReplacement(
+                start=5,
+                end=10,
+                expected_text="(old)",
+                replacement_runs=(
+                    TextRun("\u202e\x00\U000e0001"),
+                    TextRun("(new\u202e)"),
+                    TextRun("\x07\u2066"),
+                ),
+            )
+        ],
+    )
+    assert applied == 1
+    assert repl_para.text == "Keep (new) end."
+    assert all(
+        (t.text or "") != "" for r in repl_para._p.findall(qn("w:r")) for t in r.findall(qn("w:t"))
+    )
+    assert "\x00" not in repl_para._p.xml and "\u202e" not in repl_para._p.xml
+
+    src_doc = Document()
+    body_p = src_doc.add_paragraph()
+    untouched_run = body_p.add_run("Before ")
+    untouched_run.font.underline = True
+    cite_run = body_p.add_run("(Smith and Jones, 2023)")
+    cite_rpr = cite_run._r.get_or_add_rPr()
+    cite_rpr.append(parse_xml(f'<w:rStyle {w_ns} w:val="Hyperlink"/>'))
+    cite_rpr.append(parse_xml(f'<w:color {w_ns} w:val="0563C1"/>'))
+    cite_rpr.append(parse_xml(f'<w:highlight {w_ns} w:val="yellow"/>'))
+    cite_rpr.append(parse_xml(f'<w:u {w_ns} w:val="single"/>'))
+    cite_rpr.append(parse_xml(f'<w:vertAlign {w_ns} w:val="subscript"/>'))
+    body_p.add_run(" after.")
+    src_doc.add_heading("References", level=1)
+    ref_p = src_doc.add_paragraph()
+    orig_ref_run = ref_p.add_run("Old ref")
+    orig_ref_rpr = orig_ref_run._r.get_or_add_rPr()
+    orig_ref_rpr.append(parse_xml(f'<w:rFonts {w_ns} w:ascii="Georgia" w:hAnsi="Georgia"/>'))
+    orig_ref_rpr.append(parse_xml(f'<w:color {w_ns} w:val="0563C1"/>'))
+    orig_ref_rpr.append(parse_xml(f'<w:highlight {w_ns} w:val="yellow"/>'))
+    orig_ref_rpr.append(parse_xml(f'<w:u {w_ns} w:val="single"/>'))
+    orig_ref_rpr.append(parse_xml(f'<w:vertAlign {w_ns} w:val="subscript"/>'))
+    src_path = tmp_path / "bleed-src.docx"
+    src_doc.save(str(src_path))
+
+    for style_id, expected_after in (
+        ("harvard_ctr", "120"),
+        ("apa7", "0"),
+        ("harvard_au", "120"),
+    ):
+        plugin = get_style(style_id)
+        layout = plugin.metadata.bibliography_layout
+        out_conv = tmp_path / f"bleed-{style_id}.docx"
+        convert_docx_copy(
+            src_path,
+            out_conv,
+            body_replacements={
+                0: [
+                    DocxSpanReplacement(
+                        start=7,
+                        end=30,
+                        expected_text="(Smith and Jones, 2023)",
+                        replacement_runs=(
+                            TextRun("\u202e\x00"),
+                            TextRun("(Smith & Jones, 2023)"),
+                        ),
+                    )
+                ]
+            },
+            converted_references=[
+                DocxConvertedReference(
+                    text="Smith, A. (2024) 'How to dig and Confirm', Journal, 1(1), pp. 1-2. https://example.org/private/dig/Confirm",
+                    runs=(
+                        TextRun("Smith, A. (2024) 'How to dig and Confirm', "),
+                        TextRun("Journal", italic=True),
+                        TextRun(", 1(1), pp. 1-2. https://example.org/private/dig/Confirm"),
+                    ),
+                )
+            ],
+            target_layout=layout,
+        )
+        assert OpenXmlValidator().validate(str(out_conv)).is_valid
+        with zipfile.ZipFile(out_conv) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        assert root.findall(".//w:hyperlink", ns) == []
+        conv_body_p = root.findall(".//w:body/w:p", ns)[0]
+        replaced_r = next(
+            r
+            for r in conv_body_p.findall("w:r", ns)
+            if "(Smith & Jones, 2023)" in "".join(t.text or "" for t in r.findall("w:t", ns))
+        )
+        rpr_el = replaced_r.find("w:rPr", ns)
+        assert rpr_el.find("w:rStyle", ns) is None
+        assert rpr_el.find("w:color", ns) is None
+        assert rpr_el.find("w:highlight", ns) is None
+        assert rpr_el.find("w:u", ns) is None
+        assert rpr_el.find("w:vertAlign", ns) is None
+
+        before_r = next(
+            r
+            for r in conv_body_p.findall("w:r", ns)
+            if "Before " in "".join(t.text or "" for t in r.findall("w:t", ns))
+        )
+        assert before_r.find("w:rPr/w:u", ns) is not None
+
+        conv_ref_p = root.findall(".//w:body/w:p", ns)[2]
+        assert conv_ref_p.find("w:pPr/w:spacing", ns).get(qn("w:after")) == expected_after
+        assert conv_ref_p.find("w:pPr/w:ind", ns).get(qn("w:left")) == "720"
+        assert conv_ref_p.find("w:pPr/w:ind", ns).get(qn("w:hanging")) == "720"
+        ref_rpr = conv_ref_p.find("w:r/w:rPr", ns)
+        assert ref_rpr.find("w:rFonts", ns).get(qn("w:ascii")) == "Georgia"
+        assert ref_rpr.find("w:color", ns) is None
+        assert ref_rpr.find("w:highlight", ns) is None
+        assert ref_rpr.find("w:u", ns) is None
+        assert ref_rpr.find("w:vertAlign", ns) is None
+
+        standalone_out = tmp_path / f"standalone-{style_id}.docx"
+        write_references_docx(
+            [
+                ReferenceEntry(
+                    source_id="s1",
+                    text="Smith, A. (2024) 'How to dig and Confirm', Journal. https://example.org/private/dig/Confirm",
+                    runs=(
+                        TextRun("\u202e\x00"),
+                        TextRun("Smith, A. (2024) 'How to dig and Confirm', "),
+                        TextRun("Journal", italic=True),
+                        TextRun(". https://example.org/private/dig/Confirm"),
+                    ),
+                )
+            ],
+            standalone_out,
+            layout=layout,
+            style_display_name=plugin.metadata.display_name,
+        )
+        assert OpenXmlValidator().validate(str(standalone_out)).is_valid
+        with zipfile.ZipFile(standalone_out) as zf:
+            s_root = etree.fromstring(zf.read("word/document.xml"))
+        assert s_root.findall(".//w:hyperlink", ns) == []
+        s_ref_p = s_root.findall(".//w:body/w:p", ns)[1]
+        assert s_ref_p.find("w:pPr/w:spacing", ns).get(qn("w:after")) == expected_after
+        assert s_ref_p.find("w:pPr/w:ind", ns).get(qn("w:left")) == "720"
+        assert s_ref_p.find("w:pPr/w:ind", ns).get(qn("w:hanging")) == "720"
+        assert all(
+            (t.text or "") != "" for r in s_ref_p.findall("w:r", ns) for t in r.findall("w:t", ns)
+        )
+        s_text = "".join(t.text or "" for t in s_ref_p.findall(".//w:t", ns))
+        assert "dig" in s_text and "Confirm" in s_text
+        assert "private/dig/Confirm" in s_text
+        assert "\x00" not in s_text and "\u202e" not in s_text

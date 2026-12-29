@@ -34,12 +34,11 @@ from essay_writer.citations.camp_cite_adapter import (
     marker_span_to_cluster,
     normalize_essay_style,
     source_mapping_to_card,
-    style_saved_reference_line,
 )
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
 from essay_writer.research.sources import is_retracted_source
-from essay_writer.student_voice import prose_for_surface, strip_word_labels
+from essay_writer.student_voice import prose_for_surface
 from essay_writer.word.citation_fields import CitationFieldRead as CitationFieldRead
 from essay_writer.word.citation_fields import MatchedField as MatchedField
 from essay_writer.word.citation_fields import PlainCitation as PlainCitation
@@ -74,6 +73,12 @@ from essay_writer.word.docx_primitives import (
     style_document,
 )
 from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
+from essay_writer.word.render_references import (
+    extract_reference_lines as _extract_reference_lines,
+)
+from essay_writer.word.render_references import (
+    style_explicit_reference_lines as _style_explicit_reference_lines,
+)
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -94,7 +99,6 @@ _INVERTED_LEAD_INITIALS_RE = re.compile(
 _LEADING_DOTTED_INITIALS_RE = re.compile(r"^((?:[A-Z]\.(?:-[A-Z]\.)?\s++)+)(.+)$")
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
 _BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
-_MD_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 
 
 def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
@@ -506,7 +510,7 @@ class _PreparedRender:
         entries = self.plugin.render_bibliography(bib_plan)
         rows: list[tuple[TextRun, ...]] = []
         for entry in entries:
-            if strip_word_labels(entry.text).strip():
+            if strip_control_and_bidi(entry.text).strip():
                 rows.append(entry.runs)
         return rows
 
@@ -961,6 +965,27 @@ def _style_table_header_row(row: Any) -> None:
             tc_pr.append(shd)
 
 
+def _add_clean_run(
+    para: Any,
+    raw_text: str,
+    size: int,
+    *,
+    bold: bool = False,
+    italic: bool = False,
+    superscript: bool = False,
+    small_caps: bool = False,
+) -> None:
+    cleaned = strip_control_and_bidi(raw_text)
+    if not cleaned:
+        return
+    w_run = para.add_run(cleaned)
+    font(w_run, size, bold=bold, italic=italic)
+    if superscript:
+        w_run.font.superscript = True
+    if small_caps:
+        w_run.font.small_caps = True
+
+
 def _render_span_text(
     para: Any,
     text: str,
@@ -975,22 +1000,22 @@ def _render_span_text(
     if active_scan.broken:
         if strict_markers:
             raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
-        font(para.add_run(text), size, bold=bold)
+        _add_clean_run(para, text, size, bold=bold)
         return
 
     def _quote(raw: str) -> str:
-        return raw.replace("\\", "\\\\").replace('"', '\\"')
+        return strip_control_and_bidi(raw).replace("\\", "\\\\").replace('"', '\\"')
 
     cursor = 0
     for span in active_scan.spans:
         if span.start > cursor:
-            font(para.add_run(text[cursor : span.start]), size, bold=bold)
+            _add_clean_run(para, text[cursor : span.start], size, bold=bold)
         try:
             citation = prepared.render_span(span, preceding_text=text[: span.start])
         except ValueError:
             if strict_markers:
                 raise
-            font(para.add_run(text[span.start : span.end]), size, bold=bold)
+            _add_clean_run(para, text[span.start : span.end], size, bold=bold)
             cursor = span.end
             continue
         items = citation.field_items
@@ -1007,20 +1032,21 @@ def _render_span_text(
                 el.text = node
             para.add_run()._r.append(el)
         for run_spec in citation.inline_runs:
-            if not run_spec.text:
-                continue
-            w_run = para.add_run(run_spec.text)
-            font(w_run, size, bold=bold or run_spec.bold, italic=run_spec.italic)
-            if run_spec.superscript:
-                w_run.font.superscript = True
-            if run_spec.small_caps:
-                w_run.font.small_caps = True
+            _add_clean_run(
+                para,
+                run_spec.text,
+                size,
+                bold=bold or run_spec.bold,
+                italic=run_spec.italic,
+                superscript=run_spec.superscript,
+                small_caps=run_spec.small_caps,
+            )
         end_el = OxmlElement("w:fldChar")
         end_el.set(qn("w:fldCharType"), "end")
         para.add_run()._r.append(end_el)
         cursor = span.end
     if cursor < len(text):
-        font(para.add_run(text[cursor:]), size, bold=bold)
+        _add_clean_run(para, text[cursor:], size, bold=bold)
 
 
 def _render_visual_table(
@@ -1194,78 +1220,6 @@ def render_cover_lines(
     return cover_without_opening(candidates, sec_dicts)
 
 
-def _extract_reference_lines(raw: object) -> list[str]:
-    if isinstance(raw, str) and raw.strip():
-        return [line.strip() for line in raw.splitlines() if line.strip()]
-    if _is_seq(raw):
-        return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
-    return []
-
-
-def _parse_markdown_italic_runs(line: str) -> tuple[TextRun, ...]:
-    runs: list[TextRun] = []
-    cursor = 0
-    for match in _MD_ITALIC_SPAN.finditer(line):
-        if match.start() > cursor:
-            runs.append(TextRun(line[cursor : match.start()]))
-        inner = match.group(1)
-        if inner:
-            runs.append(TextRun(inner, italic=True))
-        cursor = match.end()
-    if cursor < len(line):
-        runs.append(TextRun(line[cursor:]))
-    return tuple(runs) if runs else (TextRun(line),)
-
-
-def _style_explicit_reference_lines(
-    raw_lines: Sequence[str],
-    prepared: _PreparedRender,
-) -> list[tuple[TextRun, ...]]:
-    """Style explicit or fallback reference lines through the active style plugin."""
-    exact_by_text: dict[str, tuple[TextRun, ...]] = {}
-    if prepared.sources:
-        cards: list[SourceCard] = []
-        seen_ids: set[str] = set()
-        for idx, row in enumerate(prepared.sources, start=1):
-            sid = _clean_text(row.get("source_id")) or f"S{idx}"
-            if sid in seen_ids:
-                continue
-            seen_ids.add(sid)
-            cards.append(source_mapping_to_card(row, source_id=sid))
-        if cards:
-            full_plan = prepared.plugin.plan_document(cards)
-            for entry in prepared.plugin.render_bibliography(full_plan):
-                key = strip_word_labels(entry.text).strip()
-                if key:
-                    exact_by_text[key] = entry.runs
-        for entry in prepared.plugin.render_bibliography(prepared.plan):
-            key = strip_word_labels(entry.text).strip()
-            if key and key not in exact_by_text:
-                exact_by_text[key] = entry.runs
-
-    run_rows: list[tuple[TextRun, ...]] = []
-    for raw_line in raw_lines:
-        cleaned = strip_word_labels(raw_line).strip()
-        if not cleaned:
-            continue
-        exact_hit = exact_by_text.get(cleaned)
-        if exact_hit is not None:
-            run_rows.append(exact_hit)
-            continue
-        if "*" in cleaned and _MD_ITALIC_SPAN.search(cleaned) is not None:
-            run_rows.append(_parse_markdown_italic_runs(cleaned))
-            continue
-        run_rows.append(
-            style_saved_reference_line(
-                cleaned,
-                prepared.sources,
-                referencing_style=prepared.referencing_style,
-                exact_lookup=exact_by_text,
-            )
-        )
-    return run_rows
-
-
 def _render_references_section(
     document: DocumentType,
     prepared: _PreparedRender,
@@ -1334,11 +1288,10 @@ def _render_references_section(
         if ref_layout.get("hanging_indent_inches") is not None
         else float(bib_layout.hanging_indent_inches)
     )
-    explicit_space_after = (
-        float(ref_layout["space_after_pt"])
-        if ref_layout.get("space_after_pt") is not None
-        else (0.0 if bib_layout.space_after_pt == 0.0 else None)
-    )
+    if ref_layout.get("space_after_pt") is not None:
+        space_after_pt = max(0.0, float(ref_layout["space_after_pt"]))
+    else:
+        space_after_pt = max(0.0, float(bib_layout.space_after_pt))
 
     ref_h = document.add_heading(prepared.plugin.metadata.default_heading or "References", level=1)
     ref_h.alignment = heading_align
@@ -1348,21 +1301,28 @@ def _render_references_section(
     for run in ref_h.runs:
         font(run, head_pt, bold=heading_bold)
     for runs in run_rows:
+        cleaned_runs = [
+            (piece, run_spec)
+            for run_spec in runs
+            if (piece := strip_control_and_bidi(run_spec.text))
+        ]
+        if not cleaned_runs:
+            continue
         para = hanging_paragraph(document)
         para.paragraph_format.line_spacing = line_spacing
         para.paragraph_format.left_indent = Inches(hanging_indent_in)
         para.paragraph_format.first_line_indent = Inches(-hanging_indent_in)
-        if explicit_space_after is not None:
-            para.paragraph_format.space_after = Pt(explicit_space_after)
-        for run_spec in runs:
-            piece = strip_word_labels(run_spec.text)
-            if piece:
-                w_run = para.add_run(piece)
-                font(w_run, body_pt, bold=run_spec.bold, italic=run_spec.italic)
-                if run_spec.superscript:
-                    w_run.font.superscript = True
-                if run_spec.small_caps:
-                    w_run.font.small_caps = True
+        para.paragraph_format.space_after = Pt(space_after_pt)
+        for piece, run_spec in cleaned_runs:
+            _add_clean_run(
+                para,
+                piece,
+                body_pt,
+                bold=run_spec.bold,
+                italic=run_spec.italic,
+                superscript=run_spec.superscript,
+                small_caps=run_spec.small_caps,
+            )
 
 
 def count_rendered_word_breakdown(
