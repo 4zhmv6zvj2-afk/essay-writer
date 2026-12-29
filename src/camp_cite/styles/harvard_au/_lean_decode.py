@@ -17,8 +17,12 @@ from camp_cite.model import (
     SourceType,
     TextRun,
 )
+from camp_cite.names import fold_sort_text, normalize_surname_case
 from camp_cite.styles._author_common import extract_initial_tokens
-from camp_cite.styles.harvard_au._lean_sections import is_harvard_au_title_led_av
+from camp_cite.styles.harvard_au._lean_sections import (
+    harvard_au_lean_primary_creators,
+    is_harvard_au_title_led_av,
+)
 from camp_cite.styles.harvard_ctr._lean_decode import (
     LeanOnDemandCache,
     _compute_merged_verdict,
@@ -140,23 +144,30 @@ def _detect_initial_disambiguation(
 ) -> frozenset[str]:
     flagged: set[str] = set()
     for sid, card in card_map.items():
-        if not card.authors:
+        creators, _role = harvard_au_lean_primary_creators(card)
+        if not creators:
             continue
-        lead = card.authors[0]
+        lead = creators[0]
         if lead.is_organisation or lead.is_mononym or lead.static_ordering:
             continue
         inits = sanitize_clean_text(
             " ".join(extract_initial_tokens(lead.given, dotted=False, expand_stacked=True))
         )
-        fam = clean_field_text(lead.family)
+        fam = normalize_surname_case(clean_field_text(lead.family))
         ndp = clean_field_text(lead.non_dropping_particle)
-        surname = f"{ndp} {fam}".strip() if (ndp and fam and not fam.startswith(ndp + " ")) else fam
+        surname = (
+            f"{ndp} {fam}".strip()
+            if (ndp and fam and not fam.casefold().startswith(ndp.casefold() + " "))
+            else fam
+        )
         if not inits or not surname:
             continue
+        folded_p = fold_sort_text(f"({surname}, {inits} ")
+        folded_n = fold_sort_text(f"{inits} {surname} ")
         p_rend = probes.get((sid, "parenthetical"))
         n_rend = probes.get((sid, "narrative"))
-        if (p_rend is not None and p_rend.inline_text.startswith(f"({surname}, {inits} ")) or (
-            n_rend is not None and n_rend.inline_text.startswith(f"{inits} {surname} ")
+        if (p_rend is not None and fold_sort_text(p_rend.inline_text).startswith(folded_p)) or (
+            n_rend is not None and fold_sort_text(n_rend.inline_text).startswith(folded_n)
         ):
             flagged.add(sid)
     return frozenset(flagged)
@@ -168,6 +179,7 @@ def decode_harvard_au_lean_plan(
     card_map: Mapping[str, SourceCard],
     *,
     style_id: str = "harvard_au",
+    group_first_mention: Mapping[str, str] | None = None,
 ) -> DocumentCitationPlan:
     """Decode a ``harvard_au`` Lean ``DocumentPlan`` reply into a ``DocumentCitationPlan``."""
     if "error" in reply and "verdict" not in reply:
@@ -195,6 +207,7 @@ def decode_harvard_au_lean_plan(
         bibliography_order=bib_order,
         year_suffixes=year_suffixes,
         author_initial_disambiguation=_detect_initial_disambiguation(card_map, probes),
+        group_first_mention=dict(group_first_mention) if group_first_mention else {},
         extra={
             "lean_backend": "lean",
             "lean_verdict": verdict,
@@ -237,7 +250,7 @@ def _append_unsw_fallbacks(
     *,
     ignore_explicit_no_date: bool,
 ) -> None:
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     is_legal = stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
     if (
         not is_legal
@@ -276,7 +289,7 @@ def _append_unsw_type_fallbacks(
     missing: list[str],
     notes: list[str],
 ) -> None:
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     is_unpublished = (
         card.published_date is not None and card.published_date.status in _UNPUBLISHED_DATE_STATUSES
     )
@@ -372,7 +385,7 @@ def harvard_au_lean_diagnostics_to_missing_fields(
     """Map UNSW Harvard Lean diagnostics into ``(missing_fields, checklist_notes)``."""
     missing: list[str] = []
     notes: list[str] = []
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:

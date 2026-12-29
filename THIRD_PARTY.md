@@ -5,8 +5,8 @@ This project (`essay-writer`) is licensed under the Apache License, Version 2.0
 
 When installed on supported platforms (`macos-arm64`, `linux-x64`, `windows-x64`),
 Essay Writer downloads and caches a hash-verified native binary, `camp-cite-cli`,
-from the `camp-cite-lean` project for deterministic Cite Them Right Harvard
-formatting. The pure-Python wheel itself does not bundle native binaries; users
+from the `camp-cite-lean` project for deterministic `harvard_ctr`, `apa7`, and
+(opt-in) `harvard_au` formatting. The pure-Python wheel itself does not bundle native binaries; users
 who obtain `camp-cite-cli` receive the components listed below.
 
 ## 1. `camp-cite-cli` (`camp-cite-lean`)

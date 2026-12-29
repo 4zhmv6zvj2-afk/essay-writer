@@ -160,6 +160,7 @@ def _populate_links_and_dates(
     card: SourceCard,
     diagnostics: list[CheckIssue],
 ) -> None:
+    label = clean_field_text(card.source_id)
     if card.doi.strip():
         norm_doi = normalize_harvard_au_doi_for_lean(card.doi)
         if norm_doi is not None:
@@ -169,8 +170,8 @@ def _populate_links_and_dates(
                 CheckIssue(
                     code="INVALID_DOI",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid DOI omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid DOI omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if card.url.strip():
@@ -182,8 +183,8 @@ def _populate_links_and_dates(
                 CheckIssue(
                     code="INVALID_URL",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid URL omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid URL omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if card.is_dynamic_web:
@@ -199,14 +200,15 @@ def _populate_links_and_dates(
 def _append_pre_wire_diagnostics(
     card: SourceCard, encoded_date: dict[str, Any], diagnostics: list[CheckIssue]
 ) -> None:
+    label = clean_field_text(card.source_id)
     if card.retracted:
         notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
         diagnostics.append(
             CheckIssue(
                 code="RETRACTED_WORK",
                 severity="warning",
-                message=f"Source '{card.source_id}' is flagged as retracted{notice}.",
-                source_id=card.source_id,
+                message=f"Source '{label}' is flagged as retracted{notice}.",
+                source_id=label,
             )
         )
     if encoded_date.get("status") == "no_date" and is_bce_date(card.published_date):
@@ -220,10 +222,10 @@ def _append_pre_wire_diagnostics(
                 code="UNSUPPORTED_BCE_DATE",
                 severity="warning",
                 message=(
-                    f"Source '{card.source_id}' publication date '{raw_desc}' "
+                    f"Source '{label}' publication date '{raw_desc}' "
                     "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
                 ),
-                source_id=card.source_id,
+                source_id=label,
             )
         )
 

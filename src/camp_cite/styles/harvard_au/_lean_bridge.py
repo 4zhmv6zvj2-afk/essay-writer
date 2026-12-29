@@ -11,17 +11,21 @@ from camp_cite.model import (
     RenderedCitation,
     SourceCard,
 )
+from camp_cite.styles._author_common import verified_group_abbreviation
+from camp_cite.styles._cluster_render import make_group_mention_recorder
 from camp_cite.styles._lean_ondemand import (
     MAX_ONDEMAND_CLI_CALLS as MAX_ONDEMAND_CLI_CALLS,
 )
 from camp_cite.styles._lean_ondemand import (
     render_style_cluster_lean,
 )
+from camp_cite.styles._shared_helpers import group_in_text_name
 from camp_cite.styles._style_common import collect_cited_cards
 from camp_cite.styles.harvard_au._lean_decode import (
     decode_harvard_au_lean_plan,
     harvard_au_lean_diagnostics_to_missing_fields,
 )
+from camp_cite.styles.harvard_au._lean_sections import harvard_au_lean_primary_creators
 from camp_cite.styles.harvard_au._lean_wire import (
     encode_harvard_au_cluster_for_lean,
     encode_harvard_au_document_for_lean,
@@ -43,10 +47,26 @@ def plan_document_harvard_au_lean(
     style_id: str = "harvard_au",
 ) -> DocumentCitationPlan:
     """Encode, invoke ``camp-cite-cli`` with ``style='harvard_au'``, and decode a plan."""
-    card_map, _cited_ids = collect_cited_cards(cards, clusters)
+    group_first_mention: dict[str, str] = {}
+    card_map, _cited_ids = collect_cited_cards(
+        cards,
+        clusters,
+        on_item=make_group_mention_recorder(
+            group_first_mention,
+            primary_creators_fn=harvard_au_lean_primary_creators,
+            verified_group_abbreviation_fn=verified_group_abbreviation,
+            group_in_text_name_fn=group_in_text_name,
+        ),
+    )
     encoded = encode_harvard_au_document_for_lean(cards, clusters)
     reply = run_camp_cite_cli_json(encoded.document)
-    return decode_harvard_au_lean_plan(reply, encoded, card_map, style_id=style_id)
+    return decode_harvard_au_lean_plan(
+        reply,
+        encoded,
+        card_map,
+        style_id=style_id,
+        group_first_mention=group_first_mention,
+    )
 
 
 def render_cluster_harvard_au_lean(

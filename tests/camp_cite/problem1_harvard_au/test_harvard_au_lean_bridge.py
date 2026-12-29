@@ -667,3 +667,93 @@ def test_live_harvard_au_missing_fields_and_unsupported_refusal() -> None:
     assert u_plan.extra["lean_verdict"] == "refused"
     assert isinstance(u_plan.extra["lean_diagnostics"], tuple)
     assert any(d.code == "UNSUPPORTED_SECTION" for d in u_plan.extra["lean_diagnostics"])
+
+
+def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        published_date=PartialDate(year=-500, raw="500 BCE"),
+        title="Ancient note",
+        doi="https://example.org/not-a-doi",
+        url="ftp://example.org/file",
+        retracted=True,
+    )
+    encoded = encode_harvard_au_document_for_lean((card,), ())
+    probe_ids = [
+        cl["id"]
+        for cl in encoded.document["clusters"]
+        if str(cl.get("id", "")).startswith("__probe_")
+    ]
+    assert probe_ids == ["__probe_p_s1", "__probe_n_s1"]
+    for diag in encoded.diagnostics:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in diag.source_id
+            assert ch not in diag.message
+
+    _missing, notes = harvard_au_lean_diagnostics_to_missing_fields(
+        card,
+        encoded.diagnostics,
+        was_bare_offline=True,
+    )
+    assert notes
+    for note in notes:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in note
+
+
+@_requires_cli()
+def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() -> None:
+    py = HarvardAuPlugin(backend="python")
+    ln = HarvardAuPlugin(backend="lean")
+
+    cards = (
+        SourceCard(
+            "ed_ak",
+            SourceType.BOOK,
+            editors=(Contributor(family="Smith", given="Alan Keith"),),
+            published_date=PartialDate(year=2020),
+            title="Edited alpha",
+            publisher="Harbour Press",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "ed_ja",
+            SourceType.BOOK,
+            editors=(Contributor(family="SMITH", given="John Andrew"),),
+            published_date=PartialDate(year=2021),
+            title="Edited beta",
+            publisher="Harbour Press",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "abs",
+            SourceType.REPORT,
+            authors=(
+                Contributor(
+                    literal="Australian Bureau of Statistics",
+                    is_organisation=True,
+                    organisation_abbreviation="ABS",
+                ),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Population report",
+            report_number="Cat. no. 3218.0",
+            publisher="ABS",
+            publisher_place="Canberra",
+        ),
+    )
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem("abs"),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("abs"),), 1),
+        CitationCluster("c3", "parenthetical", (CitationItem("ed_ak"),), 2),
+        CitationCluster("c4", "parenthetical", (CitationItem("ed_ja"),), 3),
+    )
+
+    p_plan = py.plan_document(cards, clusters)
+    l_plan = ln.plan_document(cards, clusters)
+    assert l_plan.author_initial_disambiguation == frozenset({"ed_ak", "ed_ja"})
+    assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
+    assert l_plan.group_first_mention == {"australian bureau of statistics": "c1"}
+    assert l_plan.group_first_mention == p_plan.group_first_mention

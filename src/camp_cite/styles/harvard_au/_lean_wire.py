@@ -261,11 +261,14 @@ def encode_harvard_au_document_for_lean(
     ]
     if len(wire_clusters) + 2 * len(probe_ids) <= WIRE_MAX_ELEMENTS:
         for sid in probe_ids:
-            p_id, n_id = f"__probe_p_{sid}", f"__probe_n_{sid}"
-            if p_id in used_cids or n_id in used_cids:
-                continue
-            used_cids.update((p_id, n_id))
             clean_sid = clean_field_text(sid)
+            p_id, n_id = f"__probe_p_{clean_sid}", f"__probe_n_{clean_sid}"
+            suffix = 1
+            while p_id in used_cids or n_id in used_cids:
+                p_id = f"__probe_p_{clean_sid}__{suffix}"
+                n_id = f"__probe_n_{clean_sid}__{suffix}"
+                suffix += 1
+            used_cids.update((p_id, n_id))
             wire_clusters.append(
                 {"id": p_id, "mode": "parenthetical", "items": [{"recordId": clean_sid}]}
             )

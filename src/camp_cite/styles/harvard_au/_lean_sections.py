@@ -6,12 +6,13 @@ import re
 from typing import Final
 
 from camp_cite.coerce import normalize_handle, normalize_source_type
-from camp_cite.model import SourceCard, SourceType
+from camp_cite.model import Contributor, SourceCard, SourceType
 from camp_cite.styles._author_common import normalize_role
 from camp_cite.styles._shared_helpers import is_ai_chat_software, is_general_ai_tool
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 
 __all__ = [
+    "harvard_au_lean_primary_creators",
     "is_harvard_au_film",
     "is_harvard_au_title_led_av",
     "is_harvard_au_tv_episode",
@@ -95,6 +96,25 @@ def is_harvard_au_title_led_av(card: SourceCard) -> bool:
     if is_harvard_au_film(card) or _is_tv_av(card):
         return True
     return not card.authors and not normalize_handle(card.handle)
+
+
+def harvard_au_lean_primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
+    """Return ``(contributors, role_label)`` for UNSW Harvard primary author disambiguation."""
+    stype = normalize_source_type(card.source_type)
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        return ((), "")
+    if stype == SourceType.AUDIOVISUAL and is_harvard_au_title_led_av(card):
+        return ((), "")
+    if card.authors:
+        return (card.authors, "")
+    if stype in {SourceType.SOCIAL_MEDIA, SourceType.AUDIOVISUAL}:
+        handle = normalize_handle(card.handle)
+        if handle:
+            return ((Contributor(literal=handle, is_mononym=True),), "")
+    if card.editors and stype not in {SourceType.BOOK_CHAPTER, SourceType.CONFERENCE_PAPER}:
+        label = "ed." if len(card.editors) == 1 else "eds"
+        return (card.editors, label)
+    return ((), "")
 
 
 def _route_conference_section(card: SourceCard) -> str:
