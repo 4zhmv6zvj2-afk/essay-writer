@@ -987,7 +987,7 @@ def test_docx_write_strips_xml_illegal_control_and_bidi_chars(tmp_path: Path) ->
     snap = read_docx(out)
     ref_text = snap.reference_paragraphs[0].text
     assert "Smith, A." in ref_text
-    assert "Safetitlecheck" in ref_text
+    assert "SafeTitleCheck" in ref_text
     with zipfile.ZipFile(out, "r") as zf:
         raw_xml = zf.read("word/document.xml").decode("utf-8")
     for bad in ("\x00", "\x0b", "\x1f", "\u202e", "\u200f", "\u2066", "\ufffe", "\uffff", "\ud800"):

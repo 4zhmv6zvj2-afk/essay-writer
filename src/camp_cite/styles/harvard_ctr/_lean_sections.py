@@ -6,12 +6,12 @@ import re
 import unicodedata
 from typing import Final
 
-from camp_cite.coerce import normalize_source_type
+from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import SourceCard, SourceType
 from camp_cite.styles.harvard_ctr._common import has_journal_cue
 
 _FORBIDDEN_CLEAN_TEXT_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]"
+    r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ud800-\udfff\ufeff\ufff9-\ufffb\ufffe\uffff\U000e0000-\U000e007f]"
 )
 _ADVANCE_ONLINE_STATUSES: Final[frozenset[str]] = frozenset(
     {"in_press", "forthcoming", "advance_online"}
@@ -39,7 +39,7 @@ def clean_field_text(text: str) -> str:
     """Collapse internal whitespace runs after NFC normalization and control stripping."""
     if not text:
         return ""
-    collapsed = " ".join(text.split())
+    collapsed = " ".join(strip_control_and_bidi(text).split())
     return sanitize_clean_text(collapsed).strip()
 
 

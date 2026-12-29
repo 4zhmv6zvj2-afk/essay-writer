@@ -5,10 +5,14 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-from camp_cite.coerce import strip_control_and_bidi
-from camp_cite.model import CheckIssue, FieldProvenance, SourceCard
-from camp_cite.pages import page_value_kind
-from camp_cite.styles._field_common import ARTICLE_PREFIX_RE, VOLUME_PREFIX_RE
+from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
+from camp_cite.model import CheckIssue, FieldProvenance, SourceCard, SourceType
+from camp_cite.pages import clean_issue_value, page_value_kind
+from camp_cite.styles._field_common import (
+    ARTICLE_PREFIX_RE,
+    ONGOING_YEAR_RANGE_RE,
+    VOLUME_PREFIX_RE,
+)
 from camp_cite.styles._style_common import combined_title, container_provenance, title_provenance
 from camp_cite.styles.apa7._authors import clean_str
 from camp_cite.styles.apa7._lean_fields import (
@@ -193,7 +197,7 @@ def _populate_optional_fields(record: dict[str, Any], card: SourceCard, section:
         ("collectionTitle", _encode_collection_title(card)),
         ("edition", clean_field_text(card.edition)),
         ("volume", vol),
-        ("issue", clean_field_text(card.issue)),
+        ("issue", clean_field_text(clean_issue_value(card.issue))),
         ("supplement", suppl),
         ("articleNumber", art_num),
         ("publisher", clean_field_text(card.publisher)),
@@ -288,11 +292,23 @@ def _append_bce_warning(
     )
 
 
+def _validate_apa_legal_record_fields(card: SourceCard, stype: SourceType) -> None:
+    if (
+        stype == SourceType.LEGISLATION
+        and not card.title.strip()
+        and not card.legal_citation.strip()
+    ):
+        raise ValueError("Legislation requires a title or legal citation.")
+    if stype == SourceType.CASE_LAW and not card.title.strip() and not card.legal_citation.strip():
+        raise ValueError("Case law requires a case name or legal citation.")
+
+
 def encode_apa_record_for_lean(
     card: SourceCard,
     diagnostics: list[CheckIssue],
 ) -> dict[str, Any]:
     """Encode one Core ``SourceCard`` into an APA 7th Lean wire ``APARecord`` dict."""
+    _validate_apa_legal_record_fields(card, normalize_source_type(card.source_type))
     section = resolve_apa_section(card)
     title_prov = title_provenance(card)
     title_preserve = _is_parsed_ref(title_prov) or section in _VERBATIM_TITLE_SECTIONS
@@ -316,6 +332,14 @@ def encode_apa_record_for_lean(
         record["hasEtAl"] = True
     if card.in_text_only:
         record["inTextOnly"] = True
+    if (
+        encoded_date.get("status") in {"published", "advance_online"}
+        and card.published_date is not None
+        and card.published_date.end_year is None
+        and card.published_date.raw
+        and ONGOING_YEAR_RANGE_RE.match(card.published_date.raw.strip())
+    ):
+        record["isOngoing"] = True
 
     for field_name, items, role_override in (
         ("creators", card.authors, None),

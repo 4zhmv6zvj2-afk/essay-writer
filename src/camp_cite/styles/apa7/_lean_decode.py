@@ -248,6 +248,46 @@ def decode_apa_lean_plan(
     )
 
 
+_UNPUBLISHED_DATE_STATUSES: Final[frozenset[str]] = frozenset(
+    {"in_press", "forthcoming", "advance_online"}
+)
+
+
+def _append_apa_missing_field_fallbacks(
+    card: SourceCard,
+    stype: SourceType,
+    missing: list[str],
+    notes: list[str],
+    *,
+    ignore_explicit_no_date: bool,
+) -> None:
+    label = card.source_id
+    if (
+        "year" not in missing
+        and stype not in {SourceType.LEGISLATION, SourceType.CASE_LAW}
+        and (
+            card.published_date is None
+            or (card.published_date.status == "no_date" and not ignore_explicit_no_date)
+        )
+    ):
+        missing.append("year")
+        notes.append(
+            f"{label}: Missing publication year — confirm the date or verify that 'n.d.' is intended."
+        )
+    is_unpublished = (
+        card.published_date is not None and card.published_date.status in _UNPUBLISHED_DATE_STATUSES
+    )
+    if (
+        stype == SourceType.JOURNAL_ARTICLE
+        and "volume" not in missing
+        and not card.volume.strip()
+        and not card.doi.strip()
+        and not is_unpublished
+    ):
+        missing.append("volume")
+        notes.append(f"{label}: Missing volume/pages or DOI — check the published article details.")
+
+
 def apa_lean_diagnostics_to_missing_fields(
     card: SourceCard,
     diagnostics: Sequence[CheckIssue],
@@ -261,6 +301,11 @@ def apa_lean_diagnostics_to_missing_fields(
     label = card.source_id
     stype = normalize_source_type(card.source_type)
 
+    if card.retracted:
+        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        notes.append(
+            f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
+        )
     if was_bare_offline:
         notes.append(
             f"{label}: Generated offline from an identifier/title only — supply full bibliographic details or enable online lookup."
@@ -275,16 +320,7 @@ def apa_lean_diagnostics_to_missing_fields(
             missing.append(field_name)
         notes.append(f"{label}: {diag.message}")
 
-    if (
-        "year" not in missing
-        and stype not in {SourceType.LEGISLATION, SourceType.CASE_LAW}
-        and (
-            card.published_date is None
-            or (card.published_date.status == "no_date" and not ignore_explicit_no_date)
-        )
-    ):
-        missing.append("year")
-        notes.append(
-            f"{label}: Missing publication year — confirm the date or verify that 'n.d.' is intended."
-        )
+    _append_apa_missing_field_fallbacks(
+        card, stype, missing, notes, ignore_explicit_no_date=ignore_explicit_no_date
+    )
     return tuple(missing), tuple(notes)

@@ -1,4 +1,4 @@
-"""Tests for the opt-in APA 7th Edition Lean 4 wire bridge."""
+"""Tests for the APA 7th Edition Lean 4 wire bridge."""
 
 from __future__ import annotations
 
@@ -80,11 +80,11 @@ def _requires_cli() -> pytest.MarkDecorator:
     return pytest.mark.skipif(not _HAS_CLI, reason="APA 7th-capable camp-cite-cli is not set")
 
 
-def test_apa7_plugin_defaults_to_python_and_validates_backend() -> None:
+def test_apa7_plugin_defaults_to_lean_and_validates_backend() -> None:
     default_plugin = Apa7Plugin()
-    assert default_plugin._backend == "python"
-    lean_plugin = Apa7Plugin(backend="lean")
-    assert lean_plugin._backend == "lean"
+    assert default_plugin._backend == "lean"
+    py_plugin = Apa7Plugin(backend="python")
+    assert py_plugin._backend == "python"
     with pytest.raises(ValueError, match="backend"):
         Apa7Plugin(backend="invalid")  # type: ignore[arg-type]
 
@@ -329,6 +329,43 @@ def test_date_encoding_ranges_seasons_conference_fallback_and_bce_warning() -> N
         diags,
     )
     assert any(d.code == "UNSUPPORTED_BCE_DATE" for d in diags)
+
+
+def test_record_encoding_emits_is_ongoing_only_for_open_ranges() -> None:
+    from camp_cite.coerce import parse_partial_date
+
+    ongoing_rec = encode_apa_record_for_lean(
+        SourceCard(
+            "pod_ongoing",
+            SourceType.AUDIOVISUAL,
+            title="Weekly science",
+            published_date=parse_partial_date("2015-present", ""),
+        ),
+        [],
+    )
+    assert ongoing_rec["isOngoing"] is True
+
+    closed_rec = encode_apa_record_for_lean(
+        SourceCard(
+            "pod_closed",
+            SourceType.AUDIOVISUAL,
+            title="Finished series",
+            published_date=parse_partial_date("2020-2024", ""),
+        ),
+        [],
+    )
+    assert "isOngoing" not in closed_rec
+
+    single_rec = encode_apa_record_for_lean(
+        SourceCard(
+            "pod_single",
+            SourceType.AUDIOVISUAL,
+            title="Single film",
+            published_date=PartialDate(year=2020),
+        ),
+        [],
+    )
+    assert "isOngoing" not in single_rec
 
 
 def test_locator_encoding_expands_pages_and_maps_apa_custom_labels() -> None:
@@ -723,9 +760,44 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
     )
     assert refused_plan.extra["lean_verdict"] == "refused"
 
-    missing, notes = check_missing_fields_apa_lean(SourceCard("bad_case", SourceType.CASE_LAW))
-    assert "legal_citation" in missing or "title" in missing
+    with pytest.raises(ValueError, match="Case law requires"):
+        check_missing_fields_apa_lean(SourceCard("bad_case", SourceType.CASE_LAW))
+    missing, notes = check_missing_fields_apa_lean(
+        SourceCard("bad_journal", SourceType.JOURNAL_ARTICLE)
+    )
+    assert "title" in missing
+    assert "journal" in missing
+    assert "volume" in missing
+    assert any("Missing volume/pages or DOI" in n for n in notes)
     assert notes
+
+    retracted_missing, retracted_notes = check_missing_fields_apa_lean(
+        SourceCard(
+            "ret_j",
+            SourceType.JOURNAL_ARTICLE,
+            title="Withdrawn study",
+            container_title="Journal of Tests",
+            volume="1",
+            published_date=PartialDate(year=2024),
+            retracted=True,
+            retraction_doi="10.5555/retract.2024",
+        )
+    )
+    assert "volume" not in retracted_missing
+    assert any(
+        "flagged as retracted (notice DOI: 10.5555/retract.2024)" in n for n in retracted_notes
+    )
+
+    in_press_missing, _ = check_missing_fields_apa_lean(
+        SourceCard(
+            "ip_j",
+            SourceType.JOURNAL_ARTICLE,
+            title="Forthcoming study",
+            container_title="Journal of Tests",
+            published_date=PartialDate(status="in_press"),
+        )
+    )
+    assert "volume" not in in_press_missing
 
     who20 = SourceCard(
         "who20",

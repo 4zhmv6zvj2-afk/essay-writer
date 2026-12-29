@@ -60,31 +60,31 @@ def _make_manifest_for_bytes(data: bytes, *, filename: str = "camp-cite-cli-maco
 def test_lean_manifest_json_structure_and_exact_pins() -> None:
     assert MANIFEST_PATH.is_file()
     raw = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    assert raw["version"] == "0.3.1"
-    assert raw["tag"] == "v0.3.1"
-    assert raw["commitSha"] == "cc0022d73557c98f43da0bda47294ad5312c2a9d"
+    assert raw["version"] == "0.3.2"
+    assert raw["tag"] == "v0.3.2"
+    assert raw["commitSha"] == "6d9c0b7476c625d744ac3241b9d76b6c34093598"
     assert raw["leanToolchain"] == "leanprover/lean4:v4.37.1"
     assert (
         raw["releaseBaseUrl"]
-        == "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.3.1"
+        == "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.3.2"
     )
     platforms = raw["platforms"]
     assert set(platforms) == {"macos-arm64", "linux-x64", "windows-x64"}
     expected = {
         "macos-arm64": (
             "camp-cite-cli-macos-arm64",
-            "d09616b133258e149eb0cb3b17afa66b88e29ed9fa812853800d961464263586",
-            3383888,
+            "c498097d72569453e77165908d0bfe2a19eba5211559f89b15e1f216fddcf3ef",
+            3384864,
         ),
         "linux-x64": (
             "camp-cite-cli-linux-x64",
-            "7e2199d9bddbf8bba87cab3bf0ffd9b07387043241ec545cbf3922c7567b7ef9",
-            5778952,
+            "d4c0b540537bc61193ad7f95a37c5af2c7232b8beb9f7c78a19fec4fd0ad12eb",
+            5785864,
         ),
         "windows-x64": (
             "camp-cite-cli-windows-x64.exe",
-            "1017538cbf246cc3d4225e796bbb17fb6e9d9b5ea7aa6451cf7e41149c1912f9",
-            7613952,
+            "03ea316e7af3ae80969e0f5667099e874abc207dc831852d2e63f22659512732",
+            7623680,
         ),
     }
     for key, (filename, sha256, byte_size) in expected.items():
@@ -282,8 +282,8 @@ def test_locate_refuses_unsupported_platform_in_plain_english(
     assert "macos-arm64" in msg
     assert "linux-x64" in msg
     assert "windows-x64" in msg
-    assert "apa7" in msg
-    assert "harvard_au" in msg
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in msg
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in msg
 
 
 def test_locate_verifies_sha256_caches_by_stat_and_rechecks_on_change(
@@ -546,8 +546,8 @@ def test_camp_cite_bin_windows_zone_identifier_and_unsupported_platform(
     )
     assert unsupported["ok"] is False
     assert unsupported["status"] == "unsupported"
-    assert "apa7" in unsupported["message"]
-    assert "harvard_au" in unsupported["message"]
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in unsupported["message"]
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in unsupported["message"]
 
     payload = b"MZ-fake-windows-binary"
     manifest = _make_manifest_for_bytes(payload)
@@ -618,8 +618,8 @@ def test_vnext_health_reports_camp_cite_kernel_read_only(
 
     report = vnext_essay_health()
     kernel = report["camp_cite_kernel"]
-    assert kernel["manifest_version"] == "0.3.1"
-    assert kernel["manifest_tag"] == "v0.3.1"
+    assert kernel["manifest_version"] == "0.3.2"
+    assert kernel["manifest_tag"] == "v0.3.2"
     assert kernel["status"] in {"missing", "unsupported"}
     if kernel["platform"] is not None:
         assert kernel["status"] == "missing"
@@ -637,8 +637,8 @@ def test_third_party_and_licenses_packaging_metadata() -> None:
     tp_text = third_party.read_text(encoding="utf-8")
     for required in (
         "camp-cite-lean",
-        "v0.3.1",
-        "cc0022d73557c98f43da0bda47294ad5312c2a9d",
+        "v0.3.2",
+        "6d9c0b7476c625d744ac3241b9d76b6c34093598",
         "leanprover/lean4:v4.37.1",
         "libuv",
         "mimalloc",
@@ -689,7 +689,8 @@ def test_describe_lean_kernel_status_all_four_states_zero_subprocess(
     )
     assert unsupported["status"] == "unsupported"
     assert unsupported["ok"] is False
-    assert "apa7" in unsupported["message"]
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in unsupported["message"]
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in unsupported["message"]
 
     cache_root = tmp_path / "cache"
     missing = locator.describe_lean_kernel_status(
