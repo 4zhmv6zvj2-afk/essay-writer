@@ -1723,7 +1723,13 @@ def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
     # Schema exposes fresh_start only on essay_project, not essay_intake.
     proj_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_project")
     intake_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_intake")
-    assert proj_spec.input_schema["properties"]["fresh_start"] == {"type": "boolean"}
+    fresh_start_schema = proj_spec.input_schema["properties"]["fresh_start"]
+    assert fresh_start_schema["type"] == "boolean"
+    assert set(fresh_start_schema) <= {"type", "description"}
+    assert (
+        isinstance(fresh_start_schema.get("description"), str)
+        and fresh_start_schema["description"].strip()
+    )
     assert "fresh_start" not in intake_spec.input_schema["properties"]
 
     module = "URB9610"

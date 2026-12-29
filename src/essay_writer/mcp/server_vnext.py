@@ -24,7 +24,6 @@ from mcp.server.runner import CallNext
 from mcp.shared.exceptions import MCPError
 
 import essay_writer.mcp.confirm_mw as confirm_mw
-from essay_ui import UI_SOURCES_MIME, UI_SOURCES_URI, load_sources_html
 from essay_writer import __version__
 from essay_writer.domain.ir import PendingAction
 from essay_writer.domain.progress import ProgressReporter
@@ -61,6 +60,12 @@ from essay_writer.mcp.elicitation import (
 from essay_writer.mcp.progress import (
     build_request_progress_reporter,
     run_sync_with_progress,
+)
+from essay_writer.mcp.resources import (
+    list_reviewer_resources,
+    list_writer_resources,
+    read_reviewer_resource,
+    read_writer_resource,
 )
 from essay_writer.mcp.schemas import (
     ALL_WRITER_TOOL_NAMES,
@@ -712,43 +717,12 @@ def build_vnext_writer_server() -> Server[Any]:
     async def _on_list_resources(
         _ctx: Any, _params: types.PaginatedRequestParams | None
     ) -> types.ListResourcesResult:
-        return types.ListResourcesResult(
-            resources=[
-                types.Resource(
-                    uri=UI_SOURCES_URI,
-                    name="Essay Writer",
-                    title="Essay Writer",
-                    description=(
-                        "Companion view for essay progress, citations & sources, writing sheet, and draft review."
-                    ),
-                    mime_type=UI_SOURCES_MIME,
-                    _meta={"ui": {"prefersBorder": False}},
-                )
-            ]
-        )
+        return list_writer_resources()
 
     async def _on_read_resource(
         _ctx: Any, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
-        if str(params.uri) != UI_SOURCES_URI:
-            raise MCPError(-32002, "Resource not found.")
-        try:
-            html = load_sources_html()
-        except (ValueError, OSError):
-            raise MCPError(
-                types.INTERNAL_ERROR,
-                "Essay Writer UI resource is unavailable.",
-            ) from None
-        return types.ReadResourceResult(
-            contents=[
-                types.TextResourceContents(
-                    uri=UI_SOURCES_URI,
-                    mime_type=UI_SOURCES_MIME,
-                    text=html,
-                    _meta={"ui": {"prefersBorder": False}},
-                )
-            ]
-        )
+        return read_writer_resource(str(params.uri))
 
     async def _on_call_tool(
         ctx: Any, params: types.CallToolRequestParams
@@ -840,6 +814,16 @@ def build_vnext_reviewer_server() -> Server[Any]:
     ) -> types.ListToolsResult:
         return types.ListToolsResult(tools=list(REVIEWER_TOOL_SPECS))
 
+    async def _on_list_resources(
+        _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListResourcesResult:
+        return list_reviewer_resources()
+
+    async def _on_read_resource(
+        _ctx: Any, params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        return read_reviewer_resource(str(params.uri))
+
     async def _on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         if params.name in ALL_WRITER_TOOL_NAMES:
             raise MCPError(
@@ -877,6 +861,8 @@ def build_vnext_reviewer_server() -> Server[Any]:
         instructions=vnext_reviewer_instructions(),
         on_list_tools=_on_list_tools,
         on_call_tool=_on_call_tool,
+        on_list_resources=_on_list_resources,
+        on_read_resource=_on_read_resource,
     )
     server.middleware.append(_enforce_min_protocol_version)
     return server

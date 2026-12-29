@@ -26,52 +26,67 @@
               "delete",
               "export",
               "import"
-            ]
+            ],
+            "description": "Project action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID (for example 'URB7010-1')."
           },
           "module": {
-            "type": "string"
+            "type": "string",
+            "description": "Module code (for example 'URB7010')."
           },
           "view": {
-            "type": "string"
+            "type": "string",
+            "description": "List filter for action='list': 'continue' (default), 'archive', 'delete', 'unarchive', or 'all'."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional step selector ('preview' or 'save') for export or import, or 'preview' to stage a clone preview."
           },
           "direct": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional legacy flag kept for compatibility; create always creates the project directly."
           },
           "number": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Optional positive version number to assign on create; defaults to the next available number."
           },
           "parent": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional parent version ID or number to clone from (for example '1' or 'URB7010-1')."
           },
           "start_stage": {
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "description": "Optional starting stage (1-4 or stage label) when cloning into a new version; Stage 5 export jumps are refused."
           },
           "fresh_start": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag for clone to start a clean Stage 2 (or Stage 1) version keeping brief, voice, and sources while clearing old plan and draft state."
           },
           "file_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional path to an edited Word (.docx) file to import when cloning into a new version."
           },
           "source_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Alias for file_path when cloning from an edited Word (.docx) file."
           },
           "reopen_archived_module": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional confirmation flag to reopen an archived module when cloning into a new version."
           },
           "stage_preview": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag to stage a confirmation preview before creating the cloned version."
           },
           "where": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional deletion scope for action='delete' (for example 'local' or 'both')."
           },
           "localPaths": {
             "type": [
@@ -84,13 +99,16 @@
             "description": "Optional full path(s) to local Word deliverable or archive files to include when deleting with where='local' or where='both'."
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional version ID or number (for example '1' or 'URB7010-1') targeting one version for clone or delete."
           },
           "archive_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional handoff bundle path for action='export' or action='import'."
           },
           "confirm": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional legacy flag kept for compatibility; destructive project actions always use a confirmation preview."
           }
         },
         "required": [
@@ -181,20 +199,24 @@
               "voice_profile_save",
               "voice_profile_clear",
               "upload_file"
-            ]
+            ],
+            "description": "Intake action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID (for example 'URB7010-1'); optional when reading or clearing global voice settings or uploading an unassigned file."
           },
           "contract": {
-            "type": "object"
+            "type": "object",
+            "description": "Optional complete assignment contract object for save_contract (alternative to passing individual contract fields)."
           },
           "brief_text": {
             "type": "string",
             "description": "Optional pasted assignment brief text used by read_brief to detect referencing-style instructions alongside uploaded files."
           },
           "question": {
-            "type": "string"
+            "type": "string",
+            "description": "Assignment question or prompt saved by save_contract when contract is omitted."
           },
           "question_localized": {
             "type": "string",
@@ -210,20 +232,24 @@
               "essay",
               "report",
               "reflective_diary"
-            ]
+            ],
+            "description": "Assignment genre for save_contract: 'essay' (default), 'report', or 'reflective_diary'."
           },
           "referencing_style": {
             "type": "string",
             "description": "Referencing style for this essay: 'harvard_ctr' for Harvard (Cite Them Right, UK) (default), 'harvard_au' for Harvard (Australian / UNSW), or 'apa7' for APA 7th Edition."
           },
           "min_words": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Minimum word count bound for save_contract; defaults to 500 (or target_words minus tolerance when only target_words is set)."
           },
           "max_words": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Maximum word count bound for save_contract; defaults to at least 2500 (or target_words plus tolerance when only target_words is set)."
           },
           "target_words": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Target word count for save_contract (used with tolerance to derive min and max bounds when omitted)."
           },
           "tolerance": {
             "type": "number",
@@ -232,13 +258,15 @@
             "description": "Optional word-band tolerance fraction between 0 and 1 (defaults to 0.1) used to compute min_words and max_words from target_words when bounds are omitted."
           },
           "exclude_in_text_citations": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether word-count checks exclude in-text citations (defaults to false)."
           },
           "required_headings": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of required section headings specified by the brief."
           },
           "rubric_criteria": {
             "type": "array",
@@ -268,16 +296,19 @@
                 "criterion"
               ],
               "additionalProperties": true
-            }
+            },
+            "description": "Optional list of rubric criterion objects (criterion, optional weight_percent/weight, and top_band_description/description/details)."
           },
           "cover_fields": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of required cover-page field names (or mapping of field names to values) when cover_spec is omitted."
           },
           "cover_field_values": {
-            "type": "object"
+            "type": "object",
+            "description": "Optional mapping of cover-page field names to student values (or [key, value] string pairs) merged into cover_spec."
           },
           "cover_spec": {
             "type": "object",
@@ -288,82 +319,105 @@
             "description": "Optional Word body alignment toggle for save_contract. Defaults to true (justified alignment); set false for left-aligned text."
           },
           "anonymous_marking": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag indicating anonymous marking on the cover page when not set inside cover_spec."
           },
           "registration_required": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag indicating a registration number is required on the cover page when not set inside cover_spec."
           },
           "gather_floor": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Optional minimum number of sources to gather; defaults to the word-count-based floor."
           },
           "profile": {
-            "type": "object"
+            "type": "object",
+            "description": "Optional explicit voice profile object for voice_profile_save."
           },
           "sample_paths": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of past writing sample paths (.docx, .md, or .txt) for voice_profile_save."
           },
           "source_labels": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional short labels identifying the writing samples supplied to voice_profile_save."
           },
           "sample_text": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional pasted paragraph of the student's own writing for voice_profile_save."
           },
           "preset": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional voice preset for voice_profile_save when no sample or profile is given ('standard' or 'esl_plain')."
           },
           "mode": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional voice profile mode for voice_profile_save when no sample or profile is given ('standard' or 'esl_plain')."
           },
           "save_global": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether voice_profile_save also updates the student's global baseline voice profile (defaults to true)."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Target file name (or unassigned upload file name) for upload_file."
           },
           "source_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Path to the file to upload (or an edited .docx when rollForward is true)."
           },
           "file_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Alias for source_path on upload_file."
           },
           "module": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional module code for unassigned uploads or roll-forward uploads."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional step selector ('preview' or 'save') for unassigned upload_file and voice_profile_clear, or 'preview' to stage a roll-forward preview."
           },
           "create": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag for unassigned upload_file to create a new essay project when needed (defaults to false)."
           },
           "rollForward": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag for upload_file to import an edited Word (.docx) file into a new essay version (defaults to false)."
           },
           "parent": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional parent version ID or number when upload_file runs with rollForward=true."
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional version ID or number alias for parent when upload_file runs with rollForward=true."
           },
           "start_stage": {
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "description": "Optional starting stage (1-4 or stage label) when upload_file runs with rollForward=true."
           },
           "reopen_archived_module": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional confirmation flag to reopen an archived module when upload_file runs with rollForward=true."
           },
           "stage_preview": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag to stage a confirmation preview when upload_file runs with rollForward=true."
           },
           "reading": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional reading label passed through when adding an unassigned upload file."
           }
         },
         "required": [
@@ -402,13 +456,16 @@
               "save_claim_graph",
               "approve_plan",
               "lint_claim_graph"
-            ]
+            ],
+            "description": "Research action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID (for example 'URB7010-1')."
           },
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Main academic search query for action='search'."
           },
           "question": {
             "type": "string",
@@ -422,56 +479,67 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of narrower sub-questions to guide search coverage."
           },
           "seed_dois": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of seed DOIs for action='snowball'."
           },
           "source_ids": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of saved source IDs whose DOIs seed action='snowball'."
           },
           "drop_source_ids": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "List of unused saved source IDs to remove with action='prune_evidence'."
           },
           "max_prior": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 20
+            "maximum": 20,
+            "description": "Optional maximum number of earlier classic papers returned by snowball (0-20, defaults to 8)."
           },
           "max_later": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 20
+            "maximum": 20,
+            "description": "Optional maximum number of newer citing papers returned by snowball (0-20, defaults to 8)."
           },
           "target_words": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Optional target word count override for search sizing (minimum 1)."
           },
           "gather_floor": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Optional minimum source count override for search sizing (minimum 1)."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional topic override for summarize or critical_review; defaults to the saved assignment question."
           },
           "locator": {
-            "type": "string"
+            "type": "string",
+            "description": "Downloaded file path, saved source ID (for example 'S1'), or DOI for open_source or add_pdf."
           },
           "source_id": {
             "type": "string",
             "description": "Optional saved source ID (for example 'S1') used by open_source when locator is omitted."
           },
           "source_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional local file path for open_source or add_pdf."
           },
           "author": {
             "type": [
@@ -480,48 +548,61 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional author name (or list of author names) to record with add_pdf."
           },
           "year": {
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "description": "Optional 4-digit publication year (string or integer) to record with add_pdf."
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional source title to record with add_pdf."
           },
           "doi": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional DOI for open_source lookup or to record with add_pdf."
           },
           "source_type": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional bibliographic source type to record with add_pdf."
           },
           "publisher": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional publisher name to record with add_pdf."
           },
           "container_title": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional journal, book, or container title to record with add_pdf."
           },
           "offset": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Character offset for paging through text in open_source (defaults to 0)."
           },
           "max_chars": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Maximum characters returned per open_source call (positive integer, defaults to 12000)."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional step selector ('preview' or 'save') for search, download_remaining, summarize, and critical_review, or 'preview' to stage approve_plan."
           },
           "stage_preview": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag to stage a confirmation preview for approve_plan."
           },
           "candidate_papers": {
-            "type": "array"
+            "type": "array",
+            "description": "Optional extra candidate paper records for download_remaining or check_pdfs."
           },
           "evidence": {
-            "type": "object"
+            "type": "object",
+            "description": "Optional complete evidence catalog object for save_evidence (alternative to records)."
           },
           "records": {
             "type": "array",
@@ -601,13 +682,16 @@
                 }
               },
               "additionalProperties": true
-            }
+            },
+            "description": "List of verified source evidence records for save_evidence when evidence is omitted."
           },
           "claim_graph": {
-            "type": "object"
+            "type": "object",
+            "description": "Optional complete claim-graph object for save_claim_graph or lint_claim_graph (alternative to thesis_or_purpose and nodes)."
           },
           "thesis_or_purpose": {
-            "type": "string"
+            "type": "string",
+            "description": "Central thesis or purpose statement for save_claim_graph when claim_graph is omitted."
           },
           "nodes": {
             "type": "array",
@@ -670,7 +754,8 @@
                 }
               },
               "additionalProperties": true
-            }
+            },
+            "description": "List of section claim nodes for save_claim_graph or lint_claim_graph when claim_graph is omitted."
           }
         },
         "additionalProperties": true
@@ -721,25 +806,32 @@
               "acknowledge_word_count",
               "gates",
               "trim_check"
-            ]
+            ],
+            "description": "Drafting action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID (for example 'URB7010-1')."
           },
           "section_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Target section ID for next_section, commit_section, or trim_check."
           },
           "heading": {
-            "type": "string"
+            "type": "string",
+            "description": "Section heading text saved by commit_section."
           },
           "body_markdown": {
-            "type": "string"
+            "type": "string",
+            "description": "Section prose in Markdown for commit_section, or candidate trimmed text for trim_check."
           },
           "actor": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional author label recorded with commit_section (defaults to 'assistant')."
           },
           "heading_locked": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag locking the section heading against automatic changes on commit_section (defaults to false)."
           },
           "visuals": {
             "type": "array",
@@ -804,19 +896,24 @@
             }
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional document title for writing_sheet_create or commit_section."
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional short summary describing the change when committing or staging a section."
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional reason recorded when skipping the writing sheet via writing_sheet_skip."
           },
           "stage_preview": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag to stage a confirmation preview for commit_section or writing_sheet_skip."
           },
           "tx_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Saved preview ID to resolve with confirm_action or discard_action."
           },
           "note": {
             "type": "string",
@@ -826,13 +923,15 @@
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "description": "Optional starting stage (1-4 or label) override when confirming a staged new-version preview."
           },
           "other_stage": {
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "description": "Optional alias for start_stage when confirming a staged new-version preview."
           },
           "seed_notes": {
             "type": "array",
@@ -890,31 +989,39 @@
             }
           },
           "markdown": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional inline writing-sheet Markdown text for writing_sheet_import."
           },
           "sections": {
-            "type": "array"
+            "type": "array",
+            "description": "Optional list of section definitions for writing_sheet_create or inline section content for writing_sheet_import."
           },
           "source_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional path to a saved writing-sheet Word (.docx) file for writing_sheet_import."
           },
           "word_target": {
             "type": [
               "integer",
               "string"
-            ]
+            ],
+            "description": "Optional essay word target for writing_sheet_create; defaults to the saved contract target."
           },
           "voice_hint": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional short voice guidance note included in the generated writing sheet."
           },
           "copy_to_documents": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether writing_sheet_create also copies the generated sheet to the Documents folder (defaults to true)."
           },
           "word_count_acknowledged": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional boolean override indicating whether the student accepts the current word count during commit_section or gates."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional 'preview' marker to stage a confirmation preview for commit_section or writing_sheet_skip."
           }
         },
         "required": [
@@ -945,10 +1052,12 @@
               "approve_draft",
               "compile",
               "track_changes"
-            ]
+            ],
+            "description": "Compile action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID (for example 'URB7010-1')."
           },
           "ir_sha256": {
             "type": "string",
@@ -958,31 +1067,39 @@
             "type": [
               "integer",
               "string"
-            ]
+            ],
+            "description": "Earlier saved version number or ID for action='track_changes'."
           },
           "to_version": {
             "type": [
               "integer",
               "string"
-            ]
+            ],
+            "description": "Later saved version number or ID for action='track_changes'."
           },
           "output_dir": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional output folder path for compile or track_changes."
           },
           "word_count_acknowledged": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional legacy flag kept for compatibility; compile and approve_draft use the saved acknowledgment from essay_draft(action='acknowledge_word_count')."
           },
           "copy_to_documents": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether to copy generated Word files to the Documents folder (defaults to false)."
           },
           "documents_dir": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional Documents folder path override when copy_to_documents is true."
           },
           "stage_preview": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag to stage a confirmation preview for approve_draft."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional 'preview' marker to stage a confirmation preview for approve_draft."
           }
         },
         "required": [
@@ -1016,52 +1133,68 @@
               "support_bundle",
               "copy_to_documents",
               "set_language"
-            ]
+            ],
+            "description": "System maintenance action to perform."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional essay version ID (required for backups; optional context for health, support_bundle, copy_to_documents, and set_language)."
           },
           "mode": {
-            "type": "string"
+            "type": "string",
+            "description": "Action mode: 'check' (default) or 'apply' for update; 'list' (default), 'create', or 'restore' for backups."
           },
           "step": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional step selector ('preview' or 'save') for action='setup'."
           },
           "confirm": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Explicit confirmation flag required before update mode='apply' installs an update (defaults to false)."
           },
           "force": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag passed to update mode='apply' to force installation (defaults to false)."
           },
           "verify_signature": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional flag passed to update mode='apply' to verify package signatures (defaults to false)."
           },
           "snapshot": {
-            "type": "string"
+            "type": "string",
+            "description": "Backup snapshot name required for backups mode='restore'."
           },
           "output_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional .zip output path inside the workspace for action='support_bundle'."
           },
           "source_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional compiled deliverable path inside the workspace for action='copy_to_documents'."
           },
           "documents_dir": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional Documents folder path override for action='copy_to_documents'."
           },
           "app_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional local application folder path configured by action='setup'."
           },
           "kb1_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional local knowledge-base folder path configured by action='setup'."
           },
           "consensus_api_key": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional Consensus API key saved by action='setup'."
           },
           "unpaywall_email": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional Unpaywall contact email saved by action='setup'."
           },
           "openalex_api_key": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional OpenAlex API key saved by action='setup'."
           },
           "acknowledge_skipped_searches": {
             "type": "boolean",
@@ -1076,7 +1209,8 @@
             "description": "Optional label describing why a backup snapshot is created (backups mode='create', defaults to 'manual')."
           },
           "ui_language": {
-            "type": "string"
+            "type": "string",
+            "description": "Companion UI and popup language code for action='set_language' ('en', 'zh-HK', 'yue', or 'zh-CN')."
           }
         },
         "required": [
@@ -1106,7 +1240,8 @@
               "generate",
               "check",
               "convert"
-            ]
+            ],
+            "description": "Standalone referencing action to perform: 'styles', 'generate', 'check', or 'convert'."
           },
           "style_id": {
             "type": "string",
@@ -1203,7 +1338,8 @@
         "type": "object",
         "properties": {
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional essay version ID to inspect; omit to load the most recent project."
           }
         },
         "additionalProperties": false
@@ -1237,11 +1373,13 @@
               "save",
               "autosave",
               "skip"
-            ]
+            ],
+            "description": "Writing Sheet companion action: 'load', 'save', 'autosave', or 'skip'."
           },
           "essay_id": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Essay version ID (required for save, autosave, and skip; optional for load)."
           },
           "notes": {
             "type": "array",
@@ -1264,11 +1402,13 @@
                 "text"
               ],
               "additionalProperties": false
-            }
+            },
+            "description": "List of section note objects (section_id and text) saved by save or autosave."
           },
           "reason": {
             "type": "string",
-            "maxLength": 500
+            "maxLength": 500,
+            "description": "Optional plain-text reason recorded when skipping the Writing Sheet."
           }
         },
         "required": [
@@ -1300,18 +1440,22 @@
         "properties": {
           "essay_id": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Optional essay version ID to load; omit to load the most recent project."
           },
           "section_id": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Optional section ID to focus in the Draft view."
           },
           "flagged_only": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional filter to return only flagged sentences (defaults to false)."
           },
           "query": {
             "type": "string",
-            "maxLength": 200
+            "maxLength": 200,
+            "description": "Optional plain-text search filter for sentences in the Draft view."
           }
         },
         "additionalProperties": false
@@ -1341,32 +1485,38 @@
           "essay_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Essay version ID containing the sentence to edit."
           },
           "section_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Section ID containing the sentence to edit."
           },
           "sentence_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Sentence ID to update while preserving locked citations."
           },
           "expected_ir_sha256": {
             "type": "string",
             "minLength": 64,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "Expected 64-character draft SHA-256 fingerprint for optimistic concurrency (required unless expected_version is provided)."
           },
           "expected_version": {
             "type": "string",
             "minLength": 64,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "Alias for expected_ir_sha256."
           },
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4000
+            "maxLength": 4000,
+            "description": "Updated plain-text sentence content."
           }
         },
         "required": [
@@ -1414,23 +1564,27 @@
           "essay_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Essay version ID containing the section to save."
           },
           "section_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Section ID to save."
           },
           "expected_ir_sha256": {
             "type": "string",
             "minLength": 64,
             "maxLength": 64,
-            "pattern": "^[0-9a-fA-F]{64}$"
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "Expected 64-character draft SHA-256 fingerprint for optimistic concurrency."
           },
           "markdown": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 60000
+            "maxLength": 60000,
+            "description": "Updated section Markdown prose keeping verified source citations intact."
           }
         },
         "required": [
@@ -1466,13 +1620,15 @@
           "essay_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "Archived essay version ID to move to the OS Trash or Recycle Bin."
           },
           "expected_state_sha256": {
             "type": "string",
             "minLength": 64,
             "maxLength": 64,
-            "pattern": "^[0-9a-fA-F]{64}$"
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "Expected 64-character confirmation fingerprint matching the archived essay state."
           }
         },
         "required": [
@@ -1510,17 +1666,20 @@
             "enum": [
               "inspect",
               "record_verdict"
-            ]
+            ],
+            "description": "Review action to perform: 'inspect' (read-only) or 'record_verdict' (seal verdict to the inspected draft)."
           },
           "essay_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Essay version ID to inspect or record a review verdict for."
           },
           "ir_sha256": {
             "type": "string",
             "description": "Exact manuscript IR SHA-256 returned by essay_review(action='inspect'); required on record_verdict so stale verdicts cannot seal a newer draft."
           },
           "passed": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Overall review outcome on record_verdict (required boolean; failed checks or blocker claim mismatches automatically force false)."
           },
           "rubric_rows": {
             "type": "array",
@@ -1692,10 +1851,12 @@
             }
           },
           "revision_tickets": {
-            "type": "array"
+            "type": "array",
+            "description": "Optional list of structured revision ticket objects recorded with record_verdict."
           },
           "word_count_acknowledged": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional legacy flag kept for compatibility; inspect and record_verdict use the saved acknowledgment from essay_draft(action='acknowledge_word_count')."
           }
         },
         "required": [
