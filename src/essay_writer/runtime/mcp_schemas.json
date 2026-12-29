@@ -1522,7 +1522,7 @@
           },
           "claim_support_notes": {
             "type": "array",
-            "description": "Claim-to-source support findings comparing cited essay sentences against opened PDF excerpts. Blocker mismatches force passed=False.",
+            "description": "Claim-to-source support findings comparing cited essay sentences against opened PDF excerpts. Use severity='supported' for checked matches, 'advisory' for minor precision notes, and 'blocker' for contradictions (forces passed=False).",
             "items": {
               "type": "object",
               "properties": {
@@ -1550,6 +1550,7 @@
                 "severity": {
                   "type": "string",
                   "enum": [
+                    "supported",
                     "blocker",
                     "advisory"
                   ]

@@ -560,8 +560,30 @@ class _MCPChaosMachine(RuleBasedStateMachine):
             return
         insp = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
         assert insp.is_error is False, insp
-        ir_sha = str(_data(insp).get("ir_sha256") or "")
-        can_pass = bool(_data(insp).get("can_pass"))
+        insp_data = _data(insp)
+        ir_sha = str(insp_data.get("ir_sha256") or "")
+        can_pass = bool(insp_data.get("can_pass"))
+        checklist = insp_data.get("review_context", {}).get("rubric_audit_checklist", ())
+        rubric_rows = [
+            {
+                "criterion": str(item["criterion"]),
+                "feedback": "Addressed qualitatively against the opened sources.",
+            }
+            for item in checklist
+            if isinstance(item, Mapping) and item.get("criterion")
+        ]
+        claim_notes = [
+            {
+                "section_id": str(target["section_id"]),
+                "sentence_id": str(target["sentence_id"]),
+                "source_id": str(target["source_id"]),
+                "essay_claim": "Cited claim reviewed in stateful test.",
+                "source_says": "Checked against the opened source excerpt.",
+                "severity": "supported",
+            }
+            for target in insp_data.get("required_disposition_targets", ())
+            if isinstance(target, Mapping)
+        ]
         verdict_res = dispatch_reviewer_tool(
             "essay_review",
             {
@@ -569,6 +591,8 @@ class _MCPChaosMachine(RuleBasedStateMachine):
                 "essay_id": seq_id,
                 "ir_sha256": ir_sha,
                 "passed": can_pass,
+                "rubric_rows": rubric_rows,
+                "claim_support_notes": claim_notes,
                 "examiner_summary": "Qualitative assessment based on the verified sources.",
             },
         )

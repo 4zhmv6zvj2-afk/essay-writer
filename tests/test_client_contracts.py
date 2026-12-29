@@ -870,6 +870,8 @@ def test_live_core_handlers_match_client_responses_contract(
             "essay_id": seq_id,
             "ir_sha256": str(inspected.structured_content["data"]["ir_sha256"]),
             "passed": True,
+            "examiner_summary": "Draft matches the opened source and meets the brief.",
+            "rubric_rows": [{"criterion": "Analysis", "feedback": "Addresses the brief clearly."}],
         }
     )
     assert not verdict.is_error, verdict

@@ -32,6 +32,10 @@ from essay_writer.domain.manuscript_codec import (
     parse_roman_page,
     strip_citation_markers,
 )
+from essay_writer.domain.review_enforcement import (
+    build_claim_check_line,
+    format_claim_support_note_text,
+)
 from essay_writer.domain.source_relevance import (
     SourceGroundingIndex,
     tokenize_academic_terms,
@@ -1103,17 +1107,7 @@ def format_claim_support_note(
         if isinstance(short_citation, str) and short_citation.strip()
         else f"@{note.source_id}"
     )
-    essay_claim = note.essay_claim.strip().rstrip(".")
-    source_says = note.source_says.strip().rstrip(".")
-    fix = (
-        note.suggested_fix.strip().rstrip(".")
-        if note.suggested_fix.strip()
-        else "change the sentence or cite a different paper"
-    )
-    return (
-        f"Section {note.section_id} ({cite}): This sentence says {essay_claim}, "
-        f"but the opened paper says {source_says} — {fix}."
-    )
+    return format_claim_support_note_text(note, cite=cite)
 
 
 def format_claim_support_notes_payload(
@@ -1166,58 +1160,14 @@ def format_two_line_verification_note(
             f"but {len(blockers)} assignment {noun} still need fixing ({first_msg})."
         )
 
-    blocker_notes = (
-        tuple(n for n in verdict.claim_support_notes if n.severity == "blocker")
-        if verdict is not None
-        else ()
-    )
-    advisory_notes = (
-        tuple(n for n in verdict.claim_support_notes if n.severity == "advisory")
-        if verdict is not None
-        else ()
-    )
+    def _format_note(note: ClaimSupportNote) -> str:
+        rec = evidence.get(note.source_id) if evidence is not None else None
+        return format_claim_support_note(
+            note,
+            short_citation=short_citation_for_record(rec, note.source_id),
+        )
 
-    if verdict is None:
-        claim_line = (
-            "Claim check: waiting for independent review to verify that your paraphrased "
-            "sentences match what the opened papers say."
-        )
-        claim_passed = False
-    elif blocker_notes:
-        first_note = blocker_notes[0]
-        rec = evidence.get(first_note.source_id) if evidence is not None else None
-        formatted = format_claim_support_note(
-            first_note,
-            short_citation=short_citation_for_record(rec, first_note.source_id),
-        )
-        extra = f" (+{len(blocker_notes) - 1} more mismatch(es))." if len(blocker_notes) > 1 else ""
-        claim_line = f"Claim check: {formatted}{extra}"
-        claim_passed = False
-    elif advisory_notes and verdict.passed:
-        first_note = advisory_notes[0]
-        rec = evidence.get(first_note.source_id) if evidence is not None else None
-        formatted = format_claim_support_note(
-            first_note,
-            short_citation=short_citation_for_record(rec, first_note.source_id),
-        )
-        noun = "note" if len(advisory_notes) == 1 else "notes"
-        claim_line = (
-            f"Claim check: independent review did not flag a contradiction, with "
-            f"{len(advisory_notes)} small precision {noun} — {formatted}"
-        )
-        claim_passed = True
-    elif verdict.passed:
-        claim_line = (
-            "Claim check: independent review did not flag a mismatch between "
-            "your sentences and the opened papers."
-        )
-        claim_passed = True
-    else:
-        claim_line = (
-            "Claim check: independent review requested revisions before approval "
-            "(no paper contradictions were flagged)."
-        )
-        claim_passed = False
+    claim_line, claim_passed = build_claim_check_line(verdict, _format_note)
 
     return {
         "file_check": file_line,

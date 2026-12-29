@@ -35,6 +35,7 @@ VisualKind = Literal["table", "figure"]
 ChartType = Literal["", "bar", "column", "line"]
 RevisionActor = Literal["student", "assistant", "system"]
 GateSeverity = Literal["blocker", "advisory"]
+ClaimSupportSeverity = Literal["supported", "advisory", "blocker"]
 GateGroup = Literal["citation", "contract", "preservation", "stylometry", "claim_graph"]
 TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
 
@@ -79,6 +80,7 @@ VALID_VISUAL_KINDS: Final[frozenset[str]] = frozenset(get_args(VisualKind))
 VALID_CHART_TYPES: Final[frozenset[str]] = frozenset(get_args(ChartType))
 VALID_ACTORS: Final[frozenset[str]] = frozenset(get_args(RevisionActor))
 VALID_SEVERITIES: Final[frozenset[str]] = frozenset(get_args(GateSeverity))
+VALID_CLAIM_SUPPORT_SEVERITIES: Final[frozenset[str]] = frozenset(get_args(ClaimSupportSeverity))
 VALID_GATE_GROUPS: Final[frozenset[str]] = frozenset(get_args(GateGroup))
 VALID_TICKET_STATUSES: Final[frozenset[str]] = frozenset(get_args(TicketStatus))
 

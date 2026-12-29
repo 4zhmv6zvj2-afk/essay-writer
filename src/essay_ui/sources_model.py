@@ -766,7 +766,7 @@ def _collect_review_notes(
     per_source: dict[str, list[SourceReviewNote]] = {}
     for raw_note in _as_seq(verdict_map.get("claim_support_notes")):
         note = _as_mapping(raw_note)
-        if note is None:
+        if note is None or _str(note.get("severity")).strip() == "supported":
             continue
         sid = _str(note.get("source_id")).strip()
         if not sid:

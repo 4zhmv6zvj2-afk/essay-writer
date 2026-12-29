@@ -600,6 +600,7 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
                     "top_band_description": "Clear synthesis across both sources.",
                 }
             ],
+            "examiner_summary": "The draft integrates both opened sources against the rubric criterion.",
         },
     )
     sc_verdict = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_review"), res_verdict)
@@ -1367,6 +1368,7 @@ def test_vnext_delegated_actions_and_edge_branches(
                     "suggested_action": "Replace @S99 with verified @S1",
                 }
             ],
+            "examiner_summary": "Needs revision: replace the unknown citation marker with a verified source.",
         },
     )
     assert res_rev_blocked.is_error is False

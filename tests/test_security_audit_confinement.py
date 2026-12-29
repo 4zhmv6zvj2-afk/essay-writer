@@ -1060,6 +1060,8 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
             "ir_sha256": ms_rev.ir_sha256,
             "passed": True,
             "word_count_acknowledged": True,
+            "examiner_summary": "Word count acknowledgement must come from persisted state.",
+            "rubric_rows": [{"criterion": "Evidence", "feedback": "Uses verified sources."}],
         },
     )
     assert res_rev.is_error is False
@@ -1078,6 +1080,8 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
             "essay_id": seq_id,
             "ir_sha256": ms_rev.ir_sha256,
             "passed": True,
+            "examiner_summary": "Draft meets the evidence criterion after acknowledgement.",
+            "rubric_rows": [{"criterion": "Evidence", "feedback": "Uses verified sources."}],
         },
     )
     assert res_rev2.structured_content is not None
@@ -1284,6 +1288,8 @@ def test_antigravity_1click_stops_preserved_on_chat_only_host(
             "essay_id": seq_id,
             "ir_sha256": res_insp_s4.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Draft satisfies the saved evidence criterion.",
+            "rubric_rows": [{"criterion": "Evidence", "feedback": "Uses verified sources."}],
         },
     )
     assert res_rev.is_error is False

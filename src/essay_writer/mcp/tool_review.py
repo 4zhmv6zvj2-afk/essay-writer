@@ -19,6 +19,10 @@ from essay_writer.domain.ir import (
     RevisionTicket,
     RubricRow,
 )
+from essay_writer.domain.review_enforcement import (
+    required_disposition_targets,
+    validate_record_verdict_completeness,
+)
 from essay_writer.engine.reviewer import (
     build_review_verdict,
     inspect_for_review,
@@ -233,6 +237,7 @@ def _action_inspect(seq_id: str, db_path: Any) -> types.CallToolResult:
         )
     inspect_data: dict[str, Any] = {
         "review_context": ctx.to_dict(),
+        "required_disposition_targets": list(required_disposition_targets(ctx.claim_audit_items)),
         "ir_sha256": ctx.manuscript.ir_sha256,
         "can_pass": blockers_n == 0,
         "untrusted": True,
@@ -317,6 +322,14 @@ def _action_record_verdict(
         revision_tickets=revision_tickets,
         claim_support_notes=claim_support_notes,
         examiner_summary=examiner_summary,
+    )
+    validate_record_verdict_completeness(
+        passed=requested_passed,
+        examiner_summary=examiner_summary,
+        contract=ctx.contract,
+        rubric_rows=rubric_rows,
+        claim_support_notes=claim_support_notes,
+        claim_audit_items=ctx.claim_audit_items,
     )
     sealed = record_review_verdict(seq_id, verdict, db_path=db_path)
     two_line_check = format_two_line_verification_note(ctx.gate_report, sealed, ctx.evidence)

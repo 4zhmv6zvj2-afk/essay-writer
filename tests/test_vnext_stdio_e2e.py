@@ -636,6 +636,7 @@ def test_e2e_bucket_lifecycle(tmp_path: Path) -> None:
                                 "top_band_description": "Clear synthesis backed by verified sources.",
                             }
                         ],
+                        "examiner_summary": "Strong synthesis grounded in the opened sources.",
                     },
                 )
                 assert verdict_res["data"]["verdict"]["passed"] is True
@@ -996,6 +997,13 @@ def test_e2e_bucket_ui_app(tmp_path: Path) -> None:
                         "essay_id": active_id,
                         "ir_sha256": insp["data"]["ir_sha256"],
                         "passed": True,
+                        "examiner_summary": "Draft matches S1 with one small precision note.",
+                        "rubric_rows": [
+                            {
+                                "criterion": "Evidence and critical evaluation",
+                                "feedback": "Grounded in opened evidence with one minor precision note.",
+                            }
+                        ],
                         "claim_support_notes": [
                             {
                                 "section_id": "sec-1",
@@ -1376,6 +1384,13 @@ def test_e2e_bucket_archive_recovery(tmp_path: Path) -> None:
                         "essay_id": v1_id,
                         "ir_sha256": ir_sha_v2,
                         "passed": True,
+                        "examiner_summary": "Revised draft satisfies the opened source check.",
+                        "rubric_rows": [
+                            {
+                                "criterion": "Evidence and critical evaluation",
+                                "feedback": "Updated draft addresses the evidence criterion.",
+                            }
+                        ],
                     },
                 )
                 assert pass_verdict["data"]["verdict"]["passed"] is True
@@ -1444,6 +1459,13 @@ def test_e2e_bucket_archive_recovery(tmp_path: Path) -> None:
                         "essay_id": v1_id,
                         "ir_sha256": insp3["data"]["ir_sha256"],
                         "passed": True,
+                        "examiner_summary": "Final draft satisfies the opened source check.",
+                        "rubric_rows": [
+                            {
+                                "criterion": "Evidence and critical evaluation",
+                                "feedback": "Final draft integrates the opened evidence clearly.",
+                            }
+                        ],
                     },
                 )
 

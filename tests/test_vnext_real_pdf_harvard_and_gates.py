@@ -778,6 +778,8 @@ def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
             "essay_id": seq_id,
             "ir_sha256": res_inspect.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Referencing matches the opened sources and full metadata.",
+            "rubric_rows": [{"criterion": "Referencing", "feedback": "Full Harvard."}],
         },
     )
     assert res_verdict.is_error is False
