@@ -262,7 +262,7 @@ jobs:
           if-no-files-found: error
 
   test-sdist:
-    name: Test sdist (shard ${{ matrix.shard }}/4)
+    name: Test sdist (shard ${{ matrix.shard }}/8)
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -271,7 +271,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Check out the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -341,6 +341,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements-build.txt
+            requirements-ci.txt
+            requirements-runtime.txt
 
       - name: Install test tooling and wheel
         run: |
@@ -372,7 +377,7 @@ jobs:
         env:
           GH_TOKEN: ""
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: "4"
+          SHARD_TOTAL: "8"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/sdist"
@@ -507,6 +512,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements-build.txt
+            requirements-ci.txt
+            requirements-runtime.txt
 
       - name: Install build and test tooling
         run: python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
