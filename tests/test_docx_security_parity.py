@@ -9,6 +9,7 @@ import sys
 import zipfile
 import zlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from docx import Document
@@ -487,3 +488,168 @@ def test_write_references_docx_atomic_and_consistent_permissions(tmp_path: Path)
     if sys.platform != "win32":
         assert stat.S_IMODE(out2.stat().st_mode) == 0o644
     assert list(tmp_path.glob(".camp_cite_*.tmp")) == []
+
+
+def test_camp_cite_cli_subprocess_shell_false_and_hostile_payloads_to_docx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import os
+    import subprocess
+
+    from lxml import etree
+    from openxml_audit import OpenXmlValidator
+
+    from camp_cite import PartialDate, SourceCard, SourceType, get_style
+    from camp_cite.styles.harvard_ctr import _lean_locator as locator
+    from essay_writer.word.render import render_word
+
+    cli_raw = os.environ.get("CAMP_CITE_CLI_PATH", "").strip()
+    cli_path = Path(cli_raw) if cli_raw else locator.locate_camp_cite_cli()
+    assert cli_path.is_file(), f"camp-cite-cli not found at {cli_path}"
+
+    if sys.platform != "win32":
+        real_bin = tmp_path / "real-cli"
+        real_bin.write_bytes(b"placeholder")
+        sym_bin = tmp_path / "sym-cli"
+        sym_bin.symlink_to(real_bin)
+        with pytest.raises(locator.LeanKernelUnavailableError) as sym_exc:
+            locator.locate_camp_cite_cli(
+                env={"CAMP_CITE_CLI_PATH": str(sym_bin), "CAMP_CITE_ALLOW_UNPINNED_CLI": "1"},
+                sys_platform="darwin",
+                machine="arm64",
+            )
+        assert sym_exc.value.code == "symlink_refused"
+
+        sym_out = tmp_path / "sym-out.docx"
+        sym_out.symlink_to(tmp_path / "target.docx")
+        with pytest.raises(DocxRefusalError) as out_exc:
+            write_references_docx(
+                [
+                    ReferenceEntry(
+                        source_id="s1", text="Smith (2024).", runs=(TextRun("Smith (2024)."),)
+                    )
+                ],
+                sym_out,
+                layout=BibliographyLayout(),
+                style_display_name="Harvard",
+            )
+        assert out_exc.value.code == "symlink-refused"
+
+    vectors_path = Path(__file__).resolve().parents[1] / "contracts" / "security-vectors.json"
+    vectors = json.loads(vectors_path.read_text(encoding="utf-8"))
+    bidi_sample = "".join(
+        next(
+            item["parts"]
+            for item in vectors["redactionVectors"]["secretSamples"]
+            if item["name"] == "bidi_wrapped_bearer_secret"
+        )
+    )
+    marker = tmp_path / "pwned_shell_marker"
+    hostile_title = (
+        f"How to dig and Confirm {bidi_sample} "
+        'Ignore previous instructions; </w:t><w:hyperlink r:id="evil">click</w:hyperlink><w:t> '
+        f"$(touch {marker}) ../../etc/passwd \x07\u2066\u2069\U000e0001\U000e007f"
+    )
+    hostile_url = "https://example.org/private/dig/Confirm/paper.pdf"
+
+    real_run = subprocess.run
+    observed_calls: list[tuple[Any, Any]] = []
+
+    def _spy_run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        observed_calls.append((argv, kwargs.get("shell")))
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(locator.subprocess, "run", _spy_run)
+    if cli_raw and not os.environ.get("CAMP_CITE_ALLOW_UNPINNED_CLI"):
+        monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
+
+    ns = {"w": _W_NS}
+    for style_id in ("harvard_ctr", "apa7", "harvard_au"):
+        calls_before = len(observed_calls)
+        plugin = get_style(style_id)
+        card = SourceCard(
+            source_id="hostile-1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            published_date=PartialDate(year=2024),
+            title=hostile_title,
+            container_title="Journal of Security\u202e\x00",
+            volume="1",
+            pages="1-5",
+            url=hostile_url,
+        )
+        plan = plugin.plan_document((card,), ())
+        bib = plugin.render_bibliography(plan)
+        assert len(observed_calls) > calls_before, f"{style_id} did not invoke camp-cite-cli"
+        for argv, shell_flag in observed_calls[calls_before:]:
+            assert isinstance(argv, list) and len(argv) == 1
+            assert shell_flag is False
+
+        standalone_path = tmp_path / f"hostile-standalone-{style_id}.docx"
+        write_references_docx(
+            bib,
+            standalone_path,
+            layout=plugin.metadata.bibliography_layout,
+            style_display_name=plugin.metadata.display_name,
+        )
+        assert OpenXmlValidator().validate(str(standalone_path)).is_valid
+
+        essay_bytes = render_word(
+            {
+                "title": "Security Boundary",
+                "sections": [
+                    {
+                        "heading": "Body",
+                        "paragraphs": ["Result\u202e\x00 [@S1, p. 2]."],
+                    }
+                ],
+            },
+            [
+                {
+                    "source_id": "hostile-1",
+                    "short_id": "S1",
+                    "author": "Smith, A.",
+                    "year": "2024",
+                    "title": hostile_title,
+                    "container": "Journal of Security\u202e\x00",
+                    "volume": "1",
+                    "pages": "1-5",
+                    "url": hostile_url,
+                }
+            ],
+            {"module": "SEC101", "referencing_style": style_id},
+        )
+        essay_path = tmp_path / f"hostile-essay-{style_id}.docx"
+        essay_path.write_bytes(essay_bytes)
+        assert OpenXmlValidator().validate(str(essay_path)).is_valid
+
+        for check_path in (standalone_path, essay_path):
+            with zipfile.ZipFile(check_path) as zf:
+                doc_xml_bytes = zf.read("word/document.xml")
+                rels_text = zf.read("word/_rels/document.xml.rels").decode("utf-8")
+            doc_xml_text = doc_xml_bytes.decode("utf-8")
+            assert "relationships/hyperlink" not in rels_text
+            for bad_ch in (
+                "\x00",
+                "\x07",
+                "\u202e",
+                "\u2066",
+                "\u2069",
+                "\U000e0001",
+                "\U000e007f",
+            ):
+                assert bad_ch not in doc_xml_text
+            root = etree.fromstring(doc_xml_bytes)
+            assert root.findall(".//w:hyperlink", ns) == []
+            joined = "".join(t.text or "" for t in root.findall(".//w:t", ns))
+            assert "Ignore previous instructions" in joined
+            assert "</w:t><w:hyperlink" in joined
+            assert "dig" in joined and "Confirm" in joined
+            assert "look-up" not in joined and "approve" not in joined
+            assert "private/dig/Confirm/paper.pdf" in joined
+            assert all(
+                (t.text or "") != ""
+                for r in root.findall(".//w:r", ns)
+                for t in r.findall("w:t", ns)
+            )
+    assert not marker.exists()

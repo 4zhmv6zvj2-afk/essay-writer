@@ -250,6 +250,27 @@ def scrub_paths_in_text(text: str) -> str:
     return _ABS_TEXT_PATH.sub(replace, text)
 
 
+_PROTECTED_URL_OR_DOI = re.compile(
+    r"(?i)(?:https?://[^\s\"'<>()\[\]]+|(?:doi:\s*)?\b10\.\d{4,9}/[^\s\"'<>()\[\]]+)"
+)
+
+
+def scrub_local_paths_preserving_urls(text: str) -> str:
+    """Redact local filesystem paths while preserving ``http(s)://`` URLs and DOIs verbatim."""
+    if not isinstance(text, str) or not text:
+        return text
+    out: list[str] = []
+    cursor = 0
+    for match in _PROTECTED_URL_OR_DOI.finditer(text):
+        if match.start() > cursor:
+            out.append(scrub_paths_in_text(text[cursor : match.start()]))
+        out.append(match.group(0))
+        cursor = match.end()
+    if cursor < len(text):
+        out.append(scrub_paths_in_text(text[cursor:]))
+    return "".join(out)
+
+
 def say(text: str) -> str:
     """Student chat. Invent guidance is left in place."""
     if not isinstance(text, str) or not text:
