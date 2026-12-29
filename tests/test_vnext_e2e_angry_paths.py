@@ -290,6 +290,35 @@ def _save_heat_contract(essay_id: str, *, gather_floor: int = 5) -> dict[str, An
     )
 
 
+def _pass_verdict(essay_id: str, inspected: dict[str, Any], summary: str) -> dict[str, Any]:
+    return _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": inspected["data"]["ir_sha256"],
+            "passed": True,
+            "examiner_summary": summary,
+            "rubric_rows": [
+                {
+                    "criterion": "Evidence and critical evaluation",
+                    "feedback": "Integrates verified evidence and municipal equity trade-offs.",
+                }
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in inspected["data"]["required_disposition_targets"]
+            ],
+        }
+    )
+
+
 def _heat_claim_nodes(s5_page: str = "5") -> list[dict[str, Any]]:
     return [
         {
@@ -624,13 +653,10 @@ def test_vnext_angry_messy_writing_sheet_bare_citation_and_mac_copy(
 
     # Reviewer cannot seal PASS while bare citation blocker stands, and compile refuses.
     blocked_inspect = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
-    blocked_verdict = _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": essay_id,
-            "ir_sha256": blocked_inspect["data"]["ir_sha256"],
-            "passed": True,
-        }
+    blocked_verdict = _pass_verdict(
+        essay_id,
+        blocked_inspect,
+        "Blocked by required citation checks before fixing the bare citation.",
     )
     assert blocked_verdict["data"]["verdict"]["passed"] is False
     assert blocked_verdict["data"]["blocked_by_required_checks"] is True
@@ -654,13 +680,10 @@ def test_vnext_angry_messy_writing_sheet_bare_citation_and_mac_copy(
 
     inspected = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     assert inspected["data"]["review_context"]["gate_report"]["passed"] is True
-    passed_verdict = _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": essay_id,
-            "ir_sha256": inspected["data"]["ir_sha256"],
-            "passed": True,
-        }
+    passed_verdict = _pass_verdict(
+        essay_id,
+        inspected,
+        "Verified citations and evidence satisfy the saved rubric criterion.",
     )
     assert passed_verdict["data"]["verdict"]["passed"] is True
 
@@ -750,6 +773,7 @@ def test_vnext_angry_reviewer_fail_revise_rereview_pass_and_compile(
             "essay_id": essay_id,
             "ir_sha256": ir_sha_v1,
             "passed": False,
+            "examiner_summary": "Needs revision: link clinic heat alerts to shaded transit stops.",
             "craft_findings": [
                 {
                     "code": "reviewer-clinic-link-missing",
@@ -807,13 +831,10 @@ def test_vnext_angry_reviewer_fail_revise_rereview_pass_and_compile(
     # Independent reviewer re-inspects and seals PASS on the new ir_sha256.
     inspected_v2 = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     assert inspected_v2["data"]["review_context"]["manuscript"]["ir_sha256"] == ir_sha_v2
-    pass_verdict = _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": essay_id,
-            "ir_sha256": ir_sha_v2,
-            "passed": True,
-        }
+    pass_verdict = _pass_verdict(
+        essay_id,
+        inspected_v2,
+        "Revised section 4 addresses the governance link and satisfies the rubric.",
     )
     assert pass_verdict["data"]["verdict"]["passed"] is True
     assert pass_verdict["data"]["verdict"]["ir_sha256"] == ir_sha_v2
@@ -876,14 +897,7 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
             args["title"] = title
         _writer_ok("essay_draft", args)
     insp_seq1 = _reviewer_ok({"action": "inspect", "essay_id": seq1})
-    _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": seq1,
-            "ir_sha256": insp_seq1["data"]["ir_sha256"],
-            "passed": True,
-        }
-    )
+    _pass_verdict(seq1, insp_seq1, "Version 1 integrates verified evidence across the rubric.")
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq1})
     _writer_ok("essay_compile", {"action": "compile", "essay_id": seq1})
 
@@ -978,14 +992,7 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
             },
         )
     insp_seq2_a = _reviewer_ok({"action": "inspect", "essay_id": seq2})
-    _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": seq2,
-            "ir_sha256": insp_seq2_a["data"]["ir_sha256"],
-            "passed": True,
-        }
-    )
+    _pass_verdict(seq2, insp_seq2_a, "Version 2 initial draft satisfies the saved rubric.")
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq2})
 
     # Mutate draft AFTER student approval -> invalidates both review hash and approval hash!
@@ -1007,14 +1014,7 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
 
     # Re-review PASS on the mutated draft -> without fresh student approval, compile MUST refuse!
     insp_seq2_b = _reviewer_ok({"action": "inspect", "essay_id": seq2})
-    _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": seq2,
-            "ir_sha256": insp_seq2_b["data"]["ir_sha256"],
-            "passed": True,
-        }
-    )
+    _pass_verdict(seq2, insp_seq2_b, "Version 2 revised draft satisfies the saved rubric.")
     approval_err = _writer_err("essay_compile", {"action": "compile", "essay_id": seq2})
     assert approval_err["error_code"] == "student-approval-required", approval_err
 
@@ -1141,13 +1141,10 @@ def test_vnext_angry_corrupt_pdf_and_retracted_source_recovery(
     assert "citation-retracted-source" in retracted_codes, gates_retracted
 
     insp_retracted = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
-    verdict_blocked = _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": essay_id,
-            "ir_sha256": insp_retracted["data"]["ir_sha256"],
-            "passed": True,
-        }
+    verdict_blocked = _pass_verdict(
+        essay_id,
+        insp_retracted,
+        "Blocked by required source checks due to the retracted paper.",
     )
     assert verdict_blocked["data"]["verdict"]["passed"] is False
     assert verdict_blocked["data"]["blocked_by_required_checks"] is True
@@ -1193,13 +1190,10 @@ def test_vnext_angry_corrupt_pdf_and_retracted_source_recovery(
     assert gates_ok["data"]["gate_report"]["passed"] is True, gates_ok
 
     insp_ok = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
-    verdict_ok = _reviewer_ok(
-        {
-            "action": "record_verdict",
-            "essay_id": essay_id,
-            "ir_sha256": insp_ok["data"]["ir_sha256"],
-            "passed": True,
-        }
+    verdict_ok = _pass_verdict(
+        essay_id,
+        insp_ok,
+        "Replacement source verifies all claims and satisfies the saved rubric.",
     )
     assert verdict_ok["data"]["verdict"]["passed"] is True
 

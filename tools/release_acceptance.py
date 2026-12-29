@@ -698,6 +698,26 @@ def _check_vnext_compile_roundtrip(
                     inspected = await _call_stdio_ok(
                         reviewer, "essay_review", {"action": "inspect", "essay_id": seq}
                     )
+                    rubric_rows = [
+                        {
+                            "criterion": str(item["criterion"]),
+                            "feedback": "Addressed against the verified source.",
+                        }
+                        for item in inspected["data"]["review_context"]["rubric_audit_checklist"]
+                        if isinstance(item, dict) and item.get("criterion")
+                    ]
+                    claim_notes = [
+                        {
+                            "section_id": str(target["section_id"]),
+                            "sentence_id": str(target["sentence_id"]),
+                            "source_id": str(target["source_id"]),
+                            "essay_claim": "Cited claim reviewed against the opened source.",
+                            "source_says": "Checked against the opened source excerpt.",
+                            "severity": "supported",
+                        }
+                        for target in inspected["data"].get("required_disposition_targets", ())
+                        if isinstance(target, dict)
+                    ]
                     verdict = await _call_stdio_ok(
                         reviewer,
                         "essay_review",
@@ -706,6 +726,12 @@ def _check_vnext_compile_roundtrip(
                             "essay_id": seq,
                             "ir_sha256": inspected["data"]["ir_sha256"],
                             "passed": True,
+                            "examiner_summary": (
+                                "The draft grounds its maritime corridor claims in the verified "
+                                "source and satisfies the saved analysis criterion."
+                            ),
+                            "rubric_rows": rubric_rows,
+                            "claim_support_notes": claim_notes,
                         },
                     )
                     if verdict["data"]["verdict"]["passed"] is not True:

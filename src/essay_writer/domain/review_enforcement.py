@@ -13,15 +13,13 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.ir_primitives import VALID_CLAIM_SUPPORT_SEVERITIES
 
-DETERMINISTIC_REQUIRED_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
-    {"number_mismatch", "no_overlap", "excerpt_unlocated"}
-)
-MAX_REQUIRED_DISPOSITION_TARGETS: Final[int] = 12
 _SIGNAL_PRIORITY: Final[dict[str, int]] = {
     "number_mismatch": 0,
     "no_overlap": 1,
     "excerpt_unlocated": 2,
 }
+DETERMINISTIC_REQUIRED_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(_SIGNAL_PRIORITY)
+MAX_REQUIRED_DISPOSITION_TARGETS: Final[int] = 12
 
 
 def required_disposition_targets(

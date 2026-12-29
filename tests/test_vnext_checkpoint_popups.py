@@ -199,6 +199,24 @@ def _draft_and_pass_review(seq_id: str) -> None:
             "essay_id": seq_id,
             "ir_sha256": rev_inspect.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "The draft balances empirical findings against commuter equity.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical synthesis",
+                    "feedback": "Balances empirical findings with commuter equity.",
+                }
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in rev_inspect.structured_content["data"]["required_disposition_targets"]
+            ],
         },
     )
     assert rev.is_error is False, rev
