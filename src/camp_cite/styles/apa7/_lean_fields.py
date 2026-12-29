@@ -15,6 +15,7 @@ from camp_cite.styles._field_common import (
     EN_DASH,
     MONTH_NAMES,
     effective_bib_date_obj_common,
+    normalize_page_ranges,
 )
 from camp_cite.styles._style_common import (
     display_doi,
@@ -379,13 +380,15 @@ def _safe_ascii_int(token: str, *, max_digits: int = 18) -> int | None:
 
 
 def _encode_expanded_span(start: str, end: str) -> dict[str, Any]:
-    s_num = _safe_ascii_int(start)
-    if s_num is not None and end.isascii() and end.isdigit() and 1 <= len(end) <= 18:
+    if start.isascii() and start.isdigit() and end.isascii() and end.isdigit():
         expanded = expand_numeric_page_range(start, end)
+        s_num = _safe_ascii_int(start)
         f_num = _safe_ascii_int(expanded)
-        if f_num is not None and 1 <= s_num <= f_num:
+        if s_num is not None and f_num is not None and 1 <= s_num <= f_num:
             return {"kind": "numericRange", "start": s_num, "finish": f_num}
-        return {"kind": "custom", "text": f"pp. {start}{EN_DASH}{expanded}"}
+        if s_num is not None and len(end) <= 18:
+            return {"kind": "custom", "text": f"pp. {start}{EN_DASH}{expanded}"}
+        return {"kind": "alphaRange", "start": start, "finish": expanded}
     if is_roman_numeral(start) and is_roman_numeral(end):
         return {"kind": "roman", "value": f"{start}{EN_DASH}{end}"}
     return {"kind": "alphaRange", "start": start, "finish": end}
@@ -429,7 +432,7 @@ def _encode_apa_paragraph_locator(val: str, end: str) -> dict[str, Any]:
         if end_num is not None:
             out["finish"] = end_num
         return out
-    body = f"{val}{EN_DASH}{end}" if end else val
+    body = f"{val}{EN_DASH}{end}" if end else normalize_page_ranges(val, dash=EN_DASH, expand=False)
     lbl = "paras." if _is_plural_locator(val, end) else "para."
     return {"kind": "custom", "text": f"{lbl} {body}"}
 
@@ -437,7 +440,7 @@ def _encode_apa_paragraph_locator(val: str, end: str) -> dict[str, Any]:
 def _encode_apa_statute_locator(val: str, end: str, raw: str) -> dict[str, Any]:
     if raw and _STATUTE_PREFIXED_RE.match(raw):
         return {"kind": "statute", "pinpoint": raw}
-    body = f"{val}{EN_DASH}{end}" if end else val
+    body = f"{val}{EN_DASH}{end}" if end else normalize_page_ranges(val, dash=EN_DASH, expand=False)
     if _STATUTE_PREFIXED_RE.match(val):
         return {"kind": "statute", "pinpoint": body}
     lbl = "\u00a7\u00a7" if _is_plural_locator(val, end) else "\u00a7"
@@ -465,6 +468,6 @@ def encode_apa_locator(locator: Locator | None) -> dict[str, Any] | None:
     if locator.kind == "statute_section":
         return _encode_apa_statute_locator(val, end, raw)
     single_lbl, plural_lbl = _APA_CUSTOM_LOCATOR_LABELS.get(locator.kind, ("", ""))
-    body = f"{val}{EN_DASH}{end}" if end else val
+    body = f"{val}{EN_DASH}{end}" if end else normalize_page_ranges(val, dash=EN_DASH, expand=False)
     lbl = plural_lbl if _is_plural_locator(val, end) else single_lbl
     return {"kind": "custom", "text": f"{lbl} {body}".strip() if lbl else body}

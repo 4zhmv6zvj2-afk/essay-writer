@@ -215,10 +215,10 @@ def unsupported_platform_message(
         f"Intel Mac ({plat}/{mach})" if plat == "darwin" and mach == "x86_64" else f"{plat}/{mach}"
     )
     return (
-        f"The verified Cite Them Right Harvard (harvard_ctr) kernel is not available on "
+        f"The verified camp-cite-cli kernel (harvard_ctr and apa7) is not available on "
         f"{current}. Supported platforms are macOS Apple Silicon (macos-arm64), "
         f"Linux x86_64 (linux-x64), and Windows x64 (windows-x64). "
-        f"APA 7th (apa7) and Australian/UNSW Harvard (harvard_au) remain available."
+        f"Only Australian/UNSW Harvard (harvard_au) remains available."
     )
 
 

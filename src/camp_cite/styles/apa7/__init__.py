@@ -116,7 +116,7 @@ class Apa7Plugin(BaseStylePlugin):
         self,
         style: Mapping[str, Any] | None = None,
         *,
-        backend: Literal["python", "lean"] = "python",
+        backend: Literal["python", "lean"] = "lean",
     ) -> None:
         if backend not in ("python", "lean"):
             raise ValueError(

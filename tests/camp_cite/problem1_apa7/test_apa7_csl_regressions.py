@@ -1183,8 +1183,10 @@ def test_edited_books_unpublished_thesis_original_date_full_date_suffixes_and_ca
 
 
 def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
+    from camp_cite.styles.harvard_ctr._lean_fields import LeanWireBoundsError
+
     plugin = _apa()
-    cards = (
+    bounded_cards = (
         SourceCard(
             source_id="digits",
             source_type=SourceType.JOURNAL_ARTICLE,
@@ -1193,7 +1195,7 @@ def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
             title="Long digit pages",
             container_title="Journal of Safety",
             volume="1",
-            pages="1" * 32000,
+            pages="1" * 16000,
         ),
         SourceCard(
             source_id="romans",
@@ -1203,15 +1205,42 @@ def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
             title="Long roman pages",
             container_title="Journal of Safety",
             volume="2",
-            pages="i" * 32000,
+            pages="i" * 16000,
         ),
     )
     started = time.process_time()
-    plan = plugin.plan_document(cards)
+    plan = plugin.plan_document(bounded_cards)
     bib = plugin.render_bibliography(plan)
     elapsed = time.process_time() - started
     assert len(bib) == 2
     assert elapsed < 0.5, f"Quadratic page-range regex took {elapsed:.3f}s"
+
+    oversized_cards = (
+        SourceCard(
+            source_id="digits_over",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2020),
+            title="Long digit pages",
+            container_title="Journal of Safety",
+            volume="1",
+            pages="1" * 32000,
+        ),
+        SourceCard(
+            source_id="romans_over",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Jones", given="Ben"),),
+            published_date=PartialDate(year=2021),
+            title="Long roman pages",
+            container_title="Journal of Safety",
+            volume="2",
+            pages="i" * 32000,
+        ),
+    )
+    for card in oversized_cards:
+        with pytest.raises(LeanWireBoundsError) as exc_info:
+            plugin.plan_document((card,))
+        assert exc_info.value.code == "STRING_TOO_LONG"
 
 
 def test_rematch_secondary_ref_non_ascii_and_huge_year_do_not_crash() -> None:

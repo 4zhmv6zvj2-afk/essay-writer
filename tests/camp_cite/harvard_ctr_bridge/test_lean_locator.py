@@ -282,8 +282,8 @@ def test_locate_refuses_unsupported_platform_in_plain_english(
     assert "macos-arm64" in msg
     assert "linux-x64" in msg
     assert "windows-x64" in msg
-    assert "apa7" in msg
-    assert "harvard_au" in msg
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in msg
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in msg
 
 
 def test_locate_verifies_sha256_caches_by_stat_and_rechecks_on_change(
@@ -546,8 +546,8 @@ def test_camp_cite_bin_windows_zone_identifier_and_unsupported_platform(
     )
     assert unsupported["ok"] is False
     assert unsupported["status"] == "unsupported"
-    assert "apa7" in unsupported["message"]
-    assert "harvard_au" in unsupported["message"]
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in unsupported["message"]
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in unsupported["message"]
 
     payload = b"MZ-fake-windows-binary"
     manifest = _make_manifest_for_bytes(payload)
@@ -689,7 +689,8 @@ def test_describe_lean_kernel_status_all_four_states_zero_subprocess(
     )
     assert unsupported["status"] == "unsupported"
     assert unsupported["ok"] is False
-    assert "apa7" in unsupported["message"]
+    assert "camp-cite-cli kernel (harvard_ctr and apa7) is not available" in unsupported["message"]
+    assert "Only Australian/UNSW Harvard (harvard_au) remains available." in unsupported["message"]
 
     cache_root = tmp_path / "cache"
     missing = locator.describe_lean_kernel_status(
