@@ -1390,11 +1390,11 @@ def test_coerce_control_parity_aliases_initial_dedupe_and_trailing_dots() -> Non
     raw_id_card = replace(
         chapter,
         doi="10.5555/ok\x9b\u202e\u034f",
-        url="https://example.org/doc\x9b\u202e\u034f",
+        url="https://example.org/doc?a=1&#x26;b=2\x9b\u202e\u034f",
     )
     projected = source_card_to_mapping(raw_id_card)
     assert projected["doi"] == "10.5555/ok"
-    assert projected["url"] == "https://example.org/doc"
+    assert projected["url"] == "https://example.org/doc?a=1&#x26;b=2"
 
     ctrl_only_ret = SourceCard(
         source_id="R1",

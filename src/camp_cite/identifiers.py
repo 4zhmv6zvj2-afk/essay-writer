@@ -54,7 +54,7 @@ _DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https://(?:(?:dx|www)\.)?doi\.org(?::443)?|"
     r"http://(?:(?:dx|www)\.)?doi\.org(?::80)?|"
     r"(?:(?:dx|www)\.)?doi\.org)/(.+)\Z",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _DOI_SAFE_PCT_RE: Final[re.Pattern[str]] = re.compile(r"%(?:2f|28|29|3a|3b)", re.IGNORECASE)
 _DOI_SAFE_PCT_MAP: Final[dict[str, str]] = {

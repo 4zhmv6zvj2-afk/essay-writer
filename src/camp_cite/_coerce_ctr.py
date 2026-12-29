@@ -263,13 +263,13 @@ def apply_card_id_output_fields(
     card: SourceCard,
     out: dict[str, Any],
     id_fields: tuple[str, ...],
-    sanitize_fn: Callable[..., str],
+    strip_fn: Callable[[str], str],
 ) -> None:
-    """Copy identifier fields onto a mapping, sanitizing ``doi`` and ``url``."""
+    """Copy identifier fields onto a mapping, stripping controls from ``doi`` and ``url``."""
     for attr in id_fields:
         if val := getattr(card, attr).strip():
             if attr in {"doi", "url"}:
-                if cleaned_id := sanitize_fn(val, max_len=240 if attr == "doi" else 500):
+                if cleaned_id := strip_fn(val):
                     out[attr] = cleaned_id
             else:
                 out[attr] = val

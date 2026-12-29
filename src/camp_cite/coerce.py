@@ -1040,7 +1040,7 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
 
     apply_extended_and_ctr_fields(card, out)
 
-    apply_card_id_output_fields(card, out, _CARD_ID_OUTPUT_FIELDS, sanitize_text_field)
+    apply_card_id_output_fields(card, out, _CARD_ID_OUTPUT_FIELDS, strip_control_and_bidi)
     if card.retracted:
         out["retracted"] = True
     if card.retraction_doi and (
