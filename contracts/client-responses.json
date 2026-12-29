@@ -232,6 +232,24 @@
         "title_casing_advisories": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "citation_style_id": { "type": "string" },
+        "citation_section_rule_id": { "type": "string" },
+        "citation_verdict": {
+          "type": "string",
+          "enum": ["", "ready", "needs_input", "refused"]
+        },
+        "source_origin": {
+          "type": "string",
+          "enum": ["", "crossref", "openalex", "pdf", "user_entered", "unverified"]
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "citation_diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CampCiteIssueItem" }
         }
       },
       "required": [
@@ -365,6 +383,13 @@
       "type": "object",
       "properties": {
         "source_id": { "type": "string" },
+        "style_id": { "type": "string" },
+        "section_rule_id": { "type": "string" },
+        "verdict": { "type": "string", "enum": ["ready", "needs_input", "refused"] },
+        "source_origin": {
+          "type": "string",
+          "enum": ["crossref", "openalex", "pdf", "user_entered", "unverified"]
+        },
         "parenthetical": { "type": "string" },
         "narrative": { "type": "string" },
         "reference_text": { "type": "string" },
@@ -372,7 +397,11 @@
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
-        "missing_fields": { "type": "array", "items": { "type": "string" } }
+        "missing_fields": { "type": "array", "items": { "type": "string" } },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CampCiteIssueItem" }
+        }
       },
       "required": [
         "source_id",
@@ -1509,6 +1538,11 @@
         "style_id": { "type": "string" },
         "style_display_name": { "type": "string" },
         "heading": { "type": "string" },
+        "verdict": { "type": "string", "enum": ["ready", "needs_input", "refused"] },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CampCiteIssueItem" }
+        },
         "layout": { "$ref": "#/$defs/CampCiteLayout" },
         "entries": {
           "type": "array",

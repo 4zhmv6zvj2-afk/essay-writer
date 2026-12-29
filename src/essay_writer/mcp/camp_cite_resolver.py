@@ -44,7 +44,14 @@ def tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance | str) -
     ):
         if present and key not in prov:
             prov[key] = prov_tag
-    return replace(card, field_provenance=prov)
+    origin = card.source_origin
+    if not origin:
+        tag_low = str(prov_tag).strip().casefold()
+        if tag_low == "crossref":
+            origin = "crossref"
+        elif tag_low == "openalex":
+            origin = "openalex"
+    return replace(card, field_provenance=prov, source_origin=origin)
 
 
 def record_to_resolved_card(

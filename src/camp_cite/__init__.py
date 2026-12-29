@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from camp_cite._coerce_provenance import derive_source_origin, strip_placeholder_text
 from camp_cite._title_casing_advisory import title_casing_advisories
 from camp_cite.casing import format_title, to_sentence_case, to_title_case
 from camp_cite.coerce import (
@@ -57,6 +58,7 @@ from camp_cite.model import (
     RenderedCitation,
     SecondaryRef,
     SourceCard,
+    SourceOrigin,
     SourceType,
     SourceVerifier,
     StyleCapabilities,
@@ -103,6 +105,7 @@ __all__ = [
     "RenderedCitation",
     "SecondaryRef",
     "SourceCard",
+    "SourceOrigin",
     "SourceType",
     "SourceVerifier",
     "StyleCapabilities",
@@ -117,6 +120,7 @@ __all__ = [
     "check",
     "convert",
     "convert_docx_copy",
+    "derive_source_origin",
     "format_locator",
     "format_title",
     "generate",
@@ -136,6 +140,7 @@ __all__ = [
     "register_style",
     "resolve_style_alias",
     "source_card_to_mapping",
+    "strip_placeholder_text",
     "title_casing_advisories",
     "to_sentence_case",
     "to_title_case",

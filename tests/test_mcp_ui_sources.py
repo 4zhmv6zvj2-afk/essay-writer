@@ -1916,12 +1916,14 @@ _OPTIONAL_NULLABLE_LEAVES = frozenset(
 _OPTIONAL_EMPTY_LIST_LEAVES = frozenset(
     {
         "advisories",
+        "citation_diagnostics",
         "claim_checks",
         "deliverables",
         "draft_citations",
         "draft_sections",
         "event_ids",
         "fact_check_items",
+        "missing_fields",
         "notes",
         "requested_changes",
         "review_notes",
@@ -2592,3 +2594,129 @@ def test_essay_ui_source_set_title_casing_rejects_blank_and_never_echoes_bidi_es
         assert isinstance(res.structured_content, dict)
         assert res.structured_content["error_code"] == "invalid-input"
         assert res.structured_content["essay_id"] is None
+
+
+def test_essay_ui_sources_state_exposes_guardrails_provenance_and_scrubs_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_ui import SourcesViewPayload, build_sources_view
+    from essay_writer.engine.ui_sources_scrub import scrub_citation_meta_map
+
+    setup_workspace(tmp_path / "guardrails_ui_ws", monkeypatch, isolate_home=True)
+
+    for style_id, expected_rule in (
+        ("harvard_ctr", "G2.1"),
+        ("apa7", "10.1"),
+        ("harvard_au", "unsw_journal"),
+    ):
+        eid = f"GR{style_id[:3].upper()}101-1"
+        store = SequenceStore(eid)
+        store.save_contract(
+            AssignmentContract(
+                brief_sha256="a" * 64,
+                rubric_sha256=None,
+                genre="essay",
+                question="How does transit policy shape urban mobility?",
+                word_band=WordBand(min_words=800, max_words=1200, target_words=1000),
+                cover_spec=CoverSpec(required_fields=("Student Name",)),
+                required_headings=("Introduction",),
+                rubric_criteria=(
+                    RubricRow(
+                        criterion="Analysis",
+                        weight_percent=100.0,
+                        top_band_description="Clear analysis.",
+                    ),
+                ),
+                gather_floor=1,
+                referencing_style=style_id,
+            )
+        )
+        store.save_evidence(
+            EvidenceCatalog(
+                records=(
+                    EvidenceRecord(
+                        source_id="S1",
+                        title="Urban Corridors",
+                        authors=("Smith, Jane",),
+                        year="2024",
+                        journal="Transport Studies",
+                        volume="12",
+                        issue="3",
+                        pages="10-20",
+                        source_type="journal_article",
+                        source_origin="crossref",
+                    ),
+                    EvidenceRecord(
+                        source_id="S2",
+                        title="Incomplete Draft Note",
+                        authors=("Patel, Priya",),
+                        year="",
+                        source_type="book",
+                        source_origin="user_entered",
+                    ),
+                )
+            )
+        )
+        res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": eid})
+        assert res.is_error is False, res
+        assert isinstance(res.structured_content, dict)
+        by_id = {s["source_id"]: s for s in res.structured_content["data"]["sources"]}
+        s1 = by_id["S1"]
+        assert s1["citation_style_id"] == style_id
+        assert s1["citation_section_rule_id"] == expected_rule
+        assert s1["citation_verdict"] == "ready"
+        assert s1["source_origin"] == "crossref"
+        assert s1["missing_fields"] == []
+        assert s1["citation_diagnostics"] == []
+
+        s2 = by_id["S2"]
+        assert s2["citation_style_id"] == style_id
+        assert s2["citation_verdict"] == "needs_input"
+        assert s2["source_origin"] == "user_entered"
+        assert "year" in s2["missing_fields"]
+
+    scrubbed = scrub_citation_meta_map(
+        {
+            "S1": {
+                "citation_style_id": "harvard_ctr",
+                "citation_section_rule_id": "G19.18\u202e",
+                "citation_verdict": "refused",
+                "source_origin": "pdf",
+                "missing_fields": ["ctr_section"],
+                "citation_diagnostics": [
+                    {
+                        "code": "UNSUPPORTED_SECTION",
+                        "severity": "error",
+                        "message": "Refused /Users/alice/secret.pdf\x00 rule G19.18.",
+                        "location": "",
+                        "source_id": "S1",
+                        "suggestion": "Pick a supported section.",
+                    }
+                ]
+                * 30,
+            }
+        }
+    )
+    assert len(scrubbed["S1"]["citation_diagnostics"]) <= 20
+    diag0 = scrubbed["S1"]["citation_diagnostics"][0]
+    assert "/Users/alice" not in diag0["message"]
+    assert "\x00" not in diag0["message"]
+    assert "\u202e" not in scrubbed["S1"]["citation_section_rule_id"]
+
+    payload = build_sources_view(
+        evidence={
+            "records": [{"source_id": "S1", "title": "Paper", "authors": ["A"], "year": "2024"}]
+        },
+        citation_meta_by_id=scrubbed,
+        active_essay_id="GR101-1",
+    )
+    dumped = payload.to_dict()
+    assert dumped["sources"][0]["citation_verdict"] == "refused"
+    assert dumped["sources"][0]["citation_diagnostics"][0]["code"] == "UNSUPPORTED_SECTION"
+    reparsed = SourcesViewPayload.from_dict(dumped)
+    assert reparsed.sources[0].citation_verdict == "refused"
+    assert reparsed.sources[0].citation_section_rule_id == "G19.18"
+    assert reparsed.sources[0].source_origin == "pdf"
+    assert reparsed.sources[0].missing_fields == ("ctr_section",)
+    assert reparsed.sources[0].citation_diagnostics[0].code == "UNSUPPORTED_SECTION"

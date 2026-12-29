@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from camp_cite import normalize_source_type
+from camp_cite import normalize_source_type, strip_placeholder_text
 from essay_writer.citations.pdf_extract import extract_pdf_pages
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.citations.pdf_io import PdfReadError, read_regular_pdf
@@ -156,7 +156,8 @@ def sanitize_preview_text(value: str, *, max_chars: int = MAX_META_CHARS) -> str
             continue
         cleaned.append(ch)
     collapsed = " ".join("".join(cleaned).split()).strip()
-    return collapsed[:max_chars].rstrip() if len(collapsed) > max_chars else collapsed
+    bounded = collapsed[:max_chars].rstrip() if len(collapsed) > max_chars else collapsed
+    return strip_placeholder_text(bounded)
 
 
 def _validate_preview_pdf_path(raw_path: object) -> Path:

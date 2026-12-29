@@ -148,6 +148,22 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "card.paperSays": ["Paper says:", "論文原文：", "论文原文："],
   "card.suggestedEdit": ["Suggested edit:", "建議修改：", "建议修改："],
   "card.reference": ["Reference", "參考文獻", "参考文献"],
+  "origin.crossref": ["Crossref", "Crossref", "Crossref"],
+  "origin.openalex": ["OpenAlex", "OpenAlex", "OpenAlex"],
+  "origin.pdf": ["PDF", "PDF", "PDF"],
+  "origin.user_entered": ["User-entered", "手動輸入", "手动输入"],
+  "origin.unverified": ["Unverified", "未核實", "未核实"],
+  "cite.verdictReady": ["Citation ready", "引用已就緒", "引用已就绪"],
+  "cite.verdictNeedsInput": ["Needs details", "需要補充資料", "需要补充资料"],
+  "cite.verdictRefused": ["Unsupported rule", "不支援的格式規則", "不支持的格式规则"],
+  "cite.diagnosticsHeading": ["Citation checks", "引用檢查", "引用检查"],
+  "cite.refusedHeading": ["Citation rule refused", "引用規則已拒絕", "引用规则已拒绝"],
+  "cite.missingFieldsPrefix": ["Missing: ", "缺少欄位：", "缺少字段："],
+  "cite.unverifiedWarning": [
+    "Unverified metadata: confirm these details against the original source.",
+    "資料尚未核實：請對照原始文獻確認這些詳情。",
+    "信息尚未核实：请对照原始文献确认这些详情。",
+  ],
   "card.copy": ["Copy", "複製", "复制"],
   "card.copyList": ["Copy list", "複製清單", "复制列表"],
   "card.copied": ["Copied", "已複製", "已复制"],
@@ -1795,4 +1811,54 @@ export function fmtFinalWordNotReady(lang: UiLang, changeCount: number): string 
     return `Not ready: resolve ${changeCount} change${changeCount === 1 ? "" : "s"} first`;
   }
   return t(lang, "stepper.notReadyGeneric");
+}
+
+export function localizeSourceOrigin(lang: UiLang, origin: string): string {
+  const key = origin.trim().toLowerCase();
+  if (key === "crossref") {
+    return t(lang, "origin.crossref");
+  }
+  if (key === "openalex") {
+    return t(lang, "origin.openalex");
+  }
+  if (key === "pdf") {
+    return t(lang, "origin.pdf");
+  }
+  if (key === "user_entered") {
+    return t(lang, "origin.user_entered");
+  }
+  if (key === "unverified") {
+    return t(lang, "origin.unverified");
+  }
+  return "";
+}
+
+export function localizeCitationVerdict(lang: UiLang, verdict: string): string {
+  const key = verdict.trim().toLowerCase();
+  if (key === "ready") {
+    return t(lang, "cite.verdictReady");
+  }
+  if (key === "needs_input") {
+    return t(lang, "cite.verdictNeedsInput");
+  }
+  if (key === "refused") {
+    return t(lang, "cite.verdictRefused");
+  }
+  return "";
+}
+
+export function fmtCitationRuleLabel(
+  lang: UiLang,
+  styleId: string,
+  fallbackStyleLabel: string,
+  sectionRuleId: string,
+): string {
+  const styleLabel = styleId
+    ? localizeReferencingStyle(lang, styleId, fallbackStyleLabel || styleId)
+    : fallbackStyleLabel;
+  const rule = sectionRuleId.trim();
+  if (styleLabel && rule) {
+    return `${styleLabel}, ${rule}`;
+  }
+  return styleLabel || rule;
 }

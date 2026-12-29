@@ -421,7 +421,7 @@
     {
       "name": "essay_research",
       "title": "Essay Research",
-      "description": "Search academic catalogues, download remaining papers, check and open downloaded sources, summarise and critically review sources, save or prune verified evidence, and save/lint the non-templated claim graph.",
+      "description": "Search academic catalogues, download remaining papers, check and open downloaded sources, summarise and critically review sources, save or prune verified evidence, and save/lint the non-templated claim graph. Never guess or fabricate missing bibliographic fields (omit unknown fields instead of sending placeholders such as 'Unknown' or 'N/A'; sources marked source_origin='unverified' are refused).",
       "annotations": {
         "title": "Essay Research",
         "read_only_hint": false,
@@ -579,6 +579,17 @@
               "title"
             ],
             "description": "Optional title casing mode ('raw', 'sentence', or 'title') to persist with add_pdf."
+          },
+          "source_origin": {
+            "type": "string",
+            "enum": [
+              "crossref",
+              "openalex",
+              "pdf",
+              "user_entered",
+              "unverified"
+            ],
+            "description": "Optional record-level metadata origin ('crossref', 'openalex', 'pdf', or 'user_entered') for add_pdf. Never guess missing fields; 'unverified' is refused for saved essay sources."
           },
           "volume": {
             "type": "string",
@@ -767,6 +778,17 @@
                 },
                 "handle": {
                   "type": "string"
+                },
+                "source_origin": {
+                  "type": "string",
+                  "enum": [
+                    "crossref",
+                    "openalex",
+                    "pdf",
+                    "user_entered",
+                    "unverified"
+                  ],
+                  "description": "Optional record-level metadata origin. Never guess missing bibliographic fields; records marked 'unverified' are refused on save_evidence."
                 },
                 "translated_title": {
                   "type": "string",
@@ -1307,7 +1329,7 @@
     {
       "name": "camp_cite",
       "title": "Camp Cite",
-      "description": "Standalone referencing tool (no essay project required): list supported styles (Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), generate formatted in-text citations and References lists (offline by default, optional .docx export), check a Word (.docx) document or text draft for citation-reference matching, ordering, and style lints, convert citations and references between supported styles, or preview bounded bibliographic metadata from a local PDF (offline by default, no sidecar writes).",
+      "description": "Standalone referencing tool (no essay project required): list supported styles (Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), generate formatted in-text citations and References lists with formal verdict and diagnostics (offline by default, optional .docx export), check a Word (.docx) document or text draft for citation-reference matching, ordering, and style lints, convert citations and references between supported styles, or preview bounded bibliographic metadata from a local PDF (offline by default, no sidecar writes). Never guess or invent missing bibliographic fields: omit unknown fields instead of placeholder strings like 'Unknown' or 'N/A', and tag unconfirmed metadata with source_origin='unverified'.",
       "annotations": {
         "title": "Camp Cite",
         "read_only_hint": false,
@@ -1343,7 +1365,7 @@
           },
           "sources": {
             "type": "array",
-            "description": "List of structured source objects (all 17 types: journal_article, book, book_chapter, report, thesis, webpage, news_article, preprint, software, social_media, audiovisual, legislation, case_law, conference_paper, dataset, standard, other) or DOI/URL/title strings for generate (or optional source metadata for check).",
+            "description": "List of structured source objects (all 17 types: journal_article, book, book_chapter, report, thesis, webpage, news_article, preprint, software, social_media, audiovisual, legislation, case_law, conference_paper, dataset, standard, other) or DOI/URL/title strings for generate (or optional source metadata for check). Omit unknown fields instead of guessing or passing placeholders ('Unknown', 'N/A', 'TBD'); pass source_origin ('crossref', 'openalex', 'pdf', 'user_entered', or 'unverified') when known.",
             "items": {
               "type": [
                 "string",

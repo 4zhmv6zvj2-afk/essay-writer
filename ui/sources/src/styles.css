@@ -2029,6 +2029,115 @@ body {
   overflow-wrap: anywhere;
 }
 
+.source-cite-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--ui-text-secondary);
+}
+
+.source-cite-rule {
+  color: var(--ui-text-secondary);
+  font-weight: 500;
+}
+
+.source-cite-origin {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ui-bg-secondary);
+  border: 1px solid var(--ui-border-secondary);
+  color: var(--ui-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.source-cite-origin-unverified {
+  background: var(--ui-bg-warning);
+  border-color: var(--ui-border-warning);
+  color: var(--ui-text-warning);
+}
+
+.source-cite-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-text-tertiary);
+  font-size: 12px;
+}
+
+.source-cite-verdict-warn {
+  color: var(--ui-text-warning);
+  font-weight: 500;
+}
+
+.source-cite-verdict-danger {
+  color: var(--ui-text-danger);
+  font-weight: 500;
+}
+
+.source-cite-callout {
+  padding: 8px 12px;
+  border-radius: 4px;
+  border-left: 2px solid var(--ui-flag);
+  background: var(--ui-bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ui-text-primary);
+}
+
+.source-cite-callout-refused {
+  border-left-color: var(--ui-text-danger);
+  background: var(--ui-bg-danger);
+}
+
+.source-cite-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--ui-text-primary);
+}
+
+.source-cite-callout-refused .source-cite-callout-head {
+  color: var(--ui-text-danger);
+}
+
+.source-cite-missing {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-text-secondary);
+}
+
+.source-cite-diag-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.source-cite-diag-item {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.source-cite-diag-code {
+  font-size: 11px;
+  color: var(--ui-text-secondary);
+}
+
+.source-cite-diag-suggestion {
+  color: var(--ui-text-secondary);
+}
+
 .source-copy-ref-btn {
   font-size: 12.5px;
 }

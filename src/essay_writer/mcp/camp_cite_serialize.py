@@ -2,10 +2,38 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from typing import Any
+
+from mcp import types
 
 import camp_cite
 from essay_writer.mcp.camp_cite_errors import attach_platform_warning
+from essay_writer.mcp.common import error_result
+
+
+def safe_output_stem(raw_stem: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_stem.strip()).strip(".-_")
+    return (cleaned[:80] or "converted").strip(".-_") or "converted"
+
+
+def refused_report_result(
+    action: str,
+    report: camp_cite.CheckReport | camp_cite.ConvertReport,
+    data: Mapping[str, Any],
+    *,
+    default_code: str,
+) -> types.CallToolResult:
+    first_issue = report.issues[0] if report.issues else None
+    return error_result(
+        "camp_cite",
+        action,
+        first_issue.code if first_issue else default_code,
+        first_issue.message if first_issue else report.summary,
+        next_step=first_issue.suggestion if first_issue else None,
+        data=data,
+    )
 
 
 def serialize_styles_response() -> tuple[str, dict[str, Any]]:
@@ -46,6 +74,8 @@ def serialize_generate_result(res: camp_cite.GenerateResult) -> dict[str, Any]:
         "style_id": res.style_id,
         "style_display_name": res.style_display_name,
         "heading": res.heading,
+        "verdict": res.verdict,
+        "diagnostics": serialize_issues(res.diagnostics),
         "layout": {
             "heading_alignment": res.layout.heading_alignment,
             "heading_bold": res.layout.heading_bold,
@@ -66,11 +96,16 @@ def serialize_generate_result(res: camp_cite.GenerateResult) -> dict[str, Any]:
         "citations": [
             {
                 "source_id": item.source_id,
+                "style_id": item.style_id or res.style_id,
+                "section_rule_id": item.section_rule_id,
+                "verdict": item.verdict,
+                "source_origin": item.source_origin,
                 "parenthetical": item.parenthetical,
                 "narrative": item.narrative,
                 "reference_text": item.reference.text,
                 "field_provenance": dict(item.field_provenance),
                 "missing_fields": list(item.missing_fields),
+                "diagnostics": serialize_issues(item.diagnostics),
             }
             for item in res.citations
         ],
@@ -79,6 +114,28 @@ def serialize_generate_result(res: camp_cite.GenerateResult) -> dict[str, Any]:
         "output_docx": res.output_docx,
         "used_online_lookup": res.used_online_lookup,
     }
+
+
+def enrich_generate_payload(
+    gen_result: camp_cite.GenerateResult,
+    *,
+    budget_exhausted: bool,
+    max_lookups: int,
+    untrusted_notice: str,
+) -> dict[str, Any]:
+    payload = serialize_generate_result(gen_result)
+    if budget_exhausted:
+        payload["warnings"] = [
+            *payload["warnings"],
+            (
+                f"Online lookup limit reached ({max_lookups} per call); "
+                "remaining sources were formatted using supplied fields only."
+            ),
+        ]
+    if gen_result.used_online_lookup:
+        payload["untrusted"] = True
+        payload["untrusted_notice"] = untrusted_notice
+    return payload
 
 
 def serialize_issues(issues: tuple[camp_cite.CheckIssue, ...]) -> list[dict[str, Any]]:

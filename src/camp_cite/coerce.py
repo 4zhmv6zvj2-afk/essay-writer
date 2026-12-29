@@ -8,7 +8,6 @@ alias map, one jurisdiction/handle/text sanitizer, and lossless bidirectional
 
 from __future__ import annotations
 
-import html
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -28,6 +27,18 @@ from camp_cite._coerce_ctr import (
 )
 from camp_cite._coerce_ctr import (
     normalize_container_title as normalize_container_title,
+)
+from camp_cite._coerce_provenance import (
+    decode_safe_html_entities as _decode_safe_html_entities,
+)
+from camp_cite._coerce_provenance import (
+    extract_legacy_extra,
+    is_placeholder_value,
+    normalize_source_origin,
+    strip_placeholder_text,
+)
+from camp_cite._coerce_provenance import (
+    strip_html_tags as _strip_html_tags,
 )
 from camp_cite.model import (
     Contributor,
@@ -303,59 +314,6 @@ def strip_control_and_bidi(value: str) -> str:
     return _CONTROL_AND_BIDI_RE.sub("", value)
 
 
-_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"<(/?)(a|abbr|b|big|br|cite|code|del|div|em|font|i|ins|kbd|mark|p|q|s|samp|small|span|strong|sub|sup|u|var)"
-    r"(?:\s++[A-Za-z_:][\w:.-]*+\s*+=\s*+[^<>]{0,200})?\s*+/?>",
-    re.IGNORECASE,
-)
-_CLOSING_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"</(a|b|i|p|q|s|u)\s*+>",
-    re.IGNORECASE,
-)
-_HTML_ENTITY_RE: Final[re.Pattern[str]] = re.compile(
-    r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
-)
-
-
-def _strip_html_tags(value: str) -> str:
-    closed_single = {m.group(1).casefold() for m in _CLOSING_HTML_TAG_RE.finditer(value)}
-    cleaned = value
-    for _ in range(3):
-
-        def _repl(match: re.Match[str], *, cur: str = cleaned) -> str:
-            is_close = bool(match.group(1))
-            tag = match.group(2).casefold()
-            raw_tok = match.group(0)
-            if not is_close and len(tag) == 1 and "=" not in raw_tok and tag not in closed_single:
-                pos = match.start()
-                if pos > 0 and cur[pos - 1].isalnum() and not (pos >= 2 and cur[pos - 2] == "<"):
-                    return raw_tok
-            return ""
-
-        updated = _HTML_TAG_RE.sub(_repl, cleaned)
-        if updated == cleaned:
-            break
-        cleaned = updated
-    return cleaned
-
-
-def _decode_safe_html_entities(value: str) -> str:
-    def _repl(match: re.Match[str]) -> str:
-        ent = match.group(0)
-        if ent.startswith("&#"):
-            body = ent[3:-1] if ent[2] in "xX" else ent[2:-1]
-            base = 16 if ent[2] in "xX" else 10
-            code = int(body, base)
-            if code == 0 or (0x80 <= code <= 0x9F):
-                return ""
-        decoded = html.unescape(ent)
-        if decoded in {"<", ">"}:
-            return ent
-        return decoded
-
-    return _HTML_ENTITY_RE.sub(_repl, value)
-
-
 def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
     """Strip control/bidi characters and HTML markup, decode entities, collapse spaces, and bound length."""
     if not value:
@@ -370,6 +328,10 @@ def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
     if max_len > 0 and len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip()
     return cleaned
+
+
+def _clean_bib_text(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
+    return strip_placeholder_text(sanitize_text_field(value, max_len=max_len))
 
 
 def normalize_source_type(raw_type: SourceType | str) -> SourceType:
@@ -450,8 +412,8 @@ def _is_truthy_flag(value: object) -> bool:
 
 def parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
     """Parse ISO dates, date ranges, circa years, and date statuses into ``PartialDate``."""
-    pub = sanitize_text_field(raw_pub, max_len=MAX_DATE_FIELD_LEN)
-    yr = sanitize_text_field(raw_year, max_len=MAX_DATE_FIELD_LEN)
+    pub = _clean_bib_text(raw_pub, max_len=MAX_DATE_FIELD_LEN)
+    yr = _clean_bib_text(raw_year, max_len=MAX_DATE_FIELD_LEN)
     if not pub and not yr:
         return None
     target = pub or yr
@@ -758,7 +720,6 @@ def contributor_from_mapping(
     et_al = item.get("et_al") is True
     eff_role = sanitize_text_field(clean_scalar(item.get("role")), max_len=60) or role
 
-    # Support sparse EvidenceRecord {"name": "Nolan, Christopher", "role": "director"} entries
     if (
         "name" in item
         and not item.get("family")
@@ -766,25 +727,25 @@ def contributor_from_mapping(
         and not item.get("organization")
         and not item.get("literal")
     ):
-        name_text = sanitize_text_field(clean_scalar(item.get("name")), max_len=240)
+        name_text = _clean_bib_text(clean_scalar(item.get("name")), max_len=240)
         if not name_text:
             return None, et_al
         is_org_flag = item.get("is_organisation") is True or item.get("is_organization") is True
         return contributor_from_string(name_text, is_org=is_org_flag, role=eff_role), et_al
 
     org_abbr = (
-        sanitize_text_field(clean_scalar(item.get("organisation_abbreviation")), max_len=40)
-        or sanitize_text_field(clean_scalar(item.get("organization_abbreviation")), max_len=40)
+        _clean_bib_text(clean_scalar(item.get("organisation_abbreviation")), max_len=40)
+        or _clean_bib_text(clean_scalar(item.get("organization_abbreviation")), max_len=40)
         or None
     )
     parent_org = (
-        sanitize_text_field(clean_scalar(item.get("parent_organisation")), max_len=240)
-        or sanitize_text_field(clean_scalar(item.get("parent_organization")), max_len=240)
+        _clean_bib_text(clean_scalar(item.get("parent_organisation")), max_len=240)
+        or _clean_bib_text(clean_scalar(item.get("parent_organization")), max_len=240)
         or None
     )
-    non_dropping = sanitize_text_field(clean_scalar(item.get("non_dropping_particle")), max_len=40)
-    dropping = sanitize_text_field(clean_scalar(item.get("dropping_particle")), max_len=40)
-    literal = sanitize_text_field(clean_scalar(item.get("literal")), max_len=240)
+    non_dropping = _clean_bib_text(clean_scalar(item.get("non_dropping_particle")), max_len=40)
+    dropping = _clean_bib_text(clean_scalar(item.get("dropping_particle")), max_len=40)
+    literal = _clean_bib_text(clean_scalar(item.get("literal")), max_len=240)
     is_org_flag = item.get("is_organisation") is True or item.get("is_organization") is True
     is_mononym = item.get("is_mononym") is True
     static_ordering = item.get("static_ordering") is True
@@ -792,13 +753,13 @@ def contributor_from_mapping(
     org = item.get("organisation") or item.get("organization")
     if (isinstance(org, str) and org.strip()) or is_org_flag:
         label = (
-            sanitize_text_field(org, max_len=240)
+            _clean_bib_text(org, max_len=240)
             if isinstance(org, str) and org.strip()
-            else literal or sanitize_text_field(clean_scalar(item.get("family")), max_len=240)
+            else literal or _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
         )
         if not label:
             return None, et_al
-        raw_fam = sanitize_text_field(clean_scalar(item.get("family")), max_len=240)
+        raw_fam = _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
         if "is_organisation" in item:
             fam_val = raw_fam
             lit_val = literal
@@ -817,12 +778,12 @@ def contributor_from_mapping(
             et_al,
         )
 
-    raw_family = sanitize_text_field(clean_scalar(item.get("raw_family")), max_len=240)
-    family = raw_family or sanitize_text_field(clean_scalar(item.get("family")), max_len=240)
+    raw_family = _clean_bib_text(clean_scalar(item.get("raw_family")), max_len=240)
+    family = raw_family or _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
     if non_dropping and not raw_family:
         family = strip_non_dropping_particle(non_dropping, family)
-    raw_given = sanitize_text_field(clean_scalar(item.get("raw_given")), max_len=240)
-    given = raw_given or sanitize_text_field(clean_scalar(item.get("given")), max_len=240)
+    raw_given = _clean_bib_text(clean_scalar(item.get("raw_given")), max_len=240)
+    given = raw_given or _clean_bib_text(clean_scalar(item.get("given")), max_len=240)
     if dropping and not raw_given and given.endswith(" " + dropping):
         given = given[: -(len(dropping) + 1)].strip()
     suffix = sanitize_text_field(clean_scalar(item.get("suffix")), max_len=40)
@@ -848,6 +809,33 @@ def contributor_from_mapping(
     )
 
 
+def _contributors_from_sequence(
+    raw_list: Sequence[Any],
+    *,
+    role: str,
+) -> tuple[tuple[Contributor, ...], bool]:
+    contributors: list[Contributor] = []
+    has_et_al = False
+    for item in raw_list:
+        if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
+            break
+        if isinstance(item, Contributor):
+            contributors.append(item)
+        elif isinstance(item, Mapping):
+            contrib, et = contributor_from_mapping(item, role=role)
+            has_et_al = has_et_al or et
+            if contrib is not None:
+                contributors.append(contrib)
+        elif isinstance(item, str) and item.strip():
+            chunk = item.strip()
+            if ET_AL_TAIL.search(chunk):
+                has_et_al = True
+                chunk = ET_AL_TAIL.sub("", chunk).strip()
+            if chunk and not is_placeholder_value(chunk):
+                contributors.append(contributor_from_string(chunk, is_org=False, role=role))
+    return tuple(contributors), has_et_al
+
+
 def contributors_from_raw(
     raw_list: object,
     raw_str: object,
@@ -856,34 +844,19 @@ def contributors_from_raw(
     role: str,
 ) -> tuple[tuple[Contributor, ...], bool]:
     """Coerce a raw list/tuple or string of contributors into ``(contributors, has_et_al)``."""
+    if isinstance(seq := raw_list or raw_str, (list, tuple)) and seq:
+        return _contributors_from_sequence(seq, role=role)
+
     contributors: list[Contributor] = []
     has_et_al = False
-    if isinstance(raw_list := raw_list or raw_str, (list, tuple)) and raw_list:
-        for item in raw_list:
-            if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
-                break
-            if isinstance(item, Contributor):
-                contributors.append(item)
-            elif isinstance(item, Mapping):
-                contrib, et = contributor_from_mapping(item, role=role)
-                has_et_al = has_et_al or et
-                if contrib is not None:
-                    contributors.append(contrib)
-            elif isinstance(item, str) and item.strip():
-                chunk = item.strip()
-                if ET_AL_TAIL.search(chunk):
-                    has_et_al = True
-                    chunk = ET_AL_TAIL.sub("", chunk).strip()
-                if chunk:
-                    contributors.append(contributor_from_string(chunk, is_org=False, role=role))
-        return tuple(contributors), has_et_al
-
-    text = clean_scalar(raw_str)
+    text = strip_placeholder_text(clean_scalar(raw_str))
     if not text:
         return (), False
     text, eff_role = strip_author_editor_role(text, role)
     if is_org or is_organisation_name(text):
-        cleaned_org = sanitize_text_field(text, max_len=240)
+        cleaned_org = _clean_bib_text(text, max_len=240)
+        if not cleaned_org:
+            return (), False
         return (
             (
                 Contributor(
@@ -895,11 +868,12 @@ def contributors_from_raw(
     if ET_AL_TAIL.search(text):
         has_et_al = True
         text = ET_AL_TAIL.sub("", text).strip()
-    if not text:
+    if not text or is_placeholder_value(text):
         return (), has_et_al
     parts = split_author_string_parts(text, _CONJUNCTION_SPLIT_RE)
     for part in parts[:MAX_CONTRIBUTOR_COUNT]:
-        contributors.append(contributor_from_string(part, is_org=False, role=eff_role))
+        if not is_placeholder_value(part):
+            contributors.append(contributor_from_string(part, is_org=False, role=eff_role))
     return tuple(contributors), has_et_al
 
 
@@ -1211,7 +1185,7 @@ def mapping_to_source_card(
     elif isinstance(source.get("accessed_date"), (PartialDate, Mapping)):
         accessed_date = coerce_partial_date(source.get("accessed_date"))
     else:
-        accessed_raw = sanitize_text_field(
+        accessed_raw = _clean_bib_text(
             clean_scalar(source.get("accessed")) or clean_scalar(source.get("accessed_date")),
             max_len=MAX_DATE_FIELD_LEN,
         )
@@ -1236,22 +1210,22 @@ def mapping_to_source_card(
 
     container = ""
     for alias in ("container", "container_title", "journal", "book_title"):
-        val = normalize_container_title(sanitize_text_field(clean_scalar(source.get(alias))))
+        val = normalize_container_title(_clean_bib_text(clean_scalar(source.get(alias))))
         if val:
             container = val
             break
-    place = sanitize_text_field(
+    place = _clean_bib_text(
         clean_scalar(source.get("publisher_place")) or clean_scalar(source.get("place")),
         max_len=240,
     )
-    report_number = sanitize_text_field(
+    report_number = _clean_bib_text(
         clean_scalar(source.get("report_number")) or clean_scalar(source.get("number")),
         max_len=240,
     )
 
-    raw_title = sanitize_text_field(clean_scalar(source.get("raw_title")))
-    title = raw_title or sanitize_text_field(clean_scalar(source.get("title")))
-    subtitle = sanitize_text_field(clean_scalar(source.get("subtitle")))
+    raw_title = _clean_bib_text(clean_scalar(source.get("raw_title")))
+    title = raw_title or _clean_bib_text(clean_scalar(source.get("title")))
+    subtitle = _clean_bib_text(clean_scalar(source.get("subtitle")))
 
     raw_casing = clean_scalar(source.get("title_casing"))
     title_casing: TitleCasing = (
@@ -1285,45 +1259,25 @@ def mapping_to_source_card(
                 break
             extra[key_str] = sanitize_text_field(str(v), max_len=MAX_FREE_TEXT_LEN)
             user_extra_count += 1
-    if not has_structured_authors and not authors_deduped and source.get("author") is not None:
-        extra["legacy_author"] = sanitize_text_field(
-            clean_scalar(source.get("author")), max_len=MAX_FREE_TEXT_LEN
-        )
-    if is_org and not has_structured_authors:
-        extra["legacy_organisation"] = "true"
-    for plural, single, deduped in (
-        ("editors", "editor", editors_deduped),
-        ("translators", "translator", translators_deduped),
-    ):
-        if (
-            not deduped
-            and not isinstance(source.get(plural), (list, tuple))
-            and isinstance(source.get(single), str)
-        ):
-            extra[f"legacy_{single}"] = sanitize_text_field(
-                clean_scalar(source.get(single)), max_len=MAX_FREE_TEXT_LEN
-            )
-    if "published_date_struct" not in source:
-        raw_year_str = sanitize_text_field(
-            clean_scalar(source.get("year")), max_len=MAX_DATE_FIELD_LEN
-        )
-        if raw_year_str:
-            extra["legacy_year"] = raw_year_str
-        raw_pub_str = sanitize_text_field(
-            clean_scalar(source.get("published_date")) or clean_scalar(source.get("date")),
-            max_len=MAX_DATE_FIELD_LEN,
-        )
-        if raw_pub_str:
-            extra["legacy_published_date"] = raw_pub_str
-    raw_locator = sanitize_text_field(clean_scalar(source.get("locator")), max_len=240)
-    if raw_locator:
-        extra["legacy_locator"] = raw_locator
+    extract_legacy_extra(
+        source,
+        has_structured_authors=has_structured_authors,
+        authors_deduped=authors_deduped,
+        is_org=is_org,
+        editors_deduped=editors_deduped,
+        translators_deduped=translators_deduped,
+        extra=extra,
+        clean_scalar_fn=clean_scalar,
+        clean_bib_fn=_clean_bib_text,
+        max_free_len=MAX_FREE_TEXT_LEN,
+        max_date_len=MAX_DATE_FIELD_LEN,
+    )
 
     return SourceCard(
         source_id=sid,
         source_type=source_type,
         raw_source_type=raw_source_type,
-        language=sanitize_text_field(clean_scalar(source.get("language")), max_len=40),
+        language=_clean_bib_text(clean_scalar(source.get("language")), max_len=40),
         authors=authors,
         editors=editors,
         translators=translators,
@@ -1335,62 +1289,63 @@ def mapping_to_source_card(
         is_dynamic_web=source.get("is_dynamic_web") is True,
         title=title,
         subtitle=subtitle,
-        original_title=sanitize_text_field(clean_scalar(source.get("original_title"))),
-        short_title=sanitize_text_field(clean_scalar(source.get("short_title")), max_len=240),
+        original_title=_clean_bib_text(clean_scalar(source.get("original_title"))),
+        short_title=_clean_bib_text(clean_scalar(source.get("short_title")), max_len=240),
         container_title=container,
-        container_title_short=sanitize_text_field(
+        container_title_short=_clean_bib_text(
             clean_scalar(source.get("container_title_short")), max_len=240
         ),
-        container_title_short_scheme=sanitize_text_field(
+        container_title_short_scheme=_clean_bib_text(
             clean_scalar(source.get("container_title_short_scheme")), max_len=80
         ),
-        collection_title=sanitize_text_field(clean_scalar(source.get("collection_title"))),
-        volume_title=sanitize_text_field(clean_scalar(source.get("volume_title"))),
+        collection_title=_clean_bib_text(clean_scalar(source.get("collection_title"))),
+        volume_title=_clean_bib_text(clean_scalar(source.get("volume_title"))),
         title_casing=title_casing,
-        volume=sanitize_text_field(clean_scalar(source.get("volume")), max_len=80),
-        issue=sanitize_text_field(clean_scalar(source.get("issue")), max_len=80),
-        supplement=sanitize_text_field(clean_scalar(source.get("supplement")), max_len=80),
-        pages=sanitize_text_field(clean_scalar(source.get("pages")), max_len=80),
-        article_number=sanitize_text_field(clean_scalar(source.get("article_number")), max_len=80),
-        edition=sanitize_text_field(clean_scalar(source.get("edition")), max_len=80),
-        publisher=sanitize_text_field(clean_scalar(source.get("publisher")), max_len=300),
+        volume=_clean_bib_text(clean_scalar(source.get("volume")), max_len=80),
+        issue=_clean_bib_text(clean_scalar(source.get("issue")), max_len=80),
+        supplement=_clean_bib_text(clean_scalar(source.get("supplement")), max_len=80),
+        pages=_clean_bib_text(clean_scalar(source.get("pages")), max_len=80),
+        article_number=_clean_bib_text(clean_scalar(source.get("article_number")), max_len=80),
+        edition=_clean_bib_text(clean_scalar(source.get("edition")), max_len=80),
+        publisher=_clean_bib_text(clean_scalar(source.get("publisher")), max_len=300),
         publisher_place=place,
-        institution=sanitize_text_field(clean_scalar(source.get("institution")), max_len=300),
-        genre=sanitize_text_field(clean_scalar(source.get("genre")), max_len=120),
+        institution=_clean_bib_text(clean_scalar(source.get("institution")), max_len=300),
+        genre=_clean_bib_text(clean_scalar(source.get("genre")), max_len=120),
         report_number=report_number,
-        version=sanitize_text_field(clean_scalar(source.get("version")), max_len=120),
-        archive=sanitize_text_field(clean_scalar(source.get("archive")), max_len=240),
-        archive_id=sanitize_text_field(clean_scalar(source.get("archive_id")), max_len=120),
-        conference_name=sanitize_text_field(
-            clean_scalar(source.get("conference_name")), max_len=300
-        ),
-        conference_location=sanitize_text_field(
+        version=_clean_bib_text(clean_scalar(source.get("version")), max_len=120),
+        archive=_clean_bib_text(clean_scalar(source.get("archive")), max_len=240),
+        archive_id=_clean_bib_text(clean_scalar(source.get("archive_id")), max_len=120),
+        conference_name=_clean_bib_text(clean_scalar(source.get("conference_name")), max_len=300),
+        conference_location=_clean_bib_text(
             clean_scalar(source.get("conference_location")), max_len=240
         ),
         conference_date=conference_date,
-        handle=normalize_handle(clean_scalar(source.get("handle"))),
+        handle=normalize_handle(strip_placeholder_text(clean_scalar(source.get("handle")))),
         descriptors=normalize_descriptors(source.get("descriptors")),
-        translated_title=sanitize_text_field(clean_scalar(source.get("translated_title"))),
-        part_label=sanitize_text_field(clean_scalar(source.get("part_label")), max_len=160),
-        jurisdiction=normalize_jurisdiction(clean_scalar(source.get("jurisdiction"))),
-        legal_citation=sanitize_text_field(clean_scalar(source.get("legal_citation")), max_len=300),
-        court=sanitize_text_field(clean_scalar(source.get("court")), max_len=240),
+        translated_title=_clean_bib_text(clean_scalar(source.get("translated_title"))),
+        part_label=_clean_bib_text(clean_scalar(source.get("part_label")), max_len=160),
+        jurisdiction=normalize_jurisdiction(
+            strip_placeholder_text(clean_scalar(source.get("jurisdiction")))
+        ),
+        legal_citation=_clean_bib_text(clean_scalar(source.get("legal_citation")), max_len=300),
+        court=_clean_bib_text(clean_scalar(source.get("court")), max_len=240),
         **extract_ctr_optional_fields(
             source,
             clean_scalar_fn=clean_scalar,
-            sanitize_fn=sanitize_text_field,
+            sanitize_fn=_clean_bib_text,
             is_truthy_fn=_is_truthy_flag,
         ),
-        doi=clean_scalar(source.get("doi")).strip(" ")[:240],
-        url=clean_scalar(source.get("url")).strip(" ")[:500],
-        isbn=sanitize_text_field(clean_scalar(source.get("isbn")), max_len=80),
-        issn=sanitize_text_field(clean_scalar(source.get("issn")), max_len=80),
-        pmid=sanitize_text_field(clean_scalar(source.get("pmid")), max_len=80),
-        pmcid=sanitize_text_field(clean_scalar(source.get("pmcid")), max_len=80),
-        arxiv_id=sanitize_text_field(clean_scalar(source.get("arxiv_id")), max_len=80),
+        doi=strip_placeholder_text(clean_scalar(source.get("doi")).strip(" "))[:240],
+        url=strip_placeholder_text(clean_scalar(source.get("url")).strip(" "))[:500],
+        isbn=_clean_bib_text(clean_scalar(source.get("isbn")), max_len=80),
+        issn=_clean_bib_text(clean_scalar(source.get("issn")), max_len=80),
+        pmid=_clean_bib_text(clean_scalar(source.get("pmid")), max_len=80),
+        pmcid=_clean_bib_text(clean_scalar(source.get("pmcid")), max_len=80),
+        arxiv_id=_clean_bib_text(clean_scalar(source.get("arxiv_id")), max_len=80),
         retracted=_is_truthy_flag(source.get("retracted")),
-        retraction_doi=sanitize_text_field(clean_scalar(source.get("retraction_doi")), max_len=240)
+        retraction_doi=_clean_bib_text(clean_scalar(source.get("retraction_doi")), max_len=240)
         or None,
+        source_origin=normalize_source_origin(source.get("source_origin")),
         field_provenance=prov_map,
         extra=extra,
     )

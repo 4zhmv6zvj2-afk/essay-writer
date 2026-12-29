@@ -45,6 +45,7 @@ _SCALAR_FIELDS: Final[tuple[str, ...]] = (
     "legal_citation",
     "court",
     "locator",
+    "source_origin",
 )
 
 _LIST_FIELDS: Final[tuple[str, ...]] = ("editors", "translators", "descriptors")

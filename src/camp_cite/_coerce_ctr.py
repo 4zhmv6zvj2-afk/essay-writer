@@ -171,6 +171,8 @@ def apply_extended_and_ctr_fields(card: SourceCard, out: dict[str, Any]) -> None
         out["descriptors"] = list(card.descriptors)
     if card.in_text_only:
         out["in_text_only"] = True
+    if card.source_origin:
+        out["source_origin"] = card.source_origin
 
 
 def _first_sanitized(

@@ -1564,3 +1564,100 @@ def test_add_pdf_persists_confirmed_biblio_fields_and_title_casing(
     assert over_str.structured_content is not None
     assert over_str.structured_content["error_code"] == "invalid-input"
     assert "200" in over_str.structured_content["summary"]
+
+
+def test_saved_essay_sources_reject_unverified_metadata_and_preserve_legacy_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq_id, folder, store = _seed_sequence(tmp_path, monkeypatch, stage="phase2")
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    quote = "Transit corridors cut peak travel times by 15 percent."
+    (sources_dir / "origin-test.txt").write_text(f"Study text.\n{quote}\n", encoding="utf-8")
+
+    save_unv = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": "Guessed Paper",
+                    "authors": ["Smith, J."],
+                    "year": "2024",
+                    "locator": "sources/origin-test.txt",
+                    "quotes": [quote],
+                    "source_origin": "unverified",
+                }
+            ],
+        },
+    )
+    assert save_unv.is_error is True
+    assert save_unv.structured_content is not None
+    assert save_unv.structured_content["error_code"] == "unverified-source-metadata"
+
+    save_ok = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": "Verified Paper",
+                    "authors": ["Smith, J."],
+                    "year": "2024",
+                    "locator": "sources/origin-test.txt",
+                    "quotes": [quote],
+                    "source_origin": "crossref",
+                }
+            ],
+        },
+    )
+    assert save_ok.is_error is False, save_ok
+    saved_cat = store.load_evidence()
+    assert saved_cat is not None and saved_cat.by_id("S1").source_origin == "crossref"
+
+    ext_pdf = _write_external_pdf(
+        tmp_path / "downloads",
+        "unverified-origin-2025.pdf",
+        pages=[["1", "Sample Paper", "Measured commuter shift."]],
+    )
+    add_unv = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(ext_pdf),
+            "author": "Doe, Jane",
+            "year": "2025",
+            "source_origin": "unverified",
+        },
+    )
+    assert add_unv.is_error is True
+    assert add_unv.structured_content is not None
+    assert add_unv.structured_content["error_code"] == "unverified-source-metadata"
+
+    add_ok = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(ext_pdf),
+            "author": "Doe, Jane",
+            "year": "2025",
+            "source_origin": "pdf",
+        },
+    )
+    assert add_ok.is_error is False, add_ok
+    loaded_legacy = EvidenceRecord.from_dict(
+        {
+            "source_id": "S9",
+            "title": "Legacy Essay Record",
+            "authors": ["Legacy, A."],
+            "year": "2020",
+        }
+    )
+    assert loaded_legacy.source_origin == ""
+    assert "source_origin" not in loaded_legacy.to_dict()

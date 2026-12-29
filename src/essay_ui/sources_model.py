@@ -17,7 +17,6 @@ from essay_ui._model_helpers import (
 from essay_ui._model_helpers import (
     clean_archive_reason,
     clean_int,
-    clean_text,
     dataclass_to_dict,
     normalize_ui_language,
 )
@@ -34,6 +33,18 @@ from essay_ui._model_helpers import (
     has_float_value as _has_any_float,
 )
 from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
+from essay_ui._sources_card_codec import (
+    SourceCitationDiagnostic as SourceCitationDiagnostic,
+)
+from essay_ui._sources_card_codec import (
+    citation_meta_for as _citation_meta_for,
+)
+from essay_ui._sources_card_codec import (
+    coerce_ai_use_declaration as _coerce_ai_use_declaration_impl,
+)
+from essay_ui._sources_card_codec import (
+    coerce_decision_verdict_counts as _coerce_decision_verdict_counts,
+)
 from essay_ui._sources_card_codec import (
     coerce_title_casing as _coerce_title_casing,
 )
@@ -111,21 +122,6 @@ _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 _MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
 _MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
 _MAX_PDF_PAGE_LABEL_CHARS: Final[int] = 32
-_MAX_DECLARATION_QUESTION_CHARS: Final[int] = 1_000
-_MAX_DECLARATION_STATEMENT_CHARS: Final[int] = 2_000
-_MAX_DECLARATION_LIST_ITEMS: Final[int] = 16
-_VALID_DECLARATION_GENRES: Final[frozenset[str]] = frozenset(
-    {"essay", "report", "reflective_diary"}
-)
-_DECL_LOCAL_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?:/(?:private|System/Volumes/Data))?/(?:Users|home|Volumes)/[^\s\"'`,;}\])<>\\]+|"
-    r"[A-Za-z]:[\\/][^\s\"'`,;}\])<>]+|"
-    r"\\\\[A-Za-z0-9._-]+[\\/][^\s\"'`,;}\])<>]+)",
-    re.IGNORECASE,
-)
-_DECL_HEX_HASH_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])"
-)
 
 
 class SupportsToDict(Protocol):
@@ -261,6 +257,12 @@ class SourceCardView:
     pdf_total_pages: int | None = None
     title_casing: str = "raw"
     title_casing_advisories: tuple[str, ...] = ()
+    citation_style_id: str = ""
+    citation_section_rule_id: str = ""
+    citation_verdict: str = ""
+    source_origin: str = ""
+    missing_fields: tuple[str, ...] = ()
+    citation_diagnostics: tuple[SourceCitationDiagnostic, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -941,76 +943,15 @@ def _coerce_pdf_page_index_map(
     return MappingProxyType(out)
 
 
-def _clean_declaration_text(raw: object, *, max_chars: int) -> str:
-    if not isinstance(raw, str):
-        return ""
-    bounded = _strip_control_and_bidi(raw[: max(max_chars * 4, 2048)])
-    cleaned = _DECL_LOCAL_PATH_RE.sub("", bounded)
-    cleaned = _DECL_HEX_HASH_RE.sub("", cleaned)
-    return clean_text(cleaned, max_chars=max_chars)
-
-
-def _clean_declaration_token_list(raw: object) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in _as_seq(raw):
-        if not isinstance(item, str):
-            continue
-        token = _strip_control_and_bidi(item).strip()
-        if not token or len(token) > 64 or token in seen:
-            continue
-        seen.add(token)
-        out.append(token)
-        if len(out) >= _MAX_DECLARATION_LIST_ITEMS:
-            break
-    return out
-
-
 def _coerce_ai_use_declaration(raw: object) -> dict[str, Any] | None:
-    if raw is None or not isinstance(raw, Mapping) or _has_any_float(raw):
-        return None
-    statement = _clean_declaration_text(
-        raw.get("statement"), max_chars=_MAX_DECLARATION_STATEMENT_CHARS
-    )
-    if not statement:
-        return None
-    raw_genre = _strip_control_and_bidi(_str(raw.get("genre"))).strip().casefold()
-    genre = raw_genre if raw_genre in _VALID_DECLARATION_GENRES else "essay"
-    return {
-        "essay_id": _clean_declaration_text(raw.get("essay_id"), max_chars=128),
-        "question": _clean_declaration_text(
-            raw.get("question"), max_chars=_MAX_DECLARATION_QUESTION_CHARS
-        ),
-        "genre": genre,
-        "body_words": _coerce_nonneg_int(raw.get("body_words")) or 0,
-        "statement": statement,
-        "stages_assisted": _clean_declaration_token_list(raw.get("stages_assisted")),
-        "opened_pdf_count": _coerce_nonneg_int(raw.get("opened_pdf_count")) or 0,
-        "cited_source_count": _coerce_nonneg_int(raw.get("cited_source_count")) or 0,
-        "checkpoints_approved": _clean_declaration_token_list(raw.get("checkpoints_approved")),
-        "student_voice_notes_used": _coerce_nonneg_int(raw.get("student_voice_notes_used")) or 0,
-        "review_passed": bool(raw.get("review_passed", False)),
-        "student_approved": bool(raw.get("student_approved", False)),
-        "unverified_citations_exported": (
-            _coerce_nonneg_int(raw.get("unverified_citations_exported")) or 0
-        ),
-    }
+    return _coerce_ai_use_declaration_impl(raw, coerce_nonneg_int=_coerce_nonneg_int)
 
 
 def _coerce_source_decision_verdicts(raw: object) -> SourceDecisionVerdicts | None:
     if raw is None or _has_any_float(raw) or not isinstance(raw, (SourceDecisionVerdicts, Mapping)):
         return None
-    m = _as_mapping(raw)
-    if m is None:
-        return None
-    result = SourceDecisionVerdicts(
-        supported=_coerce_nonneg_int(m.get("supported")) or 0,
-        overclaims=_coerce_nonneg_int(m.get("overclaims")) or 0,
-        contradicted=_coerce_nonneg_int(m.get("contradicted")) or 0,
-        not_addressed=_coerce_nonneg_int(m.get("not_addressed")) or 0,
-        uncertain=_coerce_nonneg_int(m.get("uncertain")) or 0,
-    )
-    return result if result.total > 0 else None
+    counts = _coerce_decision_verdict_counts(raw, coerce_nonneg_int=_coerce_nonneg_int)
+    return SourceDecisionVerdicts(*counts) if counts is not None else None
 
 
 def build_sources_view(
@@ -1041,6 +982,7 @@ def build_sources_view(
     trash_state_sha256: str = "",
     ai_use_declaration: Mapping[str, Any] | None = None,
     title_casing_advisories_by_id: Mapping[str, Sequence[str]] | None = None,
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1202,6 +1144,9 @@ def build_sources_view(
                 title_casing=_coerce_title_casing(rec.get("title_casing")),
                 title_casing_advisories=_title_casing_advisories_for(
                     title_casing_advisories_by_id, sid
+                ),
+                **_citation_meta_for(
+                    citation_meta_by_id, sid, fallback_origin=rec.get("source_origin")
                 ),
             )
         )

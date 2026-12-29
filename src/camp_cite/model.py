@@ -28,6 +28,7 @@ LocatorKind = Literal[
 ]
 StyleFamily = Literal["author_date", "numeric", "note"]
 TitleCasing = Literal["raw", "sentence", "title"]
+SourceOrigin = Literal["crossref", "openalex", "pdf", "user_entered", "unverified"]
 Verdict = Literal["ready", "needs_input", "refused"]
 ParseConfidence = Literal["high", "medium", "low"] | float
 
@@ -253,6 +254,7 @@ class SourceCard:
     retracted: bool = False
     retraction_doi: str | None = None
     # Provenance & extensibility
+    source_origin: SourceOrigin | Literal[""] = ""
     field_provenance: Mapping[str, FieldProvenance | str] = field(
         default_factory=lambda: MappingProxyType({})
     )
