@@ -5,16 +5,15 @@ from __future__ import annotations
 import re
 
 import camp_cite._title_casing_rules as _title_rules
+from camp_cite._title_casing_structure import MINOR_WORDS as _MINOR_WORDS
+from camp_cite._title_casing_structure import NON_SENTENCE_ABBREV_CORES as _SENTENCE_ABBREV_CORES
+from camp_cite._title_casing_structure import ROMAN_UPPER as _ROMAN_UPPER
+from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
+from camp_cite._title_casing_structure import is_lowercase_non_content_token
 from camp_cite.model import FieldProvenance, TitleCasing
 
 _WORD_CHUNK = re.compile(r"(\s+)")
 _HYPHEN_SPLIT = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
-_ROMAN_UPPER = re.compile(
-    r"^(?:M{1,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
-    r"|(?:CM|CD|DC{0,3}|C{1,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
-    r"|(?:XC|XL|LX{0,3}|X{1,3})(?:IX|IV|V?I{0,3})"
-    r"|(?:IX|IV|VI{0,3}|I{1,3}))$"
-)
 _MULTI_CHAR_ROMAN = frozenset(
     "II III IV VI VII VIII IX XI XII XIII XIV XV XVI XVII XVIII XIX XX".split()
 )
@@ -69,75 +68,6 @@ _KNOWN_ACRONYMS = frozenset(
         "WTO",
     }
 )
-_MINOR_WORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "as",
-        "at",
-        "but",
-        "by",
-        "for",
-        "if",
-        "in",
-        "nor",
-        "of",
-        "off",
-        "on",
-        "or",
-        "per",
-        "so",
-        "the",
-        "to",
-        "up",
-        "via",
-        "yet",
-    }
-)
-_SENTENCE_ABBREV_CORES = frozenset(
-    {
-        "al",
-        "approx",
-        "ca",
-        "cf",
-        "ch",
-        "co",
-        "corp",
-        "dept",
-        "dr",
-        "ed",
-        "edn",
-        "eds",
-        "eg",
-        "etc",
-        "fig",
-        "figs",
-        "ie",
-        "inc",
-        "jr",
-        "ltd",
-        "mr",
-        "mrs",
-        "ms",
-        "no",
-        "nos",
-        "p",
-        "para",
-        "paras",
-        "pp",
-        "prof",
-        "pt",
-        "rev",
-        "sec",
-        "sr",
-        "st",
-        "univ",
-        "vol",
-        "vols",
-        "vs",
-    }
-)
 _ROMAN_PROPER_NAMES = frozenset(
     {
         "charles",
@@ -169,35 +99,6 @@ _ROMAN_LEAD_WORDS = _ROMAN_PROPER_NAMES | frozenset(
         "volume",
         "vol",
         "world",
-    }
-)
-_TITLE_CASE_MINOR = _MINOR_WORDS | frozenset(
-    {
-        "about",
-        "across",
-        "after",
-        "against",
-        "around",
-        "before",
-        "behind",
-        "between",
-        "beyond",
-        "during",
-        "from",
-        "into",
-        "onto",
-        "over",
-        "than",
-        "that",
-        "this",
-        "through",
-        "under",
-        "until",
-        "where",
-        "while",
-        "with",
-        "within",
-        "without",
     }
 )
 _OPENING_QUOTES = frozenset({'"', "\u201c", "'", "\u2018"})
@@ -255,30 +156,42 @@ def _is_already_sentence_case(
     """True when ``chunks`` is already written in sentence case (has lowercase non-minor content words)."""
     if all_caps:
         return False
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
     lower_content = 0
     cap_next = True
     prev_core = ""
-    for idx, chunk in enumerate(chunks):
-        if not chunk or chunk.isspace():
-            continue
+    prev_trail = ""
+    for pos_i, idx in enumerate(word_pos):
+        chunk = chunks[idx]
         _lead, word_core, trail = _split_affixes(chunk)
+        next_core = (
+            _split_affixes(chunks[word_pos[pos_i + 1]])[1] if pos_i + 1 < len(word_pos) else ""
+        )
         if not cap_next and idx not in protected_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
             first_sub = subparts[0] if subparts else chunk
             if 0 not in dash_protected:
-                _sl, sub_core, _st = _split_affixes(first_sub)
+                _sl, sub_core, sub_trail = _split_affixes(first_sub)
                 if (
                     len(sub_core) >= 2
+                    and sub_core[0].islower()
                     and sub_core.casefold() not in _TITLE_CASE_MINOR
+                    and not is_lowercase_non_content_token(
+                        sub_core,
+                        sub_trail or trail,
+                        prev_core=prev_core,
+                        prev_trail=prev_trail,
+                        next_core=next_core,
+                    )
                     and not _is_protected_segment(
                         sub_core, prev_core=prev_core, all_caps_input=False
                     )
                 ):
-                    if sub_core[0].islower():
-                        lower_content += 1
+                    lower_content += 1
         if word_core:
             prev_core = word_core
+            prev_trail = trail
         cap_next = _ends_sentence_clause(
             chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
         )

@@ -6,10 +6,10 @@ import re
 from typing import Final
 
 from camp_cite._title_casing_rules import is_protected_token, phrase_indices
+from camp_cite._title_casing_structure import ROMAN_UPPER as _ROMAN_UPPER
 from camp_cite.casing import (
     _HYPHEN_SPLIT,
     _KNOWN_ACRONYMS,
-    _ROMAN_UPPER,
     _WORD_CHUNK,
     _dash_letter_range_sub_indices,
     _ends_sentence_clause,
