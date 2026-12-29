@@ -1810,3 +1810,33 @@ def test_live_cli_v020_suffixes_and_all_three_ctr_toggles_end_to_end(
     )
     assert gen_apa.style_id == "apa7"
     assert len(gen_apa.entries) == 1
+
+
+def test_ctr_probe_ids_sanitized_and_collisions_suffixed() -> None:
+    from camp_cite.styles.harvard_ctr._lean_wire import encode_document_for_lean
+
+    dirty_sid = "s\u202e1\x00\n"
+    card = _book_card(dirty_sid)
+    colliding = (
+        CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("__probe_n_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+    )
+    encoded = encode_document_for_lean((card,), colliding)
+    probe_clusters = [
+        cl for cl in encoded.document["clusters"] if cl["id"] in encoded.probe_cluster_map
+    ]
+    assert [cl["id"] for cl in probe_clusters] == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    for cl in probe_clusters:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in cl["id"]
+        assert cl["items"] == [{"recordId": "s1"}]
+    assert encoded.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
+
+    plain_encoded = encode_document_for_lean((card,), ())
+    assert list(plain_encoded.probe_cluster_map) == ["__probe_p_s1", "__probe_n_s1"]
+    for pid in plain_encoded.probe_cluster_map:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in pid

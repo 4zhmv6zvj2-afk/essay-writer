@@ -17,10 +17,10 @@ from camp_cite.styles.harvard_au._lean_fields import (
     is_bce_date,
 )
 from camp_cite.styles.harvard_au._lean_records import encode_harvard_au_record_for_lean
-from camp_cite.styles.harvard_ctr._lean_fields import WIRE_MAX_ELEMENTS, validate_wire_bounds
+from camp_cite.styles.harvard_ctr._lean_fields import validate_wire_bounds
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
-from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
+from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument, append_probe_clusters
 
 __all__ = ["encode_harvard_au_cluster_for_lean", "encode_harvard_au_document_for_lean"]
 
@@ -259,24 +259,7 @@ def encode_harvard_au_document_for_lean(
         for sid in _ordered_probe_ids(cited_ids, clusters, card_map)
         if not card_map[sid].in_text_only
     ]
-    if len(wire_clusters) + 2 * len(probe_ids) <= WIRE_MAX_ELEMENTS:
-        for sid in probe_ids:
-            clean_sid = clean_field_text(sid)
-            p_id, n_id = f"__probe_p_{clean_sid}", f"__probe_n_{clean_sid}"
-            suffix = 1
-            while p_id in used_cids or n_id in used_cids:
-                p_id = f"__probe_p_{clean_sid}__{suffix}"
-                n_id = f"__probe_n_{clean_sid}__{suffix}"
-                suffix += 1
-            used_cids.update((p_id, n_id))
-            wire_clusters.append(
-                {"id": p_id, "mode": "parenthetical", "items": [{"recordId": clean_sid}]}
-            )
-            wire_clusters.append(
-                {"id": n_id, "mode": "narrative", "items": [{"recordId": clean_sid}]}
-            )
-            probe_map[p_id] = (sid, "parenthetical")
-            probe_map[n_id] = (sid, "narrative")
+    append_probe_clusters(wire_clusters, probe_ids, used_cids, probe_map)
 
     wire_records.extend(secondary_records)
     document: dict[str, Any] = {

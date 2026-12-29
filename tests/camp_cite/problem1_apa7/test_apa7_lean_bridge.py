@@ -864,3 +864,38 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
     mix_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(mix_plan)}
     assert mix_bib["who20"] == "World Health Organization. (2020). Global report."
     assert set(mix_bib) == {"who20", "jones22"}
+
+
+def test_apa_probe_ids_sanitized_and_collisions_suffixed() -> None:
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Guide",
+        publisher="Press",
+    )
+    colliding = (
+        CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("__probe_p_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+    )
+    encoded = encode_apa_document_for_lean((card,), colliding)
+    probe_clusters = [
+        cl for cl in encoded.document["clusters"] if cl["id"] in encoded.probe_cluster_map
+    ]
+    assert [cl["id"] for cl in probe_clusters] == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    for cl in probe_clusters:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in cl["id"]
+        assert cl["items"] == [{"recordId": "s1"}]
+    assert encoded.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
+
+    plain_encoded = encode_apa_document_for_lean((card,), ())
+    assert list(plain_encoded.probe_cluster_map) == ["__probe_p_s1", "__probe_n_s1"]
+    for pid in plain_encoded.probe_cluster_map:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in pid

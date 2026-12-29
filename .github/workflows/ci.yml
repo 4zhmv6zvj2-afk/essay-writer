@@ -292,6 +292,7 @@ jobs:
                 src/essay_writer/install/antigravity_plugin.py|\
                 src/camp_cite/styles/harvard_ctr/*|\
                 src/camp_cite/styles/apa7/*|\
+                src/camp_cite/styles/harvard_au/*|\
                 src/essay_writer/engine/ui_delete_archived.py|\
                 src/essay_writer/workspace/known_paths.py|\
                 src/essay_writer/workspace/vnext_projects.py|\

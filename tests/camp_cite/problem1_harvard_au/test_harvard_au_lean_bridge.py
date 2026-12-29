@@ -1,4 +1,4 @@
-"""Tests for the opt-in UNSW Australian Harvard Lean 4 wire bridge."""
+"""Tests for the UNSW Australian Harvard Lean 4 wire bridge."""
 
 from __future__ import annotations
 
@@ -85,7 +85,9 @@ def _requires_cli() -> pytest.MarkDecorator:
 def test_harvard_au_plugin_backend_default_and_validation() -> None:
     default_plugin = HarvardAuPlugin()
     assert default_plugin.metadata.style_id == "harvard_au"
-    assert default_plugin._backend == "python"
+    assert default_plugin._backend == "lean"
+    python_plugin = HarvardAuPlugin(backend="python")
+    assert python_plugin._backend == "python"
     lean_plugin = HarvardAuPlugin(backend="lean")
     assert lean_plugin._backend == "lean"
     with pytest.raises(ValueError, match="Unsupported HarvardAuPlugin backend"):
@@ -687,6 +689,18 @@ def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
         if str(cl.get("id", "")).startswith("__probe_")
     ]
     assert probe_ids == ["__probe_p_s1", "__probe_n_s1"]
+    colliding = encode_harvard_au_document_for_lean(
+        (card,),
+        (
+            CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+            CitationCluster("__probe_n_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+        ),
+    )
+    assert list(colliding.probe_cluster_map) == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    assert colliding.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
     for diag in encoded.diagnostics:
         for ch in ("\u202e", "\x00", "\n"):
             assert ch not in diag.source_id
