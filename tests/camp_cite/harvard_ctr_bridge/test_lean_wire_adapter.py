@@ -131,6 +131,60 @@ def test_sanitize_clean_text_nfc_and_forbidden_control_stripping() -> None:
         ("doi:10.5555/prefixed.in.url.", False, "https://doi.org/10.5555/prefixed.in.url"),
         ("  HTTPS://Example.org/path/page.  ", False, "https://Example.org/path/page"),
         ("http://example.org/a", False, "http://example.org/a"),
+        ("https://[::1]:8080/a", False, "https://[::1]:8080/a"),
+        ("https://127.0.0.1:8080/a", False, "https://127.0.0.1:8080/a"),
+        ("https://example.org/a@b", False, "https://example.org/a@b"),
+        ("https://doi.org/10.1000.123/abc", True, "https://doi.org/10.1000.123/abc"),
+        ("https://example.org/q?a=1<2>3", False, None),
+        ('https://example.org/a"b', False, None),
+        ("https://example.org/a{b}", False, None),
+        ("https://example.org/a^b", False, None),
+        ("https://example.org/a`b", False, None),
+        ("https://example.org/a|b", False, None),
+        ("https://example.org/a\\b", False, None),
+        ("https://example.org/a\nb", False, None),
+        ("https://example.org/a\u202eb", False, None),
+        ("https://example.org/a\x1b", False, None),
+        ("https://example.org/a\x9b", False, None),
+        ("https://example.org/a\u200cb", False, None),
+        ("https://example.org/a\u034fb", False, None),
+        ("https://example.org/a\U000e0080b", False, None),
+        ("https://example.org/a\u2800b", False, None),
+        ("https://example.org/a\u3164b", False, None),
+        ("https://-bad.example.org/a", False, None),
+        ("https://bad-.example.org/a", False, None),
+        ("https://user:pass@example.org/a", False, None),
+        ("https://example.org:99999/a", False, None),
+        ("https://example.org:0/a", False, None),
+        ("https://example.org:080/a", False, None),
+        ("https://example.org:/a", False, None),
+        ("https://example.org./a", False, None),
+        ("https://[fe80::1%eth0]/a", False, None),
+        ("https://example.org/..", False, None),
+        ("https://example.org/a/..", False, None),
+        ("https://example.org/a..", False, None),
+        ("https://example.org/.", False, None),
+        ("https://doi.org/10.1000/a<b>c", True, None),
+        ("10.1000/a<b>c", True, None),
+        ('10.1000/a"b', True, None),
+        ("10.1000/a{b}", True, None),
+        ("10.1000/a\\b", True, None),
+        ("https://doi.org/not-a-doi", True, None),
+        ("https://doi.org/10.1000/", True, None),
+        ("https://doi.org/10.12/bad", True, None),
+        ("doi:10.1000/foo?bar=1", True, None),
+        ("https://doi.org/10.1000/foo#bar", True, None),
+        ("doi:10.1000/foo?bar=1", False, None),
+        ("10.1000/a<b>c", False, None),
+        ("https://doi.org/10.1000/foo..", True, None),
+        ("https://doi.org/10.1000/../foo", True, None),
+        ("https://doi.org/10.1000./foo", True, None),
+        ("https://doi.org/10.1000//foo", True, None),
+        ("10.1000/foo\nb", True, None),
+        ("10.1000/foo\u202eb", True, None),
+        ("doi:\n10.1000/foo", True, None),
+        ("https://doi.org/10.1000/foo\x1b", True, None),
+        ("https://doi.org/10.1000/foo\x9b", True, None),
         ("javascript:alert(1)", False, None),
         ("ftp://files.example.org/doc.pdf", False, None),
         ("https://example.org/has space", False, None),
@@ -459,6 +513,193 @@ def test_wire_bounds_enforced_before_cli_invocation(
         plugin.plan_document(huge_cards, ())
     assert plan_exc.value.code == "INPUT_TOO_LARGE"
     assert cli_calls == 0
+
+    with pytest.raises(LeanWireBoundsError) as title_single_exc:
+        validate_wire_bounds({"records": [{"title": [{"kind": "plainWord", "text": "x" * 4097}]}]})
+    assert title_single_exc.value.code == "STRING_TOO_LONG"
+
+    with pytest.raises(LeanWireBoundsError) as title_sum_exc:
+        validate_wire_bounds(
+            {"records": [{"title": [{"kind": "plainWord", "text": "a" * 1000} for _ in range(5)]}]}
+        )
+    assert title_sum_exc.value.code == "STRING_TOO_LONG"
+
+    for key in ("originalTitle", "shortTitle"):
+        with pytest.raises(LeanWireBoundsError) as opt_title_exc:
+            validate_wire_bounds({"records": [{key: [{"kind": "plainWord", "text": "x" * 4097}]}]})
+        assert opt_title_exc.value.code == "STRING_TOO_LONG"
+
+    validate_wire_bounds({"records": [{"title": [{"kind": "plainWord", "text": "x" * 4096}]}]})
+
+    with pytest.raises(LeanWireBoundsError) as items_exc:
+        validate_wire_bounds(
+            {
+                "records": [],
+                "clusters": [{"id": f"c{i}", "items": [{"recordId": "r"}] * 900} for i in range(5)],
+            }
+        )
+    assert items_exc.value.code == "COLLECTION_TOO_LARGE"
+
+    validate_wire_bounds(
+        {
+            "records": [],
+            "clusters": [{"id": f"c{i}", "items": [{"recordId": "r"}] * 1024} for i in range(4)],
+        }
+    )
+
+
+@pytest.mark.parametrize("style_id", ["harvard_ctr", "apa7", "harvard_au"])
+def test_malformed_urls_and_dois_emit_diagnostics_without_crashing(style_id: str) -> None:
+    from camp_cite import generate
+    from camp_cite.coerce import mapping_to_source_card
+    from camp_cite.registry import get_style
+
+    plugin = get_style(style_id)
+    bad_urls = (
+        "https://example.org/q?a=1<2>3",
+        "https://example.org/a\nb",
+        "https://example.org/a\u202eb",
+        "https://example.org/a\x1b",
+        "https://example.org/a\x9b",
+        "https://-bad.example.org/a",
+        "https://user:pass@example.org/a",
+        "https://example.org:99999/a",
+        "https://example.org/..",
+    )
+    bad_dois = (
+        "https://doi.org/10.1000/a<b>c",
+        "10.1000/a<b>c",
+        '10.1000/a"b',
+        "10.1000/a{b}",
+        "10.1000/a\\b",
+        "https://doi.org/not-a-doi",
+        "https://doi.org/10.1000/",
+        "https://doi.org/10.12/bad",
+        "doi:10.1000/foo?bar=1",
+        "10.1000/foo\nb",
+        "https://doi.org/10.1000/foo\u202eb",
+    )
+    dict_prestripped_urls = {"https://example.org/a\u202eb", "https://example.org/a\x1b"}
+    dict_prestripped_dois = {"https://doi.org/10.1000/foo\u202eb"}
+
+    for idx, bad_url in enumerate(bad_urls):
+        card = SourceCard(
+            source_id=f"u{idx}",
+            source_type=SourceType.WEBPAGE,
+            title="Synthetic page",
+            authors=(Contributor(family="Smith", given="Alice"),),
+            published_date=PartialDate(year=2024),
+            url=bad_url,
+        )
+        plan = plugin.plan_document((card,), ())
+        assert any(d.code == "INVALID_URL" for d in plan.extra["lean_diagnostics"]), (
+            style_id,
+            bad_url,
+        )
+        res = generate((card,), style_id=style_id)
+        bib_text = " ".join(e.text for e in res.entries)
+        assert "example.org" not in bib_text, (style_id, bad_url, bib_text)
+        for ch in ("<", ">", "\u202e", "\x1b", "\x9b", "\n"):
+            assert ch not in bib_text
+
+        if bad_url not in dict_prestripped_urls:
+            raw_dict = {
+                "source_id": f"ud{idx}",
+                "source_type": "webpage",
+                "title": "Synthetic page",
+                "authors": [{"family": "Smith", "given": "Alice"}],
+                "year": 2024,
+                "url": bad_url,
+            }
+            coerced = mapping_to_source_card(raw_dict)
+            dict_plan = plugin.plan_document((coerced,), ())
+            assert any(d.code == "INVALID_URL" for d in dict_plan.extra["lean_diagnostics"]), (
+                style_id,
+                bad_url,
+            )
+            dict_res = generate((raw_dict,), style_id=style_id)
+            dict_bib = " ".join(e.text for e in dict_res.entries)
+            assert "example.org" not in dict_bib, (style_id, bad_url, dict_bib)
+
+    for idx, bad_doi in enumerate(bad_dois):
+        card = SourceCard(
+            source_id=f"d{idx}",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            title="Synthetic article",
+            container_title="Example Journal",
+            authors=(Contributor(family="Smith", given="Alice"),),
+            published_date=PartialDate(year=2024),
+            doi=bad_doi,
+        )
+        plan = plugin.plan_document((card,), ())
+        assert any(d.code == "INVALID_DOI" for d in plan.extra["lean_diagnostics"]), (
+            style_id,
+            bad_doi,
+        )
+        res = generate((card,), style_id=style_id)
+        bib_text = " ".join(e.text for e in res.entries)
+        assert "10.1000" not in bib_text and "doi.org" not in bib_text, (
+            style_id,
+            bad_doi,
+            bib_text,
+        )
+        for ch in ("<", ">", "\u202e", "\x1b", "\x9b", "\n"):
+            assert ch not in bib_text
+
+        if bad_doi not in dict_prestripped_dois:
+            raw_dict = {
+                "source_id": f"dd{idx}",
+                "source_type": "journal_article",
+                "title": "Synthetic article",
+                "container_title": "Example Journal",
+                "authors": [{"family": "Smith", "given": "Alice"}],
+                "year": 2024,
+                "doi": bad_doi,
+            }
+            coerced = mapping_to_source_card(raw_dict)
+            dict_plan = plugin.plan_document((coerced,), ())
+            assert any(d.code == "INVALID_DOI" for d in dict_plan.extra["lean_diagnostics"]), (
+                style_id,
+                bad_doi,
+            )
+            dict_res = generate((raw_dict,), style_id=style_id)
+            dict_bib = " ".join(e.text for e in dict_res.entries)
+            assert "10.1000" not in dict_bib and "doi.org" not in dict_bib, (
+                style_id,
+                bad_doi,
+                dict_bib,
+            )
+
+
+@pytest.mark.parametrize("style_id", ["harvard_ctr", "apa7", "harvard_au"])
+def test_static_ordering_with_given_name_preserves_order(style_id: str) -> None:
+    from camp_cite import generate
+    from camp_cite.styles.harvard_ctr._lean_fields import (
+        encode_contributor_for_lean,
+        join_initials_first_names,
+    )
+
+    static_author = Contributor(family="Zhang", given="Wei", static_ordering=True)
+    assert encode_contributor_for_lean(static_author) == {
+        "kind": "person",
+        "surname": "Zhang Wei",
+        "initials": "",
+        "role": "author",
+    }
+    assert join_initials_first_names((static_author,)) == "Zhang Wei"
+
+    card = SourceCard(
+        source_id="z1",
+        source_type=SourceType.BOOK,
+        authors=(static_author,),
+        published_date=PartialDate(year=2024),
+        title="Urban freight planning",
+        publisher="Example Press",
+    )
+    res = generate((card,), style_id=style_id)
+    bib_text = " ".join(e.text for e in res.entries)
+    assert "Zhang Wei" in bib_text, (style_id, bib_text)
+    assert "Zhang, W" not in bib_text, (style_id, bib_text)
 
 
 def test_single_subprocess_plan_render_and_zero_subprocess_subset(

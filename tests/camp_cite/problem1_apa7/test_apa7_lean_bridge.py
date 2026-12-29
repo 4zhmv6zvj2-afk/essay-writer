@@ -184,8 +184,31 @@ def test_doi_and_url_canonicalization_and_malformed_warnings() -> None:
     assert normalize_apa_doi_for_lean("http://doi.org:80/10.1038/x") == "https://doi.org/10.1038/x"
     assert normalize_apa_doi_for_lean("not-a-doi") is None
     assert normalize_apa_doi_for_lean("https://example.org/not-a-doi") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/a<b>c") is None
+    assert normalize_apa_doi_for_lean("10.1000/a<b>c") is None
+    assert normalize_apa_doi_for_lean('10.1000/a"b') is None
+    assert normalize_apa_doi_for_lean("10.1000/a{b}") is None
+    assert normalize_apa_doi_for_lean("10.1000/a\\b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/not-a-doi") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.12/bad") is None
+    assert normalize_apa_doi_for_lean("doi:10.1000/foo?bar=1") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\nb") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\u202eb") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\x1b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\x9b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo..") is None
     assert normalize_apa_url_for_lean("https://example.org/path.") == "https://example.org/path"
     assert normalize_apa_url_for_lean("https://user:pass@example.org") is None
+    assert normalize_apa_url_for_lean("https://-bad.example.org/path") is None
+    assert normalize_apa_url_for_lean("https://example.org:99999/path") is None
+    assert normalize_apa_url_for_lean("https://example.org/q?a=1<2>3") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\nb") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\u202eb") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\x1b") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\x9b") is None
+    assert normalize_apa_url_for_lean("https://example.org/..") is None
+    assert normalize_apa_url_for_lean("https://example.org/.") is None
     assert normalize_apa_url_for_lean("not-a-url") is None
 
     diags = []

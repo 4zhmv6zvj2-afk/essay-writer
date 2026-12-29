@@ -1398,11 +1398,8 @@ def test_unsw_roman_only_conference_paper_and_dateless_social_media_exempt(
 
 
 def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
-    import pytest
-
     from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
     from camp_cite.styles._parse_common import parse_natural_editors
-    from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
 
     # 1. Translator clause bounded & parse_natural_editors capped at MAX_CONTRIBUTOR_COUNT
     many_eds = ", ".join(f"A Person{i}" for i in range(MAX_CONTRIBUTOR_COUNT + 50))
@@ -1434,14 +1431,19 @@ def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
         for ch in ("\u202e", "\x07", "\u200f"):
             assert ch not in issue.message, issue.message
 
+    from camp_cite.registry import get_style
+
     card_angle_url = SourceCard(
         source_id="u1",
         source_type=SourceType.WEBPAGE,
         url="https://example.org/q?a=1<2>3",
         accessed_date=PartialDate(year=2024, month=5, day=1),
     )
-    with pytest.raises(LeanKernelUnavailableError, match="INVALID_URL"):
-        generate((card_angle_url,), style_id="harvard_au")
+    plan = get_style("harvard_au").plan_document((card_angle_url,), ())
+    assert any(d.code == "INVALID_URL" for d in plan.extra["lean_diagnostics"])
+    generated = generate((card_angle_url,), style_id="harvard_au")
+    rendered_text = " ".join(e.text for e in generated.entries)
+    assert "<" not in rendered_text and ">" not in rendered_text
 
 
 # ---------------------------------------------------------------------------
