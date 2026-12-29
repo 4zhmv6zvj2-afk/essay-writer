@@ -207,7 +207,7 @@ def _append_pre_wire_diagnostics(
     label = clean_field_text(card.source_id)
     if card.retracted:
         retraction_doi = clean_field_text(card.retraction_doi or "")
-        notice = f" (notice DOI: {retraction_doi})" if card.retraction_doi else ""
+        notice = f" (notice DOI: {retraction_doi})" if retraction_doi else ""
         diagnostics.append(
             CheckIssue(
                 code="RETRACTED_WORK",

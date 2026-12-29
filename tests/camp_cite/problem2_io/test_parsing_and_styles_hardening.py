@@ -1380,6 +1380,37 @@ def test_coerce_control_parity_aliases_initial_dedupe_and_trailing_dots() -> Non
         chk = check(TextDraftInput(body="See (Fletcher, 2024).", references=txt), style_id=style_id)
         assert not any(i.code == "double-punctuation" for i in chk.issues), (style_id, chk.issues)
 
+    from camp_cite.coerce import normalize_container_title
+
+    t0 = time.process_time()
+    assert normalize_container_title("." * 200_000 + "x.").endswith("x.")
+    assert normalize_container_title("." * 200_000) == ""
+    assert (time.process_time() - t0) < 0.5
+
+    raw_id_card = replace(
+        chapter,
+        doi="10.5555/ok\x9b\u202e\u034f",
+        url="https://example.org/doc\x9b\u202e\u034f",
+    )
+    projected = source_card_to_mapping(raw_id_card)
+    assert projected["doi"] == "10.5555/ok"
+    assert projected["url"] == "https://example.org/doc"
+
+    ctrl_only_ret = SourceCard(
+        source_id="R1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor("Patel", "R."),),
+        published_date=PartialDate(year=2024),
+        title="Study",
+        publisher="Press",
+        publisher_place="Sydney",
+        retracted=True,
+        retraction_doi="\x9b\u202e\u034f",
+    )
+    au_diags = get_style("harvard_au").plan_document((ctrl_only_ret,), ()).extra["lean_diagnostics"]
+    ret_diags = [d.message for d in au_diags if d.code == "RETRACTED_WORK"]
+    assert ret_diags and "(notice DOI:" not in ret_diags[0]
+
 
 def test_ctr_book_chapter_comma_after_editor_round_trip() -> None:
     harvard = get_style("harvard_ctr")

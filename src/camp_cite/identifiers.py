@@ -37,13 +37,15 @@ MAX_DOI_CHARS: Final[int] = 256
 _MAX_DOI_INPUT_CHARS: Final[int] = 2048
 _DOI_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org"})
 _DOI_LABEL = re.compile(r"\Adoi:\s*", re.IGNORECASE)
-_DOI_LABEL_ASCII_RE: Final[re.Pattern[str]] = re.compile(r"\Adoi: *+", re.IGNORECASE)
+_DOI_LABEL_ASCII_RE: Final[re.Pattern[str]] = re.compile(r"\Adoi: *+", re.IGNORECASE | re.ASCII)
 _DOI_PREFIX_STRICT_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https?://)?(?:dx\.)?doi\.org/(.+)\Z",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _DOI_CANON_HOST_RE: Final[re.Pattern[str]] = re.compile(r"\Ahttps?://(?:dx\.)?doi\.org/(.+)\Z")
-_HTTP_SCHEME_STRICT_RE: Final[re.Pattern[str]] = re.compile(r"\A(https?)://(.+)\Z", re.IGNORECASE)
+_HTTP_SCHEME_STRICT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(https?)://(.+)\Z", re.IGNORECASE | re.ASCII
+)
 _AUTH_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[/?#]")
 _DOI_REG_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4,}(?:\.[0-9]+)*\Z")
 _ILLEGAL_URL_ASCII: Final[frozenset[str]] = frozenset('<>"\\{}|^`')

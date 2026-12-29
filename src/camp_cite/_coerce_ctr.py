@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from typing import Any, TypedDict
+from typing import Any, Final, TypedDict
 
 from camp_cite.model import SourceCard
 from camp_cite.names import (
@@ -218,3 +218,58 @@ def extract_ctr_optional_fields(
         "description": values["description"],
         "in_text_only": is_truthy_fn(in_text_raw),
     }
+
+
+_TRAILING_ABBREV_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[\s(\[\"'“‘])(?:(?:[A-Za-z]\.){2,}|Ph\.D\.|et\s++al\.|etc\.|Inc\.|Ltd\.|Corp\.|Jr\.|Sr\.)$",
+    re.IGNORECASE,
+)
+
+
+def strip_trailing_redundant_dots(s: str) -> tuple[str, int]:
+    idx = len(s) - 1
+    dots = 0
+    while idx >= 0:
+        ch = s[idx]
+        if ch == ".":
+            dots += 1
+        elif not ch.isspace():
+            break
+        idx -= 1
+    return s[: idx + 1], dots
+
+
+def collapse_trailing_redundant_dots(text: str) -> str:
+    s = text.strip()
+    if not s or not s.endswith("."):
+        return s
+    head, dots = strip_trailing_redundant_dots(s)
+    return f"{head}." if dots >= 2 else s
+
+
+def normalize_container_title(text: str) -> str:
+    """Collapse trailing redundant dots on a container title while preserving abbreviations."""
+    s = text.strip()
+    if not s or not s.endswith("."):
+        return s
+    head, dots = strip_trailing_redundant_dots(s)
+    if dots < 2:
+        return s
+    collapsed = f"{head}."
+    return collapsed if _TRAILING_ABBREV_RE.search(collapsed) else head.rstrip()
+
+
+def apply_card_id_output_fields(
+    card: SourceCard,
+    out: dict[str, Any],
+    id_fields: tuple[str, ...],
+    sanitize_fn: Callable[..., str],
+) -> None:
+    """Copy identifier fields onto a mapping, sanitizing ``doi`` and ``url``."""
+    for attr in id_fields:
+        if val := getattr(card, attr).strip():
+            if attr in {"doi", "url"}:
+                if cleaned_id := sanitize_fn(val, max_len=240 if attr == "doi" else 500):
+                    out[attr] = cleaned_id
+            else:
+                out[attr] = val

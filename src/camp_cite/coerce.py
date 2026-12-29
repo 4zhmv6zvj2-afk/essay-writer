@@ -15,10 +15,17 @@ from dataclasses import replace
 from typing import Any, Final
 
 from camp_cite._coerce_ctr import (
+    apply_card_id_output_fields,
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
     split_author_string_parts,
     strip_author_editor_role,
+)
+from camp_cite._coerce_ctr import (
+    collapse_trailing_redundant_dots as _collapse_trailing_redundant_dots,
+)
+from camp_cite._coerce_ctr import (
+    normalize_container_title as normalize_container_title,
 )
 from camp_cite.model import (
     Contributor,
@@ -46,11 +53,6 @@ _CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
 _WHITESPACE_RUN_RE: Final[re.Pattern[str]] = re.compile(r"[\t\r\n \xa0]++")
 _INITIAL_DOT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![^\s.\-])([^\W\d_])\.(?=[\s.\-]|[^\W\d_]|$)"
-)
-_TRAILING_REDUNDANT_DOTS_RE: Final[re.Pattern[str]] = re.compile(r"\s*+(?:\.\s*+){2,}$")
-_TRAILING_ABBREV_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[\s(\[\"'“‘])(?:(?:[A-Za-z]\.){2,}|Ph\.D\.|et\s++al\.|etc\.|Inc\.|Ltd\.|Corp\.|Jr\.|Sr\.)$",
-    re.IGNORECASE,
 )
 MAX_FREE_TEXT_LEN: Final[int] = 1000
 MAX_DESCRIPTOR_COUNT: Final[int] = 8
@@ -283,20 +285,6 @@ def clean_scalar(value: object) -> str:
     if isinstance(value, str):
         return value.strip()
     return ""
-
-
-def _collapse_trailing_redundant_dots(text: str) -> str:
-    s = text.strip()
-    return _TRAILING_REDUNDANT_DOTS_RE.sub(".", s) if (s and s.endswith(".")) else s
-
-
-def normalize_container_title(text: str) -> str:
-    """Collapse trailing redundant dots on a container title while preserving abbreviations."""
-    s = text.strip()
-    if not s or not s.endswith(".") or _TRAILING_REDUNDANT_DOTS_RE.search(s) is None:
-        return s
-    collapsed = _TRAILING_REDUNDANT_DOTS_RE.sub(".", s)
-    return collapsed if _TRAILING_ABBREV_RE.search(collapsed) else collapsed[:-1].rstrip()
 
 
 def _normalize_given_for_dedupe(given: str) -> str:
@@ -1052,9 +1040,7 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
 
     apply_extended_and_ctr_fields(card, out)
 
-    for attr in _CARD_ID_OUTPUT_FIELDS:
-        if val := getattr(card, attr).strip():
-            out[attr] = val
+    apply_card_id_output_fields(card, out, _CARD_ID_OUTPUT_FIELDS, sanitize_text_field)
     if card.retracted:
         out["retracted"] = True
     if card.retraction_doi and (
