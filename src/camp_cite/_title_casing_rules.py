@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
+from camp_cite._title_casing_structure import structural_phrase_indices
 from camp_cite._title_common_words import COMMON_ENGLISH_ACADEMIC_WORDS
 from camp_cite._title_lexicon import (
     EPONYM_PROPER_NOUNS,
@@ -426,6 +427,14 @@ def phrase_indices(
     """Return chunk indices protected by geographic, historical, eponym, or designator rules."""
     word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
     protected = _designator_word_indices(chunks, word_pos, split_affixes)
+    protected |= structural_phrase_indices(
+        chunks,
+        word_pos,
+        split_affixes,
+        is_common_word=is_common_english_academic_word,
+        hyphen_pairs=HYPHENATED_LETTER_DESIGNATOR_PAIRS,
+        all_caps=all_caps,
+    )
     if all_caps:
         return protected
     protected |= geographic_phrase_word_indices(chunks, split_affixes)

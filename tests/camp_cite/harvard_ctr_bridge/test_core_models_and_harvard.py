@@ -249,10 +249,10 @@ def test_casing_protects_acronyms_mixed_case_roman_and_parsed_reference() -> Non
         to_sentence_case("Economic Legacy of World War II and Henry VIII")
         == "Economic legacy of World War II and Henry VIII"
     )
-    # Negative-context guard: common nouns before Roman numerals are lowercased, Roman numerals stay uppercase
+    # Medical nouns before Roman numerals stay lowercase; numbered legal/document labels (Part IV) stay capitalized
     assert (
         to_sentence_case("Analysis of Type II Diabetes in Part IV Trials")
-        == "Analysis of type II diabetes in part IV trials"
+        == "Analysis of type II diabetes in Part IV trials"
     )
     assert (
         to_sentence_case("CLIMATE CHANGE AND NHS RESPONSE IN THE UK")
