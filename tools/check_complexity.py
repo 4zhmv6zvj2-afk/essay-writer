@@ -50,7 +50,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_convert_match.py", "match_item_to_references"): 65,
     ("src/camp_cite/_engine_generate.py", "generate"): 23,
     ("src/camp_cite/casing.py", "_is_protected_segment"): 22,
-    ("src/camp_cite/casing.py", "to_sentence_case"): 25,
     ("src/camp_cite/casing.py", "to_title_case"): 35,
     ("src/camp_cite/coerce.py", "contributor_from_mapping"): 46,
     ("src/camp_cite/coerce.py", "contributor_to_dict"): 49,

@@ -5,101 +5,32 @@ from __future__ import annotations
 import re
 
 import camp_cite._title_casing_rules as _title_rules
+from camp_cite._title_casing_patterns import (
+    has_vowel as _has_vowel,
+)
+from camp_cite._title_casing_patterns import (
+    is_dotted_initialism as _is_dotted_initialism,
+)
+from camp_cite._title_casing_patterns import (
+    quoted_word_indices as _quoted_word_indices,
+)
+from camp_cite._title_casing_structure import KNOWN_ACRONYMS as _KNOWN_ACRONYMS
 from camp_cite._title_casing_structure import MINOR_WORDS as _MINOR_WORDS
 from camp_cite._title_casing_structure import NON_SENTENCE_ABBREV_CORES as _SENTENCE_ABBREV_CORES
+from camp_cite._title_casing_structure import ROMAN_LEAD_WORDS as _ROMAN_LEAD_WORDS
 from camp_cite._title_casing_structure import ROMAN_UPPER as _ROMAN_UPPER
 from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
-from camp_cite._title_casing_structure import is_lowercase_non_content_token
+from camp_cite._title_casing_structure import (
+    is_lowercase_non_content_token,
+    protected_roman_phrase_word_indices,
+    single_letter_range_word_indices,
+)
 from camp_cite.model import FieldProvenance, TitleCasing
 
 _WORD_CHUNK = re.compile(r"(\s+)")
 _HYPHEN_SPLIT = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
 _MULTI_CHAR_ROMAN = frozenset(
     "II III IV VI VII VIII IX XI XII XIII XIV XV XVI XVII XVIII XIX XX".split()
-)
-_KNOWN_ACRONYMS = frozenset(
-    {
-        "ACM",
-        "ACS",
-        "AI",
-        "APA",
-        "APS",
-        "BBC",
-        "BMJ",
-        "CDC",
-        "DNA",
-        "EMBO",
-        "EU",
-        "FASEB",
-        "FDA",
-        "FEBS",
-        "GDP",
-        "HIV",
-        "ICT",
-        "IEEE",
-        "IMF",
-        "IPCC",
-        "IT",
-        "JAMA",
-        "JMLR",
-        "MLA",
-        "MRI",
-        "NASA",
-        "NATO",
-        "NEJM",
-        "NHS",
-        "NICE",
-        "NIH",
-        "OECD",
-        "ONS",
-        "PLOS",
-        "PNAS",
-        "RNA",
-        "SIAM",
-        "SPIE",
-        "SSRN",
-        "UK",
-        "UN",
-        "UNESCO",
-        "UNICEF",
-        "US",
-        "USA",
-        "WHO",
-        "WTO",
-    }
-)
-_ROMAN_PROPER_NAMES = frozenset(
-    {
-        "charles",
-        "edward",
-        "elizabeth",
-        "george",
-        "henry",
-        "james",
-        "king",
-        "louis",
-        "paul",
-        "pope",
-        "queen",
-        "richard",
-        "william",
-    }
-)
-_ROMAN_LEAD_WORDS = _ROMAN_PROPER_NAMES | frozenset(
-    {
-        "war",
-        "part",
-        "type",
-        "stage",
-        "phase",
-        "grade",
-        "class",
-        "chapter",
-        "section",
-        "volume",
-        "vol",
-        "world",
-    }
 )
 _OPENING_QUOTES = frozenset({'"', "\u201c", "'", "\u2018"})
 _RANGE_DASHES = frozenset({"-", "\u2010", "\u2011", "\u2013", "\u2014"})
@@ -111,30 +42,9 @@ def _is_single_upper_letter(core: str) -> bool:
     return len(core) == 1 and core.isalpha() and core.isupper()
 
 
-def _single_letter_range_word_indices(chunks: list[str]) -> set[int]:
-    """Identify word chunk indices of single-letter ranges like ``A to Z``."""
-    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
-    protected: set[int] = set()
-    for pos_i in range(len(word_pos) - 2):
-        idx1, idx2, idx3 = word_pos[pos_i], word_pos[pos_i + 1], word_pos[pos_i + 2]
-        _l1, c1, t1 = _split_affixes(chunks[idx1])
-        _l2, c2, t2 = _split_affixes(chunks[idx2])
-        _l3, c3, _t3 = _split_affixes(chunks[idx3])
-        if (
-            not t1
-            and not t2
-            and _is_single_upper_letter(c1)
-            and c2.casefold() == "to"
-            and _is_single_upper_letter(c3)
-        ):
-            protected.add(idx1)
-            protected.add(idx3)
-    return protected
-
-
-def _dash_letter_range_sub_indices(subparts: list[str]) -> set[int]:
+def _dash_letter_range_sub_indices(subparts: list[str], *, all_caps: bool = False) -> set[int]:
     """Identify hyphen/dash-split subpart indices of single-letter ranges like ``A-Z`` or ``A–Z``."""
-    protected = _title_rules.letter_hyphen_sub_indices(subparts, _split_affixes)
+    protected = _title_rules.letter_hyphen_sub_indices(subparts, _split_affixes, all_caps=all_caps)
     for si in range(len(subparts) - 2):
         if subparts[si + 1] not in _RANGE_DASHES:
             continue
@@ -157,6 +67,7 @@ def _is_already_sentence_case(
     if all_caps:
         return False
     word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    quoted_indices = _quoted_word_indices(chunks, word_pos, _split_affixes)
     lower_content = 0
     cap_next = True
     prev_core = ""
@@ -167,7 +78,7 @@ def _is_already_sentence_case(
         next_core = (
             _split_affixes(chunks[word_pos[pos_i + 1]])[1] if pos_i + 1 < len(word_pos) else ""
         )
-        if not cap_next and idx not in protected_indices:
+        if not cap_next and idx not in protected_indices and idx not in quoted_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
             first_sub = subparts[0] if subparts else chunk
@@ -196,39 +107,6 @@ def _is_already_sentence_case(
             chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
         )
     return lower_content >= 1
-
-
-def _is_roman_token(token: str) -> bool:
-    _lead, core, _trail = _split_affixes(token)
-    return bool(core) and _ROMAN_UPPER.fullmatch(core) is not None
-
-
-def _protected_phrase_word_indices(chunks: list[str]) -> set[int]:
-    """Identify word chunk indices belonging to proper Roman phrases (e.g. 'World War II', 'Henry VIII')."""
-    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
-    protected: set[int] = set()
-    for pos_i, chunk_idx in enumerate(word_pos):
-        if not _is_roman_token(chunks[chunk_idx]):
-            continue
-        if pos_i >= 1:
-            prev_idx = word_pos[pos_i - 1]
-            _l, prev_core, _t = _split_affixes(chunks[prev_idx])
-            if prev_core and prev_core[0].isupper():
-                prev_low = prev_core.casefold()
-                if prev_low in _ROMAN_PROPER_NAMES:
-                    protected.add(prev_idx)
-                    if pos_i >= 2 and prev_low == "paul":
-                        prev2_idx = word_pos[pos_i - 2]
-                        _l2, prev2_core, _t2 = _split_affixes(chunks[prev2_idx])
-                        if prev2_core.casefold() == "john":
-                            protected.add(prev2_idx)
-                elif prev_low == "war" and pos_i >= 2:
-                    prev2_idx = word_pos[pos_i - 2]
-                    _l2, prev2_core, _t2 = _split_affixes(chunks[prev2_idx])
-                    if prev2_core.casefold() == "world" and prev2_core[0].isupper():
-                        protected.add(prev2_idx)
-                        protected.add(prev_idx)
-    return protected
 
 
 def _split_affixes(token: str) -> tuple[str, str, str]:
@@ -260,13 +138,13 @@ def _is_protected_segment(
             return True
         if prev_core.casefold() in _ROMAN_LEAD_WORDS:
             return True
+    if _is_dotted_initialism(core, all_caps_input=all_caps_input):
+        return True
     letters = [ch for ch in core if ch.isalpha()]
     if len(letters) >= 2 and all(ch.isupper() for ch in letters):
-        if not all_caps_input:
+        if not all_caps_input or core in _KNOWN_ACRONYMS:
             return True
-        if core in _KNOWN_ACRONYMS:
-            return True
-        if len(letters) >= 3 and not any(ch in "AEIOUY" for ch in letters):
+        if len(letters) >= 3 and not _has_vowel(letters):
             return True
     return False
 
@@ -278,7 +156,7 @@ def _capitalize_segment(core: str) -> str:
 
 
 def _is_all_caps_title(title: str) -> bool:
-    words = [w for w in re.findall(r"[A-Za-z]+", title) if len(w) >= 2]
+    words = [w for w in re.findall(r"[^\W\d_]+", title) if len(w) >= 2]
     return len(words) >= 3 and all(w.isupper() for w in words)
 
 
@@ -364,6 +242,60 @@ def _ends_sentence_clause(
     return False
 
 
+def _render_sentence_chunk(
+    chunk: str,
+    *,
+    cap_next: bool,
+    after_colon: bool,
+    prev_core: str,
+    all_caps: bool,
+    already_sentence: bool,
+    capitalize_after_colon: bool,
+) -> str:
+    subparts = _HYPHEN_SPLIT.split(chunk)
+    dash_protected = _dash_letter_range_sub_indices(subparts, all_caps=all_caps)
+    rebuilt: list[str] = []
+    seg_cap = cap_next
+    local_prev = prev_core
+    for si, sub in enumerate(subparts):
+        if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
+            rebuilt.append(sub)
+            if sub == "\u2014":
+                seg_cap = True
+            continue
+        lead_s, core_now, _t = _split_affixes(sub)
+        if si in dash_protected:
+            rebuilt.append(sub)
+        else:
+            if (
+                si == 0
+                and not already_sentence
+                and not (after_colon and not capitalize_after_colon)
+                and any(ch in _OPENING_QUOTES for ch in lead_s)
+                and (all_caps or (bool(core_now) and core_now[0].isupper()))
+            ):
+                seg_cap = True
+            preserve_caps = already_sentence and not (
+                si == 0
+                and after_colon
+                and not capitalize_after_colon
+                and _title_rules.is_common_english_academic_word(core_now)
+            )
+            rebuilt.append(
+                _transform_segment_sentence(
+                    sub,
+                    capitalize=seg_cap,
+                    prev_core=local_prev,
+                    all_caps_input=all_caps,
+                    preserve_internal_caps=preserve_caps,
+                )
+            )
+        if core_now:
+            local_prev = core_now
+            seg_cap = False
+    return "".join(rebuilt)
+
+
 def to_sentence_case(
     title: str,
     *,
@@ -380,12 +312,12 @@ def to_sentence_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
-    range_protected = _single_letter_range_word_indices(chunks)
+    range_protected = single_letter_range_word_indices(chunks, _split_affixes)
     phrase_protected = (
         range_protected | _title_rules.phrase_indices(chunks, _split_affixes, all_caps=True)
         if all_caps
         else (
-            _protected_phrase_word_indices(chunks)
+            protected_roman_phrase_word_indices(chunks, _split_affixes)
             | _title_rules.phrase_indices(chunks, _split_affixes)
             | range_protected
         )
@@ -399,6 +331,7 @@ def to_sentence_case(
     out: list[str] = []
     cap_next = True
     after_colon = False
+    seen_prose = False
     prev_core = ""
 
     for idx, chunk in enumerate(chunks):
@@ -407,55 +340,23 @@ def to_sentence_case(
             continue
         if idx in phrase_protected:
             out.append(chunk)
-            _l, word_core, trail = _split_affixes(chunk)
-            if word_core:
-                prev_core = word_core
-            cap_next = _ends_sentence_clause(
-                chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
+        else:
+            out.append(
+                _render_sentence_chunk(
+                    chunk,
+                    cap_next=cap_next,
+                    after_colon=after_colon and seen_prose,
+                    prev_core=prev_core,
+                    all_caps=all_caps,
+                    already_sentence=already_sentence,
+                    capitalize_after_colon=capitalize_after_colon,
+                )
             )
-            after_colon = bool(trail) and ":" in trail
-            continue
-        subparts = _HYPHEN_SPLIT.split(chunk)
-        dash_protected = _dash_letter_range_sub_indices(subparts)
-        rebuilt: list[str] = []
-        seg_cap = cap_next
-        local_prev = prev_core
-        for si, sub in enumerate(subparts):
-            if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
-                rebuilt.append(sub)
-                if sub == "\u2014":
-                    seg_cap = True
-                continue
-            lead_s, core_now, _t = _split_affixes(sub)
-            if si in dash_protected:
-                rebuilt.append(sub)
-                if core_now:
-                    local_prev = core_now
-                    seg_cap = False
-                continue
-            if (
-                si == 0
-                and not already_sentence
-                and not (after_colon and not capitalize_after_colon)
-                and any(ch in _OPENING_QUOTES for ch in lead_s)
-            ):
-                seg_cap = True
-            transformed = _transform_segment_sentence(
-                sub,
-                capitalize=seg_cap,
-                prev_core=local_prev,
-                all_caps_input=all_caps,
-                preserve_internal_caps=already_sentence,
-            )
-            rebuilt.append(transformed)
-            if core_now:
-                local_prev = core_now
-                seg_cap = False
-        rendered = "".join(rebuilt)
-        out.append(rendered)
         _l, word_core, trail = _split_affixes(chunk)
         if word_core:
             prev_core = word_core
+            if any(ch.islower() for ch in word_core):
+                seen_prose = True
         cap_next = _ends_sentence_clause(
             chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
         )
@@ -479,7 +380,7 @@ def to_title_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
-    range_protected = _single_letter_range_word_indices(chunks)
+    range_protected = single_letter_range_word_indices(chunks, _split_affixes)
     word_indices = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
     if not word_indices:
         return title
