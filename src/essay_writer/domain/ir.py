@@ -13,12 +13,14 @@ from typing import Any
 
 import essay_writer.domain.ir_primitives as _p
 from essay_writer.domain.ir_primitives import DEFAULT_REFERENCING_STYLE as DEFAULT_REFERENCING_STYLE
+from essay_writer.domain.ir_primitives import DEFAULT_TITLE_CASING as DEFAULT_TITLE_CASING
 from essay_writer.domain.ir_primitives import MAX_CHART_ROWS as MAX_CHART_ROWS
 from essay_writer.domain.ir_primitives import MAX_CHART_SERIES as MAX_CHART_SERIES
 from essay_writer.domain.ir_primitives import MAX_CHART_TEXT_CHARS as MAX_CHART_TEXT_CHARS
 from essay_writer.domain.ir_primitives import MAX_CHARTS_PER_DOC as MAX_CHARTS_PER_DOC
 from essay_writer.domain.ir_primitives import SCHEMA_VERSION as SCHEMA_VERSION
 from essay_writer.domain.ir_primitives import SOURCE_ID_RE as SOURCE_ID_RE
+from essay_writer.domain.ir_primitives import VALID_TITLE_CASINGS as VALID_TITLE_CASINGS
 from essay_writer.domain.ir_primitives import ChartType as ChartType
 from essay_writer.domain.ir_primitives import GateGroup as GateGroup
 from essay_writer.domain.ir_primitives import GateSeverity as GateSeverity
@@ -29,6 +31,7 @@ from essay_writer.domain.ir_primitives import RhetoricalMove as RhetoricalMove
 from essay_writer.domain.ir_primitives import SeedKind as SeedKind
 from essay_writer.domain.ir_primitives import SentenceOrigin as SentenceOrigin
 from essay_writer.domain.ir_primitives import TicketStatus as TicketStatus
+from essay_writer.domain.ir_primitives import TitleCasing as TitleCasing
 from essay_writer.domain.ir_primitives import VisualKind as VisualKind
 from essay_writer.domain.ir_primitives import VoiceMode as VoiceMode
 from essay_writer.domain.ir_primitives import WordBand as WordBand
@@ -37,6 +40,9 @@ from essay_writer.domain.ir_primitives import content_sha256 as content_sha256
 from essay_writer.domain.ir_primitives import is_valid_source_id as is_valid_source_id
 from essay_writer.domain.ir_primitives import (
     normalize_referencing_style as normalize_referencing_style,
+)
+from essay_writer.domain.ir_primitives import (
+    normalize_title_casing as normalize_title_casing,
 )
 from essay_writer.domain.ir_primitives import parse_chart_numeric_cell as parse_chart_numeric_cell
 
@@ -378,6 +384,7 @@ class EvidenceRecord(_p.IRModel):
     conference_location: str = ""
     conference_date: str = ""
     other_contributors: tuple[tuple[str, str], ...] = ()
+    title_casing: _p.TitleCasing = _p.DEFAULT_TITLE_CASING
 
     def __post_init__(self) -> None:
         _p.require_source_id(self.source_id, "source_id")
@@ -471,6 +478,7 @@ class EvidenceRecord(_p.IRModel):
         object.__setattr__(self, "translators", translators)
         object.__setattr__(self, "descriptors", descriptors)
         object.__setattr__(self, "other_contributors", tuple(other_pairs))
+        object.__setattr__(self, "title_casing", _p.normalize_title_casing(self.title_casing))
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -500,70 +508,50 @@ class EvidenceRecord(_p.IRModel):
             payload["editors"] = list(self.editors)
         if self.translators:
             payload["translators"] = list(self.translators)
-        if self.published_date:
-            payload["published_date"] = self.published_date
-        if self.article_number:
-            payload["article_number"] = self.article_number
-        if self.subtitle:
-            payload["subtitle"] = self.subtitle
-        if self.container_title_short:
-            payload["container_title_short"] = self.container_title_short
-        if self.institution:
-            payload["institution"] = self.institution
-        if self.genre:
-            payload["genre"] = self.genre
-        if self.report_number:
-            payload["report_number"] = self.report_number
-        if self.organisation_abbreviation:
-            payload["organisation_abbreviation"] = self.organisation_abbreviation
+        _p.populate_optional_str_fields(
+            self,
+            payload,
+            (
+                "published_date",
+                "article_number",
+                "subtitle",
+                "container_title_short",
+                "institution",
+                "genre",
+                "report_number",
+                "organisation_abbreviation",
+                "isbn",
+                "issn",
+                "pmid",
+                "arxiv_id",
+                "version",
+                "archive",
+                "original_date",
+                "original_title",
+                "short_title",
+                "handle",
+                "translated_title",
+                "summary_localized",
+                "part_label",
+                "jurisdiction",
+                "legal_citation",
+                "court",
+                "archive_id",
+                "conference_name",
+                "conference_location",
+                "conference_date",
+            ),
+        )
         if self.is_dynamic_web:
             payload["is_dynamic_web"] = True
-        if self.isbn:
-            payload["isbn"] = self.isbn
-        if self.issn:
-            payload["issn"] = self.issn
-        if self.pmid:
-            payload["pmid"] = self.pmid
-        if self.arxiv_id:
-            payload["arxiv_id"] = self.arxiv_id
-        if self.version:
-            payload["version"] = self.version
-        if self.archive:
-            payload["archive"] = self.archive
-        if self.original_date:
-            payload["original_date"] = self.original_date
-        if self.original_title:
-            payload["original_title"] = self.original_title
-        if self.short_title:
-            payload["short_title"] = self.short_title
-        if self.handle:
-            payload["handle"] = self.handle
         if self.descriptors:
             payload["descriptors"] = list(self.descriptors)
-        if self.translated_title:
-            payload["translated_title"] = self.translated_title
-        if self.summary_localized:
-            payload["summary_localized"] = self.summary_localized
-        if self.part_label:
-            payload["part_label"] = self.part_label
-        if self.jurisdiction:
-            payload["jurisdiction"] = self.jurisdiction
-        if self.legal_citation:
-            payload["legal_citation"] = self.legal_citation
-        if self.court:
-            payload["court"] = self.court
-        if self.archive_id:
-            payload["archive_id"] = self.archive_id
-        if self.conference_name:
-            payload["conference_name"] = self.conference_name
-        if self.conference_location:
-            payload["conference_location"] = self.conference_location
-        if self.conference_date:
-            payload["conference_date"] = self.conference_date
         if self.other_contributors:
             payload["other_contributors"] = [
                 {"name": name, "role": role} for name, role in self.other_contributors
             ]
+        if self.title_casing != _p.DEFAULT_TITLE_CASING:
+            payload["title_casing"] = self.title_casing
         return payload
 
     @classmethod
@@ -637,6 +625,7 @@ class EvidenceRecord(_p.IRModel):
             conference_location=_opt_str("conference_location"),
             conference_date=_opt_str("conference_date"),
             other_contributors=_opt_tuple("other_contributors"),
+            title_casing=m.get("title_casing", _p.DEFAULT_TITLE_CASING),
         )
 
 

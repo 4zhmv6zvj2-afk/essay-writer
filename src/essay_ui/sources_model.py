@@ -34,6 +34,15 @@ from essay_ui._model_helpers import (
     has_float_value as _has_any_float,
 )
 from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
+from essay_ui._sources_card_codec import (
+    coerce_title_casing as _coerce_title_casing,
+)
+from essay_ui._sources_card_codec import (
+    parse_source_card_fields as _parse_source_card_fields,
+)
+from essay_ui._sources_card_codec import (
+    title_casing_advisories_for as _title_casing_advisories_for,
+)
 from essay_ui.activity_model import ActivityViewPayload
 from essay_ui.activity_text import (
     has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
@@ -250,6 +259,8 @@ class SourceCardView:
     summary_localized: str = ""
     pdf_page_index_map: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     pdf_total_pages: int | None = None
+    title_casing: str = "raw"
+    title_casing_advisories: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -379,60 +390,21 @@ class SourcesViewPayload:
         )
         can_trash = bool(raw.get("can_trash_archived", False)) and bool(trash_scope and trash_sha)
         raw_sources = _as_seq(raw.get("sources"))
-        sources_out: list[SourceCardView] = []
-        for item in raw_sources:
-            m = _as_mapping(item)
-            if m is None:
-                continue
-            sid = _str(m.get("source_id")).strip()
-            if not sid:
-                continue
-            raw_status = _str(m.get("status"), "unused")
-            status: SourceStatus
-            if raw_status == "cited":
-                status = "cited"
-            elif raw_status == "planned":
-                status = "planned"
-            else:
-                status = "unused"
-            is_retracted = bool(m.get("retracted", False))
-            is_missing = bool(m.get("missing_pdf", False))
-            raw_total = (
-                None if (is_retracted or is_missing) else _coerce_pos_int(m.get("pdf_total_pages"))
-            )
-            raw_page_map = (
-                MappingProxyType({})
-                if (is_retracted or is_missing)
-                else _coerce_pdf_page_index_map(
-                    m.get("pdf_page_index_map"),
-                    total_pages=raw_total,
+        empty_page_map: Mapping[str, int] = MappingProxyType({})
+        sources_out = tuple(
+            SourceCardView(**parsed)
+            for item in raw_sources
+            if (
+                parsed := _parse_source_card_fields(
+                    item,
+                    coerce_pos_int=_coerce_pos_int,
+                    coerce_page_map=_coerce_pdf_page_index_map,
+                    validate_pdf_uri=_validate_pdf_file_uri,
+                    empty_page_map=empty_page_map,
                 )
             )
-            sources_out.append(
-                SourceCardView(
-                    source_id=sid,
-                    status=status,
-                    retracted=is_retracted,
-                    missing_pdf=is_missing,
-                    pdf_file_uri=_validate_pdf_file_uri(m.get("pdf_file_uri")),
-                    title=_str(m.get("title")).strip(),
-                    authors=_str_tuple(m.get("authors")),
-                    year=_str(m.get("year")).strip(),
-                    short_citation=_str(m.get("short_citation")).strip(),
-                    doi=_opt_str(m.get("doi")),
-                    journal=_opt_str(m.get("journal")),
-                    locator=_str(m.get("locator")).strip(),
-                    formatted_reference=_str(m.get("formatted_reference")).strip(),
-                    key_findings=_str_tuple(m.get("key_findings")),
-                    planned_claims=(),
-                    draft_sections=(),
-                    review_notes=(),
-                    quotes=_str_tuple(m.get("quotes")),
-                    printed_pages=_str_tuple(m.get("printed_pages")),
-                    pdf_page_index_map=raw_page_map,
-                    pdf_total_pages=raw_total,
-                )
-            )
+            is not None
+        )
         return cls(
             schema_version=_coerce_nonneg_int(raw.get("schema_version"))
             or SOURCES_VIEW_SCHEMA_VERSION,
@@ -448,7 +420,7 @@ class SourcesViewPayload:
             review_is_current=bool(raw.get("review_is_current", False)),
             projects=projects,
             counts=counts,
-            sources=tuple(sources_out),
+            sources=sources_out,
             empty_reason=_opt_str(raw.get("empty_reason")),
             manuscript_revision=_coerce_nonneg_int(raw.get("manuscript_revision")),
             manuscript_sha_short=_short_hex_sha(raw.get("manuscript_sha_short")),
@@ -1068,6 +1040,7 @@ def build_sources_view(
     trash_scope: str = "",
     trash_state_sha256: str = "",
     ai_use_declaration: Mapping[str, Any] | None = None,
+    title_casing_advisories_by_id: Mapping[str, Sequence[str]] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1226,6 +1199,10 @@ def build_sources_view(
                 else "",
                 pdf_page_index_map=pdf_page_index_map,
                 pdf_total_pages=pdf_total_pages,
+                title_casing=_coerce_title_casing(rec.get("title_casing")),
+                title_casing_advisories=_title_casing_advisories_for(
+                    title_casing_advisories_by_id, sid
+                ),
             )
         )
 

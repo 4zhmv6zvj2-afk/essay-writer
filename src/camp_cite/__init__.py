@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from camp_cite._title_casing_advisory import title_casing_advisories
 from camp_cite.casing import format_title, to_sentence_case, to_title_case
 from camp_cite.coerce import (
     mapping_to_source_card,
@@ -62,6 +63,7 @@ from camp_cite.model import (
     StyledText,
     StyleMetadata,
     TextRun,
+    TitleCasing,
 )
 from camp_cite.pages import format_locator, page_value_kind, parse_locator, validate_locator
 from camp_cite.registry import (
@@ -109,6 +111,7 @@ __all__ = [
     "StyledText",
     "TextDraftInput",
     "TextRun",
+    "TitleCasing",
     "canonical_doi",
     "canonical_url",
     "check",
@@ -133,6 +136,7 @@ __all__ = [
     "register_style",
     "resolve_style_alias",
     "source_card_to_mapping",
+    "title_casing_advisories",
     "to_sentence_case",
     "to_title_case",
     "unregister_style",

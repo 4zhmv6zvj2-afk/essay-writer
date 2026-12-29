@@ -97,6 +97,7 @@ MUTATING_ESSAY_ID_ACTIONS: Final[frozenset[ToolActionKey]] = frozenset(
         ("essay_ui_writing_sheet", "skip"),
         ("essay_ui_draft_edit_sentence", None),
         ("essay_ui_draft_save_section", None),
+        ("essay_ui_source_set_title_casing", None),
         ("essay_review", "record_verdict"),
     }
 )
@@ -143,6 +144,7 @@ _UI_SEQUENCE_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
         "essay_ui_writing_sheet",
         "essay_ui_draft_edit_sentence",
         "essay_ui_draft_save_section",
+        "essay_ui_source_set_title_casing",
     }
 )
 
@@ -343,6 +345,10 @@ def _dummy_args_for(
             "section_id": "sec-1",
             "expected_ir_sha256": ir_sha256,
             "markdown": "Edited section.",
+        },
+        ("essay_ui_source_set_title_casing", None): {
+            "source_id": "S1",
+            "title_casing": "sentence",
         },
         ("essay_review", "record_verdict"): {"passed": True, "ir_sha256": ir_sha256},
     }

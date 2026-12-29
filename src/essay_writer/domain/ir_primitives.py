@@ -9,12 +9,13 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final, Literal, get_args
+from typing import Any, Final, Literal, cast, get_args
 
 SCHEMA_VERSION: Final[int] = 2
 
 Genre = Literal["essay", "report", "reflective_diary"]
 ReferencingStyle = Literal["harvard_ctr", "apa7", "harvard_au"]
+TitleCasing = Literal["raw", "sentence", "title"]
 VoiceMode = Literal["student_samples", "writing_sheet", "combined", "esl_plain", "standard"]
 RhetoricalMove = Literal[
     "argument",
@@ -42,6 +43,8 @@ TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
 VALID_GENRES: Final[frozenset[str]] = frozenset(get_args(Genre))
 VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset(get_args(ReferencingStyle))
 DEFAULT_REFERENCING_STYLE: Final[ReferencingStyle] = "harvard_ctr"
+VALID_TITLE_CASINGS: Final[frozenset[str]] = frozenset(get_args(TitleCasing))
+DEFAULT_TITLE_CASING: Final[TitleCasing] = "raw"
 _STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),./]+")
 _REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
     "harvard": "harvard_ctr",
@@ -151,6 +154,28 @@ def normalize_referencing_style(value: object) -> ReferencingStyle:
             f"referencing_style must be one of {sorted(VALID_REFERENCING_STYLES)}, got {text!r}"
         )
     return resolved
+
+
+def normalize_title_casing(value: object, name: str = "title_casing") -> TitleCasing:
+    """Validate and normalize ``title_casing`` to ``raw``, ``sentence``, or ``title``."""
+    if value is None:
+        return DEFAULT_TITLE_CASING
+    text = require_str(value, name, allow_empty=True).strip()
+    if not text:
+        return DEFAULT_TITLE_CASING
+    if text not in VALID_TITLE_CASINGS:
+        raise ValueError(f"{name} must be one of {sorted(VALID_TITLE_CASINGS)}, got {text!r}")
+    return cast(TitleCasing, text)
+
+
+def populate_optional_str_fields(
+    obj: object, payload: dict[str, Any], fields: Sequence[str]
+) -> None:
+    """Copy non-empty string attributes listed in ``fields`` into ``payload``."""
+    for field_name in fields:
+        val = getattr(obj, field_name)
+        if val:
+            payload[field_name] = val
 
 
 def unwrap_json(value: Any) -> Any:

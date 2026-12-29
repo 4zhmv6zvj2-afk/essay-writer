@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import essay_writer.store.sequence_codecs as _codecs
@@ -18,6 +19,7 @@ from essay_writer.domain.ir import (
     EvidenceCatalog,
     EvidenceRecord,
     StylometricProfile,
+    normalize_title_casing,
 )
 from essay_writer.domain.stylometry_clarity import refresh_legacy_standard_profile
 from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
@@ -203,6 +205,66 @@ class SequenceArtifactsMixin(_ops.StoreSessionBase):
 
     def load_evidence(self) -> EvidenceCatalog | None:
         return self._load_singleton("evidence_catalogs", EvidenceCatalog.from_dict)
+
+    def set_evidence_title_casing(
+        self,
+        source_id: str,
+        title_casing: str,
+        *,
+        actor: str = "student",
+    ) -> EvidenceCatalog:
+        """Atomically update one source's ``title_casing`` without altering any other field."""
+        norm_casing = normalize_title_casing(title_casing)
+        now = _codecs.utc_now_iso()
+        pruned_tx_ids: list[str] = []
+        try:
+            with self._write_tx() as conn:
+                _ops.refuse_archived_in_tx(conn, self._db_path)
+                ev_row = conn.execute(_ops.SINGLETON_PAYLOAD_SQL["evidence_catalogs"]).fetchone()
+                if ev_row is None:
+                    raise KeyError(source_id)
+                catalog = EvidenceCatalog.from_dict(json.loads(ev_row[0]))
+                existing = catalog.get(source_id)
+                if existing is None:
+                    raise KeyError(source_id)
+                if existing.title_casing == norm_casing:
+                    conn.execute("ROLLBACK")
+                    return catalog
+                updated_records = tuple(
+                    replace(rec, title_casing=norm_casing) if rec.source_id == source_id else rec
+                    for rec in catalog.records
+                )
+                updated_catalog = EvidenceCatalog(records=updated_records)
+                digest = updated_catalog.catalog_sha256
+                conn.execute(
+                    "INSERT OR REPLACE INTO evidence_catalogs "
+                    "(id, catalog_sha256, payload_json, updated_at) VALUES (1, ?, ?, ?)",
+                    (digest, updated_catalog.canonical_json(), now),
+                )
+                pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
+                _ops.sync_latest_manuscript_binding(
+                    conn, evidence_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids
+                )
+                self._insert_provenance(
+                    conn,
+                    event_type="evidence_saved",
+                    actor=actor,
+                    summary=f"Set title casing for {source_id} to {norm_casing}",
+                    details={
+                        "source_id": source_id,
+                        "title_casing": norm_casing,
+                        "catalog_sha256": digest,
+                    },
+                    created_at=now,
+                )
+        except PermissionError as exc:
+            if "archived" in str(exc).lower():
+                raise _codecs.ArchivedSequenceError(
+                    str(exc), code="version-archived-readonly"
+                ) from exc
+            raise
+        _ops.clear_pruned_fallbacks(pruned_tx_ids)
+        return updated_catalog
 
     def append_evidence_record(
         self,

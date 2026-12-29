@@ -9,6 +9,8 @@ from typing import Any
 from essay_ui import EssayProjectOption
 from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.ir import (
+    DEFAULT_TITLE_CASING,
+    VALID_TITLE_CASINGS,
     AssignmentContract,
     ClaimGraph,
     EvidenceCatalog,
@@ -56,6 +58,17 @@ def scrub_string_map(
     }
 
 
+def scrub_title_casing_advisories_map(
+    mapping: Mapping[str, Sequence[str]],
+) -> dict[str, tuple[str, ...]]:
+    """Scrub every title-casing advisory string and drop empty entries."""
+    out: dict[str, tuple[str, ...]] = {}
+    for source_id, items in mapping.items():
+        cleaned = tuple(text for item in _scrub_str_list(items) if (text := item.strip()))
+        out[source_id] = cleaned
+    return out
+
+
 def scrub_project_options(
     projects: Sequence[EssayProjectOption],
 ) -> tuple[EssayProjectOption, ...]:
@@ -95,6 +108,12 @@ def scrub_evidence_dict(evidence: EvidenceCatalog | None) -> dict[str, Any] | No
         item["printed_pages"] = _scrub_str_list(item.get("printed_pages"))
         item["key_findings"] = _scrub_str_list(item.get("key_findings"), allow_multiline_ws=True)
         item["quotes"] = _scrub_str_list(item.get("quotes"), allow_multiline_ws=True)
+        if "title_casing" in item:
+            raw_casing = item["title_casing"]
+            cleaned_casing = raw_casing.strip() if isinstance(raw_casing, str) else ""
+            item["title_casing"] = (
+                cleaned_casing if cleaned_casing in VALID_TITLE_CASINGS else DEFAULT_TITLE_CASING
+            )
         records_out.append(item)
     raw["records"] = records_out
     return raw

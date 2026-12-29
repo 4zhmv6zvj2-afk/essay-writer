@@ -499,6 +499,7 @@ EXPECTED_RESPONSE_KEYS = frozenset(
         "essay_project:import:preview",
         "essay_project:import:save",
         "essay_ui_sources_state:state",
+        "essay_ui_source_set_title_casing:set_title_casing",
         "essay_ui_draft_state:load",
         "essay_ui_draft_edit_sentence:edit_sentence",
         "essay_ui_draft_save_section:save_section",
@@ -605,7 +606,10 @@ def test_live_core_handlers_match_client_responses_contract(
         handle_ui_draft_save_section,
         handle_ui_draft_state,
     )
-    from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
+    from essay_writer.mcp.tool_ui_sources import (
+        handle_ui_source_set_title_casing,
+        handle_ui_sources_state,
+    )
     from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
     from essay_writer.word.writing_sheet_extract import DRAFT_PLACEHOLDER
     from essay_writer.workspace.paths import work_dir, workspace_root
@@ -830,6 +834,12 @@ def test_live_core_handlers_match_client_responses_contract(
     loaded_draft = _assert_matches(
         "essay_ui_draft_state:load",
         handle_ui_draft_state({"essay_id": seq_id}),
+    )
+    _assert_matches(
+        "essay_ui_source_set_title_casing:set_title_casing",
+        handle_ui_source_set_title_casing(
+            {"essay_id": seq_id, "source_id": "S1", "title_casing": "raw"}
+        ),
     )
     draft_sha = str(loaded_draft["data"]["ir_sha256"])
     first_sent_id = str(loaded_draft["data"]["paragraphs"][0]["sentences"][0]["sentence_id"])

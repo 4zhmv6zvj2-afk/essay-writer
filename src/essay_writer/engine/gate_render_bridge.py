@@ -79,7 +79,7 @@ _WORD_SOURCE_SCALAR_FIELDS: Final[tuple[str, ...]] = tuple(
         "publisher place institution edition genre report_number organisation_abbreviation url "
         "accessed source_type doi isbn issn pmid arxiv_id version archive original_date "
         "original_title short_title handle translated_title part_label jurisdiction legal_citation "
-        "court archive_id conference_name conference_location conference_date locator"
+        "court archive_id conference_name conference_location conference_date locator title_casing"
     ).split()
 )
 _WORD_SOURCE_ALIASES: Final[dict[str, str]] = {
@@ -145,7 +145,7 @@ def evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str,
         }
         for field in _WORD_SOURCE_SCALAR_FIELDS:
             val = getattr(rec, field)
-            if val:
+            if val and not (field == "title_casing" and val == "raw"):
                 entry[field] = val
                 alias = _WORD_SOURCE_ALIASES.get(field)
                 if alias:

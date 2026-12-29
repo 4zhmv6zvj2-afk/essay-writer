@@ -363,7 +363,7 @@ def test_resources_list_read_unknown_and_sanitized_override_error(
 def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
     assert len(WRITER_TOOL_SPECS) == 7
-    assert len(WRITER_APP_TOOL_SPECS) == 6
+    assert len(WRITER_APP_TOOL_SPECS) == 7
     assert set(by_name) == set(ALL_WRITER_TOOL_NAMES)
 
     research = by_name["essay_research"]
@@ -2195,3 +2195,260 @@ def test_browser_harness_fixtures_match_live_ui_payloads_and_schemas(
     mutated_empty["sources"] = []
     with pytest.raises(AssertionError, match="empty-list drift"):
         _assert_fixture_shape_matches_live(mutated_empty, live_sources, path="sourcesState")
+
+
+def test_title_casing_pipeline_exports_bridge_scrub_and_legacy_compat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    from docx import Document
+
+    import camp_cite
+    from essay_ui import SourcesViewPayload, build_sources_view
+    from essay_writer.citations.camp_cite_adapter import evidence_record_to_source_card
+    from essay_writer.engine.gate_render_bridge import evidence_to_word_sources
+    from essay_writer.engine.ui_sources_scrub import (
+        scrub_evidence_dict,
+        scrub_title_casing_advisories_map,
+    )
+    from essay_writer.word.render import render_word
+
+    assert hasattr(camp_cite, "TitleCasing")
+    assert callable(camp_cite.title_casing_advisories)
+
+    rec_raw = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        journal="African Affairs",
+        source_type="journal_article",
+    )
+    rec_sentence = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        journal="African Affairs",
+        source_type="journal_article",
+        title_casing="sentence",
+    )
+    assert evidence_record_to_source_card(rec_raw).title_casing == "raw"
+    assert evidence_record_to_source_card(rec_sentence).title_casing == "sentence"
+
+    raw_word_rows = evidence_to_word_sources(EvidenceCatalog(records=(rec_raw,)))
+    sent_word_rows = evidence_to_word_sources(EvidenceCatalog(records=(rec_sentence,)))
+    assert "title_casing" not in raw_word_rows[0]
+    assert sent_word_rows[0]["title_casing"] == "sentence"
+
+    draft_data = {
+        "title": "Climate Governance",
+        "referencing_style": "apa7",
+        "sections": [{"heading": "Body", "paragraphs": ["Policy shifts matter [@S1]."]}],
+    }
+    raw_bytes = render_word(draft_data, raw_word_rows, {"referencing_style": "apa7"})
+    sent_bytes = render_word(draft_data, sent_word_rows, {"referencing_style": "apa7"})
+
+    raw_text = "\n".join(p.text for p in Document(io.BytesIO(raw_bytes)).paragraphs)
+    sent_text = "\n".join(p.text for p in Document(io.BytesIO(sent_bytes)).paragraphs)
+    assert "African Union" in sent_text
+    assert "The African Union and Climate Policy." in sent_text
+    assert "The African Union and Climate Policy." not in raw_text
+
+    scrubbed_ev = scrub_evidence_dict(EvidenceCatalog(records=(rec_sentence,)))
+    assert scrubbed_ev is not None
+    assert scrubbed_ev["records"][0]["title_casing"] == "sentence"
+    scrubbed_advisories = scrub_title_casing_advisories_map(
+        {"S1": ("S1: Check \u202e/Users/alice/secret.pdf\x00 'African Union'.", "")}
+    )
+    assert len(scrubbed_advisories["S1"]) == 1
+    assert "\u202e" not in scrubbed_advisories["S1"][0]
+    assert "\x00" not in scrubbed_advisories["S1"][0]
+    assert "/Users/alice" not in scrubbed_advisories["S1"][0]
+
+    payload = build_sources_view(
+        evidence=EvidenceCatalog(records=(rec_sentence,)),
+        title_casing_advisories_by_id={"S1": ("Note",)},
+        active_essay_id="TC1001-1",
+    )
+    dumped = payload.to_dict()
+    assert dumped["sources"][0]["title_casing"] == "sentence"
+    assert dumped["sources"][0]["title_casing_advisories"] == ["Note"]
+    reparsed = SourcesViewPayload.from_dict(dumped)
+    assert reparsed.sources[0].title_casing == "sentence"
+    assert reparsed.sources[0].title_casing_advisories == ("Note",)
+
+    legacy = dict(dumped)
+    legacy_source = dict(dumped["sources"][0])
+    legacy_source.pop("title_casing")
+    legacy_source.pop("title_casing_advisories")
+    legacy["sources"] = [legacy_source]
+    parsed_legacy = SourcesViewPayload.from_dict(legacy)
+    assert parsed_legacy.sources[0].title_casing == "raw"
+    assert parsed_legacy.sources[0].title_casing_advisories == ()
+
+
+def test_essay_ui_source_set_title_casing_e2e_and_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli_path = Path("/private/tmp/camp-cite-cli-v042-macos-arm64")
+    if not cli_path.is_file():
+        pytest.skip("camp-cite-cli binary not available")
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
+    ws = setup_workspace(tmp_path / "tc_ws", monkeypatch, isolate_home=True)
+    del ws
+    essay_id = "TC7010-1"
+    store = SequenceStore(essay_id)
+    store.save_contract(_make_contract(referencing_style="apa7"))
+    s1 = EvidenceRecord(
+        source_id="S1",
+        title="The African Union and Climate Policy",
+        authors=("Smith, J.",),
+        year="2024",
+        journal="African Affairs",
+        source_type="journal_article",
+        doi="10.1000/au.2024",
+        quotes=("Regional climate policy expanded.",),
+    )
+    s2 = EvidenceRecord(
+        source_id="S2",
+        title="E. coli Resistance in Urban Wastewater",
+        authors=("Patel, P.",),
+        year="2023",
+        journal="Water Research",
+        source_type="journal_article",
+    )
+    original_ev = EvidenceCatalog(records=(s1, s2))
+    store.save_evidence(original_ev)
+
+    by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
+    assert "essay_ui_source_set_title_casing" in by_name
+    assert all(t.name != "essay_ui_source_set_title_casing" for t in WRITER_TOOL_SPECS)
+    spec = by_name["essay_ui_source_set_title_casing"]
+    assert spec.meta == {"ui": {"visibility": ["app"]}}
+    assert spec.input_schema.get("additionalProperties") is False
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            {
+                "essay_id": essay_id,
+                "source_id": "S1",
+                "title_casing": "upper",
+            },
+            spec.input_schema,
+        )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            {
+                "essay_id": essay_id,
+                "source_id": "S1",
+                "title_casing": "sentence",
+                "extra": True,
+            },
+            spec.input_schema,
+        )
+
+    before_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    assert before_res.is_error is False
+    assert isinstance(before_res.structured_content, dict)
+    before_sources = {s["source_id"]: s for s in before_res.structured_content["data"]["sources"]}
+    assert before_sources["S1"]["title_casing"] == "raw"
+    assert before_sources["S1"]["title_casing_advisories"]
+    assert any("African Union" in msg for msg in before_sources["S1"]["title_casing_advisories"])
+    assert (
+        "The African Union and Climate Policy." not in before_sources["S1"]["formatted_reference"]
+    )
+
+    title_mode_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S1", "title_casing": "title"},
+    )
+    assert title_mode_res.is_error is False
+    assert isinstance(title_mode_res.structured_content, dict)
+    title_sources = {
+        s["source_id"]: s for s in title_mode_res.structured_content["data"]["sources"]
+    }
+    assert title_sources["S1"]["title_casing"] == "title"
+    assert title_sources["S1"]["title_casing_advisories"]
+
+    after_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert after_res.is_error is False
+    assert isinstance(after_res.structured_content, dict)
+    after_sources = {s["source_id"]: s for s in after_res.structured_content["data"]["sources"]}
+    assert after_sources["S1"]["title_casing"] == "sentence"
+    assert after_sources["S1"]["title_casing_advisories"] == []
+    assert "The African Union and Climate Policy." in after_sources["S1"]["formatted_reference"]
+    assert after_sources["S2"]["title_casing"] == "raw"
+    assert after_sources["S2"]["title"] == s2.title
+
+    reloaded_ev = store.load_evidence()
+    assert reloaded_ev is not None
+    assert reloaded_ev.catalog_sha256 != original_ev.catalog_sha256
+    reloaded_s1 = reloaded_ev.by_id("S1")
+    reloaded_s2 = reloaded_ev.by_id("S2")
+    assert reloaded_s1.title_casing == "sentence"
+    assert reloaded_s1.title == s1.title
+    assert reloaded_s1.doi == s1.doi
+    assert reloaded_s1.quotes == s1.quotes
+    assert reloaded_s2 == s2
+
+    reloaded_view = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    assert reloaded_view.is_error is False
+    assert isinstance(reloaded_view.structured_content, dict)
+    r_s1 = {s["source_id"]: s for s in reloaded_view.structured_content["data"]["sources"]}["S1"]
+    assert r_s1["title_casing"] == "sentence"
+    assert r_s1["title_casing_advisories"] == []
+    assert "The African Union and Climate Policy." in r_s1["formatted_reference"]
+
+    s2_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S2", "title_casing": "sentence"},
+    )
+    assert s2_res.is_error is False
+    assert isinstance(s2_res.structured_content, dict)
+    s2_after = {s["source_id"]: s for s in s2_res.structured_content["data"]["sources"]}["S2"]
+    assert "E. coli Resistance in Urban Wastewater." in s2_after["formatted_reference"]
+
+    missing_essay = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": "MISS9999-1", "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert missing_essay.is_error is True
+    assert missing_essay.structured_content["error_code"] == "not-found"
+
+    for bad_args, expected_code in (
+        ({"essay_id": "../bad", "source_id": "S1", "title_casing": "sentence"}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "S99", "title_casing": "sentence"}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "bad", "title_casing": "sentence"}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "S1", "title_casing": "upper"}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "S1", "title_casing": ""}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "S1", "title_casing": None}, "invalid-input"),
+        ({"essay_id": essay_id, "source_id": "S1", "title_casing": 123}, "invalid-input"),
+    ):
+        err_res = dispatch_writer_tool("essay_ui_source_set_title_casing", bad_args)
+        assert err_res.is_error is True
+        assert isinstance(err_res.structured_content, dict)
+        assert err_res.structured_content["error_code"] == expected_code
+
+    reviewer_res = dispatch_reviewer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert reviewer_res.is_error is True
+    assert isinstance(reviewer_res.structured_content, dict)
+    assert reviewer_res.structured_content["error_code"] == "writer-seat-only"
+
+    archived_id = "ARC7011-1"
+    _seed_rich_essay(tmp_path / "arc_unused", archived_id, archive_version=True)
+    arch_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": archived_id, "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert arch_res.is_error is True
+    assert isinstance(arch_res.structured_content, dict)
+    assert arch_res.structured_content["error_code"] == "version-archived-readonly"
