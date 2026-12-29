@@ -33,6 +33,7 @@ from essay_writer.mcp.elicitation import (
     parse_elicitation_response,
     supports_elicitation,
 )
+from essay_writer.mcp.schemas import vnext_reviewer_rules
 from essay_writer.mcp.server_vnext import (
     ALL_WRITER_TOOL_NAMES,
     ALL_WRITER_TOOL_SPECS,
@@ -110,4 +111,5 @@ __all__ = [
     "supports_elicitation",
     "vnext_instructions",
     "vnext_reviewer_instructions",
+    "vnext_reviewer_rules",
 ]
