@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 
+from camp_cite._coerce_ctr import is_author_start_token
 from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
 from camp_cite.model import (
     CitationCluster,
@@ -534,10 +535,6 @@ def _looks_like_initials_only(token: str) -> bool:
     return bool(given_core) and _INITIALS_OR_STACKED_RE.fullmatch(given_core) is not None
 
 
-def _is_author_start_char(ch: str) -> bool:
-    return ch.isalpha() and not ch.islower()
-
-
 def _looks_like_initials_or_given(token: str) -> bool:
     given_core, _dp = _split_given_and_dropping_particle(token)
     if not given_core:
@@ -545,7 +542,7 @@ def _looks_like_initials_or_given(token: str) -> bool:
     if _INITIALS_OR_STACKED_RE.fullmatch(given_core):
         return True
     words = given_core.split()
-    return 1 <= len(words) <= 3 and all(_is_author_start_char(w[0]) for w in words if w)
+    return 1 <= len(words) <= 3 and all(is_author_start_token(w) for w in words if w)
 
 
 def _strip_particles_for_key(folded: str) -> str:
@@ -780,7 +777,7 @@ def is_plausible_author_phrase(author_text: str) -> bool:
         and any(w in _LEGAL_INSTRUMENT_KEYWORDS for w in words)
     ):
         return False
-    if not any(_is_author_start_char(w[0]) for w in words):
+    if not any(is_author_start_token(w) for w in words):
         return False
     digit_check = cleaned
     if re.search(r"\bv\.?\s++", cleaned, re.IGNORECASE):
@@ -1005,7 +1002,7 @@ def extract_narrative_author_span(
             idx -= 1
             continue
         is_author_initial = _NARRATIVE_INITIAL_RE.fullmatch(unquoted_head) is not None
-        if unquoted_head and _is_author_start_char(unquoted_head[0]):
+        if unquoted_head and is_author_start_token(unquoted_head):
             if has_trailing_comma:
                 if (
                     not seen_conj_or_et_al

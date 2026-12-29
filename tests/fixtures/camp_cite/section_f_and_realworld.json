@@ -1,0 +1,256 @@
+{
+  "section_f": [
+    {
+      "source_id": "sf_arabic",
+      "type": "book",
+      "authors": [{"family": "Mansoor", "given": "Tariq", "non_dropping_particle": "al-"}],
+      "year": "2023",
+      "title": "Desert hydrology and municipal reservoirs",
+      "publisher": "Northbridge Press",
+      "place": "London"
+    },
+    {
+      "source_id": "sf_burmese",
+      "type": "book",
+      "authors": [{"literal": "U Kyaw Zin", "is_mononym": true}],
+      "year": "2022",
+      "title": "River delta transport networks",
+      "publisher": "Harbour Academic",
+      "place": "Melbourne"
+    },
+    {
+      "source_id": "sf_chinese",
+      "type": "journal_article",
+      "authors": [{"family": "Chen", "given": "Wei-Lin", "static_ordering": true}],
+      "year": "2024",
+      "title": "High-speed rail timetable resilience",
+      "container": "Asian Transport Quarterly",
+      "volume": "12",
+      "issue": "1",
+      "pages": "15-34",
+      "doi": "10.5555/example.chen2024"
+    },
+    {
+      "source_id": "sf_indian",
+      "type": "journal_article",
+      "authors": [{"family": "Subramanian", "given": "Kavitha"}],
+      "year": "2021",
+      "title": "Monsoon watershed governance in southern basins",
+      "container": "Water Policy Journal",
+      "volume": "23",
+      "issue": "4",
+      "pages": "78-96",
+      "doi": "10.5555/example.subramanian2021"
+    },
+    {
+      "source_id": "sf_japanese",
+      "type": "book",
+      "authors": [{"family": "Takahashi", "given": "Haruto"}],
+      "year": "2020",
+      "title": "Seismic bridge retrofitting methods",
+      "publisher": "Pacific Engineering Press",
+      "place": "Tokyo"
+    },
+    {
+      "source_id": "sf_malay",
+      "type": "journal_article",
+      "authors": [{"literal": "Faridah binti Osman", "static_ordering": true}],
+      "year": "2023",
+      "title": "Mangrove estuary conservation planning",
+      "container": "Coastal Ecology Review",
+      "volume": "8",
+      "issue": "2",
+      "pages": "45-61",
+      "doi": "10.5555/example.faridah2023"
+    },
+    {
+      "source_id": "sf_portuguese",
+      "type": "book",
+      "authors": [{"family": "Silva Ferreira", "given": "Ana Sofia", "non_dropping_particle": "da"}],
+      "year": "2022",
+      "title": "Atlantic port decarbonisation pathways",
+      "publisher": "Maritime Studies Press",
+      "place": "Lisbon"
+    },
+    {
+      "source_id": "sf_spanish",
+      "type": "journal_article",
+      "authors": [{"family": "Mendoza Vargas", "given": "Carlos"}],
+      "year": "2024",
+      "title": "Solar desalination plants in arid corridors",
+      "container": "Renewable Systems Journal",
+      "volume": "19",
+      "issue": "3",
+      "pages": "201-219",
+      "doi": "10.5555/example.mendoza2024"
+    },
+    {
+      "source_id": "sf_thai",
+      "type": "book",
+      "authors": [{"literal": "Somchai Wattanakul", "static_ordering": true}],
+      "year": "2021",
+      "title": "Floodplain zoning in tropical metropolises",
+      "publisher": "Chao Phraya Press",
+      "place": "Bangkok"
+    },
+    {
+      "source_id": "sf_vietnamese",
+      "type": "journal_article",
+      "authors": [{"literal": "Tran Van Minh", "static_ordering": true}],
+      "year": "2023",
+      "title": "Salinity intrusion barriers in coastal agriculture",
+      "container": "Mekong Environmental Studies",
+      "volume": "15",
+      "issue": "2",
+      "pages": "110-128",
+      "doi": "10.5555/example.tran2023"
+    }
+  ],
+  "messy_metadata": [
+    {
+      "source_id": "m_caps",
+      "type": "journal_article",
+      "authors": [{"family": "Holloway", "given": "Nadia"}],
+      "year": "2024",
+      "title": "URBAN FLOOD RESILIENCE AND NATO INFRASTRUCTURE POLICY IN 2024",
+      "container": "Journal of Civil Infrastructure",
+      "volume": "18",
+      "issue": "3",
+      "pages": "101-120",
+      "doi": "10.5555/example.caps2024"
+    },
+    {
+      "source_id": "m_nd",
+      "type": "webpage",
+      "authors": [{"family": "Bramwell", "given": "Owen"}],
+      "year": "n.d.",
+      "title": "Public transit open data guide",
+      "container": "Civic Transit Portal",
+      "url": "https://example.org/transit-guide",
+      "accessed": "14 March 2025"
+    },
+    {
+      "source_id": "m_org",
+      "type": "report",
+      "authors": [
+        {
+          "literal": "Maritime Safety Authority",
+          "is_organisation": true,
+          "organisation_abbreviation": "MSA"
+        }
+      ],
+      "year": "2023",
+      "title": "Annual coastal navigation review",
+      "number": "Report No. 42",
+      "publisher": "Maritime Safety Authority",
+      "place": "Sydney",
+      "url": "https://example.org/msa-2023",
+      "accessed": "14 March 2025"
+    },
+    {
+      "source_id": "m_noauthor",
+      "type": "book",
+      "authors": [],
+      "year": "2021",
+      "title": "Handbook of municipal archive standards",
+      "publisher": "Harbour House",
+      "place": "Melbourne"
+    },
+    {
+      "source_id": "m_punct",
+      "type": "book",
+      "authors": [{"family": "Kowalski", "given": "Marek"}],
+      "year": "2022",
+      "title": "Why \"smart\" grids fail? A field review: lessons from 2022",
+      "publisher": "Rivergate Academic",
+      "place": "London"
+    },
+    {
+      "source_id": "m_disamb_a",
+      "type": "journal_article",
+      "authors": [{"family": "Delgado", "given": "Sofia"}],
+      "year": "2023",
+      "title": "Battery storage reliability in regional networks",
+      "container": "Energy Policy Studies",
+      "volume": "11",
+      "issue": "2",
+      "pages": "40-55",
+      "doi": "10.5555/example.delgado2023a"
+    },
+    {
+      "source_id": "m_disamb_b",
+      "type": "journal_article",
+      "authors": [{"family": "Delgado", "given": "Sofia"}],
+      "year": "2023",
+      "title": "Solar microgrid financing for coastal towns",
+      "container": "Energy Policy Studies",
+      "volume": "11",
+      "issue": "4",
+      "pages": "88-102",
+      "doi": "10.5555/example.delgado2023b"
+    }
+  ],
+  "au_legal_agps": [
+    {
+      "source_id": "au_cth",
+      "type": "legislation",
+      "title": "Coastal Protection Act 2019",
+      "jurisdiction": "AU",
+      "year": "2019"
+    },
+    {
+      "source_id": "au_nsw",
+      "type": "legislation",
+      "title": "Water Management Act 2000",
+      "jurisdiction": "NSW",
+      "year": "2000"
+    },
+    {
+      "source_id": "au_clr",
+      "type": "case_law",
+      "title": "Northbridge Council v Riverfront Holdings",
+      "legal_citation": "(2021) 270 CLR 145",
+      "jurisdiction": "AU",
+      "year": "2021"
+    },
+    {
+      "source_id": "au_hca",
+      "type": "case_law",
+      "title": "Harbour Authority v Coastal Energy",
+      "legal_citation": "[2023] HCA 12",
+      "jurisdiction": "AU",
+      "year": "2023"
+    },
+    {
+      "source_id": "au_std",
+      "type": "standard",
+      "authors": [{"literal": "Standards Australia", "is_organisation": true}],
+      "year": "2022",
+      "title": "Urban stormwater drainage design",
+      "part_label": "AS/NZS 3500.3:2022",
+      "publisher": "Standards Australia",
+      "place": "Sydney"
+    },
+    {
+      "source_id": "au_dataset",
+      "type": "dataset",
+      "authors": [{"literal": "Australian Bureau of Statistics", "is_organisation": true}],
+      "year": "2024",
+      "title": "Coastal rainfall monitoring series",
+      "version": "2.0",
+      "archive_id": "Cat. no. 4610.0",
+      "archive": "ABS DataLab",
+      "doi": "10.5555/example.abs4610"
+    },
+    {
+      "source_id": "au_ai",
+      "type": "software",
+      "authors": [{"literal": "OpenAI", "is_organisation": true}],
+      "year": "2025",
+      "title": "ChatGPT",
+      "descriptors": ["Large language model"],
+      "url": "https://example.org/chatgpt/",
+      "accessed": "27 February 2025"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, Final
 
+from camp_cite._coerce_ctr import join_non_dropping_particle
 from camp_cite.coerce import normalize_jurisdiction, normalize_source_type
 from camp_cite.model import (
     CheckIssue,
@@ -159,11 +160,7 @@ def _detect_initial_disambiguation(
         )
         fam = normalize_surname_case(clean_field_text(lead.family))
         ndp = clean_field_text(lead.non_dropping_particle)
-        surname = (
-            f"{ndp} {fam}".strip()
-            if (ndp and fam and not fam.casefold().startswith(ndp.casefold() + " "))
-            else fam
-        )
+        surname = join_non_dropping_particle(ndp, fam) if (ndp and fam) else fam
         if not inits or not surname:
             continue
         folded_p = fold_sort_text(f"({surname}, {inits} ")
