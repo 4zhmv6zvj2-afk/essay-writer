@@ -139,7 +139,7 @@ def cluster_signature(cluster: CitationCluster) -> tuple[Any, ...]:
         )
         for item in cluster.items
     )
-    return (form, bool(cluster.suppress_author), item_sigs)
+    return (form, bool(cluster.suppress_author), bool(cluster.suppress_date), item_sigs)
 
 
 def _extract_year_and_suffix(text: str) -> tuple[str, str]:

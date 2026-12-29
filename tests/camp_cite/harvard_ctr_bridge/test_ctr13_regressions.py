@@ -717,7 +717,16 @@ def test_ctr13_all_17_source_types_generate_to_check_ready_text_and_docx(tmp_pat
 
     res = generate(cards, style_id="harvard_ctr")
     assert len(res.entries) == 17
-    assert res.before_you_submit == ()
+    assert res.before_you_submit == (
+        "t09: Formatted using a closest-match CTR 13th fallback because source_type "
+        "is 'other' with no explicit ctr_section; verify against Cite Them Right (13th ed.).",
+    )
+    assert all(c.missing_fields == () for c in res.citations)
+    plan = get_style("harvard_ctr").plan_document(cards)
+    assert plan.extra["lean_verdict"] == "ready"
+    assert [(d.code, d.severity, d.source_id) for d in plan.extra["lean_diagnostics"]] == [
+        ("GENERIC_FALLBACK_USED", "warning", "t09")
+    ]
 
     cite_by_id = {c.source_id: c for c in res.citations}
     # Preserve res.entries alphabetical sort order when building check() input

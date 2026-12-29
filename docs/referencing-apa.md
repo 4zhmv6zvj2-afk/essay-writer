@@ -23,13 +23,13 @@ Essay Writer supports three referencing styles; this guide covers **APA 7th Edit
 | `preprint` | Ch. 10 §10.8 (Unpublished & Informally Published Works) | Supports `preprint` & `manuscript` |
 | `software` | Ch. 10 §10.10 (Software & Apps) + **APA Style Blog (Sept 9, 2025)** | Covers specific AI chats, general AI tools/LLMs, statistical software, and mobile apps |
 | `social_media` | Ch. 10 §10.15 (Social Media) | X, Instagram, LinkedIn, TikTok, Facebook, Reddit (`u/` preserved without `@`) |
-| `audiovisual` | Ch. 10 §10.12 (Film & TV), §10.13 (Podcasts/Audio), §10.14 (Online Videos) | Per-contributor roles, standalone films/videos/webinars, TV & podcast episodes |
+| `audiovisual` | Ch. 10 §10.12 (Film & TV), §10.13 (Podcasts & Music/Audio — `10.13_music`), §10.14 (Online Videos) | Per-contributor roles, standalone films/videos/webinars, TV & podcast episodes, and music albums/songs (`10.13_music`, including re-recordings) |
 | `legislation` | Ch. 11 §11.5–11.6 (US Bluebook) + **jurisdiction-faithful international adaptations** | Non-US rules (UK, HK, China/PRC, AU, EU) are jurisdiction-faithful international adaptations preserving native statutory citations |
 | `case_law` | Ch. 11 §11.4 (US Bluebook) + **jurisdiction-faithful international adaptations** | Non-US rules (UK, HK, China/PRC, AU, EU) are jurisdiction-faithful international adaptations; roman reference + italicised in-text case name |
 | `conference_paper` | Ch. 10 §10.5 (Conference Presentations & Proceedings) | Published proceedings (periodical or edited book) & unpublished presentations/posters/keynotes |
 | `dataset` | Ch. 10 §10.9 (Data Sets & Unpublished Raw Data) | Single semicolon-joined identifier/version parenthesis |
 | `standard` | Ch. 10 §10.4 (Reports & Gray Literature — Technical Standards) | Verbatim standard code in parentheses (never prefixed with `Report No.`) |
-| `other` | General APA 7th Ch. 9 fallback | Formats supplied fields without inventing missing metadata |
+| `other` | General APA 7th Ch. 9 fallback | Formats supplied fields without inventing missing metadata; emits a non-blocking `GENERIC_FALLBACK_USED` warning (`verdict="ready"`) when no specific template matches |
 
 ## In-Text Citations
 
@@ -48,7 +48,7 @@ Essay Writer supports three referencing styles; this guide covers **APA 7th Edit
 - **Social media:** uses the real author name when present (`(World Health Organization, 2024)`), never the handle; uses `(@handle, 2024)` or `(u/researcher, 2024)` only when handle-only.
 - **Secondary citations:** use `as cited in` — `(Primary Author, Year, as cited in Secondary Author, Year, p. N)`. Only the secondary source read appears in **References**.
 - **No-author works:** cite a shortened title in Title Case — italicised for standalone works (`(*Global Health Report*, 2020)`) and in double quotation marks for articles or chapters (`("Study Finds," 2020)`).
-- **Suppressed author:** emits `(2020)` or `(2020, p. 12)`.
+- **Suppressed author / date (`suppress_author`, `suppress_date`):** suppressing the author emits `(2020)` or `(2020, p. 12)`; suppressing the date emits `(Smith, p. 12)`; suppressing both emits `(p. 12)`.
 
 ## Reference List
 
@@ -96,6 +96,8 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
     Film: `Bong, J.-H. (Director). (2019). *Gisaengchung* [Parasite] [Film]. Barunson E&A.`
     TV episode: `Favreau, J. (Writer), & Filoni, D. (Director). (2019, November 12). Chapter 1: The Mandalorian (Season 1, Episode 1) [TV series episode]. In J. Favreau (Executive Producer), *The Mandalorian*. Lucasfilm.`
     Podcast episode: `Vedantam, S. (Host). (2024, May 14). The hidden brain (No. 443) [Audio podcast episode]. In *Hidden Brain*. NPR. https://...`
+    Music album (`10.13_music`): `Vance, E. (2021). *Nocturnes for strings* [Album]. Northstar Records.`
+    Song on an album / re-recording (`10.13_music`): `Vance, E. (2021). Harbor light [Song]. On *Nocturnes for strings*. Northstar Records. (Original work recorded 1998)`
     Online video: `TED. (2023, June 5). *How cities adapt to extreme heat* [Video]. YouTube. https://www.youtube.com/watch?v=...`
 12. **Legislation (`legislation`, §11.5–11.6 + jurisdiction-faithful international adaptations):**
     Roman title leads (never italicised); preserves `title` and `legal_citation` verbatim; deduplicates embedded years; omits `(n.d.)` on undated consolidated statutes:
@@ -118,7 +120,7 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
 16. **Technical standards (`standard`, §10.4):**
     `International Organization for Standardization. (2018). *Occupational health and safety management systems* (ISO Standard No. 45001:2018). https://www.iso.org/standard/63787.html`
 17. **Other (`other`):**
-    Clean general APA 7th fallback formatting supplied fields without inventing missing metadata.
+    Clean general APA 7th fallback formatting supplied fields without inventing missing metadata, emitting a non-blocking `GENERIC_FALLBACK_USED` warning (`verdict="ready"`, never blocking export) so the entry can be verified against the manual.
 
 ### Default References Layout
 

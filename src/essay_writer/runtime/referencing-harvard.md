@@ -43,7 +43,7 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 | `conference_paper` | Conferences (published proceedings & unpublished papers) | `(Author, Year)` |
 | `dataset` | Datasets | `(Author, Year)` |
 | `standard` | Standards (BSI, ISO, IEEE, ASTM) | `(Organisation, Year)` |
-| `other` | General author-date fallback | `(Author, Year)` |
+| `other` | General author-date fallback (emits a non-blocking `GENERIC_FALLBACK_USED` warning with `verdict="ready"` when no explicit `ctr_section` is set) | `(Author, Year)` |
 
 ## What the tutorial requires
 

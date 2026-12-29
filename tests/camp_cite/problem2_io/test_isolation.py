@@ -293,6 +293,8 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     }
     cli_path = os.environ.get("CAMP_CITE_CLI_PATH", "").strip() or str(locate_camp_cite_cli())
     clean_env["CAMP_CITE_CLI_PATH"] = cli_path
+    if os.environ.get("CAMP_CITE_ALLOW_UNPINNED_CLI", "").strip():
+        clean_env["CAMP_CITE_ALLOW_UNPINNED_CLI"] = os.environ["CAMP_CITE_ALLOW_UNPINNED_CLI"]
     clean_env["PYTHONPATH"] = str(solo_root)
     clean_env["PYTHONUTF8"] = "1"
 

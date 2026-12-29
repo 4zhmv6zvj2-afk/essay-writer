@@ -644,11 +644,13 @@ def test_live_harvard_au_lean_core_and_extended() -> None:
             ],
         ),
         "ep": (
-            "'Episode one' [First episode] 2022, The series: life in Sydney, television program, ABC, Sydney.",
+            "Episode one [First episode]: The series: life in Sydney 2022, television program, ABC, Sydney.",
             [
-                ("'Episode one' [First episode] 2022, ", False),
-                ("The series: life in Sydney", True),
-                (", television program, ABC, Sydney.", False),
+                ("Episode one", True),
+                (
+                    " [First episode]: The series: life in Sydney 2022, television program, ABC, Sydney.",
+                    False,
+                ),
             ],
         ),
         "k1": (
@@ -1080,3 +1082,100 @@ def test_harvard_au_retraction_doi_orphan_id_and_diagnostics_sanitized() -> None
     assert diag.code == "AU_CODE"
     assert diag.message == "Au msg"
     assert diag.source_id == "s1"
+
+
+@_requires_cli()
+def test_harvard_au_suppress_date_and_generic_fallback_nonblocking(tmp_path: Any) -> None:
+    from camp_cite.docx_io import write_references_docx
+    from camp_cite.styles.harvard_ctr._lean_decode import cluster_signature
+
+    other_card = SourceCard(
+        "o1",
+        SourceType.OTHER,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Archival field notes",
+        publisher="Example Press",
+        publisher_place="Sydney",
+    )
+    cl_dated = CitationCluster(
+        "c_dated",
+        "parenthetical",
+        (CitationItem("o1", locator=Locator("page", "8")),),
+        0,
+        suppress_author=True,
+    )
+    cl_page_only = CitationCluster(
+        "c_page",
+        "parenthetical",
+        (CitationItem("o1", locator=Locator("page", "8")),),
+        1,
+        suppress_author=True,
+        suppress_date=True,
+    )
+    cl_author_page = CitationCluster(
+        "c_auth_page",
+        "parenthetical",
+        (CitationItem("o1", locator=Locator("page", "8")),),
+        2,
+        suppress_date=True,
+    )
+    assert cluster_signature(cl_dated) != cluster_signature(cl_page_only)
+
+    encoded = encode_harvard_au_document_for_lean(
+        (other_card,), (cl_dated, cl_page_only, cl_author_page)
+    )
+    by_cid = {cl["id"]: cl["items"][0] for cl in encoded.document["clusters"]}
+    assert "suppressDate" not in by_cid["c_dated"]
+    assert by_cid["c_page"]["suppressDate"] is True
+    assert by_cid["c_auth_page"]["suppressDate"] is True
+
+    plugin = HarvardAuPlugin()
+    plan = plugin.plan_document((other_card,), (cl_dated, cl_page_only, cl_author_page))
+    assert plan.extra["lean_verdict"] == "ready"
+    assert plugin.render_cluster(cl_dated, plan).inline_text == "(2022, p. 8)"
+    assert plugin.render_cluster(cl_page_only, plan).inline_text == "(p. 8)"
+    assert plugin.render_cluster(cl_author_page, plan).inline_text == "(Smith, p. 8)"
+
+    fallback_diags = [
+        d for d in plan.extra["lean_diagnostics"] if d.code == "GENERIC_FALLBACK_USED"
+    ]
+    assert len(fallback_diags) == 1
+    assert fallback_diags[0].severity == "warning"
+    assert fallback_diags[0].source_id == "o1"
+
+    missing, notes = check_missing_fields_harvard_au_lean(other_card)
+    assert missing == ()
+    assert any("fallback" in n.lower() for n in notes)
+
+    out_docx = tmp_path / "harvard_au_other.docx"
+    write_references_docx(
+        plugin.render_bibliography(plan),
+        out_docx,
+        layout=plugin.metadata.bibliography_layout,
+        style_display_name=plugin.metadata.display_name,
+    )
+    assert out_docx.is_file() and out_docx.stat().st_size > 0
+
+    webpage_card = SourceCard(
+        "w1",
+        SourceType.WEBPAGE,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Open data guide",
+        url="https://example.org/guide",
+        accessed_date=PartialDate(year=2024, month=5, day=1),
+    )
+    explicit_card = SourceCard(
+        "e1",
+        SourceType.OTHER,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Explicit book",
+        publisher="Example Press",
+        publisher_place="Sydney",
+        extra={"harvard_au_section": "unsw_book"},
+    )
+    clean_plan = plugin.plan_document((webpage_card, explicit_card), ())
+    assert clean_plan.extra["lean_verdict"] == "ready"
+    assert not any(d.code == "GENERIC_FALLBACK_USED" for d in clean_plan.extra["lean_diagnostics"])
