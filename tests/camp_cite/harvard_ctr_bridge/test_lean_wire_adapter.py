@@ -579,9 +579,6 @@ def test_malformed_urls_and_dois_emit_diagnostics_without_crashing(style_id: str
         "10.1000/foo\nb",
         "https://doi.org/10.1000/foo\u202eb",
     )
-    dict_prestripped_urls = {"https://example.org/a\u202eb", "https://example.org/a\x1b"}
-    dict_prestripped_dois = {"https://doi.org/10.1000/foo\u202eb"}
-
     for idx, bad_url in enumerate(bad_urls):
         card = SourceCard(
             source_id=f"u{idx}",
@@ -602,24 +599,23 @@ def test_malformed_urls_and_dois_emit_diagnostics_without_crashing(style_id: str
         for ch in ("<", ">", "\u202e", "\x1b", "\x9b", "\n"):
             assert ch not in bib_text
 
-        if bad_url not in dict_prestripped_urls:
-            raw_dict = {
-                "source_id": f"ud{idx}",
-                "source_type": "webpage",
-                "title": "Synthetic page",
-                "authors": [{"family": "Smith", "given": "Alice"}],
-                "year": 2024,
-                "url": bad_url,
-            }
-            coerced = mapping_to_source_card(raw_dict)
-            dict_plan = plugin.plan_document((coerced,), ())
-            assert any(d.code == "INVALID_URL" for d in dict_plan.extra["lean_diagnostics"]), (
-                style_id,
-                bad_url,
-            )
-            dict_res = generate((raw_dict,), style_id=style_id)
-            dict_bib = " ".join(e.text for e in dict_res.entries)
-            assert "example.org" not in dict_bib, (style_id, bad_url, dict_bib)
+        raw_dict = {
+            "source_id": f"ud{idx}",
+            "source_type": "webpage",
+            "title": "Synthetic page",
+            "authors": [{"family": "Smith", "given": "Alice"}],
+            "year": 2024,
+            "url": bad_url,
+        }
+        coerced = mapping_to_source_card(raw_dict)
+        dict_plan = plugin.plan_document((coerced,), ())
+        assert any(d.code == "INVALID_URL" for d in dict_plan.extra["lean_diagnostics"]), (
+            style_id,
+            bad_url,
+        )
+        dict_res = generate((raw_dict,), style_id=style_id)
+        dict_bib = " ".join(e.text for e in dict_res.entries)
+        assert "example.org" not in dict_bib, (style_id, bad_url, dict_bib)
 
     for idx, bad_doi in enumerate(bad_dois):
         card = SourceCard(
@@ -646,29 +642,28 @@ def test_malformed_urls_and_dois_emit_diagnostics_without_crashing(style_id: str
         for ch in ("<", ">", "\u202e", "\x1b", "\x9b", "\n"):
             assert ch not in bib_text
 
-        if bad_doi not in dict_prestripped_dois:
-            raw_dict = {
-                "source_id": f"dd{idx}",
-                "source_type": "journal_article",
-                "title": "Synthetic article",
-                "container_title": "Example Journal",
-                "authors": [{"family": "Smith", "given": "Alice"}],
-                "year": 2024,
-                "doi": bad_doi,
-            }
-            coerced = mapping_to_source_card(raw_dict)
-            dict_plan = plugin.plan_document((coerced,), ())
-            assert any(d.code == "INVALID_DOI" for d in dict_plan.extra["lean_diagnostics"]), (
-                style_id,
-                bad_doi,
-            )
-            dict_res = generate((raw_dict,), style_id=style_id)
-            dict_bib = " ".join(e.text for e in dict_res.entries)
-            assert "10.1000" not in dict_bib and "doi.org" not in dict_bib, (
-                style_id,
-                bad_doi,
-                dict_bib,
-            )
+        raw_dict = {
+            "source_id": f"dd{idx}",
+            "source_type": "journal_article",
+            "title": "Synthetic article",
+            "container_title": "Example Journal",
+            "authors": [{"family": "Smith", "given": "Alice"}],
+            "year": 2024,
+            "doi": bad_doi,
+        }
+        coerced = mapping_to_source_card(raw_dict)
+        dict_plan = plugin.plan_document((coerced,), ())
+        assert any(d.code == "INVALID_DOI" for d in dict_plan.extra["lean_diagnostics"]), (
+            style_id,
+            bad_doi,
+        )
+        dict_res = generate((raw_dict,), style_id=style_id)
+        dict_bib = " ".join(e.text for e in dict_res.entries)
+        assert "10.1000" not in dict_bib and "doi.org" not in dict_bib, (
+            style_id,
+            bad_doi,
+            dict_bib,
+        )
 
 
 @pytest.mark.parametrize("style_id", ["harvard_ctr", "apa7", "harvard_au"])
