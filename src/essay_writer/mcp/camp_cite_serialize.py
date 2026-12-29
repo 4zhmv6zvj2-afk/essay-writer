@@ -5,6 +5,27 @@ from __future__ import annotations
 from typing import Any
 
 import camp_cite
+from essay_writer.mcp.camp_cite_errors import attach_platform_warning
+
+
+def serialize_styles_response() -> tuple[str, dict[str, Any]]:
+    """Serialize supported Camp Cite styles with an early platform warning when unsupported."""
+    styles_payload: list[dict[str, Any]] = [
+        {
+            "style_id": meta.style_id,
+            "display_name": meta.display_name,
+            "family": meta.family,
+            "aliases": list(meta.aliases),
+            "default_heading": meta.default_heading,
+            "edition": meta.edition,
+        }
+        for meta in camp_cite.list_styles()
+    ]
+    names = ", ".join(str(item["display_name"]) for item in styles_payload)
+    summary = f"Camp Cite supports {len(styles_payload)} referencing styles: {names}."
+    data: dict[str, Any] = {"styles": styles_payload}
+    summary = attach_platform_warning(summary, data)
+    return summary, data
 
 
 def serialize_runs(runs: tuple[camp_cite.TextRun, ...]) -> list[dict[str, Any]]:

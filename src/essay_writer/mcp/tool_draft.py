@@ -26,6 +26,7 @@ from essay_writer.mcp.action_helpers import (
     staged_preview_result,
     wants_stage_preview,
 )
+from essay_writer.mcp.camp_cite_autofetch import preflight_camp_cite_cli_for_store
 from essay_writer.mcp.common import (
     coerce_bool,
     error_result,
@@ -38,6 +39,7 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
 from essay_writer.mcp.draft_writing_sheet import (
+    default_writing_sheet_sections,
     has_inline_writing_sheet_args,
     parse_seed_notes_from_args,
     require_plan_approved_for_sheet,
@@ -54,22 +56,6 @@ from essay_writer.word.writing_sheet import (
     read_writing_sheet_docx,
 )
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
-
-
-def _default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
-    """Derive sensible section headings from saved contract/claim graph when omitted."""
-    contract = store.load_contract() if store.exists() else None
-    claim_graph = store.load_claim_graph() if store.exists() else None
-    if contract is not None and contract.required_headings:
-        return [{"heading": h} for h in contract.required_headings]
-    if claim_graph is not None and claim_graph.nodes:
-        seen_ids = list(dict.fromkeys(node.section_id for node in claim_graph.nodes))
-        return [{"heading": sid.replace("-", " ").replace("_", " ").title()} for sid in seen_ids]
-    return [
-        {"heading": "Introduction"},
-        {"heading": "Main Argument"},
-        {"heading": "Conclusion"},
-    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +100,7 @@ def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
     sections_arg = (
         raw_sections
         if isinstance(raw_sections, list)
-        else _default_writing_sheet_sections(ctx.store)
+        else default_writing_sheet_sections(ctx.store)
     )
     wt_arg = word_target if isinstance(word_target, (int, str)) else None
     voice_hint = optional_str(ctx.args, "voice_hint")
@@ -312,6 +298,7 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
             client_capabilities=ctx.client_capabilities,
         )
 
+    preflight_camp_cite_cli_for_store(ctx.store)
     commit_res = commit_section(
         ctx.store,
         section_id,

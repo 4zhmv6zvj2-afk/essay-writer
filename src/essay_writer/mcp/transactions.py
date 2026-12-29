@@ -39,6 +39,10 @@ from essay_writer.mcp.archive_guard import (
     find_archived_delete_target,
     is_archive_probe_error,
 )
+from essay_writer.mcp.camp_cite_autofetch import (
+    preflight_pending_tx_camp_cite,
+    run_with_camp_cite_autofetch,
+)
 from essay_writer.mcp.common import (
     error_result,
     exception_result,
@@ -70,6 +74,8 @@ from essay_writer.mcp.draft_writing_sheet import (
 )
 from essay_writer.mcp.tx_fallback import clear_chat_fallback, is_staged_tx_still_live
 from essay_writer.mcp.tx_snapshots import (
+    PASSTHROUGH_STAGED_KEYS,
+    PROMOTED_RESULT_KEYS,
     cleanup_delete_preview_ledger,
     module_delete_snapshot_sha256,
     scrub_module_delete_resolution,
@@ -79,27 +85,6 @@ from essay_writer.workspace.paths import sequence_number
 from essay_writer.workspace.vnext_projects import normalize_version_target, vnext_project_delete
 
 StagedTxKind = Literal["auto", "pending_tx", "roll_forward", "module_delete"]
-
-_PASSTHROUGH_STAGED_KEYS: tuple[str, ...] = (
-    "source_disagreements",
-    "plan_evidence_warnings",
-    "two_line_check",
-    "claim_support_notes",
-    "examiner_briefing",
-)
-_PROMOTED_RESULT_KEYS: tuple[str, ...] = (
-    "plan_approved",
-    "plan_approved_sha256",
-    "recommended_sheet_points",
-    "writing_sheet_status",
-    "imported_count",
-    "stylometric_profile",
-    "manuscript_revision",
-    "ready",
-    "student_approved",
-    "draft_approved_for_compile",
-    "ir_sha256",
-)
 
 
 def execute_confirmed_payload(
@@ -586,11 +571,11 @@ def _resolve_db_pending_tx(ctx: _TxContext) -> types.CallToolResult:
         if clean_note:
             res_data["student_note"] = clean_note
         if isinstance(ctx.staged_data, Mapping):
-            for key in _PASSTHROUGH_STAGED_KEYS:
+            for key in PASSTHROUGH_STAGED_KEYS:
                 if key in ctx.staged_data:
                     res_data[key] = ctx.staged_data[key]
         if isinstance(resolution.result, Mapping):
-            for key in _PROMOTED_RESULT_KEYS:
+            for key in PROMOTED_RESULT_KEYS:
                 if key in resolution.result:
                     res_data[key] = resolution.result[key]
         elif resolution.status == "discarded":
@@ -631,15 +616,24 @@ def _resolve_db_pending_tx(ctx: _TxContext) -> types.CallToolResult:
             data=res_data,
         )
 
-    return _execute_tx_resolution(
-        ctx,
-        resolve=lambda: resolve_pending_action(
-            store,
-            ctx.tx_id,
-            decision=ctx.decision,
-            on_confirm=_on_confirm,
-        ),
-        build_result=_build_result,
+    def _resolve() -> types.CallToolResult:
+        preflight_pending_tx_camp_cite(store, pending_before, ctx.decision)
+        return _execute_tx_resolution(
+            ctx,
+            resolve=lambda: resolve_pending_action(
+                store,
+                ctx.tx_id,
+                decision=ctx.decision,
+                on_confirm=_on_confirm,
+            ),
+            build_result=_build_result,
+        )
+
+    return run_with_camp_cite_autofetch(
+        ctx.tool,
+        ctx.action,
+        _resolve,
+        essay_id=ctx.essay_id,
     )
 
 
