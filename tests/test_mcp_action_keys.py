@@ -537,6 +537,8 @@ def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
     setup_workspace(tmp_path, monkeypatch)
 
     for tool_name, bad_args, is_reviewer in (
+        ("essay_project", {"action": " list "}, False),
+        ("essay_project", {"action": "\tlist\n"}, False),
         ("essay_project", {"action": " list ", "view": "all"}, False),
         ("essay_project", {"action": " list ", "archive_path": "x.zip"}, False),
         ("essay_system", {"action": "\tbackups\n", "essay_id": "X-1", "confirm": True}, False),
@@ -568,7 +570,16 @@ def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
     assert res_unknown_only.structured_content is not None
     assert res_unknown_only.structured_content["error_code"] == "unknown-action"
 
-    for tool_name, is_reviewer in (("essay_project", False), ("essay_review", True)):
+    non_str_action = reject_unknown_tool_args("essay_project", {"action": 123})
+    assert non_str_action is not None
+    assert non_str_action.structured_content is not None
+    assert non_str_action.structured_content["error_code"] == "invalid-input"
+
+    for tool_name, is_reviewer in (
+        ("essay_project", False),
+        ("essay_research", False),
+        ("essay_review", True),
+    ):
         non_map_direct = (
             dispatch_reviewer_tool(tool_name, ["x"])  # type: ignore[arg-type]
             if is_reviewer
@@ -650,14 +661,15 @@ def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
         )
         is not None
     )
-    assert (
-        validate_ui_schema_node(
-            {"action": "save", "essay_id": "URB7010-1", "notes": bytearray(b"ab")},
-            ws_schema,
-            "",
+    for bad_notes in (bytearray(b"ab"), bytearray(), memoryview(b"")):
+        assert (
+            validate_ui_schema_node(
+                {"action": "save", "essay_id": "URB7010-1", "notes": bad_notes},
+                ws_schema,
+                "",
+            )
+            is not None
         )
-        is not None
-    )
     assert (
         validate_ui_schema_node(
             {"action": "save", "essay_id": "URB7010-1", "notes": [{"section_id": 1, "text": "ok"}]},
