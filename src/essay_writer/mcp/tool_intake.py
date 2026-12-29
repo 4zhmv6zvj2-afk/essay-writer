@@ -23,6 +23,7 @@ from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.compiler import estimate_rendered_word_count
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.mcp.action_helpers import dispatch_tool_action, legacy_result
+from essay_writer.mcp.camp_cite_errors import attach_platform_warning
 from essay_writer.mcp.common import (
     coerce_bool,
     handle_roll_forward_request,
@@ -35,9 +36,8 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.intake_upload import (
-    list_ordinary_folder_files as _list_ordinary_folder_files,
-)
+from essay_writer.mcp.intake_upload import enrich_roll_forward_tutor_comments
+from essay_writer.mcp.intake_upload import list_ordinary_folder_files as _list_ordinary_folder_files
 from essay_writer.mcp.intake_upload import (
     upload_file_to_vnext_folder as _upload_file_to_vnext_folder,
 )
@@ -46,7 +46,6 @@ from essay_writer.mcp.intake_voice import (
     action_voice_profile_read,
     action_voice_profile_save,
 )
-from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.min_sources import rate_for_words
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import work_dir
@@ -245,55 +244,6 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     )
 
 
-def _enrich_roll_forward_tutor_comments(
-    result: types.CallToolResult,
-) -> types.CallToolResult:
-    """Surface extracted tutor comments and untrusted fence on completed roll-forward uploads."""
-    if result.is_error or not isinstance(result.structured_content, Mapping):
-        return result
-    structured = dict(result.structured_content)
-    data_raw = structured.get("data")
-    if not isinstance(data_raw, Mapping) or data_raw.get("staged") is True:
-        return result
-    rolled = data_raw.get("roll_forward")
-    if not isinstance(rolled, Mapping):
-        return result
-
-    raw_comments = rolled.get("tutor_comments")
-    tutor_comments = (
-        [dict(c) for c in raw_comments if isinstance(c, Mapping)]
-        if isinstance(raw_comments, list)
-        else []
-    )
-    count = len(tutor_comments)
-
-    updated_data = dict(data_raw)
-    updated_data["tutor_comments"] = tutor_comments
-    updated_data["tutor_comment_count"] = count
-
-    summary = str(structured.get("summary") or "")
-    if count > 0:
-        updated_data["untrusted"] = True
-        updated_data["untrusted_notice"] = UNTRUSTED_FENCE
-        checklist_note = f"Extracted {count} tutor comment(s) into your Stage 4 revision checklist."
-        if checklist_note not in summary:
-            summary = f"{summary} {checklist_note}".strip()
-
-    raw_essay_id = structured.get("essay_id")
-    raw_phase = structured.get("phase")
-    raw_next_step = structured.get("next_step")
-    return make_result(
-        tool=str(structured.get("tool") or "essay_intake"),
-        action=str(structured.get("action") or "upload_file"),
-        ok=True,
-        summary=summary,
-        essay_id=raw_essay_id if isinstance(raw_essay_id, str) else None,
-        phase=raw_phase if isinstance(raw_phase, str) else None,
-        next_step=raw_next_step if isinstance(raw_next_step, str) else None,
-        data=updated_data,
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class _IntakeContext:
     action: str
@@ -444,16 +394,21 @@ def _action_save_contract(ctx: _IntakeContext) -> types.CallToolResult:
     }
     if style_switch_wc is not None:
         data["style_switch_word_count"] = style_switch_wc
-    return make_result(
-        tool="essay_intake",
-        action=ctx.action,
-        ok=True,
-        summary=(
+    summary = attach_platform_warning(
+        (
             f"Saved your {contract.genre} assignment details for {seq_id} "
             f"({contract.word_band.min_words}-{contract.word_band.max_words} words, {style_name})."
             f"{shift_note} "
             f"When we reach drafting, a quick {points}-point writing sheet will anchor your voice."
         ),
+        data,
+        style_id=contract.referencing_style,
+    )
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
         essay_id=seq_id,
         phase=phase,
         data=data,
@@ -506,7 +461,7 @@ def _action_upload_file(ctx: _IntakeContext) -> types.CallToolResult:
                 "Only an edited Word (.docx) file can be used with rollForward=True. "
                 "Upload a .docx file to start a new version."
             )
-        return _enrich_roll_forward_tutor_comments(
+        return enrich_roll_forward_tutor_comments(
             handle_roll_forward_request(
                 "essay_intake",
                 ctx.action,

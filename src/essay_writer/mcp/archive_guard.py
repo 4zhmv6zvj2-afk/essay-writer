@@ -41,6 +41,20 @@ def is_archive_probe_error(exc: BaseException) -> bool:
     return isinstance(exc, (ValueError, OSError)) or is_sqlite_error(exc)
 
 
+def default_compile_error_message(code: str) -> str:
+    """Return a plain-English fallback message for compile error codes."""
+    defaults = {
+        "missing-manuscript": "No saved draft exists yet.",
+        "unreviewed-manuscript": "This draft has changed or has not passed independent review yet.",
+        "student-approval-required": (
+            "Independent review passed, but you have not approved this draft for final Word export yet."
+        ),
+        "gate-blockers": "Some required citation, source, or assignment checks still need fixing.",
+        "word-render-failed": "The final Word files could not be generated right now.",
+    }
+    return defaults.get(code, "Could not finish compiling the Word files right now.")
+
+
 def has_version_archive_marker(db_path: Path) -> bool:
     """Return True when a version folder carries an on-disk ``archived.json`` marker or link."""
     if db_path.parent.parent.name != "versions":

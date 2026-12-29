@@ -6,13 +6,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from mcp import types
+
 from essay_writer.install.mac_handoff import MAC_DELIVERABLES_NAME
 from essay_writer.mcp.common import (
     confine_db_path_for_sequence,
+    make_result,
     optional_db_path,
     optional_str,
     store_for,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.download_state import STATE_NAME as DOWNLOAD_RUN_NAME
 from essay_writer.research.search_state import SEARCH_RESULTS_FILENAME
 from essay_writer.store.sequence_db import (
@@ -173,3 +177,52 @@ def list_ordinary_folder_files(folder: Path) -> list[str]:
             continue
         found.append(item.name)
     return found
+
+
+def enrich_roll_forward_tutor_comments(
+    result: types.CallToolResult,
+) -> types.CallToolResult:
+    """Surface extracted tutor comments and untrusted fence on completed roll-forward uploads."""
+    if result.is_error or not isinstance(result.structured_content, Mapping):
+        return result
+    structured = dict(result.structured_content)
+    data_raw = structured.get("data")
+    if not isinstance(data_raw, Mapping) or data_raw.get("staged") is True:
+        return result
+    rolled = data_raw.get("roll_forward")
+    if not isinstance(rolled, Mapping):
+        return result
+
+    raw_comments = rolled.get("tutor_comments")
+    tutor_comments = (
+        [dict(c) for c in raw_comments if isinstance(c, Mapping)]
+        if isinstance(raw_comments, list)
+        else []
+    )
+    count = len(tutor_comments)
+
+    updated_data = dict(data_raw)
+    updated_data["tutor_comments"] = tutor_comments
+    updated_data["tutor_comment_count"] = count
+
+    summary = str(structured.get("summary") or "")
+    if count > 0:
+        updated_data["untrusted"] = True
+        updated_data["untrusted_notice"] = UNTRUSTED_FENCE
+        checklist_note = f"Extracted {count} tutor comment(s) into your Stage 4 revision checklist."
+        if checklist_note not in summary:
+            summary = f"{summary} {checklist_note}".strip()
+
+    raw_essay_id = structured.get("essay_id")
+    raw_phase = structured.get("phase")
+    raw_next_step = structured.get("next_step")
+    return make_result(
+        tool=str(structured.get("tool") or "essay_intake"),
+        action=str(structured.get("action") or "upload_file"),
+        ok=True,
+        summary=summary,
+        essay_id=raw_essay_id if isinstance(raw_essay_id, str) else None,
+        phase=raw_phase if isinstance(raw_phase, str) else None,
+        next_step=raw_next_step if isinstance(raw_next_step, str) else None,
+        data=updated_data,
+    )
