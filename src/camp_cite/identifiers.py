@@ -8,6 +8,31 @@ import unicodedata
 from typing import Final
 from urllib.parse import urlsplit, urlunsplit
 
+from camp_cite.coerce import FORBIDDEN_CONTROL_RANGE
+
+_FORBIDDEN_URL_CONTROL_RE: Final[re.Pattern[str]] = re.compile(
+    rf"[\x00-\x1f{FORBIDDEN_CONTROL_RANGE}]"
+)
+_LEAN_BLANK_FILLERS: Final[frozenset[int]] = frozenset(
+    {
+        0x00A0,
+        0x115F,
+        0x1160,
+        0x1680,
+        0x17B4,
+        0x17B5,
+        0x200C,
+        0x200D,
+        0x202F,
+        0x205F,
+        0x2800,
+        0x3000,
+        0x3164,
+        0xFFA0,
+        0xFFFC,
+    }
+)
+
 MAX_DOI_CHARS: Final[int] = 256
 _MAX_DOI_INPUT_CHARS: Final[int] = 2048
 _DOI_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org"})
@@ -248,29 +273,13 @@ def canonical_url(value: object) -> str:
     return urlunsplit((scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
-def _is_forbidden_lean_control(code: int) -> bool:
-    return (
-        code <= 0x1F
-        or (0x7F <= code <= 0x9F)
-        or code in {0x00AD, 0x034F, 0x061C, 0x180E, 0x200B, 0x200E, 0x200F, 0xFEFF}
-        or (0x2028 <= code <= 0x202E)
-        or (0x2060 <= code <= 0x206F)
-        or (0xD800 <= code <= 0xDFFF)
-        or (0xFFF9 <= code <= 0xFFFB)
-        or (0xFFFE <= code <= 0xFFFF)
-        or (0xE0000 <= code <= 0xE0FFF)
-    )
-
-
 def _is_illegal_url_char(ch: str) -> bool:
     if ch in _ILLEGAL_URL_ASCII:
         return True
     code = ord(ch)
-    if _is_forbidden_lean_control(code) or code in {0x200C, 0x200D}:
+    if code in _LEAN_BLANK_FILLERS or 0x2000 <= code <= 0x200A:
         return True
-    if code in {0x00A0, 0x1680, 0x202F, 0x205F, 0x2800, 0x3000, 0x3164}:
-        return True
-    if 0x2000 <= code <= 0x200A:
+    if _FORBIDDEN_URL_CONTROL_RE.search(ch) is not None:
         return True
     return ch.isspace()
 
