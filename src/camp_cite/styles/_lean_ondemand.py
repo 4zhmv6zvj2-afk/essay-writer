@@ -37,12 +37,12 @@ def _disambiguation_anchors(
     }
     return [
         {
-            "id": f"__anchor_{clean_field_text(sid)}",
+            "id": f"__anchor_{clean_sid}",
             "mode": "parenthetical",
-            "items": [{"recordId": clean_field_text(sid)}],
+            "items": [{"recordId": clean_sid}],
         }
         for sid in plan.bibliography_order
-        if sid in plan.year_suffixes and sid not in seen
+        if sid in plan.year_suffixes and (clean_sid := clean_field_text(sid)) not in seen
     ]
 
 

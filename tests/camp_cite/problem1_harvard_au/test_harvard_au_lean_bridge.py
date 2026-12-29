@@ -701,6 +701,8 @@ def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
         "__probe_p_s1__2": (dirty_sid, "parenthetical"),
         "__probe_n_s1__2": (dirty_sid, "narrative"),
     }
+    with pytest.raises(ValueError, match="collide after sanitization"):
+        encode_harvard_au_document_for_lean((card, SourceCard("s1", SourceType.BOOK, title="Dup")))
     for diag in encoded.diagnostics:
         for ch in ("\u202e", "\x00", "\n"):
             assert ch not in diag.source_id
@@ -771,3 +773,27 @@ def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() 
     assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
     assert l_plan.group_first_mention == {"australian bureau of statistics": "c1"}
     assert l_plan.group_first_mention == p_plan.group_first_mention
+
+
+@_requires_cli()
+def test_live_harvard_au_dirty_source_id_preserves_bibliography_and_subset() -> None:
+    plugin = HarvardAuPlugin()
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Coastal guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+    )
+    cluster = CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0)
+    plan = plugin.plan_document((card,), (cluster,))
+    bib = plugin.render_bibliography(plan)
+    assert [entry.source_id for entry in bib] == [dirty_sid]
+    assert bib[0].text == "Patel, R 2024, Coastal guide, Harbour Press, Sydney."
+    assert plan.bibliography_order == (dirty_sid,)
+    assert plugin.render_cluster(cluster, plan).inline_text == "(Patel 2024)"
+    subset = plugin.plan_subset(plan, (dirty_sid,))
+    assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]

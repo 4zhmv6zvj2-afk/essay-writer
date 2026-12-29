@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from camp_cite.coerce import contributors_from_raw, parse_partial_date
@@ -46,6 +46,7 @@ __all__ = [
     "WIRE_MAX_ELEMENTS",
     "WIRE_MAX_STRING_LEN",
     "append_probe_clusters",
+    "build_wire_record_id_map",
     "encode_cluster_for_lean",
     "encode_contributor_for_lean",
     "encode_document_for_lean",
@@ -68,6 +69,7 @@ class EncodedWireDocument:
     cluster_ids: tuple[tuple[str, CitationCluster], ...]
     probe_cluster_map: Mapping[str, tuple[str, str]]
     secondary_counter: int
+    record_id_map: Mapping[str, str] = field(default_factory=dict)
 
 
 def _build_secondary_primary_record(
@@ -241,6 +243,20 @@ def _ordered_probe_ids(
     return first_cited + uncited
 
 
+def build_wire_record_id_map(cited_ids: Sequence[str]) -> dict[str, str]:
+    """Map each sanitized wire record ID back to its unique raw ``SourceCard.source_id``."""
+    record_id_map: dict[str, str] = {}
+    for sid in cited_ids:
+        clean_sid = clean_field_text(sid)
+        existing = record_id_map.get(clean_sid)
+        if existing is not None and existing != sid:
+            raise ValueError(
+                f"Source IDs collide after sanitization on wire record ID {clean_sid!r}."
+            )
+        record_id_map[clean_sid] = sid
+    return record_id_map
+
+
 def append_probe_clusters(
     wire_clusters: list[dict[str, Any]],
     probe_ids: Sequence[str],
@@ -277,6 +293,7 @@ def encode_document_for_lean(
 ) -> EncodedWireDocument:
     """Encode Core ``SourceCard``s and ``CitationCluster``s into a bounded Lean wire document."""
     card_map, cited_ids = collect_cited_cards(cards, clusters)
+    record_id_map = build_wire_record_id_map(cited_ids)
     diagnostics: list[CheckIssue] = []
     wire_records = [
         encode_record_for_lean(
@@ -330,4 +347,5 @@ def encode_document_for_lean(
         cluster_ids=tuple(cluster_ids),
         probe_cluster_map=probe_map,
         secondary_counter=next_secondary_idx[0],
+        record_id_map=record_id_map,
     )

@@ -20,7 +20,11 @@ from camp_cite.styles.harvard_au._lean_records import encode_harvard_au_record_f
 from camp_cite.styles.harvard_ctr._lean_fields import validate_wire_bounds
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
-from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument, append_probe_clusters
+from camp_cite.styles.harvard_ctr._lean_wire import (
+    EncodedWireDocument,
+    append_probe_clusters,
+    build_wire_record_id_map,
+)
 
 __all__ = ["encode_harvard_au_cluster_for_lean", "encode_harvard_au_document_for_lean"]
 
@@ -226,6 +230,7 @@ def encode_harvard_au_document_for_lean(
 ) -> EncodedWireDocument:
     """Encode Core ``SourceCard``s and ``CitationCluster``s into a ``harvard_au`` wire request."""
     card_map, cited_ids = collect_cited_cards(cards, clusters)
+    record_id_map = build_wire_record_id_map(cited_ids)
     diagnostics: list[CheckIssue] = []
     wire_records = [
         encode_harvard_au_record_for_lean(card_map[sid], diagnostics) for sid in cited_ids
@@ -276,4 +281,5 @@ def encode_harvard_au_document_for_lean(
         cluster_ids=tuple(cluster_ids),
         probe_cluster_map=probe_map,
         secondary_counter=next_sec[0],
+        record_id_map=record_id_map,
     )

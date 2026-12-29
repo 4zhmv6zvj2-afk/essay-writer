@@ -144,6 +144,7 @@ def _decode_apa_clusters(
 def _decode_apa_bibliography(
     raw_bib: object,
     card_map: Mapping[str, SourceCard],
+    record_id_map: Mapping[str, str],
 ) -> tuple[dict[str, ReferenceEntry], tuple[str, ...], dict[str, str]]:
     entries: dict[str, ReferenceEntry] = {}
     order: list[str] = []
@@ -153,8 +154,11 @@ def _decode_apa_bibliography(
     for item in raw_bib:
         if not isinstance(item, Mapping):
             continue
-        sid = item.get("recordId")
-        if not isinstance(sid, str) or sid not in card_map:
+        wire_sid = item.get("recordId")
+        if not isinstance(wire_sid, str):
+            continue
+        sid = record_id_map.get(wire_sid, wire_sid)
+        if sid not in card_map:
             continue
         runs = decode_text_runs(item.get("runs"))
         plain = item.get("plain")
@@ -219,7 +223,7 @@ def decode_apa_lean_plan(
     verdict = _apa_verdict(reply.get("verdict"), diagnostics)
     by_id, by_sig, probes = _decode_apa_clusters(reply.get("renderedClusters"), encoded)
     bib_entries, bib_order, year_suffixes = _decode_apa_bibliography(
-        reply.get("bibliography"), card_map
+        reply.get("bibliography"), card_map, encoded.record_id_map
     )
     probe_ids = frozenset(encoded.probe_cluster_map)
     base_clusters = tuple(

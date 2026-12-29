@@ -85,15 +85,16 @@ def _disambiguation_anchor_clusters(
     }
     anchors: list[dict[str, Any]] = []
     for sid in plan.bibliography_order:
-        if sid in plan.year_suffixes and sid not in seen_in_base:
+        if sid in plan.year_suffixes:
             clean_sid = clean_field_text(sid)
-            anchors.append(
-                {
-                    "id": f"__anchor_{clean_sid}",
-                    "mode": "parenthetical",
-                    "items": [{"recordId": clean_sid}],
-                }
-            )
+            if clean_sid not in seen_in_base:
+                anchors.append(
+                    {
+                        "id": f"__anchor_{clean_sid}",
+                        "mode": "parenthetical",
+                        "items": [{"recordId": clean_sid}],
+                    }
+                )
     return anchors
 
 

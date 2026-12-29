@@ -899,3 +899,34 @@ def test_apa_probe_ids_sanitized_and_collisions_suffixed() -> None:
     for pid in plain_encoded.probe_cluster_map:
         for ch in ("\u202e", "\x00", "\n"):
             assert ch not in pid
+    with pytest.raises(ValueError, match="collide after sanitization"):
+        encode_apa_document_for_lean((card, SourceCard("s1", SourceType.BOOK, title="Dup")))
+
+
+def test_live_apa_dirty_source_id_preserves_bibliography_and_subset() -> None:
+    from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli
+
+    try:
+        locate_camp_cite_cli()
+    except LeanKernelUnavailableError:
+        pytest.skip("Verified camp-cite-cli is not configured")
+
+    plugin = Apa7Plugin()
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Guide",
+        publisher="Press",
+    )
+    cluster = CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0)
+    plan = plugin.plan_document((card,), (cluster,))
+    bib = plugin.render_bibliography(plan)
+    assert [entry.source_id for entry in bib] == [dirty_sid]
+    assert bib[0].text == "Patel, R. (2024). Guide. Press."
+    assert plan.bibliography_order == (dirty_sid,)
+    assert plugin.render_cluster(cluster, plan).inline_text == "(Patel, 2024)"
+    subset = plugin.plan_subset(plan, (dirty_sid,))
+    assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]
