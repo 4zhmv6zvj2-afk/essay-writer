@@ -798,6 +798,15 @@
         "zh-CN": "该操作暂不支持这种参考文献格式。请选择其中一种支持的格式后再试。"
       }
     },
+    "unverified-source-metadata": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "This source carries unverified or guessed metadata and cannot be saved to your essay. Confirm the details against the opened PDF or a trusted registry, omit unknown fields instead of guessing, and try again.",
+        "zh-HK": "這個來源包含尚未核實或推測的書目資料，無法儲存至論文。請對照已開啟的 PDF 或可信書目資料庫確認詳情，留空未知欄位而非猜測，然後再試。",
+        "zh-CN": "该来源包含尚未核实或推测的书目信息，无法保存到论文。请对照已打开的 PDF 或可信书目数据库确认详情，留空未知字段而非猜测，然后再试。"
+      }
+    },
     "version-archived-readonly": {
       "category": "archived",
       "retryable": false,

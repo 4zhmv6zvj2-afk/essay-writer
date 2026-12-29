@@ -37,6 +37,7 @@ from essay_writer.domain.source_relevance import (
     score_candidate_relevance,
 )
 from essay_writer.domain.study_quality import assess_study_quality
+from essay_writer.engine.add_pdf_fields import reject_unverified_evidence_catalog
 from essay_writer.engine.evidence_verify import (
     LoadedEvidenceTexts,
     build_source_provenance_badge,
@@ -618,12 +619,9 @@ def save_verified_evidence(
     base_dir: Path | None = None,
 ) -> SaveEvidenceResult:
     """Verify opened sources on disk, enrich from search card, check registries, score, and persist."""
+    reject_unverified_evidence_catalog(catalog)
     active_providers = providers or default_research_providers()
-    verified = verify_and_open_evidence(
-        store.essay_id,
-        catalog,
-        base_dir=base_dir,
-    )
+    verified = verify_and_open_evidence(store.essay_id, catalog, base_dir=base_dir)
     meta_index = index_search_card_metadata(store.essay_id)
     card_retracted_dois = retracted_dois_in_search_card(store.essay_id)
     card_retracted_titles = retracted_titles_in_search_card(store.essay_id)

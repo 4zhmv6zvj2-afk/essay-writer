@@ -213,6 +213,7 @@ def decode_harvard_au_lean_plan(
             "lean_backend": "lean",
             "lean_verdict": verdict,
             "lean_diagnostics": diagnostics,
+            "lean_sections_by_id": MappingProxyType(dict(encoded.sections_by_id)),
             "_lean_bib_entries": MappingProxyType(bib_entries),
             "_lean_clusters_by_id": MappingProxyType(by_id),
             "_lean_clusters_by_sig": MappingProxyType(by_sig),

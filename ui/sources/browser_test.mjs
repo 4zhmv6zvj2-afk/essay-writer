@@ -163,10 +163,10 @@ function makeFixtures() {
       },
     ],
     counts: {
-      total: 2,
+      total: 3,
       cited: 1,
       planned: 1,
-      unused: 0,
+      unused: 1,
       retracted: 0,
       missing_pdf: 0,
     },
@@ -245,6 +245,12 @@ function makeFixtures() {
         pdf_total_pages: 1,
         title_casing: "raw",
         title_casing_advisories: [],
+        citation_style_id: "harvard_ctr",
+        citation_section_rule_id: "G2.1",
+        citation_verdict: "ready",
+        source_origin: "crossref",
+        missing_fields: [],
+        citation_diagnostics: [],
       },
       {
         source_id: "S2",
@@ -286,6 +292,76 @@ function makeFixtures() {
         pdf_total_pages: null,
         title_casing: "raw",
         title_casing_advisories: [],
+        citation_style_id: "harvard_ctr",
+        citation_section_rule_id: "G1.1",
+        citation_verdict: "needs_input",
+        source_origin: "unverified",
+        missing_fields: ["publisher"],
+        citation_diagnostics: [
+          {
+            code: "MISSING_PUBLISHER",
+            severity: "warning",
+            message: "Missing publisher name for this book.",
+            location: "",
+            source_id: "S2",
+            suggestion: "Confirm the publisher from the original source.",
+          },
+        ],
+      },
+      {
+        source_id: "S3",
+        status: "planned",
+        retracted: false,
+        missing_pdf: false,
+        pdf_file_uri: null,
+        title: "Legacy Archival Map",
+        authors: ["Ng, Mei"],
+        year: "2022",
+        short_citation: "Ng (2022)",
+        doi: null,
+        journal: null,
+        locator: "",
+        formatted_reference: "",
+        key_findings: ["Archival street grid shows historic canal alignment."],
+        planned_claims: [
+          {
+            claim_id: "C3",
+            section_id: "sec-2",
+            section_heading: "Transit Policy",
+            rhetorical_move: "context",
+            claim_text: "Historic rights of way shaped modern transit corridors.",
+            page: "1",
+            quote_or_fact: "Canal alignments remained intact through 1950.",
+          },
+        ],
+        draft_sections: [],
+        draft_citations: [],
+        review_notes: [],
+        verification_status: "unreviewed",
+        decision_verdicts: null,
+        translated_title: "",
+        summary_localized: "",
+        quotes: ["Canal alignments remained intact through 1950."],
+        printed_pages: ["1"],
+        pdf_page_index_map: {},
+        pdf_total_pages: null,
+        title_casing: "raw",
+        title_casing_advisories: [],
+        citation_style_id: "harvard_ctr",
+        citation_section_rule_id: "G19.18",
+        citation_verdict: "refused",
+        source_origin: "user_entered",
+        missing_fields: ["ctr_section"],
+        citation_diagnostics: [
+          {
+            code: "UNSUPPORTED_SECTION",
+            severity: "error",
+            message: "Section G19.18 is not supported by the verified citation kernel.",
+            location: "",
+            source_id: "S3",
+            suggestion: "Choose a supported Cite Them Right section.",
+          },
+        ],
       },
     ],
     activity: {
@@ -1662,6 +1738,73 @@ async function checkSourcesPopover(cdp, label) {
       if (!btn || !panel) return false;
       const style = doc.defaultView.getComputedStyle(panel);
       return btn.getAttribute("aria-expanded") === "false" && style.display === "none";
+    })()`,
+  );
+
+  await waitFor(
+    cdp,
+    `${label}: S1 renders ready citation rule, Crossref origin, and no diagnostic callout`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S1"]');
+      if (!row) return false;
+      const meta = row.querySelector(".source-cite-meta");
+      if (!meta) return false;
+      const txt = meta.textContent || "";
+      return (
+        txt.includes("G2.1") &&
+        txt.includes("Crossref") &&
+        txt.includes("Citation ready") &&
+        !txt.includes("\\u00b7") &&
+        !row.querySelector(".source-cite-callout")
+      );
+    })()`,
+  );
+
+  await clickInFrame(cdp, 'article[data-source-id="S2"] .source-row-toggle');
+  await waitFor(
+    cdp,
+    `${label}: S2 renders needs_input, Unverified origin, and diagnostic callout`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S2"]');
+      if (!row) return false;
+      const meta = row.querySelector(".source-cite-meta");
+      const callout = row.querySelector(".source-cite-callout");
+      if (!meta || !callout) return false;
+      const metaTxt = meta.textContent || "";
+      const calloutTxt = callout.textContent || "";
+      return (
+        metaTxt.includes("G1.1") &&
+        metaTxt.includes("Unverified") &&
+        metaTxt.includes("Needs details") &&
+        !metaTxt.includes("\\u00b7") &&
+        calloutTxt.includes("Missing publisher name")
+      );
+    })()`,
+  );
+
+  await clickInFrame(cdp, 'article[data-source-id="S3"] .source-row-toggle');
+  await waitFor(
+    cdp,
+    `${label}: S3 renders refused UNSUPPORTED_SECTION callout`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S3"]');
+      if (!row) return false;
+      const meta = row.querySelector(".source-cite-meta");
+      const callout = row.querySelector(".source-cite-callout-refused");
+      if (!meta || !callout) return false;
+      const metaTxt = meta.textContent || "";
+      const calloutTxt = callout.textContent || "";
+      return (
+        metaTxt.includes("G19.18") &&
+        metaTxt.includes("User-entered") &&
+        metaTxt.includes("Unsupported rule") &&
+        !metaTxt.includes("\\u00b7") &&
+        calloutTxt.includes("UNSUPPORTED_SECTION") &&
+        calloutTxt.includes("not supported by the verified citation kernel")
+      );
     })()`,
   );
 }

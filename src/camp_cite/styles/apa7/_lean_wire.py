@@ -235,6 +235,11 @@ def encode_apa_document_for_lean(
     record_id_map = build_wire_record_id_map(cited_ids)
     diagnostics: list[CheckIssue] = []
     wire_records = [encode_apa_record_for_lean(card_map[sid], diagnostics) for sid in cited_ids]
+    sections_by_id = {
+        record_id_map.get(str(rec["id"]), str(rec["id"])): str(rec.get("section") or "")
+        for rec in wire_records
+        if isinstance(rec.get("id"), str) and str(rec["id"]) in record_id_map
+    }
     existing_ids: set[str] = {str(r["id"]) for r in wire_records}
     secondary_records: list[dict[str, Any]] = []
     next_sec = [0]
@@ -282,4 +287,5 @@ def encode_apa_document_for_lean(
         probe_cluster_map=probe_map,
         secondary_counter=next_sec[0],
         record_id_map=record_id_map,
+        sections_by_id=sections_by_id,
     )

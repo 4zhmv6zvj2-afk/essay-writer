@@ -13,6 +13,7 @@ from typing import Any
 
 import essay_writer.domain.ir_primitives as _p
 from essay_writer.domain.ir_primitives import DEFAULT_REFERENCING_STYLE as DEFAULT_REFERENCING_STYLE
+from essay_writer.domain.ir_primitives import DEFAULT_SOURCE_ORIGIN as DEFAULT_SOURCE_ORIGIN
 from essay_writer.domain.ir_primitives import DEFAULT_TITLE_CASING as DEFAULT_TITLE_CASING
 from essay_writer.domain.ir_primitives import MAX_CHART_ROWS as MAX_CHART_ROWS
 from essay_writer.domain.ir_primitives import MAX_CHART_SERIES as MAX_CHART_SERIES
@@ -20,6 +21,7 @@ from essay_writer.domain.ir_primitives import MAX_CHART_TEXT_CHARS as MAX_CHART_
 from essay_writer.domain.ir_primitives import MAX_CHARTS_PER_DOC as MAX_CHARTS_PER_DOC
 from essay_writer.domain.ir_primitives import SCHEMA_VERSION as SCHEMA_VERSION
 from essay_writer.domain.ir_primitives import SOURCE_ID_RE as SOURCE_ID_RE
+from essay_writer.domain.ir_primitives import VALID_SOURCE_ORIGINS as VALID_SOURCE_ORIGINS
 from essay_writer.domain.ir_primitives import VALID_TITLE_CASINGS as VALID_TITLE_CASINGS
 from essay_writer.domain.ir_primitives import ChartType as ChartType
 from essay_writer.domain.ir_primitives import GateGroup as GateGroup
@@ -30,6 +32,7 @@ from essay_writer.domain.ir_primitives import RevisionActor as RevisionActor
 from essay_writer.domain.ir_primitives import RhetoricalMove as RhetoricalMove
 from essay_writer.domain.ir_primitives import SeedKind as SeedKind
 from essay_writer.domain.ir_primitives import SentenceOrigin as SentenceOrigin
+from essay_writer.domain.ir_primitives import SourceOrigin as SourceOrigin
 from essay_writer.domain.ir_primitives import TicketStatus as TicketStatus
 from essay_writer.domain.ir_primitives import TitleCasing as TitleCasing
 from essay_writer.domain.ir_primitives import VisualKind as VisualKind
@@ -40,6 +43,9 @@ from essay_writer.domain.ir_primitives import content_sha256 as content_sha256
 from essay_writer.domain.ir_primitives import is_valid_source_id as is_valid_source_id
 from essay_writer.domain.ir_primitives import (
     normalize_referencing_style as normalize_referencing_style,
+)
+from essay_writer.domain.ir_primitives import (
+    normalize_source_origin as normalize_source_origin,
 )
 from essay_writer.domain.ir_primitives import (
     normalize_title_casing as normalize_title_casing,
@@ -385,6 +391,7 @@ class EvidenceRecord(_p.IRModel):
     conference_date: str = ""
     other_contributors: tuple[tuple[str, str], ...] = ()
     title_casing: _p.TitleCasing = _p.DEFAULT_TITLE_CASING
+    source_origin: _p.SourceOrigin = _p.DEFAULT_SOURCE_ORIGIN
 
     def __post_init__(self) -> None:
         _p.require_source_id(self.source_id, "source_id")
@@ -479,6 +486,7 @@ class EvidenceRecord(_p.IRModel):
         object.__setattr__(self, "descriptors", descriptors)
         object.__setattr__(self, "other_contributors", tuple(other_pairs))
         object.__setattr__(self, "title_casing", _p.normalize_title_casing(self.title_casing))
+        object.__setattr__(self, "source_origin", _p.normalize_source_origin(self.source_origin))
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -508,40 +516,7 @@ class EvidenceRecord(_p.IRModel):
             payload["editors"] = list(self.editors)
         if self.translators:
             payload["translators"] = list(self.translators)
-        _p.populate_optional_str_fields(
-            self,
-            payload,
-            (
-                "published_date",
-                "article_number",
-                "subtitle",
-                "container_title_short",
-                "institution",
-                "genre",
-                "report_number",
-                "organisation_abbreviation",
-                "isbn",
-                "issn",
-                "pmid",
-                "arxiv_id",
-                "version",
-                "archive",
-                "original_date",
-                "original_title",
-                "short_title",
-                "handle",
-                "translated_title",
-                "summary_localized",
-                "part_label",
-                "jurisdiction",
-                "legal_citation",
-                "court",
-                "archive_id",
-                "conference_name",
-                "conference_location",
-                "conference_date",
-            ),
-        )
+        _p.populate_optional_str_fields(self, payload, _p.EVIDENCE_OPTIONAL_STR_FIELDS)
         if self.is_dynamic_web:
             payload["is_dynamic_web"] = True
         if self.descriptors:
@@ -626,6 +601,7 @@ class EvidenceRecord(_p.IRModel):
             conference_date=_opt_str("conference_date"),
             other_contributors=_opt_tuple("other_contributors"),
             title_casing=m.get("title_casing", _p.DEFAULT_TITLE_CASING),
+            source_origin=_p.normalize_source_origin(m.get("source_origin")),
         )
 
 

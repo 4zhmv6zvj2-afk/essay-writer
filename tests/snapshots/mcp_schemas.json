@@ -964,6 +964,16 @@
         "source_ids": {
           "type": "array"
         },
+        "source_origin": {
+          "enum": [
+            "crossref",
+            "openalex",
+            "pdf",
+            "unverified",
+            "user_entered"
+          ],
+          "type": "string"
+        },
         "source_path": {
           "type": "string"
         },

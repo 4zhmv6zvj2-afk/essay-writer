@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Final
 
 from essay_ui import EssayProjectOption
 from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.ir import (
+    DEFAULT_SOURCE_ORIGIN,
     DEFAULT_TITLE_CASING,
+    VALID_SOURCE_ORIGINS,
     VALID_TITLE_CASINGS,
     AssignmentContract,
     ClaimGraph,
@@ -17,6 +19,11 @@ from essay_writer.domain.ir import (
     ManuscriptIR,
 )
 from essay_writer.engine.ui_access import strip_forbidden_unicode_chars
+
+MAX_CITATION_DIAGNOSTICS_PER_SOURCE: Final[int] = 20
+MAX_MISSING_FIELDS_PER_SOURCE: Final[int] = 20
+_VALID_CITATION_VERDICTS: Final[frozenset[str]] = frozenset({"ready", "needs_input", "refused"})
+_VALID_DIAG_SEVERITIES: Final[frozenset[str]] = frozenset({"error", "warning", "info"})
 
 
 def scrub_ui_text(text: str, *, allow_multiline_ws: bool = False) -> str:
@@ -69,6 +76,69 @@ def scrub_title_casing_advisories_map(
     return out
 
 
+def _scrub_citation_diagnostic(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    code = scrub_ui_text(str(item.get("code") or "")).strip()[:64]
+    raw_sev = scrub_ui_text(str(item.get("severity") or "")).strip().casefold()
+    sev = raw_sev if raw_sev in _VALID_DIAG_SEVERITIES else "warning"
+    message = scrub_ui_text(str(item.get("message") or ""), allow_multiline_ws=True).strip()[:400]
+    if not code and not message:
+        return None
+    return {
+        "code": code,
+        "severity": sev,
+        "message": message or code,
+        "location": scrub_ui_text(str(item.get("location") or "")).strip()[:120],
+        "source_id": scrub_ui_text(str(item.get("source_id") or "")).strip()[:64],
+        "suggestion": scrub_ui_text(
+            str(item.get("suggestion") or ""), allow_multiline_ws=True
+        ).strip()[:400],
+    }
+
+
+def _scrub_single_citation_meta(raw: Mapping[str, Any]) -> dict[str, Any]:
+    style_id = scrub_ui_text(str(raw.get("citation_style_id") or "")).strip()[:64]
+    rule_id = scrub_ui_text(str(raw.get("citation_section_rule_id") or "")).strip()[:64]
+    raw_verdict = scrub_ui_text(str(raw.get("citation_verdict") or "")).strip().casefold()
+    verdict = raw_verdict if raw_verdict in _VALID_CITATION_VERDICTS else ""
+    raw_origin = scrub_ui_text(str(raw.get("source_origin") or "")).strip().casefold()
+    origin = raw_origin if raw_origin in VALID_SOURCE_ORIGINS else DEFAULT_SOURCE_ORIGIN
+    missing = [
+        text[:64]
+        for item in _scrub_str_list(raw.get("missing_fields"))[:MAX_MISSING_FIELDS_PER_SOURCE]
+        if (text := item.strip())
+    ]
+    diags_out: list[dict[str, str]] = []
+    raw_diags = raw.get("citation_diagnostics")
+    if isinstance(raw_diags, Sequence) and not isinstance(raw_diags, (str, bytes)):
+        for item in raw_diags:
+            if len(diags_out) >= MAX_CITATION_DIAGNOSTICS_PER_SOURCE:
+                break
+            cleaned_diag = _scrub_citation_diagnostic(item)
+            if cleaned_diag is not None:
+                diags_out.append(cleaned_diag)
+    return {
+        "citation_style_id": style_id,
+        "citation_section_rule_id": rule_id,
+        "citation_verdict": verdict,
+        "source_origin": origin,
+        "missing_fields": missing,
+        "citation_diagnostics": diags_out,
+    }
+
+
+def scrub_citation_meta_map(
+    mapping: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Scrub and cap per-source citation guardrail metadata for Companion UI delivery."""
+    return {
+        source_id: _scrub_single_citation_meta(raw)
+        for source_id, raw in mapping.items()
+        if isinstance(raw, Mapping)
+    }
+
+
 def scrub_project_options(
     projects: Sequence[EssayProjectOption],
 ) -> tuple[EssayProjectOption, ...]:
@@ -113,6 +183,12 @@ def scrub_evidence_dict(evidence: EvidenceCatalog | None) -> dict[str, Any] | No
             cleaned_casing = raw_casing.strip() if isinstance(raw_casing, str) else ""
             item["title_casing"] = (
                 cleaned_casing if cleaned_casing in VALID_TITLE_CASINGS else DEFAULT_TITLE_CASING
+            )
+        if "source_origin" in item:
+            raw_origin = item["source_origin"]
+            cleaned_origin = raw_origin.strip().casefold() if isinstance(raw_origin, str) else ""
+            item["source_origin"] = (
+                cleaned_origin if cleaned_origin in VALID_SOURCE_ORIGINS else DEFAULT_SOURCE_ORIGIN
             )
         records_out.append(item)
     raw["records"] = records_out

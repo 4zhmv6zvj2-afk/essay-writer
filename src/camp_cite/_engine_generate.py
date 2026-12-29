@@ -10,7 +10,14 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite._engine_convert_match import strip_placeholder_entry
-from camp_cite._title_casing_advisory import title_casing_advisories
+from camp_cite._generate_guardrails import (
+    extract_plan_guardrails,
+    format_generate_summary,
+    merge_top_level_verdict,
+    merge_unique_diagnostics,
+    ordered_citation_ids,
+    render_source_citation_fields,
+)
 from camp_cite.coerce import (
     dedupe_contributors,
     mapping_to_source_card,
@@ -20,14 +27,15 @@ from camp_cite.docx_io import write_references_docx
 from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
 from camp_cite.model import (
     BibliographyLayout,
-    CitationCluster,
-    CitationItem,
+    CheckIssue,
     FieldProvenance,
     MetadataResolver,
     ReferenceEntry,
     SourceCard,
+    SourceOrigin,
     SourceType,
     TextRun,
+    Verdict,
 )
 from camp_cite.registry import get_style
 from camp_cite.styles.base import StylePlugin
@@ -89,6 +97,11 @@ class GeneratedSourceOutput:
     reference: ReferenceEntry
     field_provenance: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     missing_fields: tuple[str, ...] = ()
+    style_id: str = ""
+    section_rule_id: str = ""
+    verdict: Verdict = "ready"
+    source_origin: SourceOrigin = "user_entered"
+    diagnostics: tuple[CheckIssue, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.field_provenance, MappingProxyType):
@@ -112,6 +125,8 @@ class GenerateResult:
     output_docx: str = ""
     used_online_lookup: bool = False
     summary: str = ""
+    verdict: Verdict = "ready"
+    diagnostics: tuple[CheckIssue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -359,68 +374,59 @@ def generate(
         cards.append(card)
 
     plan = plugin.plan_document(cards)
-    raw_entries = plugin.render_bibliography(plan)
-    entries_by_id: dict[str, ReferenceEntry] = {}
-    cleaned_entries: list[ReferenceEntry] = []
+    plan_verdict, plan_diagnostics, sections_by_id = extract_plan_guardrails(plan)
+    cleaned_entries = [
+        strip_placeholder_entry(entry, placeholder_re=_PLACEHOLDER_RE)
+        for entry in plugin.render_bibliography(plan)
+    ]
+    entries_by_id = {entry.source_id: entry for entry in cleaned_entries}
 
-    for entry in raw_entries:
-        entry = strip_placeholder_entry(entry, placeholder_re=_PLACEHOLDER_RE)
-        entries_by_id[entry.source_id] = entry
-        cleaned_entries.append(entry)
-
-    citations_out: list[GeneratedSourceOutput] = []
     before_you_submit: list[str] = []
-
-    for pos, sid in enumerate(plan.bibliography_order):
-        card = plan.cards[sid]
-        item = (CitationItem(source_id=sid),)
-        rendered_p = plugin.render_cluster(
-            CitationCluster(f"gen-p-{pos}", "parenthetical", item, pos * 2), plan
-        )
-        rendered_n = plugin.render_cluster(
-            CitationCluster(f"gen-n-{pos}", "narrative", item, pos * 2 + 1), plan
-        )
-        missing, checklist_items = plugin.check_missing_fields(
-            card, was_bare_offline=sid in bare_offline_ids
-        )
-        before_you_submit.extend(checklist_items)
-        before_you_submit.extend(title_casing_advisories(card, entries_by_id[sid].text))
-        if card.retracted:
-            warnings.append(f"{clean_field_text(sid)}: Retracted work flagged.")
-
-        prov_strs = {str(k): str(v) for k, v in card.field_provenance.items()}
-        citations_out.append(
-            GeneratedSourceOutput(
-                source_id=sid,
-                parenthetical=rendered_p.inline_text,
-                narrative=rendered_n.inline_text,
-                parenthetical_runs=rendered_p.inline_runs,
-                narrative_runs=rendered_n.inline_runs,
-                reference=entries_by_id[sid],
-                field_provenance=prov_strs,
-                missing_fields=missing,
+    extra_top_diagnostics: list[CheckIssue] = []
+    citations_out = [
+        GeneratedSourceOutput(
+            **render_source_citation_fields(
+                plugin,
+                plan,
+                pos=pos,
+                sid=sid,
+                entries_by_id=entries_by_id,
+                sections_by_id=sections_by_id,
+                plan_verdict=plan_verdict,
+                plan_diagnostics=plan_diagnostics,
+                bare_offline_ids=bare_offline_ids,
+                before_you_submit=before_you_submit,
+                warnings=warnings,
+                extra_top_diagnostics=extra_top_diagnostics,
             )
         )
+        for pos, sid in enumerate(ordered_citation_ids(cards, plan, plan_verdict, plan_diagnostics))
+    ]
+
+    top_verdict = merge_top_level_verdict(plan_verdict, [c.verdict for c in citations_out])
+    top_diagnostics = merge_unique_diagnostics(plan_diagnostics, extra_top_diagnostics)
 
     written_path = ""
     if output_docx is not None:
-        saved = write_references_docx(
-            cleaned_entries,
-            output_docx,
-            layout=meta.bibliography_layout,
-            style_display_name=meta.display_name,
-            heading=meta.default_heading,
-            overwrite=overwrite,
-        )
-        written_path = str(saved)
+        if top_verdict == "refused":
+            warnings.append("Output Word file was not written because generation was refused.")
+        else:
+            saved = write_references_docx(
+                cleaned_entries,
+                output_docx,
+                layout=meta.bibliography_layout,
+                style_display_name=meta.display_name,
+                heading=meta.default_heading,
+                overwrite=overwrite,
+            )
+            written_path = str(saved)
 
-    checklist_note = (
-        f" {len(before_you_submit)} item(s) to check before submitting."
-        if before_you_submit
-        else " All recommended fields are present."
-    )
-    summary = (
-        f"Generated {len(cleaned_entries)} reference(s) in {meta.display_name}.{checklist_note}"
+    summary = format_generate_summary(
+        meta.display_name,
+        top_verdict=top_verdict,
+        top_diagnostics=top_diagnostics,
+        entry_count=len(cleaned_entries),
+        checklist_count=len(before_you_submit),
     )
     return GenerateResult(
         style_id=meta.style_id,
@@ -434,4 +440,6 @@ def generate(
         output_docx=written_path,
         used_online_lookup=used_online,
         summary=summary,
+        verdict=top_verdict,
+        diagnostics=top_diagnostics,
     )

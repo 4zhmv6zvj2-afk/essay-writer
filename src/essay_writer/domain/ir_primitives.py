@@ -16,6 +16,7 @@ SCHEMA_VERSION: Final[int] = 2
 Genre = Literal["essay", "report", "reflective_diary"]
 ReferencingStyle = Literal["harvard_ctr", "apa7", "harvard_au"]
 TitleCasing = Literal["raw", "sentence", "title"]
+SourceOrigin = Literal["", "crossref", "openalex", "pdf", "user_entered", "unverified"]
 VoiceMode = Literal["student_samples", "writing_sheet", "combined", "esl_plain", "standard"]
 RhetoricalMove = Literal[
     "argument",
@@ -45,6 +46,41 @@ VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset(get_args(Referencing
 DEFAULT_REFERENCING_STYLE: Final[ReferencingStyle] = "harvard_ctr"
 VALID_TITLE_CASINGS: Final[frozenset[str]] = frozenset(get_args(TitleCasing))
 DEFAULT_TITLE_CASING: Final[TitleCasing] = "raw"
+VALID_SOURCE_ORIGINS: Final[frozenset[str]] = frozenset(
+    {"crossref", "openalex", "pdf", "user_entered", "unverified"}
+)
+DEFAULT_SOURCE_ORIGIN: Final[SourceOrigin] = ""
+EVIDENCE_OPTIONAL_STR_FIELDS: Final[tuple[str, ...]] = (
+    "published_date",
+    "article_number",
+    "subtitle",
+    "container_title_short",
+    "institution",
+    "genre",
+    "report_number",
+    "organisation_abbreviation",
+    "isbn",
+    "issn",
+    "pmid",
+    "arxiv_id",
+    "version",
+    "archive",
+    "original_date",
+    "original_title",
+    "short_title",
+    "handle",
+    "translated_title",
+    "summary_localized",
+    "part_label",
+    "jurisdiction",
+    "legal_citation",
+    "court",
+    "archive_id",
+    "conference_name",
+    "conference_location",
+    "conference_date",
+    "source_origin",
+)
 _STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),./]+")
 _REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
     "harvard": "harvard_ctr",
@@ -166,6 +202,18 @@ def normalize_title_casing(value: object, name: str = "title_casing") -> TitleCa
     if text not in VALID_TITLE_CASINGS:
         raise ValueError(f"{name} must be one of {sorted(VALID_TITLE_CASINGS)}, got {text!r}")
     return cast(TitleCasing, text)
+
+
+def normalize_source_origin(value: object, name: str = "source_origin") -> SourceOrigin:
+    """Validate and normalize optional record-level ``source_origin``."""
+    if value is None:
+        return DEFAULT_SOURCE_ORIGIN
+    text = require_str(value, name, allow_empty=True).strip().casefold()
+    if not text:
+        return DEFAULT_SOURCE_ORIGIN
+    if text not in VALID_SOURCE_ORIGINS:
+        raise ValueError(f"{name} must be one of {sorted(VALID_SOURCE_ORIGINS)}, got {value!r}")
+    return cast(SourceOrigin, text)
 
 
 def populate_optional_str_fields(

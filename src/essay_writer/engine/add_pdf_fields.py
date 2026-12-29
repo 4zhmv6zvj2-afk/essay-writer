@@ -18,11 +18,16 @@ from essay_writer.citations.pdf_cite_extract import (
     sanitize_preview_text,
 )
 from essay_writer.domain.ir import (
+    DEFAULT_SOURCE_ORIGIN,
     DEFAULT_TITLE_CASING,
+    EvidenceCatalog,
     EvidenceRecord,
+    SourceOrigin,
     TitleCasing,
+    normalize_source_origin,
     normalize_title_casing,
 )
+from essay_writer.engine.fsm import WorkflowGateError
 from essay_writer.research.sources import canonical_doi, parse_calendar_year, valid_doi
 
 _YEAR_RE: Final[re.Pattern[str]] = re.compile(r"\b(19\d{2}|20\d{2})\b")
@@ -66,8 +71,29 @@ EXTRA_TEXT_FIELDS: Final[tuple[tuple[str, int], ...]] = (
 )
 EXTRA_LIST_FIELDS: Final[tuple[str, ...]] = ("editors", "translators")
 CONFIRMED_MCP_EXTRA_KEYS: Final[frozenset[str]] = frozenset(
-    {"title_casing", *(k for k, _ in EXTRA_TEXT_FIELDS), *EXTRA_LIST_FIELDS}
+    {"title_casing", "source_origin", *(k for k, _ in EXTRA_TEXT_FIELDS), *EXTRA_LIST_FIELDS}
 )
+
+
+def reject_unverified_source_origin(origin: str, *, source_id: str = "") -> None:
+    """Refuse saving unverified or guessed metadata onto essay evidence records."""
+    if origin.strip().casefold() != "unverified":
+        return
+    label = f" for {source_id}" if source_id else ""
+    raise WorkflowGateError(
+        "unverified-source-metadata",
+        f"Source metadata{label} is marked unverified and cannot be saved to this essay.",
+        next_step=(
+            "Confirm the author, year, title, and publication details from the opened PDF "
+            "or a trusted registry, omit any unknown fields instead of guessing, and try again."
+        ),
+    )
+
+
+def reject_unverified_evidence_catalog(catalog: EvidenceCatalog) -> None:
+    """Reject any EvidenceCatalog containing a record marked ``source_origin='unverified'``."""
+    for rec in catalog.records:
+        reject_unverified_source_origin(rec.source_origin, source_id=rec.source_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +106,7 @@ class ConfirmedPdfFields:
     publisher: str | None = None
     container_title: str | None = None
     title_casing: TitleCasing = DEFAULT_TITLE_CASING
+    source_origin: SourceOrigin = DEFAULT_SOURCE_ORIGIN
     volume: str | None = None
     issue: str | None = None
     pages: str | None = None
@@ -172,6 +199,16 @@ def normalize_optional_text(
     return cleaned or None
 
 
+def _normalize_pdf_source_origin(raw_origin: object) -> SourceOrigin:
+    if raw_origin is not None and not isinstance(raw_origin, str):
+        raise ValueError(
+            "source_origin must be 'crossref', 'openalex', 'pdf', 'user_entered', or 'unverified'."
+        )
+    origin = normalize_source_origin(raw_origin)
+    reject_unverified_source_origin(origin)
+    return origin
+
+
 def normalize_confirmed_pdf_fields(
     *,
     author: str | Sequence[str] | None = None,
@@ -193,6 +230,7 @@ def normalize_confirmed_pdf_fields(
     if raw_casing is not None and not isinstance(raw_casing, str):
         raise ValueError("title_casing must be 'raw', 'sentence', or 'title'.")
     casing = normalize_title_casing(raw_casing)
+    origin = _normalize_pdf_source_origin(extras.get("source_origin"))
     norm_text: dict[str, str | None] = {
         key: normalize_optional_text(extras.get(key), key, max_chars=limit)
         for key, limit in EXTRA_TEXT_FIELDS
@@ -208,6 +246,7 @@ def normalize_confirmed_pdf_fields(
             container_title, "container_title", max_chars=MAX_META_CHARS
         ),
         title_casing=casing,
+        source_origin=origin,
         volume=norm_text["volume"],
         issue=norm_text["issue"],
         pages=norm_text["pages"],
@@ -281,6 +320,7 @@ def build_pdf_evidence_record(
         conference_location=confirmed.conference_location,
         conference_date=confirmed.conference_date,
         title_casing=confirmed.title_casing,
+        source_origin=confirmed.source_origin or "pdf",
     )
 
 

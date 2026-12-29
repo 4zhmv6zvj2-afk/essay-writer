@@ -1419,3 +1419,120 @@ def test_camp_cite_generate_ctr13_toggles_and_schema_properties(
     assert "(Accessed: 12 May 2025)." in toggled_entries["S_DOI_ACC"]
     assert "accessed_date" in toggled_cits["S_DOI_NO_ACC"]["missing_fields"]
     assert any("S_DOI_NO_ACC" in item for item in sc_toggled["data"]["before_you_submit"])
+
+
+def test_camp_cite_generate_exposes_guardrails_provenance_and_refuses_unsupported_section_docx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.citations.pdf_cite_extract import extract_metadata_from_pages
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+
+    pdf_meta = extract_metadata_from_pages(
+        [
+            "Unknown\nN/A\nTBD\nUrban Resilience in Coastal Cities\nAnonymous\n2024\n",
+        ]
+    )
+    assert pdf_meta["title"] == "Urban Resilience in Coastal Cities"
+
+    for style_id, expected_rule in (
+        ("harvard_ctr", "G2.1"),
+        ("apa7", "10.1"),
+        ("harvard_au", "unsw_journal"),
+    ):
+        ok_res = dispatch_writer_tool(
+            "camp_cite",
+            {
+                "action": "generate",
+                "style_id": style_id,
+                "sources": [
+                    {
+                        "source_id": "S1",
+                        "source_type": "journal_article",
+                        "authors": ["Smith, Jane"],
+                        "year": "2024",
+                        "title": "Urban Corridors",
+                        "container_title": "Transport Studies",
+                        "volume": "12",
+                        "issue": "3",
+                        "pages": "10-20",
+                        "source_origin": "crossref",
+                    }
+                ],
+            },
+        )
+        assert ok_res.is_error is False, ok_res
+        sc = _assert_conforms(ok_res)
+        assert sc["data"]["verdict"] == "ready"
+        assert sc["data"]["diagnostics"] == []
+        cit = sc["data"]["citations"][0]
+        assert cit["style_id"] == style_id
+        assert cit["section_rule_id"] == expected_rule
+        assert cit["verdict"] == "ready"
+        assert cit["source_origin"] == "crossref"
+        assert cit["diagnostics"] == []
+
+    unv_res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "harvard_ctr",
+            "sources": [
+                {
+                    "source_id": "S_UNV",
+                    "source_type": "journal_article",
+                    "authors": ["Smith, Jane"],
+                    "year": "2024",
+                    "title": "Urban Corridors",
+                    "container_title": "Transport Studies",
+                    "volume": "12",
+                    "issue": "3",
+                    "pages": "10-20",
+                    "source_origin": "unverified",
+                }
+            ],
+        },
+    )
+    assert unv_res.is_error is False
+    unv_sc = _assert_conforms(unv_res)
+    assert unv_sc["data"]["verdict"] == "needs_input"
+    assert any(d["code"] == "UNVERIFIED_METADATA" for d in unv_sc["data"]["diagnostics"])
+    assert unv_sc["data"]["citations"][0]["verdict"] == "needs_input"
+    assert unv_sc["data"]["citations"][0]["source_origin"] == "unverified"
+
+    refused_src = {
+        "source_id": "U1",
+        "source_type": "book",
+        "authors": ["Smith, Jane"],
+        "year": "2024",
+        "title": "Unsupported Rule",
+        "publisher": "Northbridge Press",
+        "ctr_section": "G19.18",
+    }
+    ref_res = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_ctr", "sources": [refused_src]},
+    )
+    assert ref_res.is_error is False
+    ref_sc = _assert_conforms(ref_res)
+    assert ref_sc["data"]["verdict"] == "refused"
+    assert any(d["code"] == "UNSUPPORTED_SECTION" for d in ref_sc["data"]["diagnostics"])
+    ref_cit = ref_sc["data"]["citations"][0]
+    assert ref_cit["verdict"] == "refused"
+    assert ref_cit["section_rule_id"] == "G19.18"
+    assert any(d["code"] == "UNSUPPORTED_SECTION" for d in ref_cit["diagnostics"])
+
+    ref_docx_res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "harvard_ctr",
+            "sources": [refused_src],
+            "output_docx": "refused-out.docx",
+        },
+    )
+    assert ref_docx_res.is_error is True
+    ref_docx_sc = _assert_conforms(ref_docx_res)
+    assert ref_docx_sc["data"]["verdict"] == "refused"
+    assert any(d["code"] == "UNSUPPORTED_SECTION" for d in ref_docx_sc["data"]["diagnostics"])
+    assert not (ws / "camp-cite" / "refused-out.docx").exists()

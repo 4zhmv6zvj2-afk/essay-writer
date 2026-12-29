@@ -4307,3 +4307,136 @@ const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)))
         check=False,
     )
     assert proc.returncode == 0, f"Live polling guard check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_compiled_sources_bundle_renders_citation_guardrails_provenance_and_refusals(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node binary not available")
+
+    html = load_sources_html(env={})
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "guardrails_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness_path = REPO / "ui" / "sources" / "browser_test.mjs"
+    dump_proc = subprocess.run(
+        [node_bin, str(harness_path), "--dump-fixtures"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    fixtures_file = tmp_path / "fixtures.json"
+    fixtures_file.write_text(dump_proc.stdout, encoding="utf-8")
+
+    runner = (
+        _VM_DOM_SHELL_JS
+        + r"""
+const fixtures = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const winListeners = new Map();
+const win = {
+  document: doc, innerWidth: 1040, innerHeight: 900,
+  setTimeout: () => 1, clearTimeout: () => {},
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => { cb(0); return 1; }, cancelAnimationFrame: () => {}, scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test", version: "1.0" }, hostCapabilities: { message: {} }, hostContext: { locale: "en", theme: "light" } },
+      }));
+    } else if (msg && msg.method === "tools/call" && msg.params.name === "essay_ui_sources_state") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { isError: false, content: [], structuredContent: fixtures.sourcesState },
+      }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+  requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, AbortController, AbortSignal, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const findRow = (sid) => content.querySelectorAll(".source-row").find((n) => n.dataset && n.dataset.sourceId === sid) || null;
+const flushMicro = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+
+(async () => {
+  vm.runInNewContext(scriptSrc, sandbox);
+  await flushMicro();
+  await flushMicro();
+  tabSources.click();
+  await flushMicro();
+
+  const row1 = findRow("S1");
+  assert.ok(row1, "S1 row rendered");
+  const meta1 = row1.querySelector(".source-cite-meta");
+  assert.ok(meta1, "S1 citation metadata rendered");
+  assert.ok(meta1.textContent.includes("G2.1"), "S1 shows section rule ID");
+  assert.ok(meta1.textContent.includes("Crossref"), "S1 shows Crossref origin");
+  assert.ok(meta1.textContent.includes("Citation ready"), "S1 shows ready verdict");
+  assert.ok(!meta1.textContent.includes("\u00b7"), "S1 metadata uses no U+00B7");
+  assert.strictEqual(row1.querySelector(".source-cite-callout"), null, "S1 ready has no callout");
+
+  const row2 = findRow("S2");
+  assert.ok(row2, "S2 row rendered");
+  row2.querySelector(".source-row-toggle").click();
+  await flushMicro();
+  const row2Open = findRow("S2");
+  const meta2 = row2Open.querySelector(".source-cite-meta");
+  const callout2 = row2Open.querySelector(".source-cite-callout");
+  assert.ok(meta2 && callout2, "S2 metadata and diagnostic callout rendered");
+  assert.ok(meta2.textContent.includes("G1.1"), "S2 shows section rule ID");
+  assert.ok(meta2.textContent.includes("Unverified"), "S2 shows Unverified origin");
+  assert.ok(meta2.textContent.includes("Needs details"), "S2 shows needs_input verdict");
+  assert.ok(!meta2.textContent.includes("\u00b7"), "S2 metadata uses no U+00B7");
+  assert.ok(callout2.textContent.includes("Missing publisher name"), "S2 shows diagnostic text");
+
+  const row3 = findRow("S3");
+  assert.ok(row3, "S3 row rendered");
+  row3.querySelector(".source-row-toggle").click();
+  await flushMicro();
+  const row3Open = findRow("S3");
+  const meta3 = row3Open.querySelector(".source-cite-meta");
+  const callout3 = row3Open.querySelector(".source-cite-callout-refused");
+  assert.ok(meta3 && callout3, "S3 metadata and refused callout rendered");
+  assert.ok(meta3.textContent.includes("G19.18"), "S3 shows refused section rule ID");
+  assert.ok(meta3.textContent.includes("User-entered"), "S3 shows User-entered origin");
+  assert.ok(meta3.textContent.includes("Unsupported rule"), "S3 shows refused verdict");
+  assert.ok(!meta3.textContent.includes("\u00b7"), "S3 metadata uses no U+00B7");
+  assert.ok(callout3.textContent.includes("UNSUPPORTED_SECTION"), "S3 shows UNSUPPORTED_SECTION");
+  assert.ok(
+    callout3.textContent.includes("not supported by the verified citation kernel"),
+    "S3 shows plain-English refusal reason",
+  );
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    )
+    proc = subprocess.run(
+        [node_bin, "-e", runner, str(bundle_js), str(fixtures_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Compiled sources guardrail UI check failed:\n{proc.stderr}\n{proc.stdout}"
+    )

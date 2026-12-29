@@ -1,17 +1,28 @@
-"""Title-casing advisory projection and single-source override persistence for Companion UI."""
+"""Citation guardrail, title-casing advisory, and override persistence for Companion UI."""
 
 from __future__ import annotations
 
-from camp_cite import title_casing_advisories
+from dataclasses import dataclass
+from typing import Any
+
+from camp_cite import SourceCard, SourceOrigin, title_casing_advisories
+from camp_cite._generate_guardrails import (
+    evaluate_source_guardrails,
+    extract_plan_guardrails,
+)
 from essay_writer.citations.camp_cite_adapter import (
     evidence_record_to_source_card,
-    format_reference_for_style,
+    get_essay_style,
+    normalize_essay_style,
 )
 from essay_writer.domain.ir import (
     SOURCE_ID_RE,
     VALID_TITLE_CASINGS,
     EvidenceCatalog,
+    EvidenceRecord,
+    ManuscriptIR,
 )
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.engine.ui_access import (
     UiActionError,
     has_forbidden_single_line_chars,
@@ -19,33 +30,173 @@ from essay_writer.engine.ui_access import (
 )
 from essay_writer.store.sequence_codecs import ArchivedSequenceError
 
+__all__ = [
+    "SourceCitationProjections",
+    "count_cited_sources",
+    "derive_evidence_source_origin",
+    "format_sources_with_advisories",
+    "format_sources_with_guardrails",
+    "set_source_title_casing",
+]
+
+
+@dataclass(frozen=True)
+class SourceCitationProjections:
+    """Rendered references, title-casing advisories, and Lean guardrails per source ID."""
+
+    formatted_references_by_id: dict[str, str]
+    title_casing_advisories_by_id: dict[str, tuple[str, ...]]
+    citation_meta_by_id: dict[str, dict[str, Any]]
+
+
+def derive_evidence_source_origin(record: EvidenceRecord) -> SourceOrigin:
+    """Return one clean record-level ``source_origin`` for an ``EvidenceRecord``."""
+    if record.source_origin:
+        return record.source_origin
+    if record.file_sha256 or record.locator.strip().lower().endswith(".pdf"):
+        return "pdf"
+    return "user_entered"
+
+
+def _project_single_source(
+    rec: EvidenceRecord,
+    card: SourceCard,
+    *,
+    canon_style: str,
+    plugin: Any,
+    plan: Any,
+    entries_by_id: dict[str, str],
+) -> tuple[str, tuple[str, ...], dict[str, Any]]:
+    plan_verdict, plan_diagnostics, sections_by_id = extract_plan_guardrails(plan)
+    cleaned = entries_by_id.get(rec.source_id, "").strip()
+    advisories = title_casing_advisories(card, cleaned) if cleaned else ()
+    missing, _notes = plugin.check_missing_fields(card)
+    cit_verdict, origin, cit_diags, _extra = evaluate_source_guardrails(
+        card,
+        plan_verdict=plan_verdict,
+        plan_diagnostics=plan_diagnostics,
+        missing_fields=missing,
+        has_rendered_entry=bool(cleaned),
+        was_bare_offline=False,
+    )
+    resolved_origin = derive_evidence_source_origin(rec) if not rec.source_origin else origin
+    meta: dict[str, Any] = {
+        "citation_style_id": canon_style,
+        "citation_section_rule_id": sections_by_id.get(rec.source_id, ""),
+        "citation_verdict": cit_verdict,
+        "source_origin": resolved_origin,
+        "missing_fields": list(missing),
+        "citation_diagnostics": [
+            {
+                "code": d.code,
+                "severity": d.severity,
+                "message": d.message,
+                "location": d.location,
+                "source_id": d.source_id,
+                "suggestion": d.suggestion,
+            }
+            for d in cit_diags
+        ],
+    }
+    return cleaned, advisories, meta
+
+
+def format_sources_with_guardrails(
+    evidence: EvidenceCatalog | None,
+    referencing_style: str,
+) -> SourceCitationProjections:
+    """Render each source reference and project Lean rule, verdict, origin, and diagnostics."""
+    if evidence is None or not evidence.records:
+        return SourceCitationProjections({}, {}, {})
+    formatted: dict[str, str] = {}
+    advisories: dict[str, tuple[str, ...]] = {}
+    citation_meta: dict[str, dict[str, Any]] = {}
+    try:
+        canon_style = normalize_essay_style(referencing_style)
+        plugin = get_essay_style(canon_style)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return SourceCitationProjections({}, {}, {})
+
+    cards: list[tuple[EvidenceRecord, SourceCard]] = []
+    for rec in evidence.records:
+        try:
+            card = evidence_record_to_source_card(rec)
+            cards.append((rec, card))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            formatted[rec.source_id] = ""
+            advisories[rec.source_id] = ()
+
+    batch_plan: Any = None
+    batch_entries: dict[str, str] = {}
+    if cards:
+        try:
+            candidate_plan = plugin.plan_document([c for _r, c in cards])
+            plan_verdict, _diags, _secs = extract_plan_guardrails(candidate_plan)
+            if plan_verdict != "refused" or len(cards) == 1:
+                batch_plan = candidate_plan
+                batch_entries = {
+                    e.source_id: e.text for e in plugin.render_bibliography(batch_plan)
+                }
+        except (ValueError, TypeError, KeyError, AttributeError):
+            batch_plan = None
+
+    for rec, card in cards:
+        try:
+            if batch_plan is not None:
+                plan = batch_plan
+                entries_by_id = batch_entries
+            else:
+                plan = plugin.plan_document([card])
+                entries_by_id = {e.source_id: e.text for e in plugin.render_bibliography(plan)}
+            text, adv, meta = _project_single_source(
+                rec,
+                card,
+                canon_style=canon_style,
+                plugin=plugin,
+                plan=plan,
+                entries_by_id=entries_by_id,
+            )
+            formatted[rec.source_id] = text
+            advisories[rec.source_id] = adv
+            citation_meta[rec.source_id] = meta
+        except (ValueError, TypeError, KeyError, AttributeError):
+            formatted[rec.source_id] = ""
+            advisories[rec.source_id] = ()
+
+    return SourceCitationProjections(formatted, advisories, citation_meta)
+
+
+def count_cited_sources(manuscript: ManuscriptIR) -> int:
+    """Count distinct source IDs cited in ``manuscript`` prose or visuals."""
+    seen: set[str] = set()
+    for sec in manuscript.sections:
+        for para in sec.paragraphs:
+            for unit in para:
+                for anchor in unit.locked_citations:
+                    if anchor.source_id:
+                        seen.add(anchor.source_id)
+                for anchor in extract_citation_anchors(unit.text):
+                    if anchor.source_id:
+                        seen.add(anchor.source_id)
+        for vis in sec.visuals:
+            for anchor in vis.label_citations:
+                if anchor.source_id:
+                    seen.add(anchor.source_id)
+            for txt in (vis.label, vis.caption, vis.source_note):
+                if txt:
+                    for anchor in extract_citation_anchors(txt):
+                        if anchor.source_id:
+                            seen.add(anchor.source_id)
+    return len(seen)
+
 
 def format_sources_with_advisories(
     evidence: EvidenceCatalog | None,
     referencing_style: str,
 ) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
     """Render each source reference in ``referencing_style`` and compute title-casing advisories."""
-    if evidence is None:
-        return {}, {}
-    formatted: dict[str, str] = {}
-    advisories: dict[str, tuple[str, ...]] = {}
-    for rec in evidence.records:
-        try:
-            text, _runs = format_reference_for_style(
-                rec.to_dict(),
-                referencing_style=referencing_style,
-            )
-            cleaned = text.strip()
-            formatted[rec.source_id] = cleaned
-            if cleaned:
-                card = evidence_record_to_source_card(rec)
-                advisories[rec.source_id] = title_casing_advisories(card, cleaned)
-            else:
-                advisories[rec.source_id] = ()
-        except (ValueError, TypeError, KeyError, AttributeError):
-            formatted[rec.source_id] = ""
-            advisories[rec.source_id] = ()
-    return formatted, advisories
+    proj = format_sources_with_guardrails(evidence, referencing_style)
+    return proj.formatted_references_by_id, proj.title_casing_advisories_by_id
 
 
 def set_source_title_casing(

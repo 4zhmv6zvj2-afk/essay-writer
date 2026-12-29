@@ -157,6 +157,7 @@ _ESSAY_RESEARCH_KEYS: dict[tuple[str, str], frozenset[str]] = {
             "publisher",
             "container_title",
             "title_casing",
+            "source_origin",
             "volume",
             "issue",
             "pages",

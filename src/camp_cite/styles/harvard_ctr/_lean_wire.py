@@ -74,6 +74,7 @@ class EncodedWireDocument:
     probe_cluster_map: Mapping[str, tuple[str, str]]
     secondary_counter: int
     record_id_map: Mapping[str, str] = field(default_factory=dict)
+    sections_by_id: Mapping[str, str] = field(default_factory=dict)
 
 
 _ACT_SCENE_LINE_RE: Final[re.Pattern[str]] = re.compile(
@@ -386,6 +387,11 @@ def encode_document_for_lean(
         )
         for sid in cited_ids
     ]
+    sections_by_id = {
+        record_id_map.get(str(rec["id"]), str(rec["id"])): str(rec.get("section") or "")
+        for rec in wire_records
+        if isinstance(rec.get("id"), str) and str(rec["id"]) in record_id_map
+    }
     existing_ids: set[str] = {r["id"] for r in wire_records}
     secondary_records: list[dict[str, Any]] = []
     next_secondary_idx = [0]
@@ -431,4 +437,5 @@ def encode_document_for_lean(
         probe_cluster_map=probe_map,
         secondary_counter=next_secondary_idx[0],
         record_id_map=record_id_map,
+        sections_by_id=sections_by_id,
     )

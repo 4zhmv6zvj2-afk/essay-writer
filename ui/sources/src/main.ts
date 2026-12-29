@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   type UiLang,
   fmtCheckSummaryAria,
+  fmtCitationRuleLabel,
   fmtClaimCheckDisclosure,
   fmtCompareVersionsChat,
   fmtContinueFromLabel,
@@ -37,10 +38,12 @@ import {
   fmtWsWordHandoff,
   localizeCheckLabel,
   localizeCheckStageTitle,
+  localizeCitationVerdict,
   localizeDeliverableLabel,
   localizeKnownText,
   localizeMove,
   localizeReferencingStyle,
+  localizeSourceOrigin,
   normalizeUiLang,
   t,
 } from "./i18n";
@@ -284,6 +287,18 @@ interface SourceDecisionVerdicts {
   total: number;
 }
 
+type CitationVerdict = "" | "ready" | "needs_input" | "refused";
+type SourceOrigin = "" | "crossref" | "openalex" | "pdf" | "user_entered" | "unverified";
+
+interface SourceCitationDiagnostic {
+  code: string;
+  severity: "error" | "warning" | "info";
+  message: string;
+  location: string;
+  source_id: string;
+  suggestion: string;
+}
+
 interface SourceCardView {
   source_id: string;
   status: SourceStatus;
@@ -309,6 +324,12 @@ interface SourceCardView {
   summary_localized: string;
   quotes: string[];
   printed_pages: string[];
+  citation_style_id: string;
+  citation_section_rule_id: string;
+  citation_verdict: CitationVerdict;
+  source_origin: SourceOrigin;
+  missing_fields: string[];
+  citation_diagnostics: SourceCitationDiagnostic[];
 }
 
 interface SourcesCounts {
@@ -411,7 +432,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   unused: "Unused",
 };
 
-const app = new App({ name: "Essay Writer Sources", version: "0.24.0" }, {});
+const app = new App({ name: "Essay Writer Sources", version: "0.25.0" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
 let currentLang: UiLang = "en";
@@ -1249,6 +1270,160 @@ function parseDecisionVerdicts(raw: unknown): SourceDecisionVerdicts | null {
   return { supported, overclaims, contradicted, not_addressed, uncertain, total };
 }
 
+function parseCitationVerdict(raw: unknown): CitationVerdict {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return s === "ready" || s === "needs_input" || s === "refused" ? s : "";
+}
+
+function parseSourceOrigin(raw: unknown): SourceOrigin {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return s === "crossref" ||
+    s === "openalex" ||
+    s === "pdf" ||
+    s === "user_entered" ||
+    s === "unverified"
+    ? s
+    : "";
+}
+
+function parseCitationDiagnostics(raw: unknown): SourceCitationDiagnostic[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: SourceCitationDiagnostic[] = [];
+  for (const item of raw) {
+    if (out.length >= 20) {
+      break;
+    }
+    if (!isRecord(item)) {
+      continue;
+    }
+    const code = cleanStr(item.code).trim();
+    const message = cleanStr(item.message, "", true).trim();
+    if (!code && !message) {
+      continue;
+    }
+    const sevRaw = cleanStr(item.severity).trim().toLowerCase();
+    const severity: "error" | "warning" | "info" =
+      sevRaw === "error" || sevRaw === "info" ? sevRaw : "warning";
+    out.push({
+      code,
+      severity,
+      message: message || code,
+      location: cleanStr(item.location).trim(),
+      source_id: cleanStr(item.source_id).trim(),
+      suggestion: cleanStr(item.suggestion, "", true).trim(),
+    });
+  }
+  return out;
+}
+
+function buildCitationGuardrailElements(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): { metaRow: HTMLElement | null; callout: HTMLElement | null } {
+  const ruleLabel = fmtCitationRuleLabel(
+    currentLang,
+    card.citation_style_id || payload.referencing_style,
+    payload.referencing_style_label,
+    card.citation_section_rule_id,
+  );
+  const originLabel = localizeSourceOrigin(currentLang, card.source_origin);
+  const verdictLabel = localizeCitationVerdict(currentLang, card.citation_verdict);
+
+  let metaRow: HTMLElement | null = null;
+  if (ruleLabel || originLabel || verdictLabel) {
+    metaRow = el("div", "source-cite-meta");
+    if (ruleLabel) {
+      metaRow.appendChild(el("span", "source-cite-rule", ruleLabel));
+    }
+    if (originLabel) {
+      const originCls =
+        card.source_origin === "unverified"
+          ? "source-cite-origin source-cite-origin-unverified"
+          : "source-cite-origin";
+      metaRow.appendChild(el("span", originCls, originLabel));
+    }
+    if (verdictLabel) {
+      const tone: ActivityTone =
+        card.citation_verdict === "refused"
+          ? "danger"
+          : card.citation_verdict === "needs_input"
+            ? "warn"
+            : "ok";
+      const verdictCls =
+        card.citation_verdict === "refused"
+          ? "source-cite-verdict source-cite-verdict-danger"
+          : card.citation_verdict === "needs_input"
+            ? "source-cite-verdict source-cite-verdict-warn"
+            : "source-cite-verdict";
+      const verdictEl = el("span", verdictCls);
+      verdictEl.appendChild(buildStatusDot(tone));
+      verdictEl.appendChild(document.createTextNode(verdictLabel));
+      metaRow.appendChild(verdictEl);
+    }
+  }
+
+  const showCallout =
+    card.citation_verdict === "refused" ||
+    card.citation_verdict === "needs_input" ||
+    card.source_origin === "unverified" ||
+    card.citation_diagnostics.length > 0;
+  if (!showCallout) {
+    return { metaRow, callout: null };
+  }
+
+  const isRefused = card.citation_verdict === "refused";
+  const callout = el(
+    "div",
+    isRefused
+      ? "source-cite-callout source-cite-callout-refused"
+      : "source-cite-callout source-cite-callout-warn",
+  );
+  const head = el("div", "source-cite-callout-head");
+  head.appendChild(buildStatusDot(isRefused ? "danger" : "warn"));
+  head.appendChild(
+    el(
+      "span",
+      undefined,
+      isRefused
+        ? t(currentLang, "cite.refusedHeading")
+        : t(currentLang, "cite.diagnosticsHeading"),
+    ),
+  );
+  callout.appendChild(head);
+
+  if (card.missing_fields.length > 0) {
+    const missingP = el("p", "source-cite-missing");
+    missingP.appendChild(
+      el("strong", "review-label", t(currentLang, "cite.missingFieldsPrefix")),
+    );
+    missingP.appendChild(document.createTextNode(card.missing_fields.join(", ")));
+    callout.appendChild(missingP);
+  }
+
+  if (card.citation_diagnostics.length > 0) {
+    const list = el("ul", "source-cite-diag-list");
+    for (const diag of card.citation_diagnostics) {
+      const li = el("li", "source-cite-diag-item");
+      if (diag.code) {
+        li.appendChild(el("span", "cite-key-mono source-cite-diag-code", diag.code));
+        li.appendChild(document.createTextNode(" "));
+      }
+      li.appendChild(document.createTextNode(diag.message));
+      if (diag.suggestion) {
+        li.appendChild(el("span", "source-cite-diag-suggestion", ` (${diag.suggestion})`));
+      }
+      list.appendChild(li);
+    }
+    callout.appendChild(list);
+  } else if (card.source_origin === "unverified") {
+    callout.appendChild(el("p", "source-cite-missing", t(currentLang, "cite.unverifiedWarning")));
+  }
+
+  return { metaRow, callout };
+}
+
 function parsePayload(raw: unknown): SourcesViewPayload | null {
   let candidate: unknown = raw;
   if (isRecord(raw) && !Array.isArray(raw.sources) && isRecord(raw.data)) {
@@ -1372,6 +1547,12 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       summary_localized: cleanStr(entry.summary_localized, "", true).trim(),
       quotes: cleanStrArray(entry.quotes, true),
       printed_pages: cleanStrArray(entry.printed_pages),
+      citation_style_id: cleanStr(entry.citation_style_id).trim(),
+      citation_section_rule_id: cleanStr(entry.citation_section_rule_id).trim(),
+      citation_verdict: parseCitationVerdict(entry.citation_verdict),
+      source_origin: parseSourceOrigin(entry.source_origin),
+      missing_fields: cleanStrArray(entry.missing_fields).slice(0, 20),
+      citation_diagnostics: parseCitationDiagnostics(entry.citation_diagnostics),
     });
   }
 
@@ -3250,43 +3431,57 @@ function renderSourceRow(
     body.appendChild(usageBlock);
   }
 
-  if (card.formatted_reference) {
+  const { metaRow: citeMetaRow, callout: citeCallout } = buildCitationGuardrailElements(
+    card,
+    payload,
+  );
+  if (card.formatted_reference || citeMetaRow || citeCallout) {
     const refBlock = el("div", "section-block");
     const refHead = el("div", "section-header-row");
     refHead.appendChild(el("h4", "section-label", t(currentLang, "card.reference")));
-    const copyBtn = el("button", "btn-text source-copy-ref-btn");
-    copyBtn.type = "button";
-    copyBtn.dataset.sourceId = card.source_id;
-    copyBtn.appendChild(createCopyIcon());
-    const refState = copyRefFeedback.get(card.source_id);
-    const initialCopyLabel =
-      refState === "copied"
-        ? t(currentLang, "card.copied")
-        : refState === "failed"
-          ? t(currentLang, "card.copyFailed")
-          : t(currentLang, "card.copy");
-    copyBtn.appendChild(el("span", "source-copy-ref-label", initialCopyLabel));
-    copyBtn.addEventListener("click", async () => {
-      const ok = await copyText(sanitizeUiText(card.formatted_reference));
-      const nextState: "copied" | "failed" = ok ? "copied" : "failed";
-      const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
-      copyRefFeedback.set(card.source_id, nextState);
-      syncCopyRefButtonLabel(card.source_id);
-      announceStatus(feedback);
-      const prevTimer = copyRefTimers.get(card.source_id);
-      if (prevTimer !== undefined) {
-        window.clearTimeout(prevTimer);
-      }
-      const nextTimer = window.setTimeout(() => {
-        copyRefTimers.delete(card.source_id);
-        copyRefFeedback.delete(card.source_id);
+    if (card.formatted_reference) {
+      const copyBtn = el("button", "btn-text source-copy-ref-btn");
+      copyBtn.type = "button";
+      copyBtn.dataset.sourceId = card.source_id;
+      copyBtn.appendChild(createCopyIcon());
+      const refState = copyRefFeedback.get(card.source_id);
+      const initialCopyLabel =
+        refState === "copied"
+          ? t(currentLang, "card.copied")
+          : refState === "failed"
+            ? t(currentLang, "card.copyFailed")
+            : t(currentLang, "card.copy");
+      copyBtn.appendChild(el("span", "source-copy-ref-label", initialCopyLabel));
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(sanitizeUiText(card.formatted_reference));
+        const nextState: "copied" | "failed" = ok ? "copied" : "failed";
+        const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
+        copyRefFeedback.set(card.source_id, nextState);
         syncCopyRefButtonLabel(card.source_id);
-      }, 1500);
-      copyRefTimers.set(card.source_id, nextTimer);
-    });
-    refHead.appendChild(copyBtn);
+        announceStatus(feedback);
+        const prevTimer = copyRefTimers.get(card.source_id);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+        }
+        const nextTimer = window.setTimeout(() => {
+          copyRefTimers.delete(card.source_id);
+          copyRefFeedback.delete(card.source_id);
+          syncCopyRefButtonLabel(card.source_id);
+        }, 1500);
+        copyRefTimers.set(card.source_id, nextTimer);
+      });
+      refHead.appendChild(copyBtn);
+    }
     refBlock.appendChild(refHead);
-    refBlock.appendChild(el("p", "source-ref-block", card.formatted_reference));
+    if (citeMetaRow) {
+      refBlock.appendChild(citeMetaRow);
+    }
+    if (card.formatted_reference) {
+      refBlock.appendChild(el("p", "source-ref-block", card.formatted_reference));
+    }
+    if (citeCallout) {
+      refBlock.appendChild(citeCallout);
+    }
     body.appendChild(refBlock);
   }
 

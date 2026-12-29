@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -23,10 +22,14 @@ from essay_writer.citations.pdf_cite_extract import extract_pdf_citation_preview
 from essay_writer.mcp.action_helpers import dispatch_tool_action
 from essay_writer.mcp.camp_cite_resolver import record_to_resolved_card, resolve_doi_card
 from essay_writer.mcp.camp_cite_serialize import (
+    enrich_generate_payload,
+    safe_output_stem,
     serialize_check_report,
     serialize_convert_report,
-    serialize_generate_result,
     serialize_styles_response,
+)
+from essay_writer.mcp.camp_cite_serialize import (
+    refused_report_result as _refused_report_result,
 )
 from essay_writer.mcp.common import (
     coerce_bool,
@@ -237,29 +240,6 @@ def _parse_camp_cite_target(args: Mapping[str, Any], *, verb: str) -> Path | Tex
     )
 
 
-def _refused_report_result(
-    action: str,
-    report: camp_cite.CheckReport | camp_cite.ConvertReport,
-    data: Mapping[str, Any],
-    *,
-    default_code: str,
-) -> types.CallToolResult:
-    first_issue = report.issues[0] if report.issues else None
-    return error_result(
-        "camp_cite",
-        action,
-        first_issue.code if first_issue else default_code,
-        first_issue.message if first_issue else report.summary,
-        next_step=first_issue.suggestion if first_issue else None,
-        data=data,
-    )
-
-
-def _safe_output_stem(raw_stem: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_stem.strip()).strip(".-_")
-    return (cleaned[:80] or "converted").strip(".-_") or "converted"
-
-
 def _finalize_auto_convert_output(
     staging_path: Path,
     *,
@@ -268,7 +248,7 @@ def _finalize_auto_convert_output(
     review_copy: bool,
 ) -> Path:
     suffix_tag = f"-{target_style_id}-review-copy" if review_copy else f"-{target_style_id}"
-    safe_stem = _safe_output_stem(stem)
+    safe_stem = safe_output_stem(stem)
     for counter in range(1, 10_000):
         name = (
             f"{safe_stem}{suffix_tag}.docx"
@@ -331,18 +311,23 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
     except (ValueError, KeyError) as exc:
         return error_result("camp_cite", "generate", "invalid-input", str(exc))
 
-    payload = serialize_generate_result(gen_result)
-    if resolver is not None and resolver.budget_exhausted:
-        payload["warnings"] = [
-            *payload["warnings"],
-            (
-                f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
-                "remaining sources were formatted using supplied fields only."
+    payload = enrich_generate_payload(
+        gen_result,
+        budget_exhausted=bool(resolver is not None and resolver.budget_exhausted),
+        max_lookups=MAX_ONLINE_LOOKUPS,
+        untrusted_notice=UNTRUSTED_FENCE,
+    )
+    if validated_out is not None and gen_result.verdict == "refused":
+        return error_result(
+            "camp_cite",
+            "generate",
+            "invalid-input",
+            gen_result.summary,
+            next_step=(
+                "Fix the refused citation rule or omit output_docx to inspect the diagnostics."
             ),
-        ]
-    if gen_result.used_online_lookup:
-        payload["untrusted"] = True
-        payload["untrusted_notice"] = UNTRUSTED_FENCE
+            data=payload,
+        )
 
     return make_result(
         tool="camp_cite",
@@ -402,7 +387,7 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
     )
     auto_stage: Path | None = None
     if explicit_out is None and isinstance(conv_target, Path):
-        stage_name = f"staging-{_safe_output_stem(conv_target.stem)}-{secrets.token_hex(6)}.docx"
+        stage_name = f"staging-{safe_output_stem(conv_target.stem)}-{secrets.token_hex(6)}.docx"
         auto_stage = _validate_camp_cite_output_path(stage_name)
 
     resolver = _EssayWriterMetadataResolver() if allow_online else None

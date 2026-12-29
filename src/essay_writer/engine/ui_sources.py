@@ -33,7 +33,6 @@ from essay_writer.domain.ir import (
     ManuscriptIR,
     ReviewVerdict,
 )
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_ui_page_maps,
     resolve_verified_pdf_uri,
@@ -54,8 +53,12 @@ from essay_writer.engine.ui_delete_archived import (
     compute_archived_trash_plan,
     desktop_trash_supported,
 )
-from essay_writer.engine.ui_sources_casing import format_sources_with_advisories
+from essay_writer.engine.ui_sources_casing import (
+    count_cited_sources as _count_cited_sources,
+)
+from essay_writer.engine.ui_sources_casing import format_sources_with_guardrails
 from essay_writer.engine.ui_sources_scrub import (
+    scrub_citation_meta_map,
     scrub_claim_graph_dict,
     scrub_contract_dict,
     scrub_evidence_dict,
@@ -109,29 +112,6 @@ class SourcesViewState:
     phase: str
     source_count: int
     project_count: int
-
-
-def _count_cited_sources(manuscript: ManuscriptIR) -> int:
-    seen: set[str] = set()
-    for sec in manuscript.sections:
-        for para in sec.paragraphs:
-            for unit in para:
-                for anchor in unit.locked_citations:
-                    if anchor.source_id:
-                        seen.add(anchor.source_id)
-                for anchor in extract_citation_anchors(unit.text):
-                    if anchor.source_id:
-                        seen.add(anchor.source_id)
-        for vis in sec.visuals:
-            for anchor in vis.label_citations:
-                if anchor.source_id:
-                    seen.add(anchor.source_id)
-            for txt in (vis.label, vis.caption, vis.source_note):
-                if txt:
-                    for anchor in extract_citation_anchors(txt):
-                        if anchor.source_id:
-                            seen.add(anchor.source_id)
-    return len(seen)
 
 
 def _build_compiled_ai_declaration(
@@ -674,9 +654,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if evidence is not None and len(evidence.records) > MAX_UI_SOURCES
         else evidence
     )
-    formatted_refs, raw_title_advisories = format_sources_with_advisories(
-        capped_evidence, raw_style
-    )
+    guardrails = format_sources_with_guardrails(capped_evidence, raw_style)
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     pdf_page_index_maps, pdf_total_pages = load_verified_pdf_ui_page_maps(
         seq_id,
@@ -736,7 +714,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         manuscript=scrub_manuscript_dict(manuscript),
         review_verdict=_scrub_verdict_dict(verdict.to_dict()) if verdict is not None else None,
         projects=scrub_project_options(tuple(p.option for p in projects)),
-        formatted_references_by_id=scrub_string_map(formatted_refs),
+        formatted_references_by_id=scrub_string_map(guardrails.formatted_references_by_id),
         short_citations_by_id=short_citations_by_id,
         pdf_file_uris_by_id=pdf_uris,
         missing_pdf_ids=missing_ids,
@@ -751,7 +729,10 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         decision_verdicts_by_id=decision_verdicts,
         ui_language=ui_lang,
         ai_use_declaration=ai_use_declaration,
-        title_casing_advisories_by_id=scrub_title_casing_advisories_map(raw_title_advisories),
+        title_casing_advisories_by_id=scrub_title_casing_advisories_map(
+            guardrails.title_casing_advisories_by_id
+        ),
+        citation_meta_by_id=scrub_citation_meta_map(guardrails.citation_meta_by_id),
     )
     decision_checks_dict = _build_decision_checks_dict(
         raw_check_details,
