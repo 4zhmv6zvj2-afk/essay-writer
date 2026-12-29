@@ -1,0 +1,514 @@
+"""Regression and end-to-end tests for title casing, proper nouns, and casing advisories."""
+
+from __future__ import annotations
+
+import pytest
+
+from camp_cite import (
+    Contributor,
+    PartialDate,
+    SourceCard,
+    SourceType,
+    generate,
+    to_sentence_case,
+)
+
+ALL_STYLES = ("harvard_ctr", "apa7", "harvard_au")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Eichmann in Jerusalem", "Eichmann in Jerusalem"),
+        ("Study of Eichmann in Jerusalem", "Study of Eichmann in Jerusalem"),
+        ("Brexit and the Eurozone", "Brexit and the Eurozone"),
+        ("Study of Brexit and the Eurozone", "Study of Brexit and the Eurozone"),
+        ("Alzheimer's Disease", "Alzheimer's disease"),
+        ("Study of Alzheimer's Disease", "Study of Alzheimer's disease"),
+        ("Hepatitis B and Vitamin C", "Hepatitis B and vitamin C"),
+        ("Effects of Hepatitis B and Vitamin C", "Effects of hepatitis B and vitamin C"),
+    ],
+)
+def test_to_sentence_case_reviewer_titles_initial_and_mid_position(raw: str, expected: str) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "Effects of Vitamin A, Vitamin D, and Vitamin K on Bone Density",
+            "Effects of vitamin A, vitamin D, and vitamin K on bone density",
+        ),
+        (
+            "Screening for Hepatitis A, B, and C in Primary Care",
+            "Screening for hepatitis A, B, and C in primary care",
+        ),
+        (
+            "Influenza A and Influenza B Surveillance",
+            "Influenza A and influenza B surveillance",
+        ),
+        (
+            "Management of Hemophilia A and Haemophilia B",
+            "Management of hemophilia A and haemophilia B",
+        ),
+        (
+            "Apolipoprotein E Genotypes and Factor VIII Deficiency",
+            "Apolipoprotein E genotypes and factor VIII deficiency",
+        ),
+        (
+            "Compliance Under Section A, Part B, and Schedule A of Annex B",
+            "Compliance under section A, part B, and schedule A of annex B",
+        ),
+        (
+            "Review of Appendix A, Grade A, and Class B Outcomes",
+            "Review of appendix A, grade A, and class B outcomes",
+        ),
+        (
+            "Type A and Type B Personalities in Group A Trials",
+            "Type A and type B personalities in group A trials",
+        ),
+        (
+            "Role of T-Cell and B-Cell Activation in Immunity",
+            "Role of T-cell and B-cell activation in immunity",
+        ),
+        (
+            "X-Ray Imaging and A-Level Results with O-Ring Testing",
+            "X-ray imaging and A-level results with O-ring testing",
+        ),
+        (
+            "How to Schedule A Meeting and Plan A Course",
+            "How to schedule a meeting and plan a course",
+        ),
+        (
+            "Schedule A Meeting",
+            "Schedule a meeting",
+        ),
+        (
+            "Schedule A of the Companies Act",
+            "Schedule A of the companies act",
+        ),
+        (
+            "Schedule A: Transitional Provisions",
+            "Schedule A: Transitional provisions",
+        ),
+        (
+            "Study of E-Commerce Platforms",
+            "Study of e-commerce platforms",
+        ),
+    ],
+)
+def test_to_sentence_case_scientific_medical_legal_letter_designators(
+    raw: str, expected: str
+) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "Study of Parkinson's Disease and Crohn's Disease",
+            "Study of Parkinson's disease and Crohn's disease",
+        ),
+        (
+            "Applications of Bayes' Theorem and Newton's Laws",
+            "Applications of Bayes' theorem and Newton's laws",
+        ),
+        (
+            "History of Euler's Formula, Hodgkin's Lymphoma, and Down's Syndrome",
+            "History of Euler's formula, Hodgkin's lymphoma, and Down's syndrome",
+        ),
+        (
+            "Review of Huntington's Disease, Sjogren's Syndrome, and Asperger's Syndrome",
+            "Review of Huntington's disease, Sjogren's syndrome, and Asperger's syndrome",
+        ),
+        (
+            "Overview of Bell's Palsy, Graves' Disease, Cushing's Syndrome, and Addison's Disease",
+            "Overview of Bell's palsy, Graves' disease, Cushing's syndrome, and Addison's disease",
+        ),
+        (
+            "Essays on Darwin's Theory, Freud's Legacy, Keynes' Model, and Marx's Capital",
+            "Essays on Darwin's theory, Freud's legacy, Keynes' model, and Marx's capital",
+        ),
+        (
+            "Anatomy of Adam's Apple and Non-Hodgkin Lymphoma",
+            "Anatomy of Adam's apple and non-Hodgkin lymphoma",
+        ),
+        (
+            "Study of Alzheimer\u2019s Disease and Parkinson\u2019s Disease",
+            "Study of Alzheimer\u2019s disease and Parkinson\u2019s disease",
+        ),
+        (
+            "Clinical Review of Tourette's Syndrome and Hashimoto's Thyroiditis",
+            "Clinical review of Tourette's syndrome and Hashimoto's thyroiditis",
+        ),
+        (
+            "Study of Children's Rights and Women's Health",
+            "Study of children's rights and women's health",
+        ),
+        (
+            "A Teacher's Guide to the Author's Voice",
+            "A teacher's guide to the author's voice",
+        ),
+        (
+            "The Nation's Economy and the World's Climate",
+            "The nation's economy and the world's climate",
+        ),
+        (
+            "In Today's Market After a Year's Delay",
+            "In today's market after a year's delay",
+        ),
+    ],
+)
+def test_to_sentence_case_possessive_eponyms_and_common_noun_guards(
+    raw: str, expected: str
+) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "Urban Governance in Kyiv, Warsaw, Prague, Vienna, and Zurich",
+            "Urban governance in Kyiv, Warsaw, Prague, Vienna, and Zurich",
+        ),
+        (
+            "Trade Between Mumbai, Bengaluru, Bangkok, Seoul, and Osaka",
+            "Trade between Mumbai, Bengaluru, Bangkok, Seoul, and Osaka",
+        ),
+        (
+            "Politics in Cairo, Nairobi, Lagos, Johannesburg, and Istanbul",
+            "Politics in Cairo, Nairobi, Lagos, Johannesburg, and Istanbul",
+        ),
+        (
+            "Transit in Vancouver, Montreal, Chicago, Seattle, and Santiago",
+            "Transit in Vancouver, Montreal, Chicago, Seattle, and Santiago",
+        ),
+        (
+            "Legacy of the Holocaust, Apartheid, the Renaissance, and the Enlightenment",
+            "Legacy of the Holocaust, Apartheid, the Renaissance, and the Enlightenment",
+        ),
+        (
+            "Debates Over Eurosceptic Policy, Keynesian Theory, and Thatcherism",
+            "Debates over Eurosceptic policy, Keynesian theory, and Thatcherism",
+        ),
+        (
+            "From Westphalia and Versailles to Nuremberg, Maastricht, and Schengen",
+            "From Westphalia and Versailles to Nuremberg, Maastricht, and Schengen",
+        ),
+        (
+            "Trade Policy After the Cold War and Great Depression",
+            "Trade policy after the Cold War and Great Depression",
+        ),
+        (
+            "Judicial Review After the Magna Carta and Bretton Woods",
+            "Judicial review after the Magna Carta and Bretton Woods",
+        ),
+        (
+            "Urban Transport in Silicon Valley and Mexico City",
+            "Urban transport in Silicon Valley and Mexico City",
+        ),
+    ],
+)
+def test_to_sentence_case_cities_and_geopolitical_historical_terms(raw: str, expected: str) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("A study of FooBarism in modern life", "A study of FooBarism in modern life"),
+        (
+            "A study of Solzhenitsyn in modern literature",
+            "A study of Solzhenitsyn in modern literature",
+        ),
+        (
+            "An evaluation of Quux and Baz in rural hospitals",
+            "An evaluation of Quux and Baz in rural hospitals",
+        ),
+        ("Evidence-based medicine in Valyria", "Evidence-based medicine in Valyria"),
+    ],
+)
+def test_to_sentence_case_preserves_selective_capitals_in_sentence_case_titles(
+    raw: str, expected: str
+) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+def _make_card(title: str, *, source_type: SourceType) -> SourceCard:
+    if source_type == SourceType.JOURNAL_ARTICLE:
+        return SourceCard(
+            source_id="S1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2024),
+            title=title,
+            container_title="Journal of Academic Studies",
+            volume="12",
+            issue="3",
+            pages="10-25",
+        )
+    return SourceCard(
+        source_id="S1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2024),
+        title=title,
+        publisher="Academic Press",
+        publisher_place="London",
+    )
+
+
+@pytest.mark.parametrize("style_id", ALL_STYLES)
+@pytest.mark.parametrize("source_type", (SourceType.BOOK, SourceType.JOURNAL_ARTICLE))
+@pytest.mark.parametrize(
+    ("raw_title", "expected_title"),
+    [
+        ("Eichmann in Jerusalem", "Eichmann in Jerusalem"),
+        ("Brexit and the Eurozone", "Brexit and the Eurozone"),
+        ("Study of Brexit and the Eurozone", "Study of Brexit and the Eurozone"),
+        ("Alzheimer's Disease", "Alzheimer's disease"),
+        ("Study of Alzheimer's Disease", "Study of Alzheimer's disease"),
+        ("Hepatitis B and Vitamin C", "Hepatitis B and vitamin C"),
+        ("Effects of Hepatitis B and Vitamin C", "Effects of hepatitis B and vitamin C"),
+        (
+            "A study of Solzhenitsyn in modern literature",
+            "A study of Solzhenitsyn in modern literature",
+        ),
+    ],
+)
+def test_all_three_styles_preserve_proper_nouns_eponyms_and_letter_designators(
+    style_id: str,
+    source_type: SourceType,
+    raw_title: str,
+    expected_title: str,
+) -> None:
+    card = _make_card(raw_title, source_type=source_type)
+    result = generate((card,), style_id=style_id)
+    assert len(result.entries) == 1
+    assert expected_title in result.entries[0].text
+    assert result.before_you_submit == ()
+
+
+@pytest.mark.parametrize("style_id", ALL_STYLES)
+def test_uncertain_lowercased_mid_title_words_emit_student_advisory(style_id: str) -> None:
+    uncertain_card = _make_card(
+        "Study of Zargoth and Peloria in Modern Policy",
+        source_type=SourceType.BOOK,
+    )
+    res = generate((uncertain_card,), style_id=style_id)
+    assert res.before_you_submit, f"Expected casing advisory for {style_id}"
+    joined = "\n".join(res.before_you_submit)
+    assert "Zargoth" in joined
+    assert "Peloria" in joined
+    assert "proper noun" in joined.casefold()
+
+    ordinary_card = _make_card(
+        "Foundations of Modern Public Policy",
+        source_type=SourceType.BOOK,
+    )
+    ordinary_res = generate((ordinary_card,), style_id=style_id)
+    assert ordinary_res.before_you_submit == ()
+
+    sentence_card = _make_card(
+        "A study of Zargoth and Peloria in modern policy",
+        source_type=SourceType.BOOK,
+    )
+    sentence_res = generate((sentence_card,), style_id=style_id)
+    assert "Zargoth" in sentence_res.entries[0].text
+    assert "Peloria" in sentence_res.entries[0].text
+    assert sentence_res.before_you_submit == ()
+
+    legal_card = SourceCard(
+        source_id="L1",
+        source_type=SourceType.LEGISLATION,
+        published_date=PartialDate(year=2024),
+        title="Schedule A of the Companies Act",
+        legal_citation="c. 12",
+    )
+    legal_res = generate((legal_card,), style_id=style_id)
+    assert "Schedule A of the Companies Act" in legal_res.entries[0].text
+    assert not any("Lowercased" in note for note in legal_res.before_you_submit)
+
+    case_card = SourceCard(
+        source_id="C1",
+        source_type=SourceType.CASE_LAW,
+        published_date=PartialDate(year=2024),
+        title="Zargoth v Peloria Authority",
+        legal_citation="[2024] UKSC 5",
+    )
+    case_res = generate((case_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in case_res.before_you_submit)
+
+    software_card = SourceCard(
+        source_id="SW1",
+        source_type=SourceType.SOFTWARE,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2024),
+        title="Zargoth Peloria Studio",
+        version="2.0",
+        url="https://example.org/studio",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+    )
+    software_res = generate((software_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in software_res.before_you_submit)
+
+    social_card = SourceCard(
+        source_id="SM1",
+        source_type=SourceType.SOCIAL_MEDIA,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        handle="@smith",
+        published_date=PartialDate(year=2024, month=5, day=1),
+        title="Update on Zargoth and Peloria today",
+        url="https://example.org/post/1",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+    )
+    social_res = generate((social_card,), style_id=style_id)
+    assert not any("Lowercased" in note for note in social_res.before_you_submit)
+
+
+def test_title_casing_advisories_guards_subtitles_all_caps_parsed_and_sentence_mode() -> None:
+    from camp_cite._title_casing_advisory import (
+        title_casing_advisories,
+        uncertain_lowercased_title_words,
+    )
+    from camp_cite.model import FieldProvenance
+
+    sub_card = SourceCard(
+        source_id="SUB1",
+        source_type=SourceType.BOOK,
+        title="Modern Policy",
+        subtitle="Lessons from Zargoth and Peloria",
+    )
+    sub_adv = title_casing_advisories(sub_card, "Modern policy: lessons from zargoth and peloria.")
+    assert len(sub_adv) == 1
+    assert "'Zargoth', 'Peloria'" in sub_adv[0]
+
+    q_card = SourceCard(
+        source_id="Q1",
+        source_type=SourceType.BOOK,
+        title="Why Reform?",
+        subtitle="Evidence from Zargoth",
+    )
+    q_adv = title_casing_advisories(q_card, "Why reform? Evidence from zargoth.")
+    assert len(q_adv) == 1
+    assert "'Zargoth'" in q_adv[0]
+
+    all_caps_card = SourceCard(
+        source_id="AC1",
+        source_type=SourceType.BOOK,
+        title="STUDY OF ZARGOTH AND PELORIA",
+    )
+    assert title_casing_advisories(all_caps_card, "Study of zargoth and peloria.") == ()
+
+    parsed_card = SourceCard(
+        source_id="PR1",
+        source_type=SourceType.BOOK,
+        title="Study of Zargoth",
+        field_provenance={"title": FieldProvenance.PARSED_REFERENCE},
+    )
+    assert title_casing_advisories(parsed_card, "Study of zargoth.") == ()
+    assert (
+        uncertain_lowercased_title_words(
+            "Study of Zargoth",
+            rendered_title="Study of zargoth.",
+            provenance="parsed_reference",
+        )
+        == ()
+    )
+
+    sentence_card = SourceCard(
+        source_id="SC1",
+        source_type=SourceType.BOOK,
+        title="Study of Zargoth",
+        title_casing="sentence",
+    )
+    assert title_casing_advisories(sentence_card, "Study of zargoth.") == ()
+
+    academic_card = SourceCard(
+        source_id="AK1",
+        source_type=SourceType.BOOK,
+        title=(
+            "Study of Failure, Hegemony, Hermeneutics, Pathway, Dashboard, "
+            "Boson, Dystopia, and Guinea"
+        ),
+    )
+    assert (
+        title_casing_advisories(
+            academic_card,
+            "Study of failure, hegemony, hermeneutics, pathway, dashboard, boson, dystopia, and guinea.",
+        )
+        == ()
+    )
+
+
+@pytest.mark.parametrize("style_id", ALL_STYLES)
+@pytest.mark.parametrize(
+    "title",
+    (
+        "Eichmann in Jerusalem",
+        "Study of Zargoth",
+        "Study of Zargoth: Peloria and Quux",
+    ),
+)
+def test_explicit_sentence_title_casing_escape_hatch_works_across_all_styles(
+    style_id: str, title: str
+) -> None:
+    card = SourceCard(
+        source_id="S1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2024),
+        title=title,
+        title_casing="sentence",
+        publisher="Academic Press",
+        publisher_place="London",
+    )
+    res_card = generate((card,), style_id=style_id)
+    assert title in res_card.entries[0].text
+    assert res_card.before_you_submit == ()
+
+    res_dict = generate(
+        (
+            {
+                "source_id": "S1",
+                "source_type": "book",
+                "author": "Ada Smith",
+                "year": "2024",
+                "title": title,
+                "title_casing": "sentence",
+                "publisher": "Academic Press",
+                "place": "London",
+            },
+        ),
+        style_id=style_id,
+    )
+    assert title in res_dict.entries[0].text
+    assert res_dict.before_you_submit == ()
+
+
+def test_title_lexicon_has_zero_overlap_with_geographic_proper_nouns() -> None:
+    from camp_cite._title_lexicon import (
+        EPONYM_PROPER_NOUNS,
+        EXTRA_PROPER_NOUN_PHRASES,
+        GEOPOLITICAL_AND_HISTORICAL_PROPER_NOUNS,
+        WORLD_CITY_AND_REGION_PROPER_NOUNS,
+    )
+    from camp_cite.proper_nouns import GEOGRAPHIC_PROPER_NOUN_PHRASES, GEOGRAPHIC_PROPER_NOUNS
+
+    geo = {w.casefold() for w in GEOGRAPHIC_PROPER_NOUNS}
+    cities = {w.casefold() for w in WORLD_CITY_AND_REGION_PROPER_NOUNS}
+    geop = {w.casefold() for w in GEOPOLITICAL_AND_HISTORICAL_PROPER_NOUNS}
+    epon = {w.casefold() for w in EPONYM_PROPER_NOUNS}
+    assert not (geo & cities)
+    assert not (geo & geop)
+    assert not (geo & epon)
+    assert not (cities & geop)
+    assert not (cities & epon)
+    assert not (geop & epon)
+    assert not (
+        {p.casefold() for p in GEOGRAPHIC_PROPER_NOUN_PHRASES}
+        & {p.casefold() for p in EXTRA_PROPER_NOUN_PHRASES}
+    )
