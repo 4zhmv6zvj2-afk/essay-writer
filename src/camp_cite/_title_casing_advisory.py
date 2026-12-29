@@ -15,8 +15,11 @@ from camp_cite.casing import (
     _split_affixes,
 )
 from camp_cite.model import FieldProvenance, SourceCard, TitleCasing
+from camp_cite.proper_nouns import is_geographic_proper_noun
 
 _SPAN_CONNECTORS: Final[frozenset[str]] = frozenset({"and", "for", "in", "of", "on", "with", "&"})
+_LEADING_TRIM_PREPOSITIONS: Final[frozenset[str]] = frozenset({"for", "in", "of", "on"})
+_WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\w+")
 _INSTITUTIONAL_HEAD_NOUNS: Final[frozenset[str]] = frozenset(
     {
         "act",
@@ -93,7 +96,7 @@ def _is_advisory_skipped(
     )
 
 
-def _is_uncertain_lowered_subtoken(sub_core: str, rendered_title: str) -> bool:
+def _is_uncertain_lowered_subtoken(sub_core: str, rendered_words: frozenset[str]) -> bool:
     if (
         len(sub_core) < 3
         or not sub_core[0].isupper()
@@ -102,15 +105,12 @@ def _is_uncertain_lowered_subtoken(sub_core: str, rendered_title: str) -> bool:
         or is_common_english_academic_word(sub_core)
     ):
         return False
-    low = sub_core.lower()
-    has_lower = re.search(rf"(?<!\w){re.escape(low)}(?!\w)", rendered_title) is not None
-    has_upper = re.search(rf"(?<!\w){re.escape(sub_core)}(?!\w)", rendered_title) is not None
-    return has_lower and not has_upper
+    return sub_core.lower() in rendered_words and sub_core not in rendered_words
 
 
 def _collect_uncertain_from_core(
     core: str,
-    rendered_title: str,
+    rendered_words: frozenset[str],
     seen: set[str],
     out: list[str],
 ) -> None:
@@ -118,7 +118,7 @@ def _collect_uncertain_from_core(
         if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
             continue
         _sl, sub_core, _st = _split_affixes(sub)
-        if sub_core not in seen and _is_uncertain_lowered_subtoken(sub_core, rendered_title):
+        if sub_core not in seen and _is_uncertain_lowered_subtoken(sub_core, rendered_words):
             seen.add(sub_core)
             out.append(sub_core)
 
@@ -132,43 +132,71 @@ def _is_span_cap_word(core: str) -> bool:
     )
 
 
-def _collect_cap_run(
-    tokens: list[tuple[str, str]],
-    start: int,
-) -> list[str]:
-    run = [tokens[start][0]]
+def _scan_cap_run_end(tokens: list[tuple[str, str]], start: int) -> int:
     pos = start + 1
     while pos < len(tokens):
         if any(ch in ":?!." for ch in tokens[pos - 1][1]):
             break
-        core, _trail = tokens[pos]
+        core, trail = tokens[pos]
         if _is_span_cap_word(core):
-            run.append(core)
             pos += 1
             continue
         if (
             core.casefold() in _SPAN_CONNECTORS
-            and not tokens[pos][1]
+            and not trail
             and pos + 1 < len(tokens)
             and _is_span_cap_word(tokens[pos + 1][0])
         ):
-            run.append(core)
             pos += 1
             continue
         break
-    while run and run[-1].casefold() in _SPAN_CONNECTORS:
-        run.pop()
-    return run
+    return pos
 
 
 def _is_phrase_final_head(run: list[str], idx: int) -> bool:
     if idx == len(run) - 1:
         return True
-    nxt = run[idx + 1].casefold()
-    return nxt in _SPAN_CONNECTORS
+    return run[idx + 1].casefold() in _SPAN_CONNECTORS
 
 
-def _trim_institutional_span(run: list[str], *, preceded_by_the: bool) -> list[str]:
+def _strip_leading_framing_prefix(run: list[str], first_head: int) -> int:
+    start = 0
+    for idx in range(first_head):
+        low = run[idx].casefold()
+        if low in _LEADING_TRIM_PREPOSITIONS:
+            start = idx + 1
+        elif low in {"and", "&"} and (idx - start >= 2 or first_head - (idx + 1) >= 2):
+            start = idx + 1
+    return start
+
+
+def _span_end_after_heads(run: list[str], last_head: int) -> int:
+    end = last_head + 1
+    while end + 1 < len(run) and run[end].casefold() == "of":
+        end += 2
+        while end < len(run) and _is_span_cap_word(run[end]):
+            end += 1
+    return end
+
+
+def _is_acceptable_institutional_candidate(candidate: list[str], *, preceded_by_the: bool) -> bool:
+    if len(candidate) < 2:
+        return False
+    has_connector = any(word.casefold() in {"and", "of", "&"} for word in candidate[1:-1])
+    return (
+        preceded_by_the
+        or has_connector
+        or len(candidate) >= 3
+        or is_geographic_proper_noun(candidate[0])
+    )
+
+
+def _trim_institutional_span(
+    run: list[str],
+    *,
+    preceded_by_the: bool,
+    preceded_by_indefinite: bool = False,
+) -> list[str]:
     if len(run) < 2:
         return []
     head_indices = [
@@ -178,35 +206,73 @@ def _trim_institutional_span(run: list[str], *, preceded_by_the: bool) -> list[s
     ]
     if not head_indices:
         return []
+    trim_start = _strip_leading_framing_prefix(run, head_indices[0])
+    if trim_start > 0:
+        run = run[trim_start:]
+        head_indices = [idx - trim_start for idx in head_indices]
+        preceded_by_the = False
+        preceded_by_indefinite = False
+    if len(run) < 2 or preceded_by_indefinite:
+        return []
     if head_indices[0] == 0 and len(run) >= 3 and run[1].casefold() == "of":
         return run
-    last_head = head_indices[-1]
-    end = last_head + 1
-    while end + 1 < len(run) and run[end].casefold() == "of":
-        end += 2
-        while end < len(run) and _is_span_cap_word(run[end]):
-            end += 1
-    candidate = run[:end]
-    if len(candidate) < 2:
-        return []
-    has_connector = any(word.casefold() in {"and", "of", "&"} for word in candidate[1:-1])
-    if preceded_by_the or has_connector:
-        return candidate
-    return []
-
-
-def _span_was_lowercased(span_tokens: list[str], rendered_title: str) -> bool:
-    pattern = r"(?<!\w)" + r"\s+".join(re.escape(tok) for tok in span_tokens) + r"(?!\w)"
-    match = re.search(pattern, rendered_title, re.IGNORECASE)
-    if match is None:
-        return False
-    rendered_tokens = match.group(0).split()
-    if len(rendered_tokens) != len(span_tokens):
-        return False
-    return any(
-        orig[0].isupper() and orig.casefold() not in _MINOR_WORDS and rend[0].islower()
-        for orig, rend in zip(span_tokens, rendered_tokens, strict=True)
+    candidate = run[: _span_end_after_heads(run, head_indices[-1])]
+    return (
+        candidate
+        if _is_acceptable_institutional_candidate(candidate, preceded_by_the=preceded_by_the)
+        else []
     )
+
+
+def _kmp_prefix_table(pattern: list[str]) -> list[int]:
+    lps = [0] * len(pattern)
+    matched = 0
+    for idx in range(1, len(pattern)):
+        while matched > 0 and pattern[idx] != pattern[matched]:
+            matched = lps[matched - 1]
+        if pattern[idx] == pattern[matched]:
+            matched += 1
+            lps[idx] = matched
+    return lps
+
+
+def _find_lowercased_span_end(
+    span_tokens: list[str],
+    rendered_words: list[str],
+    rendered_lower: list[str],
+    start_idx: int,
+) -> int | None:
+    pattern = [tok.casefold() for tok in span_tokens]
+    m = len(pattern)
+    if m == 0 or start_idx + m > len(rendered_lower):
+        return None
+    lps = _kmp_prefix_table(pattern)
+    matched = 0
+    for idx in range(start_idx, len(rendered_lower)):
+        while matched > 0 and rendered_lower[idx] != pattern[matched]:
+            matched = lps[matched - 1]
+        if rendered_lower[idx] == pattern[matched]:
+            matched += 1
+            if matched == m:
+                span_start = idx - m + 1
+                window = rendered_words[span_start : idx + 1]
+                if any(
+                    orig[0].isupper() and orig.casefold() not in _MINOR_WORDS and rend[0].islower()
+                    for orig, rend in zip(span_tokens, window, strict=True)
+                ):
+                    return idx + 1
+                matched = lps[matched - 1]
+    return None
+
+
+def _tokenize_words_with_trail(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    for chunk in _WORD_CHUNK.split(text):
+        if chunk and not chunk.isspace():
+            _lead, core, trail = _split_affixes(chunk)
+            if core:
+                tokens.append((core, trail))
+    return tokens
 
 
 def uncertain_lowercased_title_spans(
@@ -219,33 +285,39 @@ def uncertain_lowercased_title_spans(
     """Return multi-word capitalized institutional spans lowercased from Title Case."""
     if _is_advisory_skipped(title, rendered_title, provenance, title_casing):
         return ()
-    tokens: list[tuple[str, str]] = []
-    for chunk in _WORD_CHUNK.split(title):
-        if chunk and not chunk.isspace():
-            _lead, core, trail = _split_affixes(chunk)
-            if core:
-                tokens.append((core, trail))
+    tokens = _tokenize_words_with_trail(title)
+    rendered_words = [core for core, _trail in _tokenize_words_with_trail(rendered_title)]
+    rendered_lower = [word.casefold() for word in rendered_words]
+    rendered_lower_set = frozenset(rendered_lower)
     spans: list[str] = []
     seen: set[str] = set()
     pos = 0
+    cursor = 0
     while pos < len(tokens):
-        core, _trail = tokens[pos]
-        if not _is_span_cap_word(core):
+        if not _is_span_cap_word(tokens[pos][0]):
             pos += 1
             continue
-        preceded_by_the = (
-            pos > 0 and not tokens[pos - 1][1] and tokens[pos - 1][0].casefold() == "the"
+        run_end = _scan_cap_run_end(tokens, pos)
+        run = [tokens[i][0] for i in range(pos, run_end)]
+        while run and run[-1].casefold() in _SPAN_CONNECTORS:
+            run.pop()
+        prev_word = tokens[pos - 1][0].casefold() if pos > 0 and not tokens[pos - 1][1] else ""
+        trimmed = _trim_institutional_span(
+            run,
+            preceded_by_the=(prev_word == "the"),
+            preceded_by_indefinite=(prev_word in {"a", "an"}),
         )
-        run = _collect_cap_run(tokens, pos)
-        trimmed = _trim_institutional_span(run, preceded_by_the=preceded_by_the)
-        if trimmed and _span_was_lowercased(trimmed, rendered_title):
+        if trimmed:
             phrase = " ".join(trimmed)
-            if phrase not in seen:
+            if phrase not in seen and trimmed[-1].casefold() in rendered_lower_set:
                 seen.add(phrase)
-                spans.append(phrase)
-            pos += len(trimmed)
-            continue
-        pos += 1
+                match_end = _find_lowercased_span_end(
+                    trimmed, rendered_words, rendered_lower, cursor
+                )
+                if match_end is not None:
+                    cursor = match_end
+                    spans.append(phrase)
+        pos = run_end
     return tuple(spans)
 
 
@@ -259,6 +331,7 @@ def uncertain_lowercased_title_words(
     """Return mid-title capitalized tokens lowered from Title Case that may be unlisted proper nouns."""
     if _is_advisory_skipped(title, rendered_title, provenance, title_casing):
         return ()
+    rendered_words = frozenset(_WORD_TOKEN_RE.findall(rendered_title))
     seen: set[str] = set()
     uncertain: list[str] = []
     is_first = True
@@ -268,7 +341,7 @@ def uncertain_lowercased_title_words(
             continue
         _lead, core, trail = _split_affixes(chunk)
         if not is_first and not after_boundary and core:
-            _collect_uncertain_from_core(core, rendered_title, seen, uncertain)
+            _collect_uncertain_from_core(core, rendered_words, seen, uncertain)
         is_first = False
         after_boundary = bool(trail) and any(ch in ":?!." for ch in trail)
     return tuple(uncertain)

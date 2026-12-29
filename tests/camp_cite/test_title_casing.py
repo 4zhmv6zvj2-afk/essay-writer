@@ -512,3 +512,170 @@ def test_title_lexicon_has_zero_overlap_with_geographic_proper_nouns() -> None:
         {p.casefold() for p in GEOGRAPHIC_PROPER_NOUN_PHRASES}
         & {p.casefold() for p in EXTRA_PROPER_NOUN_PHRASES}
     )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "Letters to Dr. Robert Baker on Urban Reform",
+            "Letters to Dr. Robert Baker on urban reform",
+        ),
+        (
+            "Legacy of Rev. Arthur Miller Jr. in Modern Drama",
+            "Legacy of Rev. Arthur Miller Jr. in modern drama",
+        ),
+        (
+            "Lectures by Sir Francis White on Metallurgy",
+            "Lectures by Sir Francis White on metallurgy",
+        ),
+        (
+            "Essays on Dame Joan Cook and Lady Jane Grey in History",
+            "Essays on Dame Joan Cook and Lady Jane Grey in history",
+        ),
+        (
+            "Speeches of John Adams Sr. on Constitutional Law",
+            "Speeches of John Adams Sr. on constitutional law",
+        ),
+        (
+            "The First Lady Speaks on Education and Our Lady of Mercy",
+            "The first lady speaks on education and our lady of mercy",
+        ),
+        (
+            "Dr. Vance Discusses Climate Policy in Rural Towns",
+            "Dr. Vance discusses climate policy in rural towns",
+        ),
+    ],
+)
+def test_honorifics_common_surnames_generational_suffixes_and_guards(
+    raw: str, expected: str
+) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "SURVIVAL OF C. ELEGANS AND H. PYLORI UNDER STRESS",
+            "Survival of C. elegans and H. pylori under stress",
+        ),
+        (
+            "U.S. TRADE AND U.N. CHARTERS IN THE TWENTY-FIRST CENTURY",
+            "U.S. trade and U.N. charters in the twenty-first century",
+        ),
+        (
+            "RESPONSES TO COVID-19 AND IL-6 BLOCKADE IN STAGE-2 TRIALS",
+            "Responses to COVID-19 and IL-6 blockade in stage-2 trials",
+        ),
+        (
+            "ÜBER ÖKO-STEUERN FÜR MÜNSTER",
+            "Über öko-steuern für münster",
+        ),
+        (
+            "A Study of Frederick II and Benedict XVI in Diplomacy",
+            "A study of Frederick II and Benedict XVI in diplomacy",
+        ),
+        (
+            "Activity of Polymerase II in Stage III Trials",
+            "Activity of polymerase II in stage III trials",
+        ),
+        (
+            "Synthesis of L-Arginine, O-Glycosylation, and D-Mannose",
+            "Synthesis of L-arginine, O-glycosylation, and D-mannose",
+        ),
+        (
+            "Study of E-Learning and N-Dimensional Spaces",
+            "Study of e-learning and n-dimensional spaces",
+        ),
+        (
+            "Properties of Hooke's Law, Young's Modulus? No, Cook's Distance and White's Test",
+            "Properties of Hooke's law, Young's modulus? No, Cook's distance and White's test",
+        ),
+        (
+            "The Brain's Function, a Patient's Disease, and the State's Law",
+            "The brain's function, a patient's disease, and the state's law",
+        ),
+        (
+            'Modern Policy and "the jungle" in Chicago',
+            'Modern policy and "the jungle" in Chicago',
+        ),
+    ],
+)
+def test_all_caps_codes_unicode_vowels_rulers_chemicals_and_possessive_eponyms(
+    raw: str, expected: str
+) -> None:
+    assert to_sentence_case(raw) == expected
+
+
+def test_post_colon_ctr_and_au_lowercase_apa_sentence_case_titles() -> None:
+    raw = "Urban transit pricing in Germany: Distributional effects across commuter towns"
+    assert (
+        to_sentence_case(raw, capitalize_after_colon=False)
+        == "Urban transit pricing in Germany: distributional effects across commuter towns"
+    )
+    assert (
+        to_sentence_case(raw, capitalize_after_colon=True)
+        == "Urban transit pricing in Germany: Distributional effects across commuter towns"
+    )
+    for style_id in ("harvard_ctr", "harvard_au"):
+        card = _make_card(raw, source_type=SourceType.BOOK)
+        res = generate((card,), style_id=style_id)
+        assert (
+            "Urban transit pricing in Germany: distributional effects across commuter towns"
+            in res.entries[0].text
+        )
+    apa_res = generate((_make_card(raw, source_type=SourceType.BOOK),), style_id="apa7")
+    assert (
+        "Urban transit pricing in Germany: Distributional effects across commuter towns"
+        in apa_res.entries[0].text
+    )
+
+
+@pytest.mark.parametrize("style_id", ALL_STYLES)
+def test_lean_pipeline_unicode_all_caps_and_hyphenated_proper_phrases(style_id: str) -> None:
+    fr_card = _make_card(
+        "RÉFORME DE L'ÉDUCATION EUROPÉENNE EN BELGIQUE", source_type=SourceType.BOOK
+    )
+    fr_res = generate((fr_card,), style_id=style_id)
+    assert "Réforme de l'éducation européenne en belgique" in fr_res.entries[0].text
+
+    geo_card = _make_card(
+        "Trade Across Sub-Saharan Africa and Guinea-Bissau", source_type=SourceType.BOOK
+    )
+    geo_res = generate((geo_card,), style_id=style_id)
+    assert "Trade across Sub-Saharan Africa and Guinea-Bissau" in geo_res.entries[0].text
+
+
+def test_institutional_advisory_without_the_leading_trim_and_linear_time() -> None:
+    import time
+
+    from camp_cite._title_casing_advisory import (
+        uncertain_lowercased_title_spans,
+        uncertain_lowercased_title_words,
+    )
+
+    no_the_card = _make_card(
+        "Federal Reserve Board and Inflation Policy", source_type=SourceType.BOOK
+    )
+    no_the_res = generate((no_the_card,), style_id="apa7")
+    assert any("'Federal Reserve Board'" in note for note in no_the_res.before_you_submit)
+
+    study_card = _make_card("Analysis of Federal Reserve Board", source_type=SourceType.BOOK)
+    study_res = generate((study_card,), style_id="apa7")
+    assert any("'Federal Reserve Board'" in note for note in study_res.before_you_submit)
+    assert not any(
+        "Analysis of Federal Reserve Board" in note for note in study_res.before_you_submit
+    )
+
+    generic_card = _make_card(
+        "Values in Modern Society and a Local Court", source_type=SourceType.BOOK
+    )
+    generic_res = generate((generic_card,), style_id="apa7")
+    assert generic_res.before_you_submit == ()
+
+    long_title = "Foo " * 3000 + "Court"
+    t0 = time.process_time()
+    _ = uncertain_lowercased_title_spans(long_title, rendered_title=long_title.lower())
+    _ = uncertain_lowercased_title_words(long_title, rendered_title=long_title.lower())
+    assert time.process_time() - t0 < 2.0
