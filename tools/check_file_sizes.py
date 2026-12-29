@@ -24,7 +24,6 @@ MAX_TOTAL_SRC_LINES: int = 160_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
-    "src/camp_cite/casing.py": 529,
     "src/camp_cite/coerce.py": 1298,
     "src/camp_cite/docx_io.py": 1538,
     "src/camp_cite/engine.py": 1640,

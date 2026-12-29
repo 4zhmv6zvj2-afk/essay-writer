@@ -5,6 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
+from camp_cite._title_casing_patterns import (
+    all_caps_hyphen_code_sub_indices,
+    chemical_prefix_sub_indices,
+    unlisted_roman_name_indices,
+)
 from camp_cite._title_casing_structure import structural_phrase_indices
 from camp_cite._title_common_words import COMMON_ENGLISH_ACADEMIC_WORDS
 from camp_cite._title_lexicon import (
@@ -323,6 +328,8 @@ def is_protected_token(
 def letter_hyphen_sub_indices(
     subparts: list[str],
     split_affixes: Callable[[str], tuple[str, str, str]],
+    *,
+    all_caps: bool = False,
 ) -> set[int]:
     """Identify subpart indices for hyphenated single-letter scientific/technical compounds like ``T-cell``."""
     protected: set[int] = set()
@@ -336,6 +343,13 @@ def letter_hyphen_sub_indices(
             and (c1, c2.casefold()) in HYPHENATED_LETTER_DESIGNATOR_PAIRS
         ):
             protected.add(si)
+    protected |= chemical_prefix_sub_indices(
+        subparts, split_affixes, is_common_word=is_common_english_academic_word
+    )
+    if all_caps:
+        protected |= all_caps_hyphen_code_sub_indices(
+            subparts, split_affixes, is_common_word=is_common_english_academic_word
+        )
     return protected
 
 
@@ -445,4 +459,7 @@ def phrase_indices(
         phrase_lengths=_EXTRA_PHRASE_LENGTHS,
     )
     protected |= _trailing_apostrophe_eponym_indices(chunks, word_pos, split_affixes)
+    protected |= unlisted_roman_name_indices(
+        chunks, word_pos, split_affixes, is_common_word=is_common_english_academic_word
+    )
     return protected

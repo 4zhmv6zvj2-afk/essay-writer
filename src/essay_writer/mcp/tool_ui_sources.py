@@ -7,7 +7,7 @@ from typing import Any
 
 from mcp import types
 
-from essay_writer.engine.ui_access import UiActionError
+from essay_writer.engine.ui_access import UiActionError, has_forbidden_single_line_chars
 from essay_writer.engine.ui_sources import load_sources_view_state
 from essay_writer.engine.ui_sources_casing import set_source_title_casing
 from essay_writer.mcp.camp_cite_autofetch import (
@@ -60,7 +60,11 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
     essay_id = args.get("essay_id")
     source_id = args.get("source_id")
     title_casing = args.get("title_casing")
-    if not isinstance(essay_id, str) or not essay_id.strip():
+    if (
+        not isinstance(essay_id, str)
+        or not essay_id.strip()
+        or has_forbidden_single_line_chars(essay_id)
+    ):
         return invalid_essay_id_result(tool, action)
     if not isinstance(source_id, str) or not source_id.strip():
         return error_result(
@@ -69,7 +73,6 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
             "invalid-input",
             "Use a valid source ID such as S1.",
             next_step="Refresh the Sources tab and select a valid source.",
-            essay_id=essay_id,
         )
     if not isinstance(title_casing, str) or not title_casing.strip():
         return error_result(
@@ -78,7 +81,6 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
             "invalid-input",
             "Choose 'raw', 'sentence', or 'title' for title casing.",
             next_step="Select a supported title casing mode and try again.",
-            essay_id=essay_id,
         )
 
     try:

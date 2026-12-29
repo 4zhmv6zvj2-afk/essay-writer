@@ -1291,7 +1291,7 @@ def test_recorded_sources_render_in_list_order() -> None:
         "International human right to water and environmental protection concerning the Senegal River (no date) Available at: https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf",
         "Analysis on management policies on water quantity conflict in transboundary rivers embedded with virtual water—Using ili river as the case (no date) Available at: https://doi.org/10.3390/su14159406",
         "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022 (no date) Available at: https://doi.org/10.1038/s41597-024-04123-0",
-        "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review (no date) Available at: https://doi.org/10.3389/frwa.2022.1024055",
+        "Institutional levels of water management in the Colorado River basin region: a macro-historical geographic review (no date) Available at: https://doi.org/10.3389/frwa.2022.1024055",
         "The disappearing Colorado river: historic and modern attempts to manage the lifeline of the United States southwest (no date) Available at: https://doi.org/10.4236/ojss.2021.1111027",
         "A strategic environmental water rights market for Colorado River reallocation (no date) Available at: https://doi.org/10.1038/s41893-025-01585-x",
         "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights (no date) Available at: https://doi.org/10.58590/leoh.2026.005",
@@ -1313,7 +1313,7 @@ def test_recorded_sources_render_in_list_order() -> None:
         "Siems, E., Seuring, S.A. and Schilling, L. (2022) Stakeholder roles in sustainable supply chain management: a literature review. Available at: https://doi.org/10.1007/s11573-022-01117-5",
         "Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016) Sustainability in supply chain management: aggregate planning from sustainability perspective. Available at: https://doi.org/10.1371/journal.pone.0147502",
         "Mukhsin, M. and Suryanto, T. (2022) The effect of sustainable supply chain management on company performance mediated by competitive advantage. Available at: https://doi.org/10.3390/su14020818",
-        "Karcıoğlu, R. and Öztürk, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: https://doi.org/10.55094/hoec.1.1.05",
+        "Karcıoğlu, R. and Öztürk, S. (2022) Sustainable cost management in the supply chain: a case analysis. Available at: https://doi.org/10.55094/hoec.1.1.05",
         "Ivanov, D. (2020) Viable supply chain model: integrating agility, resilience and sustainability perspectives—Lessons from and thinking beyond the COVID-19 pandemic. Available at: https://doi.org/10.1007/s10479-020-03640-6",
         "Ruiz‐Benítez, R. and López, C. (2026) Supply chain strategies adoption for sustainability under budgetary pressure. Available at: https://doi.org/10.1007/s12063-026-00596-x",
     ]

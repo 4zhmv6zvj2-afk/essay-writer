@@ -687,3 +687,112 @@ def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
         "",
     )
     assert many_ui_err is not None and "(+4 more)" in many_ui_err and "u10" not in many_ui_err
+
+
+@pytest.mark.contract
+def test_ui_action_allowlist_and_schema_hardening() -> None:
+    from essay_writer.mcp.action_keys import reject_wire_or_schema_args
+    from essay_writer.mcp.ui_schema_check import UI_ACTION_ALLOWED_KEYS
+
+    schemas = _load_raw_schemas()
+
+    edit_sha = schemas["essay_ui_draft_edit_sentence"]["properties"]["expected_ir_sha256"]
+    assert edit_sha.get("pattern") == "^[0-9a-fA-F]{64}$"
+
+    bad_sha = reject_wire_or_schema_args(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "s1",
+            "expected_ir_sha256": "g" * 64,
+            "text": "Updated sentence.",
+        },
+    )
+    assert bad_sha is not None and bad_sha.is_error is True
+    assert bad_sha.structured_content is not None
+    assert bad_sha.structured_content["error_code"] == "invalid-input"
+
+    ok_sha = reject_wire_or_schema_args(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "s1",
+            "expected_ir_sha256": "aF" * 32,
+            "text": "Updated sentence.",
+        },
+    )
+    assert ok_sha is None
+
+    expected_ui_pairs: set[tuple[str, str]] = set()
+    for tool_name in WRITER_APP_TOOL_NAMES:
+        props = schemas[tool_name]["properties"]
+        action_prop = props.get("action")
+        if not isinstance(action_prop, dict) or not isinstance(action_prop.get("enum"), list):
+            continue
+        union_keys: set[str] = set()
+        for action in action_prop["enum"]:
+            pair = (tool_name, action)
+            expected_ui_pairs.add(pair)
+            assert pair in UI_ACTION_ALLOWED_KEYS, f"Missing UI allowlist for {pair}"
+            allowed = UI_ACTION_ALLOWED_KEYS[pair]
+            assert "action" in allowed
+            assert allowed <= set(props), f"UI allowlist outside schema for {pair}"
+            union_keys.update(allowed)
+        assert union_keys == set(props)
+    assert set(UI_ACTION_ALLOWED_KEYS.keys()) == expected_ui_pairs
+
+    for bad_ws in (
+        {"action": "load", "notes": [{"section_id": "sec-1", "text": "x"}]},
+        {"action": "load", "reason": "skipping"},
+        {"action": "load", "notes": [{"section_id": "sec-1", "text": "x"}], "reason": "y"},
+        {
+            "action": "skip",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "sec-1", "text": "x"}],
+        },
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "sec-1", "text": "x"}],
+            "reason": "no",
+        },
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "sec-1", "text": "x"}],
+            "reason": "no",
+        },
+    ):
+        res = reject_wire_or_schema_args("essay_ui_writing_sheet", bad_ws)
+        assert res is not None and res.is_error is True, bad_ws
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "invalid-input"
+
+    for ok_ws in (
+        {"action": "load"},
+        {"action": "load", "essay_id": "URB7010-1"},
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "sec-1", "text": "x"}],
+        },
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "sec-1", "text": "x"}],
+        },
+        {"action": "skip", "essay_id": "URB7010-1", "reason": "Ready to draft"},
+    ):
+        assert reject_wire_or_schema_args("essay_ui_writing_sheet", ok_ws) is None, ok_ws
+
+    for bad_eid in ("   ", "\t", "URB7010-1\u202e", "URB7010-1\x00"):
+        res_tc = reject_wire_or_schema_args(
+            "essay_ui_source_set_title_casing",
+            {"essay_id": bad_eid, "source_id": "S1", "title_casing": "sentence"},
+        )
+        assert res_tc is not None and res_tc.is_error is True, repr(bad_eid)
+        assert res_tc.structured_content is not None
+        assert res_tc.structured_content["error_code"] == "invalid-input"
+        assert res_tc.structured_content["essay_id"] is None

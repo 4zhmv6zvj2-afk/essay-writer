@@ -6,6 +6,11 @@ import re
 from collections.abc import Callable
 from typing import Final
 
+from camp_cite._title_casing_honorifics import (
+    generational_suffix_indices,
+    honorific_and_saint_indices,
+)
+
 MINOR_WORDS: Final[frozenset[str]] = frozenset(
     {
         "a",
@@ -68,6 +73,20 @@ ROMAN_UPPER: Final[re.Pattern[str]] = re.compile(
     r"|(?:CM|CD|DC{0,3}|C{1,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
     r"|(?:XC|XL|LX{0,3}|X{1,3})(?:IX|IV|V?I{0,3})"
     r"|(?:IX|IV|VI{0,3}|I{1,3}))$"
+)
+
+KNOWN_ACRONYMS: Final[frozenset[str]] = frozenset(
+    "ACM ACS AI APA APS BBC BMJ CDC DNA EMBO EU FASEB FDA FEBS GDP HIV ICT IEEE IMF IPCC IT "
+    "JAMA JMLR MLA MRI NASA NATO NEJM NHS NICE NIH OECD ONS PLOS PNAS RNA SIAM SPIE SSRN UK UN "
+    "UNESCO UNICEF US USA WHO WTO".split()
+)
+
+ROMAN_PROPER_NAMES: Final[frozenset[str]] = frozenset(
+    "charles edward elizabeth george henry james king louis paul pope queen richard william".split()
+)
+
+ROMAN_LEAD_WORDS: Final[frozenset[str]] = ROMAN_PROPER_NAMES | frozenset(
+    "war part type stage phase grade class chapter section volume vol world".split()
 )
 
 NON_SENTENCE_ABBREV_CORES: Final[frozenset[str]] = frozenset(
@@ -145,10 +164,6 @@ _NUMBERED_LEGAL_DOC_LABELS: Final[frozenset[str]] = frozenset(
 _ARABIC_DESIGNATOR_RE: Final[re.Pattern[str]] = re.compile(r"^\d+(?:[.-]\d+)*[A-Za-z]?$")
 _SINGLE_CHAR_ROMAN: Final[frozenset[str]] = frozenset({"I", "V", "X"})
 
-_DOTTED_HONORIFIC_CORES: Final[frozenset[str]] = frozenset(
-    {"dr", "gen", "gov", "mr", "mrs", "ms", "prof", "rep", "rev", "sen", "st"}
-)
-
 _EXTRA_UNHYPHENATED_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
     {
         ("X", "chromosome"),
@@ -157,8 +172,6 @@ _EXTRA_UNHYPHENATED_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("Y", "chromosomes"),
     }
 )
-
-_MAX_HONORIFIC_FOLLOW_TOKENS: Final[int] = 3
 
 
 def _is_single_upper_ascii(core: str) -> bool:
@@ -265,67 +278,6 @@ def _numbered_legal_doc_indices(
     return protected
 
 
-def _is_valid_honorific_trigger(
-    cur_core: str,
-    cur_trail: str,
-    next_core: str,
-    *,
-    is_common_word: Callable[[str], bool],
-    title_case_minor: frozenset[str],
-) -> bool:
-    if not cur_core or not cur_core[0].isupper():
-        return False
-    if not next_core or not next_core[0].isupper() or next_core.casefold() in title_case_minor:
-        return False
-    low = cur_core.casefold()
-    if low in _DOTTED_HONORIFIC_CORES:
-        return (
-            cur_trail.startswith(".")
-            and ".." not in cur_trail
-            and not any(ch in ",;:?!" for ch in cur_trail)
-        )
-    return cur_core == "Justice" and not cur_trail and not is_common_word(next_core)
-
-
-def _honorific_and_saint_indices(
-    chunks: list[str],
-    word_pos: list[int],
-    split_affixes: Callable[[str], tuple[str, str, str]],
-    *,
-    is_common_word: Callable[[str], bool],
-    title_case_minor: frozenset[str],
-) -> set[int]:
-    protected: set[int] = set()
-    for pos_i in range(len(word_pos) - 1):
-        cur_idx = word_pos[pos_i]
-        _lc, cur_core, cur_trail = split_affixes(chunks[cur_idx])
-        _ln, next_core, _tn = split_affixes(chunks[word_pos[pos_i + 1]])
-        if not _is_valid_honorific_trigger(
-            cur_core,
-            cur_trail,
-            next_core,
-            is_common_word=is_common_word,
-            title_case_minor=title_case_minor,
-        ):
-            continue
-        protected.add(cur_idx)
-        taken_words = 0
-        for scan in range(pos_i + 1, len(word_pos)):
-            s_idx = word_pos[scan]
-            _ls, s_core, s_trail = split_affixes(chunks[s_idx])
-            if not s_core or not s_core[0].isupper() or s_core.casefold() in title_case_minor:
-                break
-            is_initial = _is_initial_period(s_core, s_trail)
-            if taken_words >= 1 and not is_initial and is_common_word(s_core):
-                break
-            protected.add(s_idx)
-            if not is_initial:
-                taken_words += 1
-                if s_trail or taken_words >= _MAX_HONORIFIC_FOLLOW_TOKENS:
-                    break
-    return protected
-
-
 def _et_al_and_case_v_indices(
     chunks: list[str],
     word_pos: list[int],
@@ -366,6 +318,65 @@ def _et_al_and_case_v_indices(
     return protected
 
 
+def single_letter_range_word_indices(
+    chunks: list[str],
+    split_affixes: Callable[[str], tuple[str, str, str]],
+) -> set[int]:
+    """Identify word chunk indices of single-letter ranges like ``A to Z``."""
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    protected: set[int] = set()
+    for pos_i in range(len(word_pos) - 2):
+        idx1, idx2, idx3 = word_pos[pos_i], word_pos[pos_i + 1], word_pos[pos_i + 2]
+        _l1, c1, t1 = split_affixes(chunks[idx1])
+        _l2, c2, t2 = split_affixes(chunks[idx2])
+        _l3, c3, _t3 = split_affixes(chunks[idx3])
+        if (
+            not t1
+            and not t2
+            and len(c1) == 1
+            and c1.isalpha()
+            and c1.isupper()
+            and c2.casefold() == "to"
+            and len(c3) == 1
+            and c3.isalpha()
+            and c3.isupper()
+        ):
+            protected.add(idx1)
+            protected.add(idx3)
+    return protected
+
+
+def protected_roman_phrase_word_indices(
+    chunks: list[str],
+    split_affixes: Callable[[str], tuple[str, str, str]],
+) -> set[int]:
+    """Identify word chunk indices belonging to proper Roman phrases (e.g. 'World War II', 'Henry VIII')."""
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    protected: set[int] = set()
+    for pos_i, chunk_idx in enumerate(word_pos):
+        _lc, cur_core, _tc = split_affixes(chunks[chunk_idx])
+        if not cur_core or ROMAN_UPPER.fullmatch(cur_core) is None or pos_i < 1:
+            continue
+        prev_idx = word_pos[pos_i - 1]
+        _l, prev_core, _t = split_affixes(chunks[prev_idx])
+        if not prev_core or not prev_core[0].isupper():
+            continue
+        prev_low = prev_core.casefold()
+        if prev_low in ROMAN_PROPER_NAMES:
+            protected.add(prev_idx)
+            if pos_i >= 2 and prev_low == "paul":
+                prev2_idx = word_pos[pos_i - 2]
+                if split_affixes(chunks[prev2_idx])[1].casefold() == "john":
+                    protected.add(prev2_idx)
+        elif prev_low == "war" and pos_i >= 2:
+            prev2_idx = word_pos[pos_i - 2]
+            prev2_core = split_affixes(chunks[prev2_idx])[1]
+            if prev2_core.casefold() == "world" and prev2_core[0].isupper():
+                protected.add(prev2_idx)
+                protected.add(prev_idx)
+    return protected
+
+
 def structural_phrase_indices(
     chunks: list[str],
     word_pos: list[int],
@@ -379,11 +390,18 @@ def structural_phrase_indices(
     protected = _unhyphenated_letter_designator_indices(
         chunks, word_pos, split_affixes, hyphen_pairs
     )
+    protected |= _abbreviated_binomial_indices(chunks, word_pos, split_affixes)
     if all_caps:
         return protected
-    protected |= _abbreviated_binomial_indices(chunks, word_pos, split_affixes)
     protected |= _numbered_legal_doc_indices(chunks, word_pos, split_affixes, ROMAN_UPPER)
-    protected |= _honorific_and_saint_indices(
+    protected |= honorific_and_saint_indices(
+        chunks,
+        word_pos,
+        split_affixes,
+        is_common_word=is_common_word,
+        title_case_minor=TITLE_CASE_MINOR,
+    )
+    protected |= generational_suffix_indices(
         chunks,
         word_pos,
         split_affixes,

@@ -48,14 +48,22 @@ def _generate_book(title: str, *, style_id: str = "apa7") -> tuple[str, tuple[st
     return res.entries[0].text, res.before_you_submit
 
 
-def test_heldout_categories_and_advisories_apa7() -> None:
+@pytest.mark.parametrize(
+    ("style_id", "expected_key"),
+    [
+        ("apa7", "expected_sentence_case"),
+        ("harvard_ctr", "expected_sentence_case_ctr"),
+        ("harvard_au", "expected_sentence_case_ctr"),
+    ],
+)
+def test_heldout_categories_and_advisories(style_id: str, expected_key: str) -> None:
     titles = _load_titles()
     assert len(titles) == 60
 
     by_category: dict[str, list[tuple[dict[str, Any], bool, bool]]] = {}
     for item in titles:
-        text, advisories = _generate_book(item["raw_title"], style_id="apa7")
-        exact = item["expected_sentence_case"] in text
+        text, advisories = _generate_book(item["raw_title"], style_id=style_id)
+        exact = item[expected_key] in text
         warned = bool(advisories)
         by_category.setdefault(item["category"], []).append((item, exact, warned))
 
@@ -87,7 +95,7 @@ def test_heldout_categories_and_advisories_apa7() -> None:
     amb_rows = by_category["ambiguous_or_already_sentence_case"]
     for item, exact, _ in amb_rows:
         if item["id"] in {"amb-06", "amb-07", "amb-08", "amb-09", "amb-10"}:
-            assert exact, f"{item['id']} was mangled"
+            assert exact, f"{style_id}: {item['id']} was mangled"
 
 
 def test_no_heldout_org_phrases_added_to_lexicons() -> None:

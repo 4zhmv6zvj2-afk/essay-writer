@@ -1347,6 +1347,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
+            "pattern": "^ *\\S[^\\r\\n]*$",
             "description": "Essay version ID containing the source to update."
           },
           "source_id": {
@@ -1515,6 +1516,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
+            "pattern": "^ *\\S[^\\r\\n]*$",
             "description": "Essay version ID containing the sentence to edit."
           },
           "section_id": {
@@ -1533,6 +1535,7 @@
             "type": "string",
             "minLength": 64,
             "maxLength": 64,
+            "pattern": "^[0-9a-fA-F]{64}$",
             "description": "Expected 64-character draft SHA-256 fingerprint for optimistic concurrency."
           },
           "text": {
@@ -1577,6 +1580,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
+            "pattern": "^ *\\S[^\\r\\n]*$",
             "description": "Essay version ID containing the section to save."
           },
           "section_id": {
@@ -1633,6 +1637,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
+            "pattern": "^ *\\S[^\\r\\n]*$",
             "description": "Archived essay version ID to move to the OS Trash or Recycle Bin."
           },
           "expected_state_sha256": {
