@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from camp_cite.coerce import strip_control_and_bidi
 from camp_cite.model import (
     CitationCluster,
     CitationItem,
@@ -237,7 +238,9 @@ def render_author_date_cluster(
     for idx, item in enumerate(cluster.items):
         card = plan.cards.get(item.source_id)
         if card is None:
-            raise ValueError(f"{item.source_id} is not in the list.")
+            raise ValueError(
+                f"{' '.join(strip_control_and_bidi(item.source_id).split())} is not in the list."
+            )
         rows.append((idx, item, card))
     if len(rows) > 1:
         rows.sort(key=lambda row: sort_key_fn(row[1], row[2], row[0], plan))

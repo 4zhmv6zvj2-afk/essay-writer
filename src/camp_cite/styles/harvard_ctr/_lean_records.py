@@ -217,6 +217,7 @@ def _populate_record_urls_and_dates(
     *,
     force_accessed_with_doi: bool = False,
 ) -> None:
+    label = clean_field_text(card.source_id)
     if card.doi.strip():
         norm_doi = normalize_url_for_lean(card.doi, is_doi=True)
         if norm_doi is not None:
@@ -226,8 +227,8 @@ def _populate_record_urls_and_dates(
                 CheckIssue(
                     code="INVALID_DOI",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid DOI that was omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid DOI that was omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if card.url.strip():
@@ -239,8 +240,8 @@ def _populate_record_urls_and_dates(
                 CheckIssue(
                     code="INVALID_URL",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid URL that was omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid URL that was omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if force_accessed_with_doi or "doi" not in record or section == "G2.2":
@@ -292,15 +293,16 @@ def _append_bce_warning_if_needed(
         if (card.published_date is not None and card.published_date.raw.strip())
         else str(card.published_date.year if card.published_date is not None else "")
     )
+    label = clean_field_text(card.source_id)
     diagnostics.append(
         CheckIssue(
             code="UNSUPPORTED_BCE_DATE",
             severity="warning",
             message=(
-                f"Source '{card.source_id}' publication date '{raw_desc}' "
+                f"Source '{label}' publication date '{raw_desc}' "
                 "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
             ),
-            source_id=card.source_id,
+            source_id=label,
         )
     )
 
@@ -316,17 +318,18 @@ def encode_record_for_lean(
     stype = normalize_source_type(card.source_type)
     _validate_legal_record_fields(card, stype)
 
+    label = clean_field_text(card.source_id)
     if card.has_et_al and len(card.authors) < 4:
         diagnostics.append(
             CheckIssue(
                 code="PARTIAL_AUTHOR_LIST_ET_AL",
                 severity="error",
                 message=(
-                    f"Source '{card.source_id}' is marked has_et_al=True with only "
+                    f"Source '{label}' is marked has_et_al=True with only "
                     f"{len(card.authors)} known author(s); supply all authors (4+) "
                     "before citing in Cite Them Right (13th ed.)."
                 ),
-                source_id=card.source_id,
+                source_id=label,
                 suggestion="Provide the full list of authors rather than an elided 'et al.' list.",
             )
         )

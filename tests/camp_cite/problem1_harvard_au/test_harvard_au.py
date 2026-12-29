@@ -821,9 +821,8 @@ def test_harvard_au_legal_empty_raises_value_error_and_control_bidi_sanitized() 
     plugin = get_style("harvard_au")
     for bad_type in (SourceType.LEGISLATION, SourceType.CASE_LAW):
         bad = SourceCard(source_id="bad", source_type=bad_type)
-        plan = plugin.plan_document((bad,))
         with pytest.raises(ValueError):
-            plugin.render_bibliography(plan)
+            plugin.plan_document((bad,))
 
     dirty = SourceCard(
         source_id="d1",

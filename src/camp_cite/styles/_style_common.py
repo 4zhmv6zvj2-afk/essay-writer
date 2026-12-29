@@ -310,7 +310,8 @@ def collect_cited_cards(
     for cluster in sorted(clusters, key=lambda c: c.position_index):
         for item in cluster.items:
             if item.source_id not in card_map:
-                raise ValueError(f"{item.source_id} is not in the list.")
+                clean_id = " ".join(strip_control_and_bidi(item.source_id).split())
+                raise ValueError(f"{clean_id} is not in the list.")
             if item.source_id not in seen:
                 seen.add(item.source_id)
                 cited_ids.append(item.source_id)

@@ -1810,3 +1810,186 @@ def test_live_cli_v020_suffixes_and_all_three_ctr_toggles_end_to_end(
     )
     assert gen_apa.style_id == "apa7"
     assert len(gen_apa.entries) == 1
+
+
+def test_ctr_probe_ids_sanitized_and_collisions_suffixed() -> None:
+    from camp_cite.styles.harvard_ctr._lean_wire import encode_document_for_lean
+
+    dirty_sid = "s\u202e1\x00\n"
+    card = _book_card(dirty_sid)
+    colliding = (
+        CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("__probe_n_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+    )
+    encoded = encode_document_for_lean((card,), colliding)
+    probe_clusters = [
+        cl for cl in encoded.document["clusters"] if cl["id"] in encoded.probe_cluster_map
+    ]
+    assert [cl["id"] for cl in probe_clusters] == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    for cl in probe_clusters:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in cl["id"]
+        assert cl["items"] == [{"recordId": "s1"}]
+    assert encoded.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
+
+    plain_encoded = encode_document_for_lean((card,), ())
+    assert list(plain_encoded.probe_cluster_map) == ["__probe_p_s1", "__probe_n_s1"]
+    for pid in plain_encoded.probe_cluster_map:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in pid
+    with pytest.raises(ValueError, match="collide after sanitization"):
+        encode_document_for_lean((card, _book_card("s1")))
+
+
+def test_live_ctr_dirty_source_id_preserves_bibliography_and_subset() -> None:
+    from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli
+
+    try:
+        locate_camp_cite_cli()
+    except LeanKernelUnavailableError:
+        pytest.skip("Verified camp-cite-cli is not configured")
+
+    plugin = HarvardCtrPlugin()
+    dirty_sid = "s\u202e1\x00\n"
+    card = _book_card(dirty_sid)
+    cluster = CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0)
+    plan = plugin.plan_document((card,), (cluster,))
+    bib = plugin.render_bibliography(plan)
+    assert [entry.source_id for entry in bib] == [dirty_sid]
+    assert bib[0].text == (
+        "Patel, R. (2024) Coastal engineering: methods in Scotland. 2nd edn. Northbridge Press."
+    )
+    assert plan.bibliography_order == (dirty_sid,)
+    assert plugin.render_cluster(cluster, plan).inline_text == "(Patel, 2024)"
+    subset = plugin.plan_subset(plan, (dirty_sid,))
+    assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]
+
+
+def test_ctr_dirty_source_id_sanitized_in_diagnostics_notes_warnings_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import camp_cite
+    from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
+    from camp_cite.styles.harvard_ctr._lean_decode import lean_diagnostics_to_missing_fields
+    from camp_cite.styles.harvard_ctr._lean_wire import encode_document_for_lean
+
+    dirty_sid = "s\u202e1\x00\n"
+    card = _book_card(
+        dirty_sid,
+        published_date=PartialDate(year=-500, raw="500 BCE"),
+        doi="not-a-doi",
+        url="ftp://example.org/file",
+        has_et_al=True,
+        retracted=True,
+    )
+    sec_cl = CitationCluster(
+        "sec",
+        "parenthetical",
+        (CitationItem(dirty_sid, secondary_of=SecondaryRef("Darwin", "500 BCE")),),
+    )
+    encoded = encode_document_for_lean((card,), (sec_cl,))
+    assert encoded.diagnostics
+    for diag in encoded.diagnostics:
+        assert diag.source_id == "s1"
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in diag.source_id
+            assert ch not in diag.message
+
+    _missing, notes = lean_diagnostics_to_missing_fields(
+        card, encoded.diagnostics, was_bare_offline=True
+    )
+    assert notes
+    for note in notes:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in note
+
+    def fake_cli(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel, 2024)"}],
+                    "plain": "(Patel, 2024)",
+                }
+                for cl in request["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024) Book."}],
+                    "plain": "Patel, R. (2024) Book.",
+                }
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
+    gen = camp_cite.generate((card,), style_id="harvard_ctr")
+    assert gen.warnings == ("s1: Retracted work flagged.",)
+    plugin = HarvardCtrPlugin()
+    plan = plugin.plan_document((card,), ())
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.render_cluster(
+            CitationCluster("u", "parenthetical", (CitationItem("missing\u202e1\x00\n"),)), plan
+        )
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.plan_subset(plan, ("missing\u202e1\x00\n",))
+
+
+def test_ctr_ondemand_anchor_deduplicates_dirty_source_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.styles.harvard_ctr import _lean_bridge as bridge
+
+    dirty_sid = "s\u202e1\x00\n"
+    card_a = _book_card(dirty_sid, title="Alpha work")
+    card_b = _book_card("s2", title="Beta work")
+    requests_seen: list[dict[str, Any]] = []
+
+    def fake_cli(request: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        requests_seen.append(request)
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel, 2024a)"}],
+                    "plain": "(Patel, 2024a)",
+                }
+                for cl in request["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024a) Alpha work."}],
+                    "plain": "Patel, R. (2024a) Alpha work.",
+                },
+                {
+                    "recordId": "s2",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024b) Beta work."}],
+                    "plain": "Patel, R. (2024b) Beta work.",
+                },
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr(bridge, "run_camp_cite_cli_json", fake_cli)
+    plugin = HarvardCtrPlugin()
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("s2"),), 1),
+    )
+    plan = plugin.plan_document((card_a, card_b), clusters)
+    plugin.render_cluster(
+        CitationCluster("od", "parenthetical", (CitationItem(dirty_sid, Locator("page", "7")),)),
+        plan,
+    )
+    assert len(requests_seen) == 2
+    anchor_ids = [
+        cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
+    ]
+    assert anchor_ids == []
