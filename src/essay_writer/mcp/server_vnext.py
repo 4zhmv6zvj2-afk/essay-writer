@@ -166,7 +166,7 @@ def _dispatch_writer_tool_inner(
         )
 
     if (
-        refused := reject_unknown_tool_args(name, args, ignore_keys=INTERNAL_DEFERRED_KEYS)
+        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
     ) is not None:
         return refused
 
@@ -677,7 +677,7 @@ def dispatch_reviewer_tool(
         )
 
     if (
-        refused := reject_unknown_tool_args(name, args, ignore_keys=INTERNAL_DEFERRED_KEYS)
+        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
     ) is not None:
         return refused
 

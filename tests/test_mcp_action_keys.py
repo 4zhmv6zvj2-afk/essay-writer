@@ -526,3 +526,152 @@ def test_open_sources_and_wire_db_path_precedence(
 
     assert {s.name for s in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)} == set(MAIN_TOOLS)
     assert len(ALL_WRITER_TOOL_SPECS) == 14
+
+
+def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp.action_keys import reject_unknown_tool_args
+    from essay_writer.mcp.ui_schema_check import validate_ui_schema_node
+
+    setup_workspace(tmp_path, monkeypatch)
+
+    for tool_name, bad_args, is_reviewer in (
+        ("essay_project", {"action": " list ", "view": "all"}, False),
+        ("essay_project", {"action": " list ", "archive_path": "x.zip"}, False),
+        ("essay_system", {"action": "\tbackups\n", "essay_id": "X-1", "confirm": True}, False),
+        ("essay_project", {"action": "bogus_action", "archive_path": "x.zip"}, False),
+        ("essay_project", {"action": 123}, False),
+        ("essay_review", {"action": " inspect ", "essay_id": "X-1"}, True),
+        ("essay_review", {"action": "bogus_action", "passed": True}, True),
+        ("essay_project", {"action": "delete", "module": "NOPE5000", "step": "preview"}, False),
+        ("essay_project", {"action": "delete", "module": "NOPE5000", "step": "save"}, False),
+    ):
+        res_wire = anyio.run(
+            lambda t=tool_name, a=bad_args, r=is_reviewer: _call_server(t, a, reviewer=r)
+        )
+        assert res_wire.is_error is True, bad_args
+        assert res_wire.structured_content is not None
+        assert res_wire.structured_content["error_code"] == "invalid-input"
+
+        res_direct = (
+            dispatch_reviewer_tool(tool_name, bad_args)
+            if is_reviewer
+            else dispatch_writer_tool(tool_name, bad_args)
+        )
+        assert res_direct.is_error is True, bad_args
+        assert res_direct.structured_content is not None
+        assert res_direct.structured_content["error_code"] == "invalid-input"
+
+    res_unknown_only = dispatch_writer_tool("essay_project", {"action": "bogus_action"})
+    assert res_unknown_only.is_error is True
+    assert res_unknown_only.structured_content is not None
+    assert res_unknown_only.structured_content["error_code"] == "unknown-action"
+
+    for tool_name, is_reviewer in (("essay_project", False), ("essay_review", True)):
+        non_map_direct = (
+            dispatch_reviewer_tool(tool_name, ["x"])  # type: ignore[arg-type]
+            if is_reviewer
+            else dispatch_writer_tool(tool_name, ["x"])  # type: ignore[arg-type]
+        )
+        assert non_map_direct.is_error is True
+        assert non_map_direct.structured_content is not None
+        assert non_map_direct.structured_content["error_code"] == "invalid-input"
+
+    many_keys = {"action": "list", **{f"k{i:02d}": i for i in range(15)}}
+    capped_res = reject_unknown_tool_args("essay_project", many_keys)
+    assert capped_res is not None
+    assert capped_res.structured_content is not None
+    msg = capped_res.structured_content["summary"]
+    assert "(+5 more)" in msg
+    assert "k10" not in msg
+
+    schemas = _load_raw_schemas()
+    casing_schema = schemas["essay_ui_source_set_title_casing"]
+    assert (
+        validate_ui_schema_node(
+            {"essay_id": "URB7010-1", "source_id": "S1\n", "title_casing": "raw"},
+            casing_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {"essay_id": "URB7010-1", "source_id": "S1", "title_casing": "upper"},
+            casing_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {"essay_id": "", "source_id": "S1", "title_casing": "raw"},
+            casing_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {"essay_id": "URB7010-1", "source_id": "S1"},
+            casing_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node({"essay_id": None}, schemas["essay_ui_sources_state"], "")
+        is not None
+    )
+
+    ws_schema = schemas["essay_ui_writing_sheet"]
+    assert (
+        validate_ui_schema_node(
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "sec-1", "text": "ok", "extra": 1}],
+            },
+            ws_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "sec-1", "text": "x"}] * 13,
+            },
+            ws_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {"action": "save", "essay_id": "URB7010-1", "notes": bytearray(b"ab")},
+            ws_schema,
+            "",
+        )
+        is not None
+    )
+    assert (
+        validate_ui_schema_node(
+            {"action": "save", "essay_id": "URB7010-1", "notes": [{"section_id": 1, "text": "ok"}]},
+            ws_schema,
+            "",
+        )
+        is not None
+    )
+    assert validate_ui_schema_node(True, {"type": "integer"}, "count") is not None
+    assert validate_ui_schema_node(True, {"type": "number"}, "count") is not None
+    assert validate_ui_schema_node(1, {"type": "integer"}, "count") is None
+    many_ui_err = validate_ui_schema_node(
+        {f"u{i:02d}": 1 for i in range(14)},
+        schemas["essay_ui_sources_state"],
+        "",
+    )
+    assert many_ui_err is not None and "(+4 more)" in many_ui_err and "u10" not in many_ui_err

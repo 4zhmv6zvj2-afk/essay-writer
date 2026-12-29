@@ -1326,11 +1326,11 @@ def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
         assert load_module_delete_action(tx_mrtr_ok) is None
 
         for bad_delete_args in (
-            {"action": "delete", "module": "PR6105", "confirm": True, "step": "save"},
+            {"action": "delete", "module": "PR6105", "confirm": True},
+            {"action": "delete", "module": "PR6105", "step": "save"},
             {
                 "action": "delete",
                 "module": "PR6105",
-                "step": "save",
                 "previewFingerprint": "forged-legacy-fp",
             },
         ):
@@ -1345,7 +1345,6 @@ def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
             {
                 "action": "delete",
                 "module": "PR6105",
-                "step": "save",
             },
         )
         assert stage_disc.is_error is False

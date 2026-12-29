@@ -14,7 +14,7 @@ from essay_writer.mcp.schemas import (
     WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_SPECS,
 )
-from essay_writer.mcp.ui_schema_check import validate_ui_schema_node
+from essay_writer.mcp.ui_schema_check import format_unexpected_keys, validate_ui_schema_node
 from essay_writer.mcp.wire_guards import reject_wire_db_path
 
 INTERNAL_DEFERRED_KEYS: Final[frozenset[str]] = frozenset({"db_path"})
@@ -42,7 +42,7 @@ _ESSAY_PROJECT_KEYS: dict[tuple[str, str], frozenset[str]] = {
     ("essay_project", "archive"): frozenset({"action", "module"}),
     ("essay_project", "unarchive"): frozenset({"action", "module"}),
     ("essay_project", "delete"): frozenset(
-        {"action", "essay_id", "module", "version", "where", "localPaths", "step"}
+        {"action", "essay_id", "module", "version", "where", "localPaths"}
     ),
     ("essay_project", "export"): frozenset({"action", "essay_id", "archive_path", "step"}),
     ("essay_project", "import"): frozenset({"action", "essay_id", "archive_path", "step"}),
@@ -320,10 +320,12 @@ ACTION_ALLOWED_KEYS: Final[dict[tuple[str, str], frozenset[str]]] = {
     **_ESSAY_REVIEW_KEYS,
 }
 
-_MAIN_TOOL_PROPS: Final[dict[str, frozenset[str]]] = {
-    spec.name: frozenset((spec.input_schema.get("properties") or {}).keys())
-    for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
-}
+_MAIN_TOOL_NAMES: Final[frozenset[str]] = frozenset(
+    spec.name for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
+)
+_UNKNOWN_ACTION_ESSAY_ID_TOOLS: Final[frozenset[str]] = frozenset(
+    {"essay_research", "essay_draft", "essay_compile", "essay_review"}
+)
 
 _UI_TOOL_SCHEMAS: Final[dict[str, Mapping[str, Any]]] = {
     spec.name: spec.input_schema for spec in WRITER_APP_TOOL_SPECS
@@ -354,10 +356,22 @@ def reject_unknown_tool_args(
     raw_action = args.get("action")
     action = raw_action if isinstance(raw_action, str) else ""
 
-    if tool_name in _MAIN_TOOL_PROPS:
+    if tool_name in _MAIN_TOOL_NAMES:
+        if "action" in args and (
+            not isinstance(raw_action, str) or raw_action != raw_action.strip()
+        ):
+            return _invalid_input(
+                tool_name,
+                "unknown",
+                "Parameter 'action' must be a trimmed string.",
+            )
         allowed = ACTION_ALLOWED_KEYS.get((tool_name, action))
         if allowed is None:
-            allowed = _MAIN_TOOL_PROPS[tool_name]
+            allowed = (
+                frozenset({"action", "essay_id"})
+                if tool_name in _UNKNOWN_ACTION_ESSAY_ID_TOOLS
+                else frozenset({"action"})
+            )
         unknown = sorted(str(k) for k in args if k not in allowed and k not in ignore_keys)
         if unknown:
             scope = (
@@ -368,7 +382,7 @@ def reject_unknown_tool_args(
             return _invalid_input(
                 tool_name,
                 action,
-                f"Unexpected parameter(s) for {scope}: {', '.join(unknown)}.",
+                f"Unexpected parameter(s) for {scope}: {format_unexpected_keys(unknown)}.",
             )
         return None
 

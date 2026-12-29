@@ -8,6 +8,15 @@ from typing import Any
 
 from essay_writer.mcp.tool_ui_common import INVALID_ESSAY_ID_MSG
 
+_MAX_LISTED_UNKNOWN_KEYS = 10
+
+
+def format_unexpected_keys(unknown: Sequence[str]) -> str:
+    """Format sorted unexpected key names with a fixed display cap."""
+    shown = ", ".join(unknown[:_MAX_LISTED_UNKNOWN_KEYS])
+    extra = len(unknown) - _MAX_LISTED_UNKNOWN_KEYS
+    return f"{shown} (+{extra} more)" if extra > 0 else shown
+
 
 def _matches_json_type(value: Any, expected: str) -> bool:
     if expected == "string":
@@ -19,7 +28,7 @@ def _matches_json_type(value: Any, expected: str) -> bool:
     if expected == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     if expected == "array":
-        return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+        return isinstance(value, (list, tuple))
     if expected == "object":
         return isinstance(value, Mapping)
     if expected == "null":
@@ -35,7 +44,7 @@ def _validate_str_constraints(value: str, schema: Mapping[str, Any], label: str)
     if isinstance(max_len, int) and len(value) > max_len:
         return INVALID_ESSAY_ID_MSG if label == "essay_id" else f"Parameter '{label}' is too long."
     pattern = schema.get("pattern")
-    if isinstance(pattern, str) and re.search(pattern, value) is None:
+    if isinstance(pattern, str) and re.fullmatch(pattern, value) is None:
         return (
             INVALID_ESSAY_ID_MSG
             if label == "essay_id"
@@ -81,11 +90,9 @@ def _validate_ui_mapping(
     if schema.get("additionalProperties") is False:
         unknown = sorted(str(k) for k in value if k not in props_map and k not in ignore_keys)
         if unknown:
-            return f"Unexpected parameter(s): {', '.join(unknown)}."
+            return f"Unexpected parameter(s): {format_unexpected_keys(unknown)}."
     for key, item_val in value.items():
         if key in ignore_keys or key not in props_map:
-            continue
-        if item_val is None and key not in required_set:
             continue
         sub_schema = props_map[key]
         if isinstance(sub_schema, Mapping):
@@ -126,6 +133,6 @@ def validate_ui_schema_node(
         return err
     if isinstance(value, Mapping):
         return _validate_ui_mapping(value, schema, label, ignore_keys)
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+    if isinstance(value, (list, tuple)):
         return _validate_ui_array(value, schema, label)
     return None

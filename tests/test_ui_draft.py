@@ -592,7 +592,6 @@ def test_mcp_draft_tools_visibility_and_dispatch(
     assert data["draft_version"] == saved.ir_sha256
     assert data["selected_section_id"] == "sec-1"
 
-    # Edit via canonical expected_ir_sha256.
     res_edit = dispatch_writer_tool(
         "essay_ui_draft_edit_sentence",
         {
@@ -609,7 +608,6 @@ def test_mcp_draft_tools_visibility_and_dispatch(
     assert updated_data["draft_version"] != saved.ir_sha256
     assert updated_data["review_state"] == "unreviewed"
 
-    # Deprecated expected_version alias must be rejected alone, conflicting, or empty.
     for bad_payload in (
         {
             "essay_id": "URB7010-1",
