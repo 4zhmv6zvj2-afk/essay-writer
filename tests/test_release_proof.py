@@ -381,8 +381,13 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
         assert 'if [ "${head_commit}" != "${TAG_COMMIT}" ]; then' in commit_check
 
     sdist_job = _job(release, "test-sdist")
-    assert re.search(r"(?m)^\s*shard:\s*\[1,\s*2,\s*3,\s*4\]\s*$", sdist_job)
+    assert "name: Test sdist (shard ${{ matrix.shard }}/8)" in sdist_job
+    assert re.search(r"(?m)^\s*shard:\s*\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8\]\s*$", sdist_job)
     assert "fail-fast: false" in sdist_job
+    sdist_setup_py = _step(sdist_job, "Set up Python 3.12.13")
+    assert "cache: pip" in sdist_setup_py
+    for req_file in ("requirements-build.txt", "requirements-ci.txt", "requirements-runtime.txt"):
+        assert req_file in sdist_setup_py
     dl_step = _step(sdist_job, "Download release artifacts")
     assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in dl_step
     verify_step = _step(sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest")
@@ -407,12 +412,16 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
     )
     sdist_run = _step(sdist_job, "Run pytest shard from extracted sdist")
     assert 'GH_TOKEN: ""' in sdist_run
-    assert 'SHARD_TOTAL: "4"' in sdist_run
+    assert 'SHARD_TOTAL: "8"' in sdist_run
     assert "selected 0 test files" in sdist_run
     assert 'if [ "${#selected[@]}" -eq 0 ]; then' in sdist_run
     assert 'python -m pytest -q -n 4 --dist=worksteal "${selected[@]}"' in sdist_run
 
     accept_job = _job(release, "release-acceptance")
+    accept_setup_py = _step(accept_job, "Set up Python 3.12.13")
+    assert "cache: pip" in accept_setup_py
+    for req_file in ("requirements-build.txt", "requirements-ci.txt", "requirements-runtime.txt"):
+        assert req_file in accept_setup_py
     accept_dl = _step(accept_job, "Download release artifacts")
     assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in accept_dl
     accept_verify = _step(accept_job, "Verify downloaded artifacts against build SHA256SUMS digest")
@@ -459,8 +468,10 @@ def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails
         ("", "b", 250),
         ("", "c", 400),
         ("", "d", 150),
+        ("", "e", 200),
         ("", "big", 1200),
         ("sub", "nested", 300),
+        ("sub", "nested_b", 120),
         ("sub/deep", "deep", 500),
     )
     expected_files = {
@@ -476,7 +487,7 @@ def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails
     runner_temp = tmp_path / "runner_temp"
     runner_temp.mkdir()
     seen: list[str] = []
-    for shard in range(1, 5):
+    for shard in range(1, 9):
         out_path = runner_temp / "shard-files.nul"
         if out_path.exists():
             out_path.unlink()
@@ -485,7 +496,7 @@ def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails
             cwd=fake_repo,
             env={
                 "SHARD_INDEX": str(shard),
-                "SHARD_TOTAL": "4",
+                "SHARD_TOTAL": "8",
                 "RUNNER_TEMP": str(runner_temp),
             },
             capture_output=True,
@@ -510,7 +521,7 @@ def test_release_sdist_sharding_script_covers_nested_tests_exclusively_and_fails
         cwd=empty_repo,
         env={
             "SHARD_INDEX": "1",
-            "SHARD_TOTAL": "4",
+            "SHARD_TOTAL": "8",
             "RUNNER_TEMP": str(runner_temp),
         },
         capture_output=True,

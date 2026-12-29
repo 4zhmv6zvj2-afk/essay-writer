@@ -405,12 +405,11 @@ jobs:
   test-macos:
     name: Test (macOS, Python 3.15)
     needs: changes
-    # Not a pull request: always run. A failed path decision: run. A pull
-    # request whose diff is macOS-sensitive: run. Otherwise skip.
+    # Manual dispatch: always run. Pull request: run on a failed path decision
+    # or a macOS-sensitive diff. Push to main skips it; PRs already ran it.
     if: >-
-      github.event_name != 'pull_request' ||
-      needs.changes.result != 'success' ||
-      needs.changes.outputs.macos == 'true'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.macos == 'true'))
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -545,7 +544,7 @@ jobs:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
           PYTHONUTF8: "1"
         run: >-
-          python -m pytest -q --tb=short
+          python -m pytest -q -n 4 --dist=worksteal --tb=short
           tests/camp_cite
           tests/test_essay_ui_sources.py
           tests/test_essay_ui_activity.py
@@ -573,10 +572,10 @@ jobs:
               key=lambda p: (-p.stat().st_size, p.as_posix()),
           )
           total_bytes = sum(p.stat().st_size for p in files)
-          # Offset shard 1's standalone-package step (~41s) and shard 4's wheel smoke (~17s).
+          # Offset shard 1's parallel standalone-package step and shard 4's wheel smoke (~17s).
           loads = [0] * total
           if total >= 1:
-              loads[0] = int(total_bytes * 0.14)
+              loads[0] = int(total_bytes * 0.06)
           if total >= 4:
               loads[3] = int(total_bytes * 0.06)
           buckets: list[list[str]] = [[] for _ in range(total)]

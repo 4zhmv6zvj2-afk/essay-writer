@@ -105,6 +105,14 @@ def test_windows_job_runs_the_3_15_line_on_non_docs_prs() -> None:
     assert 'SHARD_TOTAL: "4"' in windows
     assert "if: matrix.shard == 1" in windows
     assert "if: matrix.shard == 4" in windows
+    standalone_match = re.search(
+        r"(?ms)^      - name: Pytest \(standalone packages\)\n(.*?)(?=^      - name: )",
+        windows,
+    )
+    assert standalone_match is not None
+    standalone_step = standalone_match.group(1)
+    assert "-n 4" in standalone_step
+    assert "--dist=worksteal" in standalone_step
 
 
 def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
@@ -135,7 +143,9 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     ):
         assert path in changes, path
     assert "needs: changes" in macos
-    assert "github.event_name != 'pull_request'" in macos
+    assert "github.event_name != 'pull_request'" not in macos
+    assert "github.event_name == 'workflow_dispatch'" in macos
+    assert "github.event_name == 'pull_request'" in macos
     assert "needs.changes.outputs.macos == 'true'" in macos
     assert "needs.changes.result != 'success'" in macos
     assert "artifacts=true" in changes
