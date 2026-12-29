@@ -90,6 +90,7 @@ The live 8-tool MCP surface (`server_vnext.py` and per-tool handlers under `src/
 
 - `plan-approval-required` (`WorkflowGateError` / `CompileError`, `engine/fsm.py`, `engine/ui_writing_sheet.py`, `mcp/tool_research.py`, `mcp/transactions.py`, `engine/compiler.py`) — Contract or argument plan is missing or unapproved; review and approve the assignment summary and section plan before drafting or compiling.
 - `writing-sheet-required` (`WorkflowGateError`, `engine/fsm.py`) — Micro Writing Sheet decision is still pending; offer the sheet and import notes, or record an explicit skip before drafting.
+- `all-sections-drafted` (`WorkflowGateError`, `engine/fsm.py`) — All planned sections are already drafted and no open revision tickets remain; run independent review on the saved draft or pass `section_id` to revise a specific section.
 - `missing-sequence` (`mcp/tool_draft.py`, `mcp/tool_compile.py`) — No essay sequence exists for the requested ID; create or resume an essay project first.
 - `missing-manuscript` (`engine/compiler.py`, `mcp/tool_draft.py`) — No saved draft sections exist yet; draft and save at least one section first.
 - `unreviewed-manuscript` (`engine/compiler.py`) — Draft has changed or lacks a passing independent review verdict for the current `ir_sha256`; run `essay_review` on the latest draft first.

@@ -23,6 +23,7 @@ from essay_writer.domain.ir import (
     EvidenceCatalog,
     EvidenceRecord,
     EvidenceSpanRef,
+    RevisionTicket,
     RubricRow,
     WordBand,
 )
@@ -31,6 +32,7 @@ from essay_writer.engine.compiler import CompileError, compile_deliverables
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.engine.fsm import (
     Phase,
+    WorkflowGateError,
     commit_section,
     compute_phase,
     next_section_slice,
@@ -253,6 +255,68 @@ def test_stop1_plan_approval_gates_drafting_and_resets_on_edit(
     assert store.is_plan_approved() is False
     assert compute_phase(store) is Phase.EVIDENCE_GRAPH
     assert store.get_writing_sheet_status() == "skipped"
+
+
+def test_next_section_returns_all_sections_drafted_code_unless_tickets_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
+        root, module="URB7051", number=1
+    )
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
+
+    commit_section(
+        store,
+        "sec-1",
+        "Introduction",
+        "Inner-city road pricing cuts peak traffic and frees space for buses [@S1, p. 12].",
+        title="Urban Congestion Pricing",
+    )
+    commit_section(
+        store,
+        "sec-2",
+        "Equity Analysis",
+        "Outer commuters without rail links pay more each week without rebates [@S2, p. 5].",
+    )
+
+    res_done = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": seq_id})
+    assert res_done.is_error is True
+    assert res_done.structured_content is not None
+    assert res_done.structured_content["ok"] is False
+    assert res_done.structured_content["error_code"] == "all-sections-drafted"
+    assert "already drafted" in res_done.structured_content["summary"].casefold()
+    assert res_done.structured_content["next_step"]
+
+    with pytest.raises(ValueError, match="All planned sections are already drafted") as exc_info:
+        next_section_slice(store)
+    assert isinstance(exc_info.value, WorkflowGateError)
+    assert exc_info.value.code == "all-sections-drafted"
+
+    ctx = inspect_for_review(seq_id)
+    open_ticket = RevisionTicket(
+        ticket_id="t-rev-1",
+        section_id="sec-2",
+        sentence_id=None,
+        reason="Add concrete bus rebate evidence.",
+        excerpt="without rebates",
+        suggested_action="Cite the rebate finding from @S2, p. 6.",
+        status="open",
+    )
+    record_review_verdict(
+        seq_id,
+        build_review_verdict(ctx, passed=False, revision_tickets=(open_ticket,)),
+    )
+
+    res_rev = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": seq_id})
+    assert res_rev.is_error is False
+    assert res_rev.structured_content is not None
+    assert res_rev.structured_content["ok"] is True
+    assert res_rev.structured_content["error_code"] is None
+    slice_data = res_rev.structured_content["data"]["section_slice"]
+    assert slice_data["section_id"] == "sec-2"
+    assert [t["ticket_id"] for t in slice_data["open_tickets"]] == ["t-rev-1"]
 
 
 # ---------------------------------------------------------------------------
