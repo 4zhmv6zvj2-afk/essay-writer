@@ -108,7 +108,7 @@ def render_cluster_lean(
         return RenderedCitation(inline_runs=())
     for item in cluster.items:
         if item.source_id not in plan.cards:
-            raise ValueError(f"{item.source_id} is not in the list.")
+            raise ValueError(f"{clean_field_text(item.source_id)} is not in the list.")
 
     cached = lookup_lean_cluster(cluster, plan)
     if cached is not None:

@@ -197,7 +197,7 @@ def _decode_diagnostics(
             sev: IssueSeverity = raw_sev if raw_sev in _VALID_SEVERITIES else "warning"  # type: ignore[assignment]
             msg = str(item.get("message", "")).strip() or code
             rec_id = item.get("recordId")
-            sid = str(rec_id).strip() if isinstance(rec_id, str) else ""
+            sid = clean_field_text(rec_id) if isinstance(rec_id, str) else ""
             key = (code, sid, msg)
             if key not in seen:
                 seen.add(key)
@@ -385,7 +385,7 @@ def plan_lean_subset(
         if not sid or sid in seen:
             continue
         if sid not in plan.cards:
-            raise ValueError(f"{sid} is not in the list.")
+            raise ValueError(f"{clean_field_text(sid)} is not in the list.")
         seen.add(sid)
         chosen.append(sid)
 
@@ -438,7 +438,7 @@ def lean_diagnostics_to_missing_fields(
     """Convert Lean kernel diagnostics for one card into ``(missing_fields, checklist_notes)``."""
     missing: list[str] = []
     notes: list[str] = []
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:

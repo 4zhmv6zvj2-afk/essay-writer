@@ -87,7 +87,7 @@ def _merge_apa_diagnostics(
         sev: IssueSeverity = raw_sev if raw_sev in _VALID_SEVERITIES else "warning"  # type: ignore[assignment]
         msg = str(item.get("message", "")).strip() or code
         rec_id = item.get("recordId")
-        sid = str(rec_id).strip() if isinstance(rec_id, str) else ""
+        sid = clean_field_text(rec_id) if isinstance(rec_id, str) else ""
         key = (code, sid, msg)
         if key not in seen:
             seen.add(key)
@@ -265,7 +265,7 @@ def _append_apa_missing_field_fallbacks(
     *,
     ignore_explicit_no_date: bool,
 ) -> None:
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     if (
         "year" not in missing
         and stype not in {SourceType.LEGISLATION, SourceType.CASE_LAW}
@@ -302,7 +302,7 @@ def apa_lean_diagnostics_to_missing_fields(
     """Map APA 7th Lean kernel diagnostics into ``(missing_fields, checklist_notes)``."""
     missing: list[str] = []
     notes: list[str] = []
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:

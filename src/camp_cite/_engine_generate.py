@@ -27,6 +27,7 @@ from camp_cite.model import (
 from camp_cite.registry import get_style
 from camp_cite.styles.base import StylePlugin
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
+from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 
 _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
 
@@ -357,7 +358,7 @@ def generate(
         )
         before_you_submit.extend(checklist_items)
         if card.retracted:
-            warnings.append(f"{sid}: Retracted work flagged.")
+            warnings.append(f"{clean_field_text(sid)}: Retracted work flagged.")
 
         prov_strs = {str(k): str(v) for k, v in card.field_provenance.items()}
         citations_out.append(

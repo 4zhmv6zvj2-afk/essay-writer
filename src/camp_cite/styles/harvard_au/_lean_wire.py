@@ -87,7 +87,7 @@ def _build_secondary_record(
                     f"Secondary citation primary year '{clean_field_text(secondary.year)}' "
                     "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
                 ),
-                source_id=host_source_id,
+                source_id=clean_field_text(host_source_id),
             )
         )
     rec: dict[str, Any] = {

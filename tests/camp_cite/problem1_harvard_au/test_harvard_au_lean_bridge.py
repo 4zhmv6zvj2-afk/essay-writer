@@ -797,3 +797,109 @@ def test_live_harvard_au_dirty_source_id_preserves_bibliography_and_subset() -> 
     assert plugin.render_cluster(cluster, plan).inline_text == "(Patel 2024)"
     subset = plugin.plan_subset(plan, (dirty_sid,))
     assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]
+
+
+def test_harvard_au_dirty_source_id_sanitized_in_warnings_errors_and_anchors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import camp_cite
+
+    dirty_sid = "s\u202e1\x00\n"
+    card_a = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Alpha guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+        retracted=True,
+    )
+    card_b = SourceCard(
+        "s2",
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Beta guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+    )
+    sec_encoded = encode_harvard_au_document_for_lean(
+        (card_a,),
+        (
+            CitationCluster(
+                "sec",
+                "parenthetical",
+                (CitationItem(dirty_sid, secondary_of=SecondaryRef("Gibbs", "500 BCE")),),
+            ),
+        ),
+    )
+    assert any(d.code == "UNSUPPORTED_BCE_DATE" for d in sec_encoded.diagnostics)
+    for diag in sec_encoded.diagnostics:
+        assert diag.source_id == "s1"
+
+    requests_seen: list[dict[str, Any]] = []
+
+    def fake_cli(req: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        requests_seen.append(json.loads(json.dumps(req)))
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel 2024a)"}],
+                    "plain": "(Patel 2024a)",
+                }
+                for cl in req["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [
+                        {
+                            "style": "plain",
+                            "text": "Patel, R 2024a, Alpha guide, Harbour Press, Sydney.",
+                        }
+                    ],
+                    "plain": "Patel, R 2024a, Alpha guide, Harbour Press, Sydney.",
+                },
+                {
+                    "recordId": "s2",
+                    "runs": [
+                        {
+                            "style": "plain",
+                            "text": "Patel, R 2024b, Beta guide, Harbour Press, Sydney.",
+                        }
+                    ],
+                    "plain": "Patel, R 2024b, Beta guide, Harbour Press, Sydney.",
+                },
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr("camp_cite.styles.harvard_au._lean_bridge.run_camp_cite_cli_json", fake_cli)
+    gen = camp_cite.generate((card_a,), style_id="harvard_au")
+    assert gen.warnings == ("s1: Retracted work flagged.",)
+    requests_seen.clear()
+
+    plugin = HarvardAuPlugin()
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("s2"),), 1),
+    )
+    plan = plugin.plan_document((card_a, card_b), clusters)
+    plugin.render_cluster(
+        CitationCluster("od", "parenthetical", (CitationItem(dirty_sid, Locator("page", "7")),)),
+        plan,
+    )
+    assert len(requests_seen) == 2
+    anchor_ids = [
+        cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
+    ]
+    assert anchor_ids == []
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.render_cluster(
+            CitationCluster("u", "parenthetical", (CitationItem("missing\u202e1\x00\n"),)), plan
+        )
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.plan_subset(plan, ("missing\u202e1\x00\n",))
