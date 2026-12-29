@@ -393,8 +393,17 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
     assert _step_index(
         sdist_job, "Verify downloaded artifacts against build SHA256SUMS digest"
     ) < _step_index(sdist_job, "Install test tooling and wheel")
-    assert _step_index(sdist_job, "Install test tooling and wheel") < _step_index(
-        sdist_job, "Run pytest shard from extracted sdist"
+    sdist_cache = _step(sdist_job, "Cache camp-cite-cli binary")
+    assert "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" in sdist_cache
+    assert "path: ~/.essay-writer/bin/camp-cite-cli" in sdist_cache
+    sdist_cli = _step(sdist_job, "Ensure verified camp-cite-cli binary")
+    assert "ensure_camp_cite_cli()" in sdist_cli
+    assert "CAMP_CITE_CLI_PATH=" in sdist_cli
+    assert (
+        _step_index(sdist_job, "Install test tooling and wheel")
+        < _step_index(sdist_job, "Cache camp-cite-cli binary")
+        < _step_index(sdist_job, "Ensure verified camp-cite-cli binary")
+        < _step_index(sdist_job, "Run pytest shard from extracted sdist")
     )
     sdist_run = _step(sdist_job, "Run pytest shard from extracted sdist")
     assert 'GH_TOKEN: ""' in sdist_run
@@ -411,10 +420,22 @@ def test_release_verification_jobs_pin_commits_verify_digests_and_shard() -> Non
     accept_verify_idx = _step_index(
         accept_job, "Verify downloaded artifacts against build SHA256SUMS digest"
     )
+    accept_cache = _step(accept_job, "Cache camp-cite-cli binary")
+    assert "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" in accept_cache
+    assert "path: ~/.essay-writer/bin/camp-cite-cli" in accept_cache
+    accept_cli = _step(accept_job, "Ensure verified camp-cite-cli binary")
+    assert "PYTHONPATH: ${{ github.workspace }}/src" in accept_cli
+    assert "ensure_camp_cite_cli()" in accept_cli
+    assert "CAMP_CITE_CLI_PATH=" in accept_cli
     assert _step_index(accept_job, "Download release artifacts") < accept_verify_idx
-    assert accept_verify_idx < _step_index(accept_job, "Install build and test tooling")
-    assert accept_verify_idx < _step_index(
-        accept_job, "Run release acceptance on built wheel, sdist, and desktop-compat.json"
+    assert (
+        accept_verify_idx
+        < _step_index(accept_job, "Install build and test tooling")
+        < _step_index(accept_job, "Cache camp-cite-cli binary")
+        < _step_index(accept_job, "Ensure verified camp-cite-cli binary")
+        < _step_index(
+            accept_job, "Run release acceptance on built wheel, sdist, and desktop-compat.json"
+        )
     )
 
 

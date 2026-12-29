@@ -122,20 +122,30 @@ jobs:
           set -euo pipefail
           python tools/check_release_version.py --tag "${TAG}"
 
-      - name: Verify the release is a draft
+      - name: Verify the release is not already published
         run: |
           set -euo pipefail
-          is_draft="$(gh release view "${TAG}" --json isDraft --jq '.isDraft')"
-          if [ "${is_draft}" != "true" ]; then
-            echo "::error::Release ${TAG} must be a draft before assets are built; publish it only after this workflow succeeds."
+          # GitHub hides draft releases from contents:read tokens, so check
+          # the published-release endpoint and allow HTTP 404 (no published
+          # release yet). The release job verifies isDraft and isPrerelease
+          # parity with contents:write before uploading or signing.
+          err_file="$(mktemp)"
+          trap 'rm -f "${err_file}"' EXIT
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" >/dev/null 2>"${err_file}"; then
+            echo "::error::Release ${TAG} is already published; assets must be built and uploaded to a draft release."
             exit 1
           fi
-          is_prerelease="$(gh release view "${TAG}" --json isPrerelease --jq '.isPrerelease')"
-          if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then
-            echo "::error::Could not determine isPrerelease for ${TAG} (got '${is_prerelease}')."
+          if ! grep -Eq '\(HTTP 404\)' "${err_file}"; then
+            echo "::error::Unexpected error checking published release status for ${TAG}: $(cat "${err_file}")"
             exit 1
+          fi
+          if [[ "${TAG}" == *-* ]]; then
+            is_prerelease=true
+          else
+            is_prerelease=false
           fi
           echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
+          echo "No published release found for ${TAG}; IS_PRERELEASE=${is_prerelease}."
 
       - name: Build twice and require identical hashes
         run: python tools/reproducible_build.py --outdir dist
@@ -338,6 +348,26 @@ jobs:
           python -m pip install --require-hashes -r requirements-ci.txt
           python -m pip install --no-deps dist/*.whl
 
+      - name: Cache camp-cite-cli binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+
+      - name: Ensure verified camp-cite-cli binary
+        run: |
+          python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(f"Verified camp-cite-cli at {res['path']}")
+          PY
+
       - name: Run pytest shard from extracted sdist
         env:
           GH_TOKEN: ""
@@ -480,6 +510,28 @@ jobs:
 
       - name: Install build and test tooling
         run: python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
+
+      - name: Cache camp-cite-cli binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.essay-writer/bin/camp-cite-cli
+          key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
+
+      - name: Ensure verified camp-cite-cli binary
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: |
+          python - <<'PY'
+          import os
+          from essay_writer.install.camp_cite_bin import ensure_camp_cite_cli
+
+          res = ensure_camp_cite_cli()
+          if not res.get("ok"):
+              raise SystemExit(f"camp-cite-cli setup failed: {res}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"CAMP_CITE_CLI_PATH={res['path']}\n")
+          print(f"Verified camp-cite-cli at {res['path']}")
+          PY
 
       - name: Run release acceptance on built wheel, sdist, and desktop-compat.json
         env:
@@ -638,6 +690,15 @@ jobs:
           is_prerelease="$(gh release view "${TAG}" --json isPrerelease --jq '.isPrerelease')"
           if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then
             echo "::error::Could not determine isPrerelease for ${TAG} (got '${is_prerelease}')."
+            exit 1
+          fi
+          if [[ "${TAG}" == *-* ]]; then
+            expected_prerelease=true
+          else
+            expected_prerelease=false
+          fi
+          if [ "${is_prerelease}" != "${expected_prerelease}" ]; then
+            echo "::error::Release ${TAG} isPrerelease=${is_prerelease} disagrees with tag syntax (expected ${expected_prerelease})."
             exit 1
           fi
           echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
