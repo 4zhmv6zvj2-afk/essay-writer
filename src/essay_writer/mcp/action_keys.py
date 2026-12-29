@@ -14,7 +14,11 @@ from essay_writer.mcp.schemas import (
     WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_SPECS,
 )
-from essay_writer.mcp.ui_schema_check import format_unexpected_keys, validate_ui_schema_node
+from essay_writer.mcp.ui_schema_check import (
+    format_unexpected_keys,
+    validate_ui_action_keys,
+    validate_ui_schema_node,
+)
 from essay_writer.mcp.wire_guards import reject_wire_db_path
 
 INTERNAL_DEFERRED_KEYS: Final[frozenset[str]] = frozenset({"db_path"})
@@ -389,6 +393,8 @@ def reject_unknown_tool_args(
     if tool_name in WRITER_APP_TOOL_NAMES:
         ui_schema = _UI_TOOL_SCHEMAS[tool_name]
         ui_err = validate_ui_schema_node(args, ui_schema, "", ignore_keys=ignore_keys)
+        if ui_err is None:
+            ui_err = validate_ui_action_keys(tool_name, args, ignore_keys=ignore_keys)
         if ui_err is not None:
             return _invalid_input(tool_name, action, ui_err)
     return None

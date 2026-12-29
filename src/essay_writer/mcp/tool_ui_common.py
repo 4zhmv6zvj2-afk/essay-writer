@@ -7,7 +7,7 @@ from typing import Any, Final
 
 from mcp import types
 
-from essay_writer.engine.ui_access import UiActionError
+from essay_writer.engine.ui_access import UiActionError, has_forbidden_single_line_chars
 from essay_writer.mcp.common import error_result
 
 INVALID_ESSAY_ID_MSG: Final[str] = "Use a valid essay ID such as URB7010-1."
@@ -56,6 +56,6 @@ def parse_optional_essay_id_arg(
     if "essay_id" not in args or args["essay_id"] is None:
         return None, None
     raw_arg = args["essay_id"]
-    if not isinstance(raw_arg, str):
+    if not isinstance(raw_arg, str) or has_forbidden_single_line_chars(raw_arg):
         return None, invalid_essay_id_result(tool, action)
     return raw_arg, None

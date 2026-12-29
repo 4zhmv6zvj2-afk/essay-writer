@@ -8,7 +8,7 @@ from typing import Any, Final
 
 from mcp import types
 
-from essay_writer.engine.ui_access import UiActionError
+from essay_writer.engine.ui_access import UiActionError, has_forbidden_single_line_chars
 from essay_writer.engine.ui_delete_archived import trash_archived_essay
 from essay_writer.mcp.common import error_result, make_result
 from essay_writer.mcp.tool_ui_common import (
@@ -23,7 +23,12 @@ _INVALID_ESSAY_ID_NEXT = "Refresh the Companion UI and select a saved archived e
 def handle_ui_delete_archived(args: Mapping[str, Any]) -> types.CallToolResult:
     """Handle app-only ``essay_ui_delete_archived`` requests."""
     raw_essay_id = args.get("essay_id")
-    if not isinstance(raw_essay_id, str) or not raw_essay_id.strip() or len(raw_essay_id) > 128:
+    if (
+        not isinstance(raw_essay_id, str)
+        or not raw_essay_id.strip()
+        or len(raw_essay_id) > 128
+        or has_forbidden_single_line_chars(raw_essay_id)
+    ):
         return invalid_essay_id_result(
             "essay_ui_delete_archived",
             "trash",
@@ -38,7 +43,6 @@ def handle_ui_delete_archived(args: Mapping[str, Any]) -> types.CallToolResult:
             "invalid-input",
             "The confirmation fingerprint was missing or invalid.",
             next_step="Refresh the Companion UI and try again.",
-            essay_id=raw_essay_id.strip(),
         )
 
     try:

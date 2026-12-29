@@ -63,7 +63,6 @@ def handle_ui_writing_sheet(
                     "invalid-input",
                     "Writing sheet notes must be a list of section notes.",
                     next_step="Try saving your notes again.",
-                    essay_id=raw_essay_id,
                 )
             state = save_writing_sheet_notes(
                 essay_id=raw_essay_id,
@@ -83,7 +82,6 @@ def handle_ui_writing_sheet(
                     "invalid-input",
                     "Skip reason must be plain text.",
                     next_step="Try skipping again.",
-                    essay_id=raw_essay_id,
                 )
             if supports_elicitation(client_capabilities):
                 cleaned_id, store, phase, clean_reason = validate_skip_writing_sheet(
