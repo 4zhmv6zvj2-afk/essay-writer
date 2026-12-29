@@ -78,6 +78,7 @@ def _write_compat_fixture(
             "security_vectors_sha256": digest,
             "runtime_launcher_sha256": digest,
             "runtime_requirements_sha256": digest,
+            "camp_cite_lean_manifest_sha256": digest,
         },
     }
     if manifest_override is not None:

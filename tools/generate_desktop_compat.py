@@ -34,6 +34,7 @@ RAW_INPUT_SPECS: tuple[tuple[str, str], ...] = (
     ("security_vectors_sha256", "contracts/security-vectors.json"),
     ("runtime_launcher_sha256", "src/essay_writer/install/dsh_plugin/assets/launcher.mjs"),
     ("runtime_requirements_sha256", "requirements-runtime.txt"),
+    ("camp_cite_lean_manifest_sha256", "src/camp_cite/styles/harvard_ctr/lean_manifest.json"),
 )
 
 UI_STYLE_GUIDE_REL = "docs/ui-style.md"
@@ -397,6 +398,7 @@ def build_manifest(
             "security_vectors_sha256": raw_hashes["security_vectors_sha256"],
             "runtime_launcher_sha256": raw_hashes["runtime_launcher_sha256"],
             "runtime_requirements_sha256": raw_hashes["runtime_requirements_sha256"],
+            "camp_cite_lean_manifest_sha256": raw_hashes["camp_cite_lean_manifest_sha256"],
         },
     }
 
