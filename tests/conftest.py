@@ -42,6 +42,7 @@ def _isolated_home(tmp_path_factory):
     """Isolate HOME, Path.home, and default workspace root for every test."""
     from essay_writer.decisions.adapter import clear_decision_token_cache
     from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
+    from essay_writer.mcp.camp_cite_autofetch import reset_autofetch_state
     from essay_writer.workspace import paths as essay_paths
     from essay_writer.workspace.setup_adoption import folder_from_setup
 
@@ -60,6 +61,7 @@ def _isolated_home(tmp_path_factory):
 
     clear_decision_token_cache()
     reset_audit_cache_for_tests()
+    reset_autofetch_state()
     with pytest.MonkeyPatch.context() as mp:
         if _HOST_CAMP_CITE_CLI_PATH and not os.environ.get("CAMP_CITE_CLI_PATH", "").strip():
             mp.setenv("CAMP_CITE_CLI_PATH", _HOST_CAMP_CITE_CLI_PATH)
@@ -75,6 +77,7 @@ def _isolated_home(tmp_path_factory):
             tempfile.tempdir = None
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
         mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
+        mp.setenv("CAMP_CITE_NO_AUTO_DOWNLOAD", "1")
         mp.setenv("CLOUDSDK_CONFIG", str(isolated_home / ".config" / "gcloud"))
         for var in (
             "GOOGLE_CLOUD_PROJECT",
@@ -101,6 +104,7 @@ def _isolated_home(tmp_path_factory):
         finally:
             clear_decision_token_cache()
             reset_audit_cache_for_tests()
+            reset_autofetch_state()
             if sys.platform == "win32":
                 tempfile.tempdir = None
 
@@ -110,12 +114,14 @@ def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
     from essay_writer.decisions.adapter import clear_decision_token_cache
     from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
+    from essay_writer.mcp.camp_cite_autofetch import reset_autofetch_state
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
 
     clear_decision_token_cache()
     reset_audit_cache_for_tests()
+    reset_autofetch_state()
     with pytest.MonkeyPatch.context() as mp:
         with workspace_root_lock():
             mp.setenv("HOME", str(tmp_path))
@@ -130,6 +136,7 @@ def workspace(tmp_path):
                 tempfile.tempdir = None
             mp.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
             mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
+            mp.setenv("CAMP_CITE_NO_AUTO_DOWNLOAD", "1")
             mp.setenv("CLOUDSDK_CONFIG", str(tmp_path / ".config" / "gcloud"))
             for var in (
                 "GOOGLE_CLOUD_PROJECT",
@@ -157,6 +164,7 @@ def workspace(tmp_path):
         finally:
             clear_decision_token_cache()
             reset_audit_cache_for_tests()
+            reset_autofetch_state()
             if sys.platform == "win32":
                 tempfile.tempdir = None
 

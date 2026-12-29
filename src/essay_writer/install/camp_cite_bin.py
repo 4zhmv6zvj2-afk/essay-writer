@@ -8,6 +8,7 @@ import hmac
 import os
 import sys
 import tempfile
+import threading
 import urllib.error
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -45,6 +46,7 @@ _STREAM_CHUNK_BYTES = 64 * 1024
 _RELEASE_REPO = "4zhmv6zvj2-afk/camp-cite-lean"
 _RELEASE_PATH_PREFIX = f"/{_RELEASE_REPO}/releases/download/"
 _ASSET_HOSTS = GITHUB_RELEASE_ASSET_HOSTS
+_ENSURE_LOCK = threading.Lock()
 
 Opener = Callable[[str, int, float], Any]
 
@@ -287,74 +289,75 @@ def ensure_camp_cite_cli(
     manifest = load_lean_manifest()
     asset = manifest.platforms[platform_key]
     target = expected_binary_path(manifest, platform_key=platform_key, env=env)
-    if durable.is_link(target) or has_symlink_ancestor(target):
-        return _fail_result(
-            status="unverified",
-            reason="symlink_refused",
-            message="Refusing to install camp-cite-cli because the target or cache path is a symlink.",
+    with _ENSURE_LOCK:
+        if durable.is_link(target) or has_symlink_ancestor(target):
+            return _fail_result(
+                status="unverified",
+                reason="symlink_refused",
+                message="Refusing to install camp-cite-cli because the target or cache path is a symlink.",
+                platform_key=platform_key,
+                version=manifest.version,
+                path=target,
+            )
+        existing_digest = hash_regular_file_nofollow(target)
+        if existing_digest is not None and hmac.compare_digest(existing_digest, asset.sha256):
+            _apply_platform_post_install(target, sys_platform=plat)
+            return {
+                "ok": True,
+                "status": "verified",
+                "installed": True,
+                "already_present": True,
+                "platform": platform_key,
+                "version": manifest.version,
+                "path": str(target),
+                "sha256": asset.sha256,
+                "reason": None,
+                "message": f"camp-cite-cli {manifest.tag} ({platform_key}) is already verified.",
+            }
+        try:
+            checked_url = _checked_release_url(asset.download_url)
+        except ValueError as exc:
+            return _fail_result(
+                status="error",
+                reason="invalid_url",
+                message=str(exc),
+                platform_key=platform_key,
+                version=manifest.version,
+                path=target,
+            )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as exc:
+            return _fail_result(
+                status="error",
+                reason="cache_dir_unavailable",
+                message=f"Could not create camp-cite-cli cache directory: {exc}",
+                platform_key=platform_key,
+                version=manifest.version,
+                path=target,
+            )
+        if durable.is_link(target.parent) or has_symlink_ancestor(target):
+            return _fail_result(
+                status="unverified",
+                reason="symlink_refused",
+                message="Refusing to install camp-cite-cli into a symlinked cache directory.",
+                platform_key=platform_key,
+                version=manifest.version,
+                path=target,
+            )
+        return _download_and_publish(
+            checked_url=checked_url,
+            expected_sha256=asset.sha256,
+            byte_size=asset.byte_size,
+            filename=asset.filename,
+            manifest_version=manifest.version,
+            manifest_tag=manifest.tag,
             platform_key=platform_key,
-            version=manifest.version,
-            path=target,
+            plat=plat,
+            target=target,
+            fetch=_default_opener if opener is None else opener,
+            timeout=timeout,
         )
-    existing_digest = hash_regular_file_nofollow(target)
-    if existing_digest is not None and hmac.compare_digest(existing_digest, asset.sha256):
-        _apply_platform_post_install(target, sys_platform=plat)
-        return {
-            "ok": True,
-            "status": "verified",
-            "installed": True,
-            "already_present": True,
-            "platform": platform_key,
-            "version": manifest.version,
-            "path": str(target),
-            "sha256": asset.sha256,
-            "reason": None,
-            "message": f"camp-cite-cli {manifest.tag} ({platform_key}) is already verified.",
-        }
-    try:
-        checked_url = _checked_release_url(asset.download_url)
-    except ValueError as exc:
-        return _fail_result(
-            status="error",
-            reason="invalid_url",
-            message=str(exc),
-            platform_key=platform_key,
-            version=manifest.version,
-            path=target,
-        )
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    except OSError as exc:
-        return _fail_result(
-            status="error",
-            reason="cache_dir_unavailable",
-            message=f"Could not create camp-cite-cli cache directory: {exc}",
-            platform_key=platform_key,
-            version=manifest.version,
-            path=target,
-        )
-    if durable.is_link(target.parent) or has_symlink_ancestor(target):
-        return _fail_result(
-            status="unverified",
-            reason="symlink_refused",
-            message="Refusing to install camp-cite-cli into a symlinked cache directory.",
-            platform_key=platform_key,
-            version=manifest.version,
-            path=target,
-        )
-    return _download_and_publish(
-        checked_url=checked_url,
-        expected_sha256=asset.sha256,
-        byte_size=asset.byte_size,
-        filename=asset.filename,
-        manifest_version=manifest.version,
-        manifest_tag=manifest.tag,
-        platform_key=platform_key,
-        plat=plat,
-        target=target,
-        fetch=_default_opener if opener is None else opener,
-        timeout=timeout,
-    )
 
 
 def ensure_for_install(

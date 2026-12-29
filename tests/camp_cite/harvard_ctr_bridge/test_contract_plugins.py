@@ -917,12 +917,12 @@ def test_rematch_parity_unsw_nodate_missing_field_order_and_conversion_wording()
 
     gen_au_book = generate((book_missing,), style_id="harvard_au")
     assert gen_au_book.citations[0].missing_fields == ("publisher_place", "publisher")
-    assert "city/place" in gen_au_book.before_you_submit[0].casefold()
+    assert "city or place" in gen_au_book.before_you_submit[0].casefold()
     assert "publisher name" in gen_au_book.before_you_submit[1].casefold()
 
     gen_au_ch = generate((chapter_missing,), style_id="harvard_au")
     assert gen_au_ch.citations[0].missing_fields == ("publisher_place", "publisher")
-    assert "city/place" in gen_au_ch.before_you_submit[0].casefold()
+    assert "city or place" in gen_au_ch.before_you_submit[0].casefold()
     assert "publisher name" in gen_au_ch.before_you_submit[1].casefold()
 
     # 3. Conversion warning wording parity for ambiguous-et-al-expansion and elided-author-list

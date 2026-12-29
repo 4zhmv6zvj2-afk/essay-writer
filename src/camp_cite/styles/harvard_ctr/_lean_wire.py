@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from camp_cite.coerce import contributors_from_raw, parse_partial_date
@@ -45,6 +45,8 @@ __all__ = [
     "WIRE_MAX_DEPTH",
     "WIRE_MAX_ELEMENTS",
     "WIRE_MAX_STRING_LEN",
+    "append_probe_clusters",
+    "build_wire_record_id_map",
     "encode_cluster_for_lean",
     "encode_contributor_for_lean",
     "encode_document_for_lean",
@@ -67,6 +69,7 @@ class EncodedWireDocument:
     cluster_ids: tuple[tuple[str, CitationCluster], ...]
     probe_cluster_map: Mapping[str, tuple[str, str]]
     secondary_counter: int
+    record_id_map: Mapping[str, str] = field(default_factory=dict)
 
 
 def _build_secondary_primary_record(
@@ -95,7 +98,7 @@ def _build_secondary_primary_record(
                     f"Secondary citation primary year '{clean_field_text(secondary.year)}' "
                     "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
                 ),
-                source_id=host_source_id,
+                source_id=clean_field_text(host_source_id),
             )
         )
     if secondary.title.strip():
@@ -240,6 +243,46 @@ def _ordered_probe_ids(
     return first_cited + uncited
 
 
+def build_wire_record_id_map(cited_ids: Sequence[str]) -> dict[str, str]:
+    """Map each sanitized wire record ID back to its unique raw ``SourceCard.source_id``."""
+    record_id_map: dict[str, str] = {}
+    for sid in cited_ids:
+        clean_sid = clean_field_text(sid)
+        existing = record_id_map.get(clean_sid)
+        if existing is not None and existing != sid:
+            raise ValueError(
+                f"Source IDs collide after sanitization on wire record ID {clean_sid!r}."
+            )
+        record_id_map[clean_sid] = sid
+    return record_id_map
+
+
+def append_probe_clusters(
+    wire_clusters: list[dict[str, Any]],
+    probe_ids: Sequence[str],
+    used_cluster_ids: set[str],
+    probe_map: dict[str, tuple[str, str]],
+) -> None:
+    """Append sanitized parenthetical and narrative probe clusters without ID collisions."""
+    if len(wire_clusters) + 2 * len(probe_ids) > WIRE_MAX_ELEMENTS:
+        return
+    for sid in probe_ids:
+        clean_sid = clean_field_text(sid)
+        p_id, n_id = f"__probe_p_{clean_sid}", f"__probe_n_{clean_sid}"
+        suffix = 1
+        while p_id in used_cluster_ids or n_id in used_cluster_ids:
+            p_id = f"__probe_p_{clean_sid}__{suffix}"
+            n_id = f"__probe_n_{clean_sid}__{suffix}"
+            suffix += 1
+        used_cluster_ids.update((p_id, n_id))
+        wire_clusters.append(
+            {"id": p_id, "mode": "parenthetical", "items": [{"recordId": clean_sid}]}
+        )
+        wire_clusters.append({"id": n_id, "mode": "narrative", "items": [{"recordId": clean_sid}]})
+        probe_map[p_id] = (sid, "parenthetical")
+        probe_map[n_id] = (sid, "narrative")
+
+
 def encode_document_for_lean(
     cards: Sequence[SourceCard],
     clusters: Sequence[CitationCluster] = (),
@@ -250,6 +293,7 @@ def encode_document_for_lean(
 ) -> EncodedWireDocument:
     """Encode Core ``SourceCard``s and ``CitationCluster``s into a bounded Lean wire document."""
     card_map, cited_ids = collect_cited_cards(cards, clusters)
+    record_id_map = build_wire_record_id_map(cited_ids)
     diagnostics: list[CheckIssue] = []
     wire_records = [
         encode_record_for_lean(
@@ -284,21 +328,7 @@ def encode_document_for_lean(
 
     probe_map: dict[str, tuple[str, str]] = {}
     probe_ids = _ordered_probe_ids(cited_ids, clusters, card_map)
-    if len(wire_clusters) + 2 * len(probe_ids) <= WIRE_MAX_ELEMENTS:
-        for sid in probe_ids:
-            p_id, n_id = f"__probe_p_{sid}", f"__probe_n_{sid}"
-            if p_id in used_cluster_ids or n_id in used_cluster_ids:
-                continue
-            used_cluster_ids.update((p_id, n_id))
-            clean_sid = clean_field_text(sid)
-            wire_clusters.append(
-                {"id": p_id, "mode": "parenthetical", "items": [{"recordId": clean_sid}]}
-            )
-            wire_clusters.append(
-                {"id": n_id, "mode": "narrative", "items": [{"recordId": clean_sid}]}
-            )
-            probe_map[p_id] = (sid, "parenthetical")
-            probe_map[n_id] = (sid, "narrative")
+    append_probe_clusters(wire_clusters, probe_ids, used_cluster_ids, probe_map)
 
     wire_records.extend(secondary_records)
     document: dict[str, Any] = {
@@ -317,4 +347,5 @@ def encode_document_for_lean(
         cluster_ids=tuple(cluster_ids),
         probe_cluster_map=probe_map,
         secondary_counter=next_secondary_idx[0],
+        record_id_map=record_id_map,
     )

@@ -26,6 +26,22 @@ from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 _INLINE_ARG_KEYS: tuple[str, ...] = ("seed_notes", "markdown", "sections")
 
 
+def default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
+    """Derive sensible section headings from saved contract/claim graph when omitted."""
+    contract = store.load_contract() if store.exists() else None
+    claim_graph = store.load_claim_graph() if store.exists() else None
+    if contract is not None and contract.required_headings:
+        return [{"heading": h} for h in contract.required_headings]
+    if claim_graph is not None and claim_graph.nodes:
+        seen_ids = list(dict.fromkeys(node.section_id for node in claim_graph.nodes))
+        return [{"heading": sid.replace("-", " ").replace("_", " ").title()} for sid in seen_ids]
+    return [
+        {"heading": "Introduction"},
+        {"heading": "Main Argument"},
+        {"heading": "Conclusion"},
+    ]
+
+
 def has_inline_writing_sheet_args(args: Mapping[str, Any]) -> bool:
     """Return True when the caller supplied inline writing-sheet content rather than reading Word."""
     return any(args.get(k) is not None for k in _INLINE_ARG_KEYS)

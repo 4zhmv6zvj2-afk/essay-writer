@@ -42,6 +42,15 @@
         "zh-CN": "暂时无法归档这个科目。请检查科目编号后再试一次。"
       }
     },
+    "camp-cite-cli-unavailable": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "The verified citation engine (camp-cite-cli) is not available on this computer right now. Connect to the internet and try again so it can download automatically, or check the custom path or platform instructions.",
+        "zh-HK": "這部電腦目前未能使用已驗證的引用引擎（camp-cite-cli）。請連接網絡後再試以自動下載，或檢查自訂路徑及平台支援說明。",
+        "zh-CN": "这台电脑当前无法使用已验证的引用引擎（camp-cite-cli）。请联网后重试以自动下载，或检查自定义路径及平台支持说明。"
+      }
+    },
     "check-refused": {
       "category": "blocked",
       "retryable": true,

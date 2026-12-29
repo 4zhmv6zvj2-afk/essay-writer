@@ -25,7 +25,7 @@ Example module IDs are `MOD1011AA`, `MOD1008AA`, `RPT1008AA`, and `MOD1004AA`. A
 | `essay_compile` | Writer (`essay-writer`) | Preview compile readiness, deterministically compile a reviewer-sealed draft into final Word deliverables (plus automatic Track Changes on Version 2+), or generate an on-demand read-only Word Track Changes comparison between any two saved versions. |
 | `essay_system` | Writer (`essay-writer`) | Zero-terminal maintenance in plain chat: check health, run setup, check or apply updates, create/list/restore backups, pack a privacy-scrubbed support zip, and copy finished Word deliverables to Documents. |
 | `camp_cite` | Writer (`essay-writer`) | Standalone referencing tool (no essay project required): list supported styles (Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), generate formatted in-text citations and References lists (offline by default, optional .docx export), check a Word (.docx) document or text draft for citation-reference matching, ordering, and style lints, or convert citations and references between supported styles. |
-| `essay_review` | Reviewer (`essay-writer --reviewer`, read-only inspect / verdict-only writes) | Isolated independent review tool. Inspect a saved draft read-only and record a cryptographically sealed review verdict. |
+| `essay_review` | Reviewer (`essay-writer --reviewer`, read-only inspect / verdict-only writes) | Isolated independent review tool. Inspect a saved draft read-only and record a review verdict bound to the inspected draft hash. |
 
 ## Five deterministic phases & 3–4 student stops
 
