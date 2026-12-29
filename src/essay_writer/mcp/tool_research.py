@@ -280,15 +280,11 @@ def _action_download_remaining(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
     topic = optional_str(ctx.args, "topic") or _default_contract_question(ctx.seq_id, ctx.args)
-    sources_arg = ctx.args.get("sources") if isinstance(ctx.args.get("sources"), list) else None
-    claims_arg = ctx.args.get("claims") if isinstance(ctx.args.get("claims"), list) else None
     res = run_two_step_action(
         lambda step, fp: ctx.providers.essay_research_summary(
             essay_id=ctx.seq_id,
             topic=topic,
             step=step,
-            sources=sources_arg,
-            claims=claims_arg,
             previewFingerprint=fp,
         ),
         requested_step=optional_str(ctx.args, "step"),
@@ -307,17 +303,11 @@ def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_critical_review(ctx: _ResearchContext) -> types.CallToolResult:
     topic = optional_str(ctx.args, "topic") or _default_contract_question(ctx.seq_id, ctx.args)
-    sources_arg = ctx.args.get("sources") if isinstance(ctx.args.get("sources"), list) else None
-    claims_arg = ctx.args.get("claims") if isinstance(ctx.args.get("claims"), list) else None
-    reviews_arg = ctx.args.get("reviews") if isinstance(ctx.args.get("reviews"), list) else None
     res = run_two_step_action(
         lambda step, fp: ctx.providers.essay_research_full(
             essay_id=ctx.seq_id,
             topic=topic,
             step=step,
-            sources=sources_arg,
-            claims=claims_arg,
-            reviews=reviews_arg,
             previewFingerprint=fp,
         ),
         requested_step=optional_str(ctx.args, "step"),

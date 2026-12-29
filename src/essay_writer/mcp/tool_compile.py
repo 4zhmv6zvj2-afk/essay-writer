@@ -178,9 +178,23 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
 
 def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     store = store_for(ctx.seq_id, ctx.args)
+    expected_ir_sha256: str | None = None
+    if "ir_sha256" in ctx.args and ctx.args.get("ir_sha256") is not None:
+        raw_ir = ctx.args.get("ir_sha256")
+        if not isinstance(raw_ir, str) or not raw_ir.strip():
+            return error_result(
+                "essay_compile",
+                ctx.action,
+                "invalid-input",
+                "The draft version identifier must be a non-empty text value, or omitted to approve the latest reviewed draft.",
+                next_step="Use the exact identifier from the latest preview, or omit it and try again.",
+                essay_id=ctx.seq_id,
+            )
+        expected_ir_sha256 = raw_ir.strip().lower()
     readiness = verify_ready_for_compile(
         store,
         require_student_approval=False,
+        expected_ir_sha256=expected_ir_sha256,
         word_count_acknowledged=None,
     )
     manuscript = readiness.manuscript

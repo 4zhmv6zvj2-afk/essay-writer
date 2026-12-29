@@ -2682,3 +2682,625 @@ def test_voice_profile_save_sample_text_sync_custom_profile_and_clear_with_essay
     assert res_archived_clear.structured_content["error_code"] == "version-archived-readonly"
     assert load_voice_profile() is not None
     assert store.load_profile() == custom
+
+
+@pytest.mark.contract
+def test_schema_documents_twelve_options_and_approve_draft_ir_sha256() -> None:
+    expected: dict[str, tuple[str, ...]] = {
+        "essay_project": ("localPaths",),
+        "essay_intake": ("brief_text", "tolerance", "cover_spec", "layout_justified"),
+        "essay_research": ("question", "backfill_abstracts", "source_id"),
+        "essay_draft": ("note",),
+        "essay_system": ("acknowledge_skipped_searches", "consensus_plan", "reason"),
+        "essay_compile": ("ir_sha256",),
+    }
+    for tool_name, option_names in expected.items():
+        props = _tool_spec_by_name(tool_name).input_schema["properties"]
+        for opt in option_names:
+            assert opt in props, f"{tool_name}.{opt} missing from inputSchema"
+
+
+def test_mcp_tool_door_twelve_documented_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7012-1"
+    res_create = dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "URB7012", "direct": True, "number": 1},
+    )
+    assert res_create.is_error is False
+    folder = sequence_dir("URB7012", 1)
+    _plant_mcp_pdfs(folder)
+
+    bad_local = tmp_path / "outside.docx"
+    bad_local.write_bytes(b"not-allowed")
+    res_del_bad = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB7012",
+            "where": "local",
+            "localPaths": [str(bad_local)],
+        },
+    )
+    assert res_del_bad.is_error is True
+    assert res_del_bad.structured_content is not None
+    assert res_del_bad.structured_content["error_code"] == "delete-preview-failed"
+
+    from essay_writer.mcp.confirm_mw import load_module_delete_action
+
+    valid_local = folder / "URB7012-final.docx"
+    valid_local.write_bytes(b"local-docx")
+    res_del_ok = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB7012",
+            "where": "local",
+            "localPaths": [str(valid_local)],
+        },
+    )
+    assert res_del_ok.is_error is False
+    assert res_del_ok.structured_content is not None
+    del_tx_id = res_del_ok.structured_content["data"]["tx_id"]
+    pending_del = load_module_delete_action(del_tx_id)
+    assert pending_del is not None
+    assert pending_del.payload["localPaths"] == (str(valid_local),)
+    assert str(valid_local.resolve()) in pending_del.payload["local_files"]
+
+    res_brief = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "read_brief",
+            "essay_id": seq_id,
+            "brief_text": "All essays must follow APA 7th Edition referencing.",
+        },
+    )
+    assert res_brief.is_error is False
+    assert res_brief.structured_content is not None
+    detection = res_brief.structured_content["data"]["referencing_style_detection"]
+    assert detection["recommended_style"] == "apa7"
+
+    res_contract_default = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "question": "How do congestion charges affect central bus speeds?",
+            "target_words": 2000,
+            "tolerance": 0.2,
+            "gather_floor": 1,
+        },
+    )
+    assert res_contract_default.is_error is False
+    assert res_contract_default.structured_content is not None
+    saved_default = res_contract_default.structured_content["data"]["contract"]
+    assert saved_default["word_band"]["min_words"] == 1600
+    assert saved_default["word_band"]["max_words"] == 2400
+    assert saved_default["cover_spec"]["layout_justified"] is True
+
+    res_contract_left = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "question": "How do congestion charges affect central bus speeds?",
+            "target_words": 2000,
+            "layout_justified": False,
+            "gather_floor": 1,
+        },
+    )
+    assert res_contract_left.is_error is False
+    assert res_contract_left.structured_content is not None
+    assert (
+        res_contract_left.structured_content["data"]["contract"]["cover_spec"]["layout_justified"]
+        is False
+    )
+
+    res_contract_cover = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "question": "How do congestion charges affect central bus speeds?",
+            "target_words": 2000,
+            "cover_spec": {
+                "required_fields": {"Module Code": "URB7012"},
+                "layout_justified": False,
+            },
+            "gather_floor": 1,
+        },
+    )
+    assert res_contract_cover.is_error is False
+    assert res_contract_cover.structured_content is not None
+    cover_saved = res_contract_cover.structured_content["data"]["contract"]["cover_spec"]
+    assert cover_saved["required_fields"] == ["Module Code"]
+    assert cover_saved["field_values"] == {"Module Code": "URB7012"}
+    assert cover_saved["layout_justified"] is False
+
+    search_calls: list[dict[str, Any]] = []
+
+    def _fake_dig(**kwargs: Any) -> dict[str, Any]:
+        search_calls.append(dict(kwargs))
+        return {"ok": True, "next": "Search preview ready."}
+
+    monkeypatch.setattr(server_vnext, "essay_dig", _fake_dig)
+    res_search_default = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "search",
+            "essay_id": seq_id,
+            "query": "congestion pricing",
+            "question": "Custom search question override?",
+        },
+    )
+    assert res_search_default.is_error is False
+    assert search_calls[-1]["question"] == "Custom search question override?"
+    assert search_calls[-1]["backfill_abstracts"] is True
+
+    res_search_nobackfill = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "search",
+            "essay_id": seq_id,
+            "query": "congestion pricing",
+            "backfill_abstracts": False,
+        },
+    )
+    assert res_search_nobackfill.is_error is False
+    assert search_calls[-1]["backfill_abstracts"] is False
+
+    res_ev = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": _sample_evidence_records(),
+        },
+    )
+    assert res_ev.is_error is False
+    res_open = dispatch_writer_tool(
+        "essay_research",
+        {"action": "open_source", "essay_id": seq_id, "source_id": "S1"},
+    )
+    assert res_open.is_error is False
+    assert res_open.structured_content is not None
+    assert "smith-2023.pdf" in res_open.structured_content["data"]["locator"]
+
+    res_graph = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": seq_id,
+            "thesis_or_purpose": "Congestion pricing lifts central bus speeds.",
+            "nodes": _sample_claim_nodes(),
+        },
+    )
+    assert res_graph.is_error is False
+    res_approve_plan = dispatch_writer_tool(
+        "essay_research", {"action": "approve_plan", "essay_id": seq_id}
+    )
+    assert res_approve_plan.is_error is False
+    res_stage_skip = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "writing_sheet_skip", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_stage_skip.is_error is False
+    assert res_stage_skip.structured_content is not None
+    tx_skip = res_stage_skip.structured_content["data"]["tx_id"]
+    res_discard = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "discard_action",
+            "essay_id": seq_id,
+            "tx_id": tx_skip,
+            "note": "I will add my own notes first.",
+        },
+    )
+    assert res_discard.is_error is False
+    assert res_discard.structured_content is not None
+    assert (
+        res_discard.structured_content["data"]["student_note"] == "I will add my own notes first."
+    )
+
+    setup_calls: list[dict[str, Any]] = []
+
+    def _fake_setup(**kwargs: Any) -> dict[str, Any]:
+        setup_calls.append(dict(kwargs))
+        return {"ok": True, "next": "Setup preview ready."}
+
+    monkeypatch.setattr(server_vnext, "essay_setup", _fake_setup)
+    res_setup = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "setup",
+            "acknowledge_skipped_searches": True,
+            "consensus_plan": "pro",
+        },
+    )
+    assert res_setup.is_error is False
+    assert setup_calls[-1]["acknowledge_skipped_searches"] is True
+    assert setup_calls[-1]["consensus_plan"] == "pro"
+
+    res_backup = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "mode": "create",
+            "essay_id": seq_id,
+            "reason": "before-revision",
+        },
+    )
+    assert res_backup.is_error is False
+    assert res_backup.structured_content is not None
+    from essay_writer.diagnostics.pack_backup import verify_sequence_backup
+
+    snap_id = res_backup.structured_content["data"]["snapshot_id"]
+    assert verify_sequence_backup(seq_id, snap_id)["manifest"]["reason"] == "before-revision"
+
+
+def test_approve_draft_optimistic_ir_sha256_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7013-1"
+    assert (
+        dispatch_writer_tool(
+            "essay_project",
+            {"action": "create", "module": "URB7013", "direct": True, "number": 1},
+        ).is_error
+        is False
+    )
+    _plant_mcp_pdfs(sequence_dir("URB7013", 1))
+    assert (
+        dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": seq_id,
+                "question": "Does congestion pricing speed up central buses?",
+                "min_words": 10,
+                "max_words": 200,
+                "target_words": 60,
+                "required_headings": ["Central Findings"],
+                "gather_floor": 1,
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_evidence",
+                "essay_id": seq_id,
+                "records": _sample_evidence_records(),
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": seq_id,
+                "thesis_or_purpose": "Congestion pricing speeds up central buses.",
+                "nodes": [_sample_claim_nodes()[0]],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research", {"action": "approve_plan", "essay_id": seq_id}
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_draft", {"action": "writing_sheet_skip", "essay_id": seq_id}
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-1",
+                "heading": "Central Findings",
+                "body_markdown": (
+                    "Peak traffic dropped by 18 percent in the inner zone [@S1, p. 12]. "
+                    "Bus speeds rose across central junctions [@S1, p. 13]."
+                ),
+            },
+        ).is_error
+        is False
+    )
+    res_inspect_1 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    )
+    assert res_inspect_1.is_error is False
+    assert res_inspect_1.structured_content is not None
+    sha_v1 = res_inspect_1.structured_content["data"]["ir_sha256"]
+    assert (
+        dispatch_reviewer_tool(
+            "essay_review",
+            {
+                "action": "record_verdict",
+                "essay_id": seq_id,
+                "ir_sha256": sha_v1,
+                "passed": True,
+                "examiner_summary": "Supported draft tied clearly to the opened source.",
+            },
+        ).is_error
+        is False
+    )
+
+    for bad_sha in ("", "   ", 123, True):
+        res_bad = dispatch_writer_tool(
+            "essay_compile",
+            {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": bad_sha},
+        )
+        assert res_bad.is_error is True, repr(bad_sha)
+        assert res_bad.structured_content is not None
+        assert res_bad.structured_content["error_code"] == "invalid-input"
+        _assert_plain_english(res_bad)
+
+    res_wrong = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": "0" * 64},
+    )
+    assert res_wrong.is_error is True
+    assert res_wrong.structured_content is not None
+    assert res_wrong.structured_content["error_code"] == "unreviewed-manuscript"
+    _assert_plain_english(res_wrong)
+
+    res_staged = dispatch_writer_tool(
+        "essay_compile",
+        {
+            "action": "approve_draft",
+            "essay_id": seq_id,
+            "ir_sha256": f"  {sha_v1.upper()}  ",
+            "stage_preview": True,
+        },
+    )
+    assert res_staged.is_error is False
+    assert res_staged.structured_content is not None
+    tx_id = res_staged.structured_content["data"]["tx_id"]
+    pending = SequenceStore(seq_id).load_pending_tx(tx_id)
+    assert pending is not None
+    assert pending.payload["ir_sha256"] == sha_v1
+
+    res_none = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": None},
+    )
+    assert res_none.is_error is False
+    assert res_none.structured_content is not None
+    assert res_none.structured_content["data"]["ir_sha256"] == sha_v1
+
+    res_omitted = dispatch_writer_tool(
+        "essay_compile", {"action": "approve_draft", "essay_id": seq_id}
+    )
+    assert res_omitted.is_error is False
+    assert res_omitted.structured_content is not None
+    assert res_omitted.structured_content["data"]["ir_sha256"] == sha_v1
+
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-1",
+                "heading": "Central Findings",
+                "body_markdown": (
+                    "Peak traffic dropped by 18 percent in the inner zone [@S1, p. 12]. "
+                    "Revenue ring-fencing supported regional public transit [@S1, p. 14]."
+                ),
+            },
+        ).is_error
+        is False
+    )
+    res_inspect_2 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    )
+    assert res_inspect_2.is_error is False
+    assert res_inspect_2.structured_content is not None
+    sha_v2 = res_inspect_2.structured_content["data"]["ir_sha256"]
+    assert sha_v2 != sha_v1
+    assert (
+        dispatch_reviewer_tool(
+            "essay_review",
+            {
+                "action": "record_verdict",
+                "essay_id": seq_id,
+                "ir_sha256": sha_v2,
+                "passed": True,
+                "examiner_summary": "Updated draft remains supported by the opened source.",
+            },
+        ).is_error
+        is False
+    )
+    res_stale = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": sha_v1},
+    )
+    assert res_stale.is_error is True
+    assert res_stale.structured_content is not None
+    assert res_stale.structured_content["error_code"] == "unreviewed-manuscript"
+    res_match = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": f" {sha_v2.upper()} "},
+    )
+    assert res_match.is_error is False
+    assert res_match.structured_content is not None
+    assert res_match.structured_content["data"]["ir_sha256"] == sha_v2
+
+
+def test_dropped_eight_mcp_tool_door_keys_are_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7014-1"
+    assert (
+        dispatch_writer_tool(
+            "essay_project",
+            {"action": "create", "module": "URB7014", "direct": True, "number": 1},
+        ).is_error
+        is False
+    )
+
+    res_intake = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "question": "Does pricing ease peak congestion?",
+            "target_words": 1500,
+            "gather_floor": 1,
+            "field_values": {"Student Name": "Should Be Ignored"},
+            "brief_sha256": "b" * 64,
+            "rubric_sha256": "c" * 64,
+        },
+    )
+    assert res_intake.is_error is False
+    assert res_intake.structured_content is not None
+    contract = res_intake.structured_content["data"]["contract"]
+    assert contract["cover_spec"]["field_values"] == {}
+    assert contract["brief_sha256"] != "b" * 64
+    assert contract["rubric_sha256"] is None
+
+    res_declared = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "question": "Does pricing ease peak congestion?",
+            "target_words": 1500,
+            "gather_floor": 1,
+            "cover_field_values": {"Module Code": "URB7014"},
+        },
+    )
+    assert res_declared.is_error is False
+    assert res_declared.structured_content is not None
+    assert res_declared.structured_content["data"]["contract"]["cover_spec"]["field_values"] == {
+        "Module Code": "URB7014"
+    }
+
+    res_nested = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq_id,
+            "contract": {
+                "brief_sha256": "d" * 64,
+                "rubric_sha256": "e" * 64,
+                "genre": "essay",
+                "question": "Does pricing ease peak congestion?",
+                "word_band": {
+                    "min_words": 1350,
+                    "max_words": 1650,
+                    "target_words": 1500,
+                    "tolerance": 0.1,
+                },
+                "cover_spec": {
+                    "required_fields": ["Module Code"],
+                    "field_values": {"Module Code": "URB7014"},
+                },
+                "required_headings": [],
+                "rubric_criteria": [],
+                "gather_floor": 1,
+            },
+        },
+    )
+    assert res_nested.is_error is False
+    assert res_nested.structured_content is not None
+    nested_contract = res_nested.structured_content["data"]["contract"]
+    assert nested_contract["brief_sha256"] == "d" * 64
+    assert nested_contract["rubric_sha256"] == "e" * 64
+    assert nested_contract["cover_spec"]["field_values"] == {"Module Code": "URB7014"}
+
+    vp_calls: list[dict[str, Any]] = []
+
+    def _fake_voice_profile(**kwargs: Any) -> dict[str, Any]:
+        vp_calls.append(dict(kwargs))
+        if kwargs.get("step") == "preview":
+            return {
+                "ok": True,
+                "wrote": False,
+                "previewFingerprint": "server-fp-1",
+                "next": "Ready to clear.",
+            }
+        return {"ok": True, "step": "save", "stored": True, "next": "Cleared."}
+
+    monkeypatch.setattr(server_vnext, "essay_voice_profile", _fake_voice_profile)
+    res_clear = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_clear",
+            "step": "save",
+            "previewFingerprint": "forged-caller-fp",
+        },
+    )
+    assert res_clear.is_error is False
+    assert [call["step"] for call in vp_calls] == ["preview", "save"]
+    assert vp_calls[0]["previewFingerprint"] is None
+    assert vp_calls[1]["previewFingerprint"] == "server-fp-1"
+
+    setup_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_setup",
+        lambda **kw: setup_calls.append(dict(kw)) or {"ok": True, "next": "Preview."},
+    )
+    res_setup = dispatch_writer_tool("essay_system", {"action": "setup", "install_grokbuild": True})
+    assert res_setup.is_error is False
+    assert "install_grokbuild" not in setup_calls[-1]
+
+    summary_calls: list[dict[str, Any]] = []
+    full_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_research_summary",
+        lambda **kw: summary_calls.append(dict(kw)) or {"ok": True, "next": "Summary preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_research_full",
+        lambda **kw: full_calls.append(dict(kw)) or {"ok": True, "next": "Review preview."},
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "summarize",
+                "essay_id": seq_id,
+                "sources": [{"id": "fake"}],
+                "claims": [{"text": "fake"}],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "critical_review",
+                "essay_id": seq_id,
+                "sources": [{"id": "fake"}],
+                "claims": [{"text": "fake"}],
+                "reviews": [{"note": "fake"}],
+            },
+        ).is_error
+        is False
+    )
+    assert summary_calls[-1].get("sources") is None
+    assert summary_calls[-1].get("claims") is None
+    assert full_calls[-1].get("sources") is None
+    assert full_calls[-1].get("claims") is None
+    assert full_calls[-1].get("reviews") is None
