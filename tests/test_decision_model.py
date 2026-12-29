@@ -537,6 +537,79 @@ def test_safe_stdlib_transport_mocked_https_responses(monkeypatch: pytest.Monkey
     assert e_net.value.kind == "network_error"
 
 
+def test_configure_tls_context_prefers_pq_groups_and_handles_unsupported() -> None:
+    import ssl
+
+    from decision_model import transport as dm_transport
+
+    class _FakeContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        configured: str | None = None
+
+        def get_groups(self) -> list[str]:
+            return [
+                "sect163k1",
+                "secp256r1",
+                "secp384r1",
+                "x25519",
+                "X25519MLKEM768",
+            ]
+
+        def set_groups(self, spec: str) -> None:
+            self.configured = spec
+
+    fake = _FakeContext()
+    assert dm_transport._configure_tls_context(fake) is fake  # type: ignore[arg-type]
+    assert fake.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert fake.configured == "X25519MLKEM768:x25519:secp384r1:secp256r1"
+
+    class _LegacyContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+    legacy = _LegacyContext()
+    assert dm_transport._configure_tls_context(legacy) is legacy  # type: ignore[arg-type]
+    assert legacy.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _NotImplementedGetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            raise NotImplementedError("OpenSSL 3.5+ required")
+
+        def set_groups(self, spec: str) -> None:
+            raise AssertionError("set_groups must not be called when get_groups fails")
+
+    ctx_get = _NotImplementedGetGroups()
+    assert dm_transport._configure_tls_context(ctx_get) is ctx_get  # type: ignore[arg-type]
+    assert ctx_get.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _FailingSetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise ssl.SSLError("unsupported group")
+
+    ctx_set = _FailingSetGroups()
+    assert dm_transport._configure_tls_context(ctx_set) is ctx_set  # type: ignore[arg-type]
+    assert ctx_set.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _NotImplementedSetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise NotImplementedError("OpenSSL 3.5+ required")
+
+    ctx_ni_set = _NotImplementedSetGroups()
+    assert dm_transport._configure_tls_context(ctx_ni_set) is ctx_ni_set  # type: ignore[arg-type]
+    assert ctx_ni_set.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
 def test_hardened_file_cache_eviction_corruption_and_clear(tmp_path: Path) -> None:
     cache_dir = tmp_path / "evict_cache"
     cache_dir.mkdir(mode=0o700)

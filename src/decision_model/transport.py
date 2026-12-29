@@ -30,6 +30,39 @@ _CA_FALLBACKS: Final[tuple[str, ...]] = (
     "/etc/ssl/cert.pem",
     "/etc/ssl/certs/ca-certificates.crt",
 )
+_PREFERRED_TLS_GROUPS: Final[tuple[str, ...]] = (
+    "X25519MLKEM768",
+    "SecP256r1MLKEM768",
+    "SecP384r1MLKEM1024",
+    "x25519",
+    "secp384r1",
+    "secp256r1",
+)
+
+
+def _configure_tls_context(context: ssl.SSLContext) -> ssl.SSLContext:
+    """Enforce TLS 1.2+ and prefer hybrid PQ key exchange groups when supported."""
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    get_groups = getattr(context, "get_groups", None)
+    set_groups = getattr(context, "set_groups", None)
+    if callable(get_groups) and callable(set_groups):
+        try:
+            raw_groups = get_groups()
+        except (NotImplementedError, ssl.SSLError, OSError, ValueError):
+            raw_groups = ()
+        if isinstance(raw_groups, (list, tuple, set)):
+            supported = {group.casefold(): group for group in raw_groups if isinstance(group, str)}
+            chosen = [
+                supported[name.casefold()]
+                for name in _PREFERRED_TLS_GROUPS
+                if name.casefold() in supported
+            ]
+            if chosen:
+                try:
+                    set_groups(":".join(chosen))
+                except (NotImplementedError, ssl.SSLError, ValueError):
+                    pass
+    return context
 
 
 def _build_ssl_context() -> ssl.SSLContext:
@@ -45,10 +78,9 @@ def _build_ssl_context() -> ssl.SSLContext:
                     cafile = candidate
                     break
     ctx = ssl.create_default_context(cafile=cafile)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED
-    return ctx
+    return _configure_tls_context(ctx)
 
 
 def _is_public_ip(raw_ip: str) -> bool:
