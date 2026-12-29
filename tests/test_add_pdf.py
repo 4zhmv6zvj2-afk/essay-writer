@@ -1534,3 +1534,33 @@ def test_add_pdf_persists_confirmed_biblio_fields_and_title_casing(
     assert rec.editors == ("Smith, Ada",)
     assert rec.translators == ("Lee, Bo",)
     assert evidence_record_to_source_card(rec).title_casing == "sentence"
+
+    too_many = [f"Author, A{i}" for i in range(201)]
+    for field_key in ("author", "editors", "translators"):
+        over_res = dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "add_pdf",
+                "essay_id": seq_id,
+                "source_path": str(pdf_path),
+                field_key: too_many,
+            },
+        )
+        assert over_res.is_error is True
+        assert over_res.structured_content is not None
+        assert over_res.structured_content["error_code"] == "invalid-input"
+        assert "200" in over_res.structured_content["summary"]
+
+    over_str = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(pdf_path),
+            "author": "; ".join(too_many),
+        },
+    )
+    assert over_str.is_error is True
+    assert over_str.structured_content is not None
+    assert over_str.structured_content["error_code"] == "invalid-input"
+    assert "200" in over_str.structured_content["summary"]

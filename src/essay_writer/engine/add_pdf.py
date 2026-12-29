@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
+from essay_writer.citations import pdf_cite_extract as _pdf_cite
 from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     format_short_citation_for_style,
@@ -31,21 +32,6 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.progress import report_progress
 from essay_writer.engine.add_pdf_fields import (
-    MAX_AUTHOR_CHARS as _MAX_AUTHOR_CHARS,
-)
-from essay_writer.engine.add_pdf_fields import (
-    MAX_META_CHARS as _MAX_META_CHARS,
-)
-from essay_writer.engine.add_pdf_fields import (
-    MAX_SHORT_META_CHARS as _MAX_SHORT_META_CHARS,
-)
-from essay_writer.engine.add_pdf_fields import (
-    MAX_TITLE_CHARS as _MAX_TITLE_CHARS,
-)
-from essay_writer.engine.add_pdf_fields import (
-    MAX_YEAR_CHARS as _MAX_YEAR_CHARS,
-)
-from essay_writer.engine.add_pdf_fields import (
     build_pdf_evidence_record,
     normalize_confirmed_pdf_fields,
 )
@@ -56,16 +42,10 @@ from essay_writer.engine.add_pdf_fields import (
     extract_doi_from_text as _extract_doi_from_text,
 )
 from essay_writer.engine.add_pdf_fields import (
-    extract_title_from_text as _extract_title_from_text,
-)
-from essay_writer.engine.add_pdf_fields import (
     extract_year_from_filename as _extract_year_from_filename,
 )
 from essay_writer.engine.add_pdf_fields import (
     humanize_filename_title as _humanize_filename_title,
-)
-from essay_writer.engine.add_pdf_fields import (
-    sanitize_metadata_text as _sanitize_metadata_text,
 )
 from essay_writer.engine.evidence_verify import (
     check_locator_symlink_chain,
@@ -521,7 +501,7 @@ def add_verified_pdf_source(
 
         stem = target.stem
         extracted_author = (
-            _sanitize_metadata_text(opened.author, max_chars=_MAX_AUTHOR_CHARS)
+            _pdf_cite.sanitize_preview_text(opened.author, max_chars=_pdf_cite.MAX_AUTHOR_CHARS)
             if opened.author
             else ""
         )
@@ -535,12 +515,18 @@ def add_verified_pdf_source(
             resolved_authors = tuple(
                 cleaned
                 for item in _extract_author_from_filename(stem)
-                if (cleaned := _sanitize_metadata_text(item, max_chars=_MAX_AUTHOR_CHARS))
+                if (
+                    cleaned := _pdf_cite.sanitize_preview_text(
+                        item, max_chars=_pdf_cite.MAX_AUTHOR_CHARS
+                    )
+                )
             )
             author_reliable = False
 
         extracted_year = (
-            _sanitize_metadata_text(opened.year, max_chars=_MAX_YEAR_CHARS) if opened.year else ""
+            _pdf_cite.sanitize_preview_text(opened.year, max_chars=_pdf_cite.MAX_YEAR_CHARS)
+            if opened.year
+            else ""
         )
         if confirmed.year:
             resolved_year = confirmed.year
@@ -549,30 +535,35 @@ def add_verified_pdf_source(
             resolved_year = extracted_year
             year_reliable = True
         else:
-            resolved_year = _sanitize_metadata_text(
-                _extract_year_from_filename(stem), max_chars=_MAX_YEAR_CHARS
+            resolved_year = _pdf_cite.sanitize_preview_text(
+                _extract_year_from_filename(stem), max_chars=_pdf_cite.MAX_YEAR_CHARS
             )
             year_reliable = False
 
         raw_title = (
             confirmed.title
-            or _extract_title_from_text(opened.text)
+            or _pdf_cite.extract_title_from_text(
+                opened.text, max_lines=30, max_chars=220, skip_header_cues=False
+            )
             or _humanize_filename_title(stem)
         )
         resolved_title = (
-            _sanitize_metadata_text(raw_title, max_chars=_MAX_TITLE_CHARS) or "Untitled PDF Source"
+            _pdf_cite.sanitize_preview_text(raw_title, max_chars=_pdf_cite.MAX_TITLE_CHARS)
+            or "Untitled PDF Source"
         )
         raw_doi = confirmed.doi or _extract_doi_from_text(opened.text)
         resolved_doi = (
-            _sanitize_metadata_text(raw_doi, max_chars=_MAX_META_CHARS) or None if raw_doi else None
+            _pdf_cite.sanitize_preview_text(raw_doi, max_chars=_pdf_cite.MAX_META_CHARS) or None
+            if raw_doi
+            else None
         )
         clean_printed_pages = tuple(
             cleaned
             for tok in opened.printed_pages
-            if (cleaned := _sanitize_metadata_text(tok, max_chars=_MAX_YEAR_CHARS))
+            if (cleaned := _pdf_cite.sanitize_preview_text(tok, max_chars=_pdf_cite.MAX_YEAR_CHARS))
         )
-        clean_article_number = _sanitize_metadata_text(
-            opened.article_number or "", max_chars=_MAX_SHORT_META_CHARS
+        clean_article_number = _pdf_cite.sanitize_preview_text(
+            opened.article_number or "", max_chars=_pdf_cite.MAX_SHORT_CHARS
         )
 
         candidate_record = build_pdf_evidence_record(

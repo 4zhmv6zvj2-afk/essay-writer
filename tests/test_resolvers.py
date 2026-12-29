@@ -6,7 +6,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    json_url_response,
+    open_sequence,
+    source,
+    write_upload,
+)
 
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.research.research import essay_research_summary
@@ -519,9 +527,9 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
         resolvers.safe_url,
         "open_url",
         lambda url, **_kw: (
-            resolvers.safe_url.Response(200, {}, json.dumps({"message": cr_msg}).encode("utf-8"))
+            json_url_response(url, {"message": cr_msg})
             if "api.crossref.org/works/10.1000" in url
-            else resolvers.safe_url.Response(404, {}, b"{}")
+            else json_url_response(url, {}, status=404)
         ),
     )
     gathered = {
@@ -1111,27 +1119,24 @@ def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
     monkeypatch.setattr(
         resolvers.safe_url,
         "open_url",
-        lambda _url, **_kw: resolvers.safe_url.Response(
-            200,
-            {},
-            json.dumps(
-                {
-                    "values": [
-                        {"type": "URL", "data": {"value": "javascript:alert(1)"}},
-                        {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
-                        {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
-                        {
-                            "type": "URL",
-                            "data": {"value": "https://example.org/a?k=oa-secret-token-42"},
-                        },
-                        {
-                            "type": "URL",
-                            "data": {"value": "https://example.org/a?e=reader@example.com"},
-                        },
-                        {"type": "URL", "data": {"value": "https://example.org/clean"}},
-                    ]
-                }
-            ).encode("utf-8"),
+        lambda url, **_kw: json_url_response(
+            url,
+            {
+                "values": [
+                    {"type": "URL", "data": {"value": "javascript:alert(1)"}},
+                    {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
+                    {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
+                    {
+                        "type": "URL",
+                        "data": {"value": "https://example.org/a?k=oa-secret-token-42"},
+                    },
+                    {
+                        "type": "URL",
+                        "data": {"value": "https://example.org/a?e=reader@example.com"},
+                    },
+                    {"type": "URL", "data": {"value": "https://example.org/clean"}},
+                ]
+            },
         ),
     )
     assert resolvers.doi_org_lookup("10.1000/test") == {
@@ -1163,8 +1168,6 @@ def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
 def test_crossref_and_doi_org_lookup_enforce_5s_pinning_and_strict_doi_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import json as json_mod
-
     from essay_writer.research import resolvers
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -1182,8 +1185,7 @@ def test_crossref_and_doi_org_lookup_enforce_5s_pinning_and_strict_doi_match(
 
     def _spy_open(url: str, **kwargs: Any) -> Any:
         calls.append((url, kwargs))
-        body = json_mod.dumps(responses.pop(0)).encode("utf-8")
-        return resolvers.safe_url.Response(200, {}, body)
+        return json_url_response(url, responses.pop(0))
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", _spy_open)
 

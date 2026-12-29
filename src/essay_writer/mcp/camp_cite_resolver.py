@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, Final
 
 from camp_cite import FieldProvenance, SourceCard
 from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
+
+DOI_ORG_PROVENANCE: Final[str] = "doi_org"
 
 
 def tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance | str) -> SourceCard:
@@ -58,3 +60,24 @@ def record_to_resolved_card(
     if not has_date:
         card = replace(card, published_date=None)
     return tag_resolved_provenance(card, prov_tag)
+
+
+def resolve_doi_card(
+    doi: str,
+    *,
+    consume_budget: Callable[[], bool],
+    crossref_lookup: Callable[[str], Mapping[str, Any] | None],
+    doi_org_lookup: Callable[[str], Mapping[str, Any] | None],
+) -> SourceCard | None:
+    if not consume_budget():
+        return None
+    record = crossref_lookup(doi)
+    source_tag: FieldProvenance | str = FieldProvenance.CROSSREF
+    if record is None:
+        if not consume_budget():
+            return None
+        record = doi_org_lookup(doi)
+        source_tag = DOI_ORG_PROVENANCE
+    if not isinstance(record, Mapping) or not record:
+        return None
+    return record_to_resolved_card(record, source_tag)

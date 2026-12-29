@@ -881,6 +881,8 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
     assert resolvers._exact_crossref_title({"title": {"bad": 1}}, "Study") is False
     assert resolvers._exact_crossref_title({"title": [None, "Clean Study"]}, "Clean Study") is True
     assert resolvers.crossref_lookup("Study", fetch=lambda _q: {"message": {"items": 42}}) is None
+    from helpers import json_url_response
+
     from essay_writer.research import safe_url
 
     monkeypatch.setattr(
@@ -889,7 +891,7 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
     monkeypatch.setattr(
         safe_url,
         "open_url",
-        lambda _url, **_kw: safe_url.Response(200, {}, b'{"results": {"bad": 1}, "values": 42}'),
+        lambda url, **_kw: json_url_response(url, {"results": {"bad": 1}, "values": 42}),
     )
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     assert resolvers.openalex_lookup("Study") is None

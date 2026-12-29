@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from docx import Document
-from helpers import setup_workspace
+from helpers import json_url_response, setup_workspace
 from mcp import types
 
 import essay_writer.research.resolvers as resolvers_mod
@@ -853,12 +853,10 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
         return None
 
     def _fake_open_url(url: str, **_kwargs: Any) -> Any:
-        import json as json_mod
-
         payload = _fake_lookup_json(url)
         if payload is None:
-            return safe_url_mod.Response(404, {}, b"{}")
-        return safe_url_mod.Response(200, {}, json_mod.dumps(payload).encode("utf-8"))
+            return json_url_response(url, {}, status=404)
+        return json_url_response(url, payload)
 
     monkeypatch.setattr(safe_url_mod, "open_url", _fake_open_url)
 
@@ -1207,12 +1205,10 @@ def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
         return None
 
     def _xml_safe_open(url: str, **_kwargs: Any) -> Any:
-        import json as json_mod
-
         payload = _xml_safe_lookup(url)
         if payload is None:
-            return safe_url_mod.Response(404, {}, b"{}")
-        return safe_url_mod.Response(200, {}, json_mod.dumps(payload).encode("utf-8"))
+            return json_url_response(url, {}, status=404)
+        return json_url_response(url, payload)
 
     monkeypatch.setattr(safe_url_mod, "open_url", _xml_safe_open)
     out_docx = ws / "camp-cite" / "sanitized.docx"

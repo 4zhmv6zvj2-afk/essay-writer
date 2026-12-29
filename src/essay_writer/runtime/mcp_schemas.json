@@ -541,6 +541,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "description": "Optional author name (or list of author names) to record with add_pdf."
           },
           "year": {
@@ -659,6 +660,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "description": "Optional editor name (or list of editor names) to record with add_pdf."
           },
           "translators": {
@@ -669,6 +671,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "description": "Optional translator name (or list of translator names) to record with add_pdf."
           },
           "offset": {

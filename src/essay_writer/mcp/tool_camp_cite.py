@@ -21,7 +21,7 @@ from camp_cite import (
 )
 from essay_writer.citations.pdf_cite_extract import extract_pdf_citation_preview
 from essay_writer.mcp.action_helpers import dispatch_tool_action
-from essay_writer.mcp.camp_cite_resolver import record_to_resolved_card
+from essay_writer.mcp.camp_cite_resolver import record_to_resolved_card, resolve_doi_card
 from essay_writer.mcp.camp_cite_serialize import (
     serialize_check_report,
     serialize_convert_report,
@@ -76,18 +76,12 @@ class _EssayWriterMetadataResolver:
         cleaned = doi.strip()
         if not cleaned or safe_url.resolver_mode() not in {"live", "fixture"}:
             return None
-        if not self._consume_budget():
-            return None
-        record = resolvers.crossref_doi_lookup(cleaned)
-        source_tag: FieldProvenance | str = FieldProvenance.CROSSREF
-        if record is None:
-            if not self._consume_budget():
-                return None
-            record = resolvers.doi_org_lookup(cleaned)
-            source_tag = "doi_org"
-        if not isinstance(record, Mapping) or not record:
-            return None
-        return record_to_resolved_card(record, source_tag)
+        return resolve_doi_card(
+            cleaned,
+            consume_budget=self._consume_budget,
+            crossref_lookup=resolvers.crossref_doi_lookup,
+            doi_org_lookup=resolvers.doi_org_lookup,
+        )
 
     def resolve_query(
         self,
@@ -489,11 +483,6 @@ def _action_extract_pdf(args: Mapping[str, Any]) -> types.CallToolResult:
         return error_result("camp_cite", "extract_pdf", "invalid-input", str(exc))
     if payload["is_scanned"]:
         summary = "No selectable text was found in the first 3 pages of this PDF."
-    elif payload["title"]:
-        summary = (
-            f"Extracted preview metadata from {payload['preview_pages_read']} PDF page(s): "
-            f"{payload['title']}."
-        )
     else:
         summary = f"Extracted preview metadata from {payload['preview_pages_read']} PDF page(s)."
     return make_result(

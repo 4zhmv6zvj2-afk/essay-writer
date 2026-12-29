@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
+from essay_writer.citations.pdf_cite_extract import (
+    DOI_IN_TEXT_RE,
+    MAX_AUTHOR_CHARS,
+    MAX_META_CHARS,
+    MAX_SHORT_CHARS,
+    MAX_TITLE_CHARS,
+    MAX_YEAR_CHARS,
+    sanitize_preview_text,
+)
 from essay_writer.domain.ir import (
     DEFAULT_TITLE_CASING,
     EvidenceRecord,
@@ -16,24 +25,7 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.research.sources import canonical_doi, parse_calendar_year, valid_doi
 
-MAX_TITLE_CHARS: Final[int] = 300
-MAX_AUTHOR_CHARS: Final[int] = 150
-MAX_META_CHARS: Final[int] = 200
-MAX_SHORT_META_CHARS: Final[int] = 64
-MAX_YEAR_CHARS: Final[int] = 32
-
 _YEAR_RE: Final[re.Pattern[str]] = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_DOI_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]+)")
-_PAGE_NUMBER_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:p{1,2}\.?\s*)?(?:\d{1,5}|[ivxlcdm]{1,8})(?:\s+of\s+\d{1,5})?$",
-    re.IGNORECASE,
-)
-_BOILERPLATE_TITLE_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:please\s+cite|to\s+cite|doi\s*:|https?://|www\.|abstract\b|keywords\b|"
-    r"open\s+access\b|research\s+article\b|original\s+article\b|review\s+article\b|"
-    r"downloaded\b|received\b|accepted\b|published\b|copyright\b|©)",
-    re.IGNORECASE,
-)
 _GENERIC_FILENAME_STEMS: Final[frozenset[str]] = frozenset(
     {
         "article",
@@ -53,20 +45,20 @@ _GENERIC_FILENAME_STEMS: Final[frozenset[str]] = frozenset(
 )
 
 EXTRA_TEXT_FIELDS: Final[tuple[tuple[str, int], ...]] = (
-    ("volume", MAX_SHORT_META_CHARS),
-    ("issue", MAX_SHORT_META_CHARS),
-    ("pages", MAX_SHORT_META_CHARS),
-    ("article_number", MAX_SHORT_META_CHARS),
-    ("edition", MAX_SHORT_META_CHARS),
+    ("volume", MAX_SHORT_CHARS),
+    ("issue", MAX_SHORT_CHARS),
+    ("pages", MAX_SHORT_CHARS),
+    ("article_number", MAX_SHORT_CHARS),
+    ("edition", MAX_SHORT_CHARS),
     ("place", MAX_META_CHARS),
     ("institution", MAX_META_CHARS),
-    ("report_number", MAX_SHORT_META_CHARS),
+    ("report_number", MAX_SHORT_CHARS),
     ("conference_name", MAX_META_CHARS),
     ("conference_location", MAX_META_CHARS),
-    ("conference_date", MAX_SHORT_META_CHARS),
+    ("conference_date", MAX_SHORT_CHARS),
     ("archive", MAX_META_CHARS),
-    ("archive_id", MAX_SHORT_META_CHARS),
-    ("version", MAX_SHORT_META_CHARS),
+    ("archive_id", MAX_SHORT_CHARS),
+    ("version", MAX_SHORT_CHARS),
     ("url", MAX_TITLE_CHARS),
     ("accessed", MAX_YEAR_CHARS),
     ("published_date", MAX_YEAR_CHARS),
@@ -110,22 +102,6 @@ class ConfirmedPdfFields:
     translators: tuple[str, ...] = ()
 
 
-def sanitize_metadata_text(value: str, *, max_chars: int = MAX_META_CHARS) -> str:
-    """Strip C0/C1/DEL control chars and Unicode Cf format/BiDi chars, normalize spaces, and cap length."""
-    cleaned_chars: list[str] = []
-    for ch in value:
-        code = ord(ch)
-        if code <= 0x1F or 0x7F <= code <= 0x9F:
-            if ch in ("\t", "\n", "\r"):
-                cleaned_chars.append(" ")
-            continue
-        if unicodedata.category(ch) in ("Cc", "Cf"):
-            continue
-        cleaned_chars.append(ch)
-    collapsed = " ".join("".join(cleaned_chars).split()).strip()
-    return collapsed[:max_chars].rstrip() if len(collapsed) > max_chars else collapsed
-
-
 def normalize_authors_arg(
     author: str | Sequence[str] | None, *, field_name: str = "author"
 ) -> tuple[str, ...]:
@@ -133,23 +109,32 @@ def normalize_authors_arg(
     if raw_val is None:
         return ()
     if isinstance(raw_val, str):
-        raw = sanitize_metadata_text(raw_val, max_chars=MAX_AUTHOR_CHARS * 4)
+        raw = sanitize_preview_text(raw_val, max_chars=MAX_AUTHOR_CHARS * MAX_CONTRIBUTOR_COUNT)
         if not raw:
             return ()
         if ";" in raw:
+            pieces = raw.split(";")
+            if len(pieces) > MAX_CONTRIBUTOR_COUNT:
+                raise ValueError(
+                    f"{field_name} cannot contain more than {MAX_CONTRIBUTOR_COUNT} entries."
+                )
             return tuple(
                 cleaned
-                for piece in raw.split(";")
-                if (cleaned := sanitize_metadata_text(piece, max_chars=MAX_AUTHOR_CHARS))
+                for piece in pieces
+                if (cleaned := sanitize_preview_text(piece, max_chars=MAX_AUTHOR_CHARS))
             )
-        single = sanitize_metadata_text(raw, max_chars=MAX_AUTHOR_CHARS)
+        single = sanitize_preview_text(raw, max_chars=MAX_AUTHOR_CHARS)
         return (single,) if single else ()
     if isinstance(raw_val, Sequence) and not isinstance(raw_val, (bytes, bytearray)):
+        if len(raw_val) > MAX_CONTRIBUTOR_COUNT:
+            raise ValueError(
+                f"{field_name} cannot contain more than {MAX_CONTRIBUTOR_COUNT} entries."
+            )
         out: list[str] = []
         for item in raw_val:
             if not isinstance(item, str):
                 raise ValueError(f"{field_name} entries must be strings.")
-            cleaned = sanitize_metadata_text(item, max_chars=MAX_AUTHOR_CHARS)
+            cleaned = sanitize_preview_text(item, max_chars=MAX_AUTHOR_CHARS)
             if cleaned:
                 out.append(cleaned)
         return tuple(out)
@@ -166,7 +151,7 @@ def normalize_year_arg(year: str | int | None) -> str:
             raise ValueError(f"year must be a 4-digit year (1000-2100), got {year}.")
         return str(year)
     if isinstance(year, str):
-        cleaned = sanitize_metadata_text(year, max_chars=MAX_YEAR_CHARS)
+        cleaned = sanitize_preview_text(year, max_chars=MAX_YEAR_CHARS)
         if not cleaned:
             return ""
         return parse_calendar_year(cleaned) or cleaned
@@ -183,7 +168,7 @@ def normalize_optional_text(
         return None
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be a string.")
-    cleaned = sanitize_metadata_text(value, max_chars=max_chars)
+    cleaned = sanitize_preview_text(value, max_chars=max_chars)
     return cleaned or None
 
 
@@ -217,9 +202,7 @@ def normalize_confirmed_pdf_fields(
         year=normalize_year_arg(year),
         title=normalize_optional_text(title, "title", max_chars=MAX_TITLE_CHARS),
         doi=canonical_doi(raw_doi) or raw_doi,
-        source_type=normalize_optional_text(
-            source_type, "source_type", max_chars=MAX_SHORT_META_CHARS
-        ),
+        source_type=normalize_optional_text(source_type, "source_type", max_chars=MAX_SHORT_CHARS),
         publisher=normalize_optional_text(publisher, "publisher", max_chars=MAX_META_CHARS),
         container_title=normalize_optional_text(
             container_title, "container_title", max_chars=MAX_META_CHARS
@@ -303,27 +286,12 @@ def build_pdf_evidence_record(
 
 def extract_doi_from_text(text: str) -> str | None:
     head = text[:3000]
-    for match in _DOI_IN_TEXT_RE.finditer(head):
+    for match in DOI_IN_TEXT_RE.finditer(head):
         candidate = match.group(1).rstrip(".,;:)")
         validated = valid_doi(candidate)
         if validated:
             return validated
     return None
-
-
-def extract_title_from_text(text: str) -> str:
-    for raw_line in text.splitlines()[:30]:
-        line = " ".join(raw_line.split()).strip()
-        if len(line) < 4 or len(line) > 220:
-            continue
-        if _PAGE_NUMBER_LINE_RE.fullmatch(line):
-            continue
-        if _BOILERPLATE_TITLE_LINE_RE.match(line):
-            continue
-        if sum(1 for ch in line if ch.isalpha()) < 4:
-            continue
-        return line
-    return ""
 
 
 def humanize_filename_title(stem: str) -> str:

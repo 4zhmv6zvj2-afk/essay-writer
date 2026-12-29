@@ -12,74 +12,40 @@ from typing import Any
 import pytest
 from helpers import (
     AES128_LOCKED_USER_PASSWORD_PDF_B64,
-    assemble_pdf,
     setup_workspace,
+    write_standard_pdf,
 )
 
 from essay_writer.citations import pdf_cite_extract, pdf_extract
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers
+from essay_writer.workspace import paths as paths_mod
 from essay_writer.workspace.paths import ARCHIVED_NAME, MAX_UPLOAD_FILE_BYTES
-
-
-def _build_pdf(pages: list[list[str]]) -> bytes:
-    objects: dict[int, bytes] = {
-        1: b"<< /Type /Catalog /Pages 2 0 R >>",
-        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-    }
-    page_ids: list[int] = []
-    next_id = 4
-    for lines in pages:
-        content_id = next_id
-        page_id = next_id + 1
-        next_id += 2
-        page_ids.append(page_id)
-        if lines:
-            ops = ["BT", "/F1 12 Tf", "72 720 Td"]
-            for idx, line in enumerate(lines):
-                if idx > 0:
-                    ops.append("0 -18 Td")
-                escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-                ops.append(f"({escaped}) Tj")
-            ops.append("ET")
-            stream = "\n".join(ops).encode("latin-1", errors="replace")
-        else:
-            stream = b""
-        objects[content_id] = (
-            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
-        )
-        objects[page_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
-        ).encode("ascii")
-    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
-    objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
-    return assemble_pdf(objects)
 
 
 def test_extract_pdf_preview_reads_at_most_3_pages_and_writes_no_sidecars(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
-    pdf_path = tmp_path / "sample.pdf"
-    pdf_path.write_bytes(
-        _build_pdf(
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    pdf_path = write_standard_pdf(
+        tmp_path,
+        "sample.pdf",
+        [
             [
-                [
-                    "Urban Transit Resilience in Coastal Cities",
-                    "Elena Clark",
-                    "Journal of Transport Studies, 14(2), pp. 101-118",
-                    "Copyright (c) 2023 Elsevier",
-                    "DOI: https://doi.org/10.1000/Coastal.2023",
-                ],
-                ["Article number e1042", "Introduction", "Body text on page 2."],
-                ["Page 3 text."],
-                ["DOI: 10.1000/SHOULD-NOT-BE-READ", "Copyright (c) 1999 Late Page"],
-                ["Page 5 text."],
-                ["Page 6 text."],
-            ]
-        )
+                "Urban Transit Resilience in Coastal Cities",
+                "Elena Clark",
+                "Journal of Transport Studies, 14(2), pp. 101-118",
+                "Copyright (c) 2023 Elsevier",
+                "DOI: https://doi.org/10.1000/Coastal.2023",
+            ],
+            ["Article number e1042", "Introduction", "Body text on page 2."],
+            ["Page 3 text."],
+            ["DOI: 10.1000/SHOULD-NOT-BE-READ", "Copyright (c) 1999 Late Page"],
+            ["Page 5 text."],
+            ["Page 6 text."],
+        ],
     )
     seen_max_pages: list[int | None] = []
     real_extract = pdf_extract.extract_pdf_pages
@@ -121,8 +87,6 @@ def test_extract_pdf_preview_reads_at_most_3_pages_and_writes_no_sidecars(
     assert preview["field_provenance"]["doi"] == "pdf"
     assert preview["untrusted"] is True
     assert preview["untrusted_notice"] == UNTRUSTED_FENCE
-    assert not (tmp_path / "extracted-text").exists()
-    assert not (tmp_path / "pdf-read-gaps.json").exists()
     assert list(tmp_path.rglob("pdf-read-gaps.json")) == []
     assert list(tmp_path.rglob("extracted-text")) == []
 
@@ -131,8 +95,7 @@ def test_extract_pdf_preview_rejects_bad_paths_magic_empty_oversized_and_encrypt
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
-    valid_pdf = tmp_path / "valid.pdf"
-    valid_pdf.write_bytes(_build_pdf([["Simple Title", "2024"]]))
+    valid_pdf = write_standard_pdf(tmp_path, "valid.pdf", [["Simple Title", "2024"]])
 
     link_path = tmp_path / "link.pdf"
     os.symlink(valid_pdf, link_path)
@@ -170,12 +133,17 @@ def test_extract_pdf_preview_rejects_bad_paths_magic_empty_oversized_and_encrypt
         f"{valid_pdf}\x00.pdf",
         f"{valid_pdf}\n",
         f"{valid_pdf}\r",
-        "\\\\server\\share\\file.pdf",
-        "//server/share/file.pdf",
+        "\\\\example\\share\\file.pdf",
+        "//example/share/file.pdf",
         "\\\\?\\C:\\temp\\file.pdf",
+        f"{tmp_path}/../valid.pdf",
     ):
         with pytest.raises(ValueError):
             pdf_cite_extract.extract_pdf_citation_preview(bad_raw)
+
+    monkeypatch.setattr(paths_mod, "refuse_internal_volume", lambda _p: True)
+    with pytest.raises(ValueError, match="protected volumes"):
+        pdf_cite_extract.extract_pdf_citation_preview(str(valid_pdf))
 
 
 def test_extract_pdf_preview_handles_scanned_cover_sheet_and_sanitizes_title(
@@ -183,8 +151,7 @@ def test_extract_pdf_preview_handles_scanned_cover_sheet_and_sanitizes_title(
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
 
-    scanned_pdf = tmp_path / "scan.pdf"
-    scanned_pdf.write_bytes(_build_pdf([[], [], [], []]))
+    scanned_pdf = write_standard_pdf(tmp_path, "scan.pdf", [[], [], [], []])
     scanned = pdf_cite_extract.extract_pdf_citation_preview(str(scanned_pdf))
     assert scanned["preview_pages_read"] == 3
     assert scanned["is_scanned"] is True
@@ -194,24 +161,26 @@ def test_extract_pdf_preview_handles_scanned_cover_sheet_and_sanitizes_title(
     assert scanned["authors"] == []
     assert scanned["year"] == ""
     assert scanned["doi"] == ""
+    assert scanned["warnings"] == [
+        "No selectable text was found in the first pages; enter the source details manually."
+    ]
 
-    cover_pdf = tmp_path / "jstor.pdf"
-    cover_pdf.write_bytes(
-        _build_pdf(
+    cover_pdf = write_standard_pdf(
+        tmp_path,
+        "jstor.pdf",
+        [
             [
-                [
-                    "JSTOR is a not-for-profit service that helps scholars.",
-                    "Your use of the JSTOR archive indicates acceptance.",
-                    "To cite this article: Maya Patel (2022) Coastal Policy, 10(1), pp. 1-12.",
-                ],
-                [
-                    "Coastal Adaptation Metrics",
-                    "Maya Patel",
-                    "Copyright (c) 2022 Policy Press",
-                    "Introduction",
-                ],
-            ]
-        )
+                "JSTOR is a not-for-profit service that helps scholars.",
+                "Your use of the JSTOR archive indicates acceptance.",
+                "To cite this article: Maya Patel (2022) Coastal Policy, 10(1), pp. 1-12.",
+            ],
+            [
+                "Coastal Adaptation Metrics",
+                "Maya Patel",
+                "Copyright (c) 2022 Policy Press",
+                "Introduction",
+            ],
+        ],
     )
     covered = pdf_cite_extract.extract_pdf_citation_preview(str(cover_pdf))
     assert covered["title"] == "Coastal Adaptation Metrics"
@@ -233,17 +202,16 @@ def test_extract_pdf_online_enrichment_crossref_and_doi_org_honest_provenance(
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
-    pdf_path = tmp_path / "with-doi.pdf"
-    pdf_path.write_bytes(
-        _build_pdf(
+    pdf_path = write_standard_pdf(
+        tmp_path,
+        "with-doi.pdf",
+        [
             [
-                [
-                    "Noisy Draft Title",
-                    "PRIVATE PDF BODY SECRET SENTENCE",
-                    "DOI: 10.1000/enrich.2024",
-                ]
+                "Noisy Draft Title",
+                "PRIVATE PDF BODY SECRET SENTENCE",
+                "DOI: 10.1000/enrich.2024",
             ]
-        )
+        ],
     )
 
     seen_dois: list[str] = []
@@ -300,15 +268,30 @@ def test_extract_pdf_online_enrichment_crossref_and_doi_org_honest_provenance(
     assert fallback["container_title"] == ""
 
 
-def test_camp_cite_extract_pdf_mcp_stateless_archived_and_linear_time(
+def test_camp_cite_extract_pdf_mcp_stateless_offline_default_and_linear_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(
+        resolvers,
+        "crossref_doi_lookup",
+        lambda _d: (_ for _ in ()).throw(AssertionError("MCP extract_pdf must default offline")),
+    )
+    monkeypatch.setattr(
+        resolvers,
+        "doi_org_lookup",
+        lambda _d: (_ for _ in ()).throw(AssertionError("MCP extract_pdf must default offline")),
+    )
+
     archived_dir = tmp_path / "archived-mod"
     archived_dir.mkdir(parents=True, exist_ok=True)
     (archived_dir / ARCHIVED_NAME).write_text(json.dumps({"archived": True}), encoding="utf-8")
-    pdf_path = archived_dir / "paper.pdf"
-    pdf_path.write_bytes(_build_pdf([["Adversarial Test Paper", "Ada Smith", "2024"]]))
+    pdf_path = write_standard_pdf(
+        archived_dir,
+        "paper.pdf",
+        [["Adversarial Test Paper", "Ada Smith", "2024", "DOI: 10.1000/offline.2024"]],
+    )
 
     res = dispatch_writer_tool(
         "camp_cite",
@@ -319,6 +302,7 @@ def test_camp_cite_extract_pdf_mcp_stateless_archived_and_linear_time(
     assert isinstance(sc, dict)
     assert sc["ok"] is True
     assert sc["essay_id"] is None
+    assert "Adversarial Test Paper" not in sc["summary"]
     data = sc["data"]
     assert data["untrusted"] is True
     assert data["untrusted_notice"] == UNTRUSTED_FENCE

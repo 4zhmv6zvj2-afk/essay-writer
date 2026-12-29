@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from helpers import open_sequence, store_confirmed_question, write_upload
+from helpers import json_url_response, open_sequence, store_confirmed_question, write_upload
 
 from essay_writer.citations import (
     annotation_prose,
@@ -382,11 +382,7 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
         return {"values": [{"type": "URL", "data": {"value": "https://example.org/paper"}}]}
 
     def fake_open_url(target: str, **_kwargs: Any) -> Any:
-        import json as json_mod
-
-        return resolvers.safe_url.Response(
-            200, {}, json_mod.dumps(fake_lookup(target)).encode("utf-8")
-        )
+        return json_url_response(target, fake_lookup(target))
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", fake_open_url)
     assert resolvers.crossref_doi_lookup(raw_doi) is not None

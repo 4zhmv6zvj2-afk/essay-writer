@@ -23,31 +23,31 @@ from essay_writer.research import resolvers, safe_url
 from essay_writer.research.sources import canonical_doi, parse_calendar_year, valid_doi
 from essay_writer.workspace.paths import (
     MAX_UPLOAD_FILE_BYTES,
-    refuse_absolute_symlink_chain,
-    refuse_internal_volume,
     validate_upload_source_path,
 )
-from essay_writer.workspace.system_paths import refuse_system_source_path
 
 PREVIEW_MAX_PAGES: Final[int] = 3
-_MAX_TITLE_CHARS: Final[int] = 300
-_MAX_AUTHOR_CHARS: Final[int] = 150
-_MAX_META_CHARS: Final[int] = 200
-_MAX_SHORT_CHARS: Final[int] = 64
-_MAX_YEAR_CHARS: Final[int] = 32
+MAX_TITLE_CHARS: Final[int] = 300
+MAX_AUTHOR_CHARS: Final[int] = 150
+MAX_META_CHARS: Final[int] = 200
+MAX_SHORT_CHARS: Final[int] = 64
+MAX_YEAR_CHARS: Final[int] = 32
 _MAX_SCAN_CHARS: Final[int] = 12_000
 _MAX_SCAN_LINES: Final[int] = 60
 
-_DOI_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]{1,200})")
-_PAGE_NUMBER_LINE_RE: Final[re.Pattern[str]] = re.compile(
+DOI_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]{1,200})")
+PAGE_NUMBER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:p{1,2}\.?\s*)?(?:\d{1,5}|[ivxlcdm]{1,8})(?:\s+of\s+\d{1,5})?$",
     re.IGNORECASE,
 )
-_BOILERPLATE_LINE_RE: Final[re.Pattern[str]] = re.compile(
+BOILERPLATE_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:please\s+cite|to\s+cite|doi\s*:|https?://|www\.|abstract\b|keywords\b|"
     r"open\s+access\b|research\s+article\b|original\s+article\b|review\s+article\b|"
-    r"downloaded\b|received\b|accepted\b|published\b|copyright\b|©|"
-    r"article\s+(?:number|no\.?|id)\b|issn\b|isbn\b|introduction\b)",
+    r"downloaded\b|received\b|accepted\b|published\b|copyright\b|©)",
+    re.IGNORECASE,
+)
+_PREVIEW_EXTRA_BOILERPLATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:article\s+(?:number|no\.?|id)\b|issn\b|isbn\b|introduction\b)",
     re.IGNORECASE,
 )
 _HEADER_META_CUE_RE: Final[re.Pattern[str]] = re.compile(
@@ -111,19 +111,19 @@ _NON_NAME_WORDS: Final[frozenset[str]] = frozenset(
 )
 _LINE_SEPARATORS: Final[frozenset[str]] = frozenset({"\t", "\n", "\r", "\u2028", "\u2029"})
 _STR_FIELD_LIMITS: Final[dict[str, int]] = {
-    "title": _MAX_TITLE_CHARS,
-    "subtitle": _MAX_TITLE_CHARS,
-    "container_title": _MAX_META_CHARS,
-    "publisher": _MAX_META_CHARS,
-    "publisher_place": _MAX_META_CHARS,
-    "volume": _MAX_SHORT_CHARS,
-    "issue": _MAX_SHORT_CHARS,
-    "pages": _MAX_SHORT_CHARS,
-    "article_number": _MAX_SHORT_CHARS,
-    "edition": _MAX_SHORT_CHARS,
-    "published_date": _MAX_YEAR_CHARS,
-    "url": _MAX_TITLE_CHARS,
-    "source_type": _MAX_SHORT_CHARS,
+    "title": MAX_TITLE_CHARS,
+    "subtitle": MAX_TITLE_CHARS,
+    "container_title": MAX_META_CHARS,
+    "publisher": MAX_META_CHARS,
+    "publisher_place": MAX_META_CHARS,
+    "volume": MAX_SHORT_CHARS,
+    "issue": MAX_SHORT_CHARS,
+    "pages": MAX_SHORT_CHARS,
+    "article_number": MAX_SHORT_CHARS,
+    "edition": MAX_SHORT_CHARS,
+    "published_date": MAX_YEAR_CHARS,
+    "url": MAX_TITLE_CHARS,
+    "source_type": MAX_SHORT_CHARS,
 }
 _CROSSREF_FIELD_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("title", "title"),
@@ -141,7 +141,7 @@ _CROSSREF_FIELD_MAP: Final[tuple[tuple[str, str], ...]] = (
 )
 
 
-def sanitize_preview_text(value: str, *, max_chars: int = _MAX_META_CHARS) -> str:
+def sanitize_preview_text(value: str, *, max_chars: int = MAX_META_CHARS) -> str:
     """NFC-normalize text, strip C0/C1/DEL/Cf/BiDi/line-separators, collapse spaces, and cap length."""
     normalized = unicodedata.normalize("NFC", value)
     cleaned: list[str] = []
@@ -173,10 +173,6 @@ def _validate_preview_pdf_path(raw_path: object) -> Path:
     if any(part == ".." for part in normalized.split("/")):
         raise ValueError("Parent directory traversal ('..') is not allowed in file paths.")
     candidate = Path(stripped).expanduser()
-    if refuse_internal_volume(candidate):
-        raise ValueError("Files on protected volumes cannot be read here.")
-    refuse_system_source_path(candidate)
-    refuse_absolute_symlink_chain(candidate)
     validated = validate_upload_source_path(candidate, max_bytes=MAX_UPLOAD_FILE_BYTES)
     if validated.suffix.casefold() != ".pdf":
         raise ValueError("Only PDF (.pdf) files can be previewed.")
@@ -213,20 +209,35 @@ def _read_preview_pdf_bytes(target: Path) -> bytes:
     return read.data
 
 
+def _is_preview_boilerplate(line: str) -> bool:
+    return bool(BOILERPLATE_LINE_RE.match(line) or _PREVIEW_EXTRA_BOILERPLATE_RE.match(line))
+
+
 def _extract_doi(text: str) -> str:
-    for match in _DOI_IN_TEXT_RE.finditer(text[:_MAX_SCAN_CHARS]):
+    for match in DOI_IN_TEXT_RE.finditer(text[:_MAX_SCAN_CHARS]):
         candidate = match.group(1).rstrip(".,;:)]>")
         if valid_doi(candidate):
             return canonical_doi(candidate)
     return ""
 
 
-def _extract_title(page_text: str) -> str:
-    for raw_line in page_text.splitlines()[:_MAX_SCAN_LINES]:
-        line = sanitize_preview_text(raw_line, max_chars=_MAX_TITLE_CHARS)
-        if len(line) < 4 or _PAGE_NUMBER_LINE_RE.fullmatch(line):
+def extract_title_from_text(
+    page_text: str,
+    *,
+    max_lines: int = _MAX_SCAN_LINES,
+    max_chars: int = MAX_TITLE_CHARS,
+    skip_header_cues: bool = True,
+) -> str:
+    """Return the first plausible title line from extracted PDF text."""
+    for raw_line in page_text.splitlines()[:max_lines]:
+        line = sanitize_preview_text(raw_line, max_chars=max_chars)
+        if len(line) < 4 or PAGE_NUMBER_LINE_RE.fullmatch(line):
             continue
-        if _BOILERPLATE_LINE_RE.match(line) or _HEADER_META_CUE_RE.search(line):
+        if BOILERPLATE_LINE_RE.match(line):
+            continue
+        if skip_header_cues and (
+            _PREVIEW_EXTRA_BOILERPLATE_RE.match(line) or _HEADER_META_CUE_RE.search(line)
+        ):
             continue
         if sum(1 for ch in line if ch.isalpha()) < 4:
             continue
@@ -243,7 +254,7 @@ def _looks_like_person_line(line: str) -> bool:
 def _extract_authors(joined_text: str, article_page: str, title: str) -> list[str]:
     compound = compound_author(joined_text[:_MAX_SCAN_CHARS])
     if compound:
-        cleaned = sanitize_preview_text(compound, max_chars=_MAX_AUTHOR_CHARS)
+        cleaned = sanitize_preview_text(compound, max_chars=MAX_AUTHOR_CHARS)
         return [cleaned] if cleaned else []
     cite_match = _TO_CITE_RE.search(joined_text[:_MAX_SCAN_CHARS])
     if cite_match is not None:
@@ -253,19 +264,19 @@ def _extract_authors(joined_text: str, article_page: str, title: str) -> list[st
             found = [
                 cleaned
                 for part in parts
-                if (cleaned := sanitize_preview_text(part, max_chars=_MAX_AUTHOR_CHARS))
+                if (cleaned := sanitize_preview_text(part, max_chars=MAX_AUTHOR_CHARS))
             ]
             if found:
                 return found[:20]
     seen_title = not title
     for raw_line in article_page.splitlines()[:25]:
-        line = sanitize_preview_text(raw_line, max_chars=_MAX_AUTHOR_CHARS)
+        line = sanitize_preview_text(raw_line, max_chars=MAX_AUTHOR_CHARS)
         if not line:
             continue
         if not seen_title:
             seen_title = line == title
             continue
-        if _BOILERPLATE_LINE_RE.match(line) or _HEADER_META_CUE_RE.search(line):
+        if _is_preview_boilerplate(line) or _HEADER_META_CUE_RE.search(line):
             continue
         if _looks_like_person_line(line):
             return [line]
@@ -275,24 +286,24 @@ def _extract_authors(joined_text: str, article_page: str, title: str) -> list[st
 
 def _extract_container_fields(text: str) -> dict[str, str]:
     for raw_line in text.splitlines()[:_MAX_SCAN_LINES]:
-        line = sanitize_preview_text(raw_line, max_chars=_MAX_META_CHARS)
-        if not line or _BOILERPLATE_LINE_RE.match(line):
+        line = sanitize_preview_text(raw_line, max_chars=MAX_META_CHARS)
+        if not line or _is_preview_boilerplate(line):
             continue
         match = _JOURNAL_VOL_ISSUE_PAGES_RE.match(line)
         if match is None:
             continue
-        journal = sanitize_preview_text(match.group("journal"), max_chars=_MAX_META_CHARS)
+        journal = sanitize_preview_text(match.group("journal"), max_chars=MAX_META_CHARS)
         if any(tok in journal.casefold() for tok in ("http", "doi", "copyright")):
             continue
         out = {
             "container_title": journal,
-            "volume": sanitize_preview_text(match.group("vol"), max_chars=_MAX_SHORT_CHARS),
+            "volume": sanitize_preview_text(match.group("vol"), max_chars=MAX_SHORT_CHARS),
         }
         issue = match.group("issue") or match.group("issue2") or ""
         if issue:
-            out["issue"] = sanitize_preview_text(issue, max_chars=_MAX_SHORT_CHARS)
+            out["issue"] = sanitize_preview_text(issue, max_chars=MAX_SHORT_CHARS)
         if match.group("pages"):
-            out["pages"] = sanitize_preview_text(match.group("pages"), max_chars=_MAX_SHORT_CHARS)
+            out["pages"] = sanitize_preview_text(match.group("pages"), max_chars=MAX_SHORT_CHARS)
         return out
     return {}
 
@@ -350,7 +361,9 @@ def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
         ]
         return meta
 
-    title = _extract_title(article_page) or (_extract_title(first_page) if cover_sheet else "")
+    title = extract_title_from_text(article_page) or (
+        extract_title_from_text(first_page) if cover_sheet else ""
+    )
     year = publication_year(first_page) or (publication_year(article_page) if cover_sheet else "")
     doi = _extract_doi(joined_text)
     art_num = article_number_in(joined_text[:_MAX_SCAN_CHARS]) or ""
@@ -362,9 +375,9 @@ def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
     meta["title"] = title
     meta["sanitized_title"] = title
     meta["authors"] = authors
-    meta["year"] = sanitize_preview_text(year or "", max_chars=_MAX_YEAR_CHARS)
+    meta["year"] = sanitize_preview_text(year or "", max_chars=MAX_YEAR_CHARS)
     meta["doi"] = doi
-    meta["article_number"] = sanitize_preview_text(art_num, max_chars=_MAX_SHORT_CHARS)
+    meta["article_number"] = sanitize_preview_text(art_num, max_chars=MAX_SHORT_CHARS)
     meta.update(container)
     meta["source_type"] = _guess_source_type(meta, article_page)
 
@@ -411,7 +424,7 @@ def _apply_crossref_record(meta: dict[str, Any], record: Mapping[str, Any]) -> N
                 cleaned
                 for item in raw_people[:100]
                 if isinstance(item, str)
-                and (cleaned := sanitize_preview_text(item, max_chars=_MAX_AUTHOR_CHARS))
+                and (cleaned := sanitize_preview_text(item, max_chars=MAX_AUTHOR_CHARS))
             ]
             if cleaned_people:
                 meta[people_key] = cleaned_people
@@ -423,7 +436,7 @@ def _apply_crossref_record(meta: dict[str, Any], record: Mapping[str, Any]) -> N
     if record.get("retracted") in (True, "true"):
         meta["retracted"] = True
         notice = sanitize_preview_text(
-            str(record.get("retraction_doi") or ""), max_chars=_MAX_META_CHARS
+            str(record.get("retraction_doi") or ""), max_chars=MAX_META_CHARS
         )
         if notice:
             meta["retraction_doi"] = notice
@@ -447,7 +460,7 @@ def _enrich_via_doi(meta: dict[str, Any]) -> None:
     if isinstance(doi_record, Mapping):
         raw_url = doi_record.get("url")
         if isinstance(raw_url, str) and raw_url.strip():
-            clean_url = sanitize_preview_text(raw_url, max_chars=_MAX_TITLE_CHARS)
+            clean_url = sanitize_preview_text(raw_url, max_chars=MAX_TITLE_CHARS)
             if clean_url:
                 meta["used_online_lookup"] = True
                 meta["url"] = clean_url
