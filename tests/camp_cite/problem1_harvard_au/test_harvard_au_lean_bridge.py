@@ -1,0 +1,759 @@
+"""Tests for the opt-in UNSW Australian Harvard Lean 4 wire bridge."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Any
+
+import pytest
+
+from camp_cite.model import (
+    CitationCluster,
+    CitationItem,
+    Contributor,
+    FieldProvenance,
+    Locator,
+    PartialDate,
+    SecondaryRef,
+    SourceCard,
+    SourceType,
+)
+from camp_cite.styles.harvard_au import HarvardAuPlugin
+from camp_cite.styles.harvard_au._lean_bridge import (
+    check_missing_fields_harvard_au_lean,
+    render_cluster_harvard_au_lean,
+)
+from camp_cite.styles.harvard_au._lean_decode import (
+    decode_harvard_au_lean_plan,
+    extract_harvard_au_year_and_suffix,
+    harvard_au_lean_diagnostics_to_missing_fields,
+)
+from camp_cite.styles.harvard_au._lean_fields import (
+    encode_harvard_au_date_status,
+    encode_harvard_au_locator,
+    encode_harvard_au_page_string,
+)
+from camp_cite.styles.harvard_au._lean_records import encode_harvard_au_record_for_lean
+from camp_cite.styles.harvard_au._lean_sections import resolve_harvard_au_section
+from camp_cite.styles.harvard_au._lean_wire import encode_harvard_au_document_for_lean
+from camp_cite.styles.harvard_ctr._lean_locator import (
+    LeanKernelUnavailableError,
+    locate_camp_cite_cli,
+)
+
+
+def _cli_supports_harvard_au() -> bool:
+    try:
+        cli_path = locate_camp_cite_cli()
+    except LeanKernelUnavailableError:
+        return False
+    try:
+        completed = subprocess.run(
+            [str(cli_path)],
+            input=(
+                b'{"schemaVersion":1,"style":"harvard_au","records":['
+                b'{"id":"p","section":"unsw_book","secondaryOnly":true}'
+                b'],"clusters":[]}'
+            ),
+            capture_output=True,
+            shell=False,
+            timeout=5.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if completed.returncode != 0:
+        return False
+    try:
+        reply = json.loads(completed.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(reply, dict) and "verdict" in reply and "error" not in reply
+
+
+_HAS_CLI = _cli_supports_harvard_au()
+
+
+def _requires_cli() -> pytest.MarkDecorator:
+    return pytest.mark.skipif(
+        not _HAS_CLI,
+        reason="Verified harvard_au-capable camp-cite-cli is not configured",
+    )
+
+
+def test_harvard_au_plugin_backend_default_and_validation() -> None:
+    default_plugin = HarvardAuPlugin()
+    assert default_plugin.metadata.style_id == "harvard_au"
+    assert default_plugin._backend == "python"
+    lean_plugin = HarvardAuPlugin(backend="lean")
+    assert lean_plugin._backend == "lean"
+    with pytest.raises(ValueError, match="Unsupported HarvardAuPlugin backend"):
+        HarvardAuPlugin(backend="unknown")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("card", "expected"),
+    [
+        (SourceCard("j", SourceType.JOURNAL_ARTICLE), "unsw_journal"),
+        (SourceCard("bk", SourceType.BOOK), "unsw_book"),
+        (SourceCard("ch", SourceType.BOOK_CHAPTER), "unsw_book_chapter"),
+        (SourceCard("rp", SourceType.REPORT), "unsw_report"),
+        (SourceCard("th", SourceType.THESIS), "unsw_thesis"),
+        (SourceCard("nw", SourceType.NEWS_ARTICLE), "unsw_newspaper"),
+        (SourceCard("wp", SourceType.WEBPAGE), "unsw_webpage"),
+        (SourceCard("sm", SourceType.SOCIAL_MEDIA), "unsw_social_media"),
+        (SourceCard("fl", SourceType.AUDIOVISUAL, raw_source_type="film"), "unsw_film"),
+        (SourceCard("dc", SourceType.AUDIOVISUAL, genre="documentary"), "unsw_film"),
+        (
+            SourceCard("tvp", SourceType.AUDIOVISUAL, raw_source_type="tv_programme"),
+            "unsw_tv_program",
+        ),
+        (
+            SourceCard(
+                "tve",
+                SourceType.AUDIOVISUAL,
+                raw_source_type="tv_episode",
+                container_title="Four Corners",
+                part_label="Episode 1",
+            ),
+            "unsw_tv_episode",
+        ),
+        (SourceCard("vid", SourceType.AUDIOVISUAL, raw_source_type="video"), "unsw_online_video"),
+        (SourceCard("pod", SourceType.AUDIOVISUAL, raw_source_type="podcast"), "unsw_podcast"),
+        (SourceCard("cu", SourceType.CONFERENCE_PAPER), "unsw_conference_unpublished"),
+        (
+            SourceCard("cp", SourceType.CONFERENCE_PAPER, container_title="Proc. EA"),
+            "agps6_conference_published",
+        ),
+        (SourceCard("at", SourceType.SOFTWARE, genre="Large language model"), "unsw_ai_tool"),
+        (SourceCard("ac", SourceType.SOFTWARE, genre="Generative AI chat"), "unsw_ai_chat"),
+        (SourceCard("sw", SourceType.SOFTWARE), "apa_software"),
+        (SourceCard("ap", SourceType.SOFTWARE, raw_source_type="mobile_app"), "apa_mobile_app"),
+        (SourceCard("ds", SourceType.DATASET), "agps6_dataset"),
+        (SourceCard("st", SourceType.STANDARD), "agps6_standard"),
+        (SourceCard("ot", SourceType.OTHER), "agps6_other"),
+        (SourceCard("pp", SourceType.PREPRINT), "apa_preprint"),
+        (SourceCard("cs", SourceType.CASE_LAW), "aglc_case"),
+        (SourceCard("lg", SourceType.LEGISLATION), "aglc_legislation"),
+        (
+            SourceCard("ov", SourceType.OTHER, extra={"harvard_au_section": "unsw_unknown_custom"}),
+            "unsw_unknown_custom",
+        ),
+    ],
+)
+def test_resolve_harvard_au_section_all_25_codes_and_override(
+    card: SourceCard, expected: str
+) -> None:
+    assert resolve_harvard_au_section(card) == expected
+
+
+def test_harvard_au_locator_and_page_encoding_use_unsw_conventions() -> None:
+    assert encode_harvard_au_page_string("253-265") == {
+        "kind": "numericRange",
+        "start": 253,
+        "finish": 265,
+    }
+    assert encode_harvard_au_page_string("253-65") == {
+        "kind": "alphaRange",
+        "start": "253",
+        "finish": "65",
+    }
+    assert encode_harvard_au_page_string("iv\u2013vi") == {"kind": "roman", "value": "iv-vi"}
+    assert encode_harvard_au_page_string("1, 3\u20135") == {"kind": "list", "pages": ["1", "3-5"]}
+    assert encode_harvard_au_locator(Locator("statute_section", "13")) == {
+        "kind": "statute",
+        "pinpoint": "s. 13",
+    }
+    assert encode_harvard_au_locator(Locator("statute_section", "13", end_value="15")) == {
+        "kind": "statute",
+        "pinpoint": "ss. 13-15",
+    }
+    assert encode_harvard_au_locator(Locator("chapter", "2")) == {
+        "kind": "custom",
+        "text": "ch. 2",
+    }
+    assert encode_harvard_au_locator(Locator("section", "3", end_value="4")) == {
+        "kind": "custom",
+        "text": "secs. 3-4",
+    }
+    assert encode_harvard_au_locator(Locator("line", "10", end_value="15")) == {
+        "kind": "custom",
+        "text": "ll. 10-15",
+    }
+    assert encode_harvard_au_locator(Locator("figure", "2")) == {
+        "kind": "custom",
+        "text": "fig. 2",
+    }
+    assert encode_harvard_au_locator(Locator("table", "1")) == {
+        "kind": "custom",
+        "text": "table 1",
+    }
+    assert encode_harvard_au_locator(Locator("timestamp", "1:20\u20132:05")) == {
+        "kind": "timestamp",
+        "value": "1:20-2:05",
+    }
+    assert encode_harvard_au_locator(Locator("paragraph", "4", end_value="6")) == {
+        "kind": "para",
+        "start": 4,
+        "finish": 6,
+    }
+
+
+def test_harvard_au_record_encoding_omits_unsupported_fields_and_keeps_unsw_fields() -> None:
+    diags = []
+    card = SourceCard(
+        "c1",
+        SourceType.CONFERENCE_PAPER,
+        authors=(Contributor(family="Taylor", given="Sam"),),
+        published_date=PartialDate(year=2024),
+        conference_date=PartialDate(month=5, day=12, end_day=14),
+        title="Grid storage",
+        conference_name="Energy Summit",
+        volume_title="Ignored vol title",
+        collection_title="Ignored series",
+        original_date=PartialDate(year=1999),
+        original_title="Old title",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+        url="https://example.org/conf",
+        doi="https://example.org/not-a-doi",
+        is_dynamic_web=True,
+        retracted=True,
+        retraction_doi="10.5555/retract",
+    )
+    assert encode_harvard_au_date_status(card) == {"status": "published", "date": {"year": 2024}}
+    rec = encode_harvard_au_record_for_lean(card, diags)
+    for forbidden in (
+        "volumeTitle",
+        "volumeTitlePreserveCase",
+        "collectionTitle",
+        "originalDate",
+        "originalTitle",
+        "isOngoing",
+    ):
+        assert forbidden not in rec
+    assert rec["isDynamicWeb"] is True
+    assert rec["accessedDate"] == {"year": 2024, "month": 6, "day": 1}
+    assert "conferenceDate" not in rec
+    assert {"INVALID_DOI", "RETRACTED_WORK"} <= {d.code for d in diags}
+
+    with pytest.raises(ValueError, match="Legislation"):
+        encode_harvard_au_record_for_lean(SourceCard("l0", SourceType.LEGISLATION), [])
+    with pytest.raises(ValueError, match="Case law"):
+        encode_harvard_au_record_for_lean(SourceCard("c0", SourceType.CASE_LAW), [])
+
+
+def test_harvard_au_wire_secondary_primary_locator_and_container_casing() -> None:
+    sec_card = SourceCard(
+        "bm",
+        SourceType.BOOK,
+        authors=(Contributor(family="Bowden", given="J"), Contributor(family="Marton", given="F")),
+        published_date=PartialDate(year=1998),
+        title="The university of learning",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+    )
+    ep_card = SourceCard(
+        "ep1",
+        SourceType.AUDIOVISUAL,
+        raw_source_type="tv_episode",
+        title="Episode one",
+        container_title="The series: life in Sydney",
+        published_date=PartialDate(year=2022),
+        publisher="ABC",
+        publisher_place="Sydney",
+    )
+    encoded = encode_harvard_au_document_for_lean(
+        (sec_card, ep_card),
+        (
+            CitationCluster(
+                "sec1",
+                "parenthetical",
+                (
+                    CitationItem(
+                        "bm",
+                        locator=Locator("page", "35"),
+                        secondary_of=SecondaryRef(
+                            author="Gibbs",
+                            year="1981",
+                            locator=Locator("page", "39"),
+                        ),
+                    ),
+                ),
+            ),
+            CitationCluster("ep_cl", "parenthetical", (CitationItem("ep1"),)),
+        ),
+    )
+    doc = encoded.document
+    assert doc["style"] == "harvard_au"
+    assert doc["schemaVersion"] == 1
+    sec_rec = next(r for r in doc["records"] if r["id"].startswith("__sec_"))
+    assert sec_rec["secondaryOnly"] is True
+    assert sec_rec["section"] == "unsw_book"
+    sec_item = doc["clusters"][0]["items"][0]
+    assert sec_item["secondaryOf"] == "bm"
+    assert sec_item["primaryLocator"] == {"kind": "single", "page": 39}
+    assert sec_item["locator"] == {"kind": "single", "page": 35}
+
+    ep_rec = next(r for r in doc["records"] if r["id"] == "ep1")
+    assert ep_rec["containerTitle"] == "The series: life in Sydney"
+    assert ep_rec["containerPreserveCase"] is True
+
+
+def test_extract_harvard_au_year_and_suffix_all_formats() -> None:
+    assert extract_harvard_au_year_and_suffix("Karskens, G 1997, The Rocks.") == ("1997", "")
+    assert extract_harvard_au_year_and_suffix("Dawkins, R 2018a, Alpha.") == ("2018a", "a")
+    assert extract_harvard_au_year_and_suffix("Dawkins, R n.d.b, Beta.") == ("n.d.b", "b")
+    assert extract_harvard_au_year_and_suffix("Dawkins, R in press a, Gamma.") == (
+        "in press a",
+        "a",
+    )
+    assert extract_harvard_au_year_and_suffix("Dawkins, R forthcoming, Delta.") == (
+        "forthcoming",
+        "",
+    )
+    assert extract_harvard_au_year_and_suffix("R (Miller) v Prime Minister [2019] UKSC 41.") == (
+        "2019",
+        "",
+    )
+    assert extract_harvard_au_year_and_suffix("HKSAR v Ng Kung Siu [1999] 3 HKLRD 907.") == (
+        "1999",
+        "",
+    )
+    assert extract_harvard_au_year_and_suffix(
+        "Digital Rights Ireland Case C-293/12, ECLI:EU:C:2014:238."
+    ) == ("2014", "")
+    assert extract_harvard_au_year_and_suffix(
+        "General Data Protection Regulation, Regulation (EU) 2016/679 (EU)."
+    ) == ("2016", "")
+    assert extract_harvard_au_year_and_suffix(
+        "Beijing Qihu v Tencent (2013) Min San Zhong Zi No. 4 (Supreme People's Court 2014)."
+    ) == ("2014", "")
+
+
+def test_decode_and_diagnostics_mapping_and_refused_verdict() -> None:
+    card = SourceCard(
+        "u1",
+        SourceType.OTHER,
+        extra={"harvard_au_section": "unsw_unknown_custom"},
+        published_date=PartialDate(year=2024),
+        title="Custom",
+    )
+    encoded = encode_harvard_au_document_for_lean((card,), ())
+    reply: dict[str, Any] = {
+        "verdict": "refused",
+        "renderedClusters": [],
+        "bibliography": [],
+        "diagnostics": [
+            {
+                "code": "UNSUPPORTED_SECTION",
+                "severity": "error",
+                "recordId": "u1",
+                "message": "Unsupported section",
+            }
+        ],
+    }
+    plan = decode_harvard_au_lean_plan(reply, encoded, {"u1": card})
+    assert plan.extra["lean_verdict"] == "refused"
+    assert plan.extra["lean_backend"] == "lean"
+
+    missing_bk, notes_bk = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard("b1", SourceType.BOOK, published_date=PartialDate(year=2024), title="T"),
+        (),
+        was_bare_offline=True,
+    )
+    assert {"authors", "publisher_place", "publisher"} <= set(missing_bk)
+    assert any("offline" in n for n in notes_bk)
+
+    missing_film, _ = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard(
+            "f1",
+            SourceType.AUDIOVISUAL,
+            raw_source_type="film",
+            published_date=PartialDate(year=1979),
+            title="Film",
+        ),
+        (),
+    )
+    assert "authors" not in missing_film
+
+    missing_au, _ = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard(
+            "l1",
+            SourceType.LEGISLATION,
+            title="Privacy Act",
+            jurisdiction="AU",
+            published_date=PartialDate(year=1988),
+        ),
+        (),
+    )
+    assert "legal_citation" not in missing_au
+
+    missing_uk, _ = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard(
+            "l2",
+            SourceType.LEGISLATION,
+            title="Equality Act",
+            jurisdiction="UK",
+            published_date=PartialDate(year=2010),
+        ),
+        (),
+    )
+    assert "legal_citation" in missing_uk
+
+    missing_ch, _ = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard("c1", SourceType.BOOK_CHAPTER, published_date=PartialDate(year=2020), title="C"),
+        (),
+    )
+    assert {"authors", "editors", "pages", "publisher_place", "publisher"} <= set(missing_ch)
+
+    missing_j, _ = harvard_au_lean_diagnostics_to_missing_fields(
+        SourceCard(
+            "j1",
+            SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="A", given="B"),),
+            published_date=PartialDate(year=2020),
+            title="Art",
+        ),
+        (),
+    )
+    assert "volume" in missing_j
+
+    with pytest.raises(LeanKernelUnavailableError, match="non-Lean"):
+        python_plan = HarvardAuPlugin(backend="python").plan_document(
+            (SourceCard("k1", SourceType.BOOK, title="T", published_date=PartialDate(year=2020)),)
+        )
+        render_cluster_harvard_au_lean(
+            CitationCluster("c", "parenthetical", (CitationItem("k1"),)),
+            python_plan,
+        )
+
+
+def test_harvard_au_parsed_reference_provenance_preserved() -> None:
+    card = SourceCard(
+        "pr1",
+        SourceType.BOOK,
+        authors=(Contributor(family="Cox", given="D"),),
+        published_date=PartialDate(year=2021),
+        title="CSIRO Review of NSW Water",
+        publisher="Press",
+        publisher_place="Sydney",
+        field_provenance={"title": FieldProvenance.PARSED_REFERENCE},
+    )
+    rec = encode_harvard_au_record_for_lean(card, [])
+    assert rec["titlePreserveCase"] is True
+
+
+@_requires_cli()
+def test_live_harvard_au_lean_matches_python_core_and_extended() -> None:
+    py = HarvardAuPlugin(backend="python")
+    ln = HarvardAuPlugin(backend="lean")
+
+    cards = (
+        SourceCard(
+            "k1",
+            SourceType.BOOK,
+            authors=(Contributor(family="Karskens", given="Grace"),),
+            published_date=PartialDate(year=1997),
+            title="The Rocks: life in early Sydney",
+            publisher="Melbourne University Press",
+            publisher_place="Carlton",
+        ),
+        SourceCard(
+            "l4",
+            SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Leeder", given="Stephen R"),
+                Contributor(family="Dobson", given="Annette J"),
+                Contributor(family="Gibbers", given="Robert W"),
+                Contributor(family="Patel", given="Nisha K"),
+            ),
+            published_date=PartialDate(year=1996),
+            title="Public health in Australia",
+            container_title="Australian Health Review",
+            volume="19",
+            issue="2",
+            pages="70-85",
+            doi="10.1071/AH960070",
+        ),
+        SourceCard(
+            "sak",
+            SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Alan Keith"),),
+            published_date=PartialDate(year=1979),
+            title="Economic history",
+            publisher="Allen & Unwin",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "sja",
+            SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="John Andrew"),),
+            published_date=PartialDate(year=1979),
+            title="Social policy",
+            publisher="Allen & Unwin",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "abs",
+            SourceType.REPORT,
+            authors=(
+                Contributor(
+                    literal="Australian Bureau of Statistics",
+                    is_organisation=True,
+                    organisation_abbreviation="ABS",
+                ),
+            ),
+            published_date=PartialDate(year=2005),
+            title="Year book Australia 2005",
+            report_number="Cat. no. 1301.0",
+            publisher="ABS",
+            publisher_place="Canberra",
+        ),
+        SourceCard(
+            "bm",
+            SourceType.BOOK,
+            authors=(
+                Contributor(family="Bowden", given="John"),
+                Contributor(family="Marton", given="Ference"),
+            ),
+            published_date=PartialDate(year=1998),
+            title="The university of learning",
+            publisher="Kogan Page",
+            publisher_place="London",
+        ),
+        SourceCard(
+            "ai",
+            SourceType.SOFTWARE,
+            raw_source_type="llm",
+            authors=(Contributor(literal="OpenAI", is_organisation=True),),
+            published_date=PartialDate(year=2025),
+            title="ChatGPT",
+            genre="Large language model",
+            accessed_date=PartialDate(year=2025, month=2, day=27),
+            url="https://chatgpt.com/",
+        ),
+        SourceCard(
+            "film",
+            SourceType.AUDIOVISUAL,
+            raw_source_type="film",
+            published_date=PartialDate(year=1979),
+            title="My Brilliant Career",
+            genre="motion picture",
+            publisher="New South Wales Film Corporation",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "ep",
+            SourceType.AUDIOVISUAL,
+            raw_source_type="tv_episode",
+            title="Episode one",
+            translated_title="First episode",
+            container_title="The series: life in Sydney",
+            published_date=PartialDate(year=2022),
+            publisher="ABC",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "leg",
+            SourceType.LEGISLATION,
+            title="Privacy Act 1988",
+            jurisdiction="AU",
+        ),
+        SourceCard(
+            "case",
+            SourceType.CASE_LAW,
+            title="Mabo v Queensland (No 2)",
+            legal_citation="(1992) 175 CLR 1",
+            published_date=PartialDate(year=1992),
+        ),
+        SourceCard(
+            "conf",
+            SourceType.CONFERENCE_PAPER,
+            authors=(Contributor(family="Taylor", given="Sam"),),
+            published_date=PartialDate(year=2023),
+            conference_date=PartialDate(year=2023, month=11, day=12, end_day=14),
+            title="Grid storage models",
+            conference_name="Australian Energy Symposium",
+            institution="UNSW Sydney",
+            conference_location="Sydney",
+        ),
+    )
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem("k1", Locator("page", "23")),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("l4", Locator("page", "78")),), 1),
+        CitationCluster("c3", "parenthetical", (CitationItem("sak"),), 2),
+        CitationCluster("c4", "narrative", (CitationItem("sak"),), 3),
+        CitationCluster("c5", "parenthetical", (CitationItem("sja"),), 4),
+        CitationCluster("c6", "parenthetical", (CitationItem("abs"),), 5),
+        CitationCluster("c7", "parenthetical", (CitationItem("abs"),), 6),
+        CitationCluster(
+            "c8",
+            "parenthetical",
+            (
+                CitationItem(
+                    "bm",
+                    locator=Locator("page", "35"),
+                    secondary_of=SecondaryRef(
+                        author="Gibbs",
+                        year="1981",
+                        locator=Locator("page", "39"),
+                    ),
+                ),
+            ),
+            7,
+        ),
+        CitationCluster("c9", "parenthetical", (CitationItem("film"),), 8),
+        CitationCluster(
+            "c10", "parenthetical", (CitationItem("leg", Locator("statute_section", "13")),), 9
+        ),
+        CitationCluster("c11", "parenthetical", (CitationItem("case"),), 10),
+        CitationCluster("c12", "parenthetical", (CitationItem("ep"),), 11),
+    )
+
+    p_plan = py.plan_document(cards, clusters)
+    l_plan = ln.plan_document(cards, clusters)
+    assert l_plan.extra["lean_verdict"] == "ready"
+    assert l_plan.bibliography_order == p_plan.bibliography_order
+    assert l_plan.year_suffixes == p_plan.year_suffixes
+    assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
+
+    p_bib = {e.source_id: e for e in py.render_bibliography(p_plan)}
+    l_bib = {e.source_id: e for e in ln.render_bibliography(l_plan)}
+    for sid in p_bib:
+        assert l_bib[sid].text == p_bib[sid].text, sid
+        assert [(r.text, r.italic) for r in l_bib[sid].runs] == [
+            (r.text, r.italic) for r in p_bib[sid].runs
+        ], sid
+
+    for cl in clusters:
+        pr = py.render_cluster(cl, p_plan)
+        lr = ln.render_cluster(cl, l_plan)
+        assert lr.inline_text == pr.inline_text, cl.occurrence_id
+        assert [(r.text, r.italic) for r in lr.inline_runs] == [
+            (r.text, r.italic) for r in pr.inline_runs
+        ], cl.occurrence_id
+
+    unseen = CitationCluster("on_demand", "narrative", (CitationItem("l4"),))
+    assert ln.render_cluster(unseen, l_plan).inline_text == "Leeder et al. (1996)"
+
+    subset = ln.plan_subset(l_plan, ("k1", "bm"))
+    assert [e.source_id for e in ln.render_bibliography(subset)] == ["bm", "k1"]
+    assert subset.group_first_mention == l_plan.group_first_mention
+
+
+@_requires_cli()
+def test_live_harvard_au_missing_fields_and_unsupported_refusal() -> None:
+    ln = HarvardAuPlugin(backend="lean")
+    bk_no_place = SourceCard(
+        "b1",
+        SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2020),
+        title="No place",
+        publisher="Press",
+    )
+    missing_b, _ = check_missing_fields_harvard_au_lean(bk_no_place)
+    assert "publisher_place" in missing_b
+
+    unsupported = SourceCard(
+        "u1",
+        SourceType.OTHER,
+        published_date=PartialDate(year=2024),
+        title="Unsupported",
+        extra={"harvard_au_section": "unsw_unknown_custom"},
+    )
+    u_plan = ln.plan_document((unsupported,))
+    assert u_plan.extra["lean_verdict"] == "refused"
+    assert isinstance(u_plan.extra["lean_diagnostics"], tuple)
+    assert any(d.code == "UNSUPPORTED_SECTION" for d in u_plan.extra["lean_diagnostics"])
+
+
+def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        published_date=PartialDate(year=-500, raw="500 BCE"),
+        title="Ancient note",
+        doi="https://example.org/not-a-doi",
+        url="ftp://example.org/file",
+        retracted=True,
+    )
+    encoded = encode_harvard_au_document_for_lean((card,), ())
+    probe_ids = [
+        cl["id"]
+        for cl in encoded.document["clusters"]
+        if str(cl.get("id", "")).startswith("__probe_")
+    ]
+    assert probe_ids == ["__probe_p_s1", "__probe_n_s1"]
+    for diag in encoded.diagnostics:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in diag.source_id
+            assert ch not in diag.message
+
+    _missing, notes = harvard_au_lean_diagnostics_to_missing_fields(
+        card,
+        encoded.diagnostics,
+        was_bare_offline=True,
+    )
+    assert notes
+    for note in notes:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in note
+
+
+@_requires_cli()
+def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() -> None:
+    py = HarvardAuPlugin(backend="python")
+    ln = HarvardAuPlugin(backend="lean")
+
+    cards = (
+        SourceCard(
+            "ed_ak",
+            SourceType.BOOK,
+            editors=(Contributor(family="Smith", given="Alan Keith"),),
+            published_date=PartialDate(year=2020),
+            title="Edited alpha",
+            publisher="Harbour Press",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "ed_ja",
+            SourceType.BOOK,
+            editors=(Contributor(family="SMITH", given="John Andrew"),),
+            published_date=PartialDate(year=2021),
+            title="Edited beta",
+            publisher="Harbour Press",
+            publisher_place="Sydney",
+        ),
+        SourceCard(
+            "abs",
+            SourceType.REPORT,
+            authors=(
+                Contributor(
+                    literal="Australian Bureau of Statistics",
+                    is_organisation=True,
+                    organisation_abbreviation="ABS",
+                ),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Population report",
+            report_number="Cat. no. 3218.0",
+            publisher="ABS",
+            publisher_place="Canberra",
+        ),
+    )
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem("abs"),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("abs"),), 1),
+        CitationCluster("c3", "parenthetical", (CitationItem("ed_ak"),), 2),
+        CitationCluster("c4", "parenthetical", (CitationItem("ed_ja"),), 3),
+    )
+
+    p_plan = py.plan_document(cards, clusters)
+    l_plan = ln.plan_document(cards, clusters)
+    assert l_plan.author_initial_disambiguation == frozenset({"ed_ak", "ed_ja"})
+    assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
+    assert l_plan.group_first_mention == {"australian bureau of statistics": "c1"}
+    assert l_plan.group_first_mention == p_plan.group_first_mention

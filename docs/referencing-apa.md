@@ -2,7 +2,7 @@
 
 This document records the **APA 7th Edition** rules implemented by `camp_cite.styles.apa7` (`style_id: "apa7"`), based on the *Publication Manual of the American Psychological Association* (7th ed., 2020), the official APA Style Blog (September 9, 2025 *Citing generative AI in APA Style* update), and audited against the official CSL specification (`apa.csl`).
 
-For `apa7`, formatting, disambiguation, and missing-field diagnostics execute solely through the pinned Lean 4 `camp-cite-cli` (`v0.3.2`) kernel (`camp_cite.styles.apa7`), while Python retains Problem 2 raw-text checking, parsing, and `.docx` I/O.
+For `apa7`, formatting, disambiguation, and missing-field diagnostics execute solely through the pinned Lean 4 `camp-cite-cli` (`v0.4.0`) kernel (`camp_cite.styles.apa7`), while Python retains Problem 2 raw-text checking, parsing, and `.docx` I/O.
 
 - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Publication Manual of the American Psychological Association* (7th ed.) rules to the formal Lean specification — a documented review process, not a mathematical proof of an English-language book.
 - **Link 2 (spec to engine):** Lean 4 proofs inside `camp-cite-cli` checking that the compiled formatting and disambiguation engine obeys that formal specification for all bounded structured inputs.
