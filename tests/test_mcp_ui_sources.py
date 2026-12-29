@@ -2557,3 +2557,38 @@ def test_essay_ui_source_set_title_casing_seals_noop_and_missing_cli(
     assert noop_ms.ir_sha256 == after_ms.ir_sha256
     assert store.is_draft_approved_for_compile(after_ms.ir_sha256) is True
     assert len(noop_prov) == len(reapproved_prov)
+
+
+def test_essay_ui_source_set_title_casing_rejects_blank_and_never_echoes_bidi_essay_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.mcp.tool_ui_sources import handle_ui_source_set_title_casing
+
+    setup_workspace(tmp_path / "tc_bidi_ws", monkeypatch, isolate_home=True)
+
+    direct_cases = (
+        {"essay_id": "URB7010-1\u202e", "source_id": "", "title_casing": "sentence"},
+        {"essay_id": "URB7010-1\u202e", "source_id": "S1", "title_casing": ""},
+        {"essay_id": "URB7010-1\x00", "source_id": "", "title_casing": "sentence"},
+        {"essay_id": "../escape", "source_id": "", "title_casing": "sentence"},
+        {"essay_id": "../escape", "source_id": "S1", "title_casing": ""},
+        {"essay_id": "   ", "source_id": "S1", "title_casing": "sentence"},
+    )
+    for bad_args in direct_cases:
+        res = handle_ui_source_set_title_casing(bad_args)
+        assert res.is_error is True, bad_args
+        assert isinstance(res.structured_content, dict)
+        assert res.structured_content["error_code"] == "invalid-input"
+        assert res.structured_content["essay_id"] is None
+        assert "\u202e" not in json.dumps(res.structured_content, ensure_ascii=False)
+
+    for bad_eid in ("   ", "URB7010-1\u202e", "URB7010-1\n"):
+        res = dispatch_writer_tool(
+            "essay_ui_source_set_title_casing",
+            {"essay_id": bad_eid, "source_id": "S1", "title_casing": "sentence"},
+        )
+        assert res.is_error is True, repr(bad_eid)
+        assert isinstance(res.structured_content, dict)
+        assert res.structured_content["error_code"] == "invalid-input"
+        assert res.structured_content["essay_id"] is None
