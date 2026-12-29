@@ -146,13 +146,6 @@ def page_label(value: object) -> str | None:
     return stripped
 
 
-def page_prefix(value: str, *, single: str = "p.", plural: str = "pp.") -> str:
-    """One page takes p.; a range or a list of pages takes pp."""
-    if _PAGE_RANGE.fullmatch(value) or "," in value:
-        return plural
-    return single
-
-
 def _split_simple_range(value: str) -> tuple[str, str | None]:
     if "," in value:
         return (value, None)

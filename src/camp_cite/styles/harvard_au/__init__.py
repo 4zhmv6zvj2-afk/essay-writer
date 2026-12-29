@@ -1,4 +1,4 @@
-"""Australian Harvard (UNSW / Classic Australian) referencing style plugin for Camp Cite."""
+"""Australian Harvard (UNSW / Classic Australian) referencing style plugin backed by ``camp-cite-cli``."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final, Literal
 
+from camp_cite.coerce import normalize_source_type
 from camp_cite.model import (
     CheckCoverage,
     CheckIssue,
@@ -17,14 +18,12 @@ from camp_cite.model import (
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
+    SourceType,
     StyleCapabilities,
     StyleMetadata,
 )
 from camp_cite.styles._parse_common import lead_author_key, normalize_year_token, org_acronym
-from camp_cite.styles._style_common import (
-    build_bibliography_layout,
-    render_bibliography_entries,
-)
+from camp_cite.styles._style_common import build_bibliography_layout
 from camp_cite.styles._style_common import (
     validate_citation_form as validate_citation_form,
 )
@@ -37,24 +36,6 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
-from camp_cite.styles.harvard_au._audit import (
-    check_unsw_in_text_citation,
-    check_unsw_missing_fields,
-    check_unsw_reference_entry,
-    is_unsw_legal_citation_optional,
-    is_unsw_reference_italic_exempt,
-    is_unsw_title_led_without_author,
-    score_unsw_style_detection,
-    split_unsw_reference_author_year,
-    unsw_reference_sort_author_key,
-    unsw_reference_sort_key,
-)
-from camp_cite.styles.harvard_au._format import (
-    CORE_SUPPORTED_SOURCE_TYPES,
-    format_in_text_date,
-    format_reference_styled,
-    is_supported_source_type,
-)
 from camp_cite.styles.harvard_au._lean_bridge import (
     check_missing_fields_harvard_au_lean,
     plan_document_harvard_au_lean,
@@ -66,9 +47,14 @@ from camp_cite.styles.harvard_au._parse import (
 from camp_cite.styles.harvard_au._parse import (
     parse_references as _parse_unsw_references,
 )
-from camp_cite.styles.harvard_au._python_plan import (
-    plan_document_python,
-    render_cluster_python,
+from camp_cite.styles.harvard_au._raw_check import (
+    check_unsw_in_text_citation,
+    check_unsw_reference_entry,
+    is_unsw_reference_italic_exempt,
+    score_unsw_style_detection,
+    split_unsw_reference_author_year,
+    unsw_reference_sort_author_key,
+    unsw_reference_sort_key,
 )
 from camp_cite.styles.harvard_au._style import load_style
 from camp_cite.styles.harvard_ctr._lean_decode import (
@@ -84,26 +70,23 @@ __all__ = [
     "validate_citation_form",
 ]
 
+CORE_SUPPORTED_SOURCE_TYPES: frozenset[SourceType] = frozenset(SourceType)
+
 _UNPAREN_NO_DATE_SLOT_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?P<author>[^'\u2018]{2,180}?)\s++(?P<year>no\s++date(?:\s++[a-z])?),\s++(?P<after>.+)$",
     re.IGNORECASE,
 )
 
 
-class HarvardAuPlugin(BaseStylePlugin):
-    """Two-pass Australian Harvard (UNSW / Classic Australian) referencing plugin."""
+def is_supported_source_type(raw_type: SourceType | str) -> bool:
+    """True when UNSW Harvard ships a template for ``raw_type`` (all 17 canonical types)."""
+    return normalize_source_type(raw_type) in CORE_SUPPORTED_SOURCE_TYPES
 
-    def __init__(
-        self,
-        style: Mapping[str, Any] | None = None,
-        *,
-        backend: Literal["python", "lean"] = "lean",
-    ) -> None:
-        if backend not in ("python", "lean"):
-            raise ValueError(
-                f"Unsupported HarvardAuPlugin backend {backend!r}; expected 'python' or 'lean'."
-            )
-        self._backend: Literal["python", "lean"] = backend
+
+class HarvardAuPlugin(BaseStylePlugin):
+    """Lean-backed Australian Harvard (UNSW / Classic Australian) referencing plugin."""
+
+    def __init__(self, style: Mapping[str, Any] | None = None) -> None:
         self._style: dict[str, Any] = dict(style) if style is not None else load_style()
         default_heading, layout = build_bibliography_layout(
             self._style,
@@ -155,11 +138,7 @@ class HarvardAuPlugin(BaseStylePlugin):
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
     ) -> DocumentCitationPlan:
-        if self._backend == "lean":
-            return plan_document_harvard_au_lean(cards, clusters, style_id=self._metadata.style_id)
-        return plan_document_python(
-            cards, clusters, style_id=self._metadata.style_id, style=self._style
-        )
+        return plan_document_harvard_au_lean(cards, clusters, style_id=self._metadata.style_id)
 
     def plan_subset(
         self,
@@ -176,28 +155,13 @@ class HarvardAuPlugin(BaseStylePlugin):
         cluster: CitationCluster,
         plan: DocumentCitationPlan,
     ) -> RenderedCitation:
-        if self._backend == "lean":
-            return render_cluster_harvard_au_lean(cluster, plan)
-        return render_cluster_python(cluster, plan, style=self._style)
+        return render_cluster_harvard_au_lean(cluster, plan)
 
     def render_bibliography(
         self,
         plan: DocumentCitationPlan,
     ) -> tuple[ReferenceEntry, ...]:
-        if self._backend == "lean":
-            return render_lean_bibliography(plan)
-        return render_bibliography_entries(
-            plan,
-            style=self._style,
-            format_reference_styled_fn=format_reference_styled,
-            format_in_text_date_fn=format_in_text_date,
-        )
-
-    def _is_title_led_without_author(self, card: SourceCard) -> bool:
-        return is_unsw_title_led_without_author(card)
-
-    def _is_legal_citation_optional(self, card: SourceCard) -> bool:
-        return is_unsw_legal_citation_optional(card)
+        return render_lean_bibliography(plan)
 
     def check_missing_fields(
         self,
@@ -206,18 +170,11 @@ class HarvardAuPlugin(BaseStylePlugin):
         was_bare_offline: bool = False,
         ignore_explicit_no_date: bool = False,
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        if self._backend == "lean":
-            return check_missing_fields_harvard_au_lean(
-                card,
-                was_bare_offline=was_bare_offline,
-                ignore_explicit_no_date=ignore_explicit_no_date,
-            )
-        missing, notes = super().check_missing_fields(
+        return check_missing_fields_harvard_au_lean(
             card,
             was_bare_offline=was_bare_offline,
             ignore_explicit_no_date=ignore_explicit_no_date,
         )
-        return check_unsw_missing_fields(card, missing, notes)
 
     def split_reference_author_year(self, raw: str) -> ReferenceAuthorYearSplit | None:
         unsw_split = split_unsw_reference_author_year(raw)

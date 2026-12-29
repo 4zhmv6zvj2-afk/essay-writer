@@ -12,6 +12,7 @@ from camp_cite.model import (
     CitationCluster,
     CitationItem,
     Contributor,
+    DocumentCitationPlan,
     FieldProvenance,
     Locator,
     PartialDate,
@@ -82,16 +83,11 @@ def _requires_cli() -> pytest.MarkDecorator:
     )
 
 
-def test_harvard_au_plugin_backend_default_and_validation() -> None:
-    default_plugin = HarvardAuPlugin()
-    assert default_plugin.metadata.style_id == "harvard_au"
-    assert default_plugin._backend == "lean"
-    python_plugin = HarvardAuPlugin(backend="python")
-    assert python_plugin._backend == "python"
-    lean_plugin = HarvardAuPlugin(backend="lean")
-    assert lean_plugin._backend == "lean"
-    with pytest.raises(ValueError, match="Unsupported HarvardAuPlugin backend"):
-        HarvardAuPlugin(backend="unknown")  # type: ignore[arg-type]
+def test_harvard_au_plugin_rejects_backend_switch() -> None:
+    plugin = HarvardAuPlugin()
+    assert plugin.metadata.style_id == "harvard_au"
+    with pytest.raises(TypeError):
+        HarvardAuPlugin(backend="python")  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize(
@@ -422,12 +418,13 @@ def test_decode_and_diagnostics_mapping_and_refused_verdict() -> None:
     assert "volume" in missing_j
 
     with pytest.raises(LeanKernelUnavailableError, match="non-Lean"):
-        python_plan = HarvardAuPlugin(backend="python").plan_document(
-            (SourceCard("k1", SourceType.BOOK, title="T", published_date=PartialDate(year=2020)),)
+        non_lean_card = SourceCard(
+            "k1", SourceType.BOOK, title="T", published_date=PartialDate(year=2020)
         )
+        non_lean_plan = DocumentCitationPlan(style_id="harvard_au", cards={"k1": non_lean_card})
         render_cluster_harvard_au_lean(
             CitationCluster("c", "parenthetical", (CitationItem("k1"),)),
-            python_plan,
+            non_lean_plan,
         )
 
 
@@ -447,9 +444,8 @@ def test_harvard_au_parsed_reference_provenance_preserved() -> None:
 
 
 @_requires_cli()
-def test_live_harvard_au_lean_matches_python_core_and_extended() -> None:
-    py = HarvardAuPlugin(backend="python")
-    ln = HarvardAuPlugin(backend="lean")
+def test_live_harvard_au_lean_core_and_extended() -> None:
+    ln = HarvardAuPlugin()
 
     cards = (
         SourceCard(
@@ -613,28 +609,139 @@ def test_live_harvard_au_lean_matches_python_core_and_extended() -> None:
         CitationCluster("c12", "parenthetical", (CitationItem("ep"),), 11),
     )
 
-    p_plan = py.plan_document(cards, clusters)
     l_plan = ln.plan_document(cards, clusters)
     assert l_plan.extra["lean_verdict"] == "ready"
-    assert l_plan.bibliography_order == p_plan.bibliography_order
-    assert l_plan.year_suffixes == p_plan.year_suffixes
-    assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
+    assert l_plan.bibliography_order == (
+        "abs",
+        "bm",
+        "ep",
+        "k1",
+        "l4",
+        "case",
+        "film",
+        "leg",
+        "sak",
+        "sja",
+    )
+    assert l_plan.year_suffixes == {}
+    assert l_plan.author_initial_disambiguation == frozenset({"sak", "sja"})
 
-    p_bib = {e.source_id: e for e in py.render_bibliography(p_plan)}
+    expected_bib: dict[str, tuple[str, list[tuple[str, bool]]]] = {
+        "abs": (
+            "Australian Bureau of Statistics 2005, Year book Australia 2005, Cat. no. 1301.0, ABS, Canberra.",
+            [
+                ("Australian Bureau of Statistics 2005, ", False),
+                ("Year book Australia 2005", True),
+                (", Cat. no. 1301.0, ABS, Canberra.", False),
+            ],
+        ),
+        "bm": (
+            "Bowden, J & Marton, F 1998, The university of learning, Kogan Page, London.",
+            [
+                ("Bowden, J & Marton, F 1998, ", False),
+                ("The university of learning", True),
+                (", Kogan Page, London.", False),
+            ],
+        ),
+        "ep": (
+            "'Episode one' [First episode] 2022, The series: life in Sydney, television program, ABC, Sydney.",
+            [
+                ("'Episode one' [First episode] 2022, ", False),
+                ("The series: life in Sydney", True),
+                (", television program, ABC, Sydney.", False),
+            ],
+        ),
+        "k1": (
+            "Karskens, G 1997, The Rocks: life in early Sydney, Melbourne University Press, Carlton.",
+            [
+                ("Karskens, G 1997, ", False),
+                ("The Rocks: life in early Sydney", True),
+                (", Melbourne University Press, Carlton.", False),
+            ],
+        ),
+        "l4": (
+            "Leeder, SR, Dobson, AJ, Gibbers, RW & Patel, NK 1996, 'Public health in Australia', Australian Health Review, vol. 19, no. 2, pp. 70-85, DOI:10.1071/AH960070.",
+            [
+                (
+                    "Leeder, SR, Dobson, AJ, Gibbers, RW & Patel, NK 1996, 'Public health in Australia', ",
+                    False,
+                ),
+                ("Australian Health Review", True),
+                (", vol. 19, no. 2, pp. 70-85, DOI:10.1071/AH960070.", False),
+            ],
+        ),
+        "case": (
+            "Mabo v Queensland (No 2) (1992) 175 CLR 1.",
+            [("Mabo v Queensland (No 2)", True), (" (1992) 175 CLR 1.", False)],
+        ),
+        "film": (
+            "My Brilliant Career, 1979, motion picture, New South Wales Film Corporation, Sydney.",
+            [
+                ("My Brilliant Career", True),
+                (", 1979, motion picture, New South Wales Film Corporation, Sydney.", False),
+            ],
+        ),
+        "leg": (
+            "Privacy Act 1988 (Cth).",
+            [("Privacy Act 1988", True), (" (Cth).", False)],
+        ),
+        "sak": (
+            "Smith, AK 1979, Economic history, Allen & Unwin, Sydney.",
+            [
+                ("Smith, AK 1979, ", False),
+                ("Economic history", True),
+                (", Allen & Unwin, Sydney.", False),
+            ],
+        ),
+        "sja": (
+            "Smith, JA 1979, Social policy, Allen & Unwin, Sydney.",
+            [
+                ("Smith, JA 1979, ", False),
+                ("Social policy", True),
+                (", Allen & Unwin, Sydney.", False),
+            ],
+        ),
+    }
     l_bib = {e.source_id: e for e in ln.render_bibliography(l_plan)}
-    for sid in p_bib:
-        assert l_bib[sid].text == p_bib[sid].text, sid
-        assert [(r.text, r.italic) for r in l_bib[sid].runs] == [
-            (r.text, r.italic) for r in p_bib[sid].runs
-        ], sid
+    assert set(l_bib) == set(expected_bib)
+    for sid, (exp_text, exp_runs) in expected_bib.items():
+        assert l_bib[sid].text == exp_text, sid
+        assert [(r.text, r.italic) for r in l_bib[sid].runs] == exp_runs, sid
 
+    expected_inlines: dict[str, tuple[str, list[tuple[str, bool]]]] = {
+        "c1": ("(Karskens 1997, p. 23)", [("(Karskens 1997, p. 23)", False)]),
+        "c2": ("(Leeder et al. 1996, p. 78)", [("(Leeder et al. 1996, p. 78)", False)]),
+        "c3": ("(Smith, A K 1979)", [("(Smith, A K 1979)", False)]),
+        "c4": ("A K Smith (1979)", [("A K Smith (1979)", False)]),
+        "c5": ("(Smith, J A 1979)", [("(Smith, J A 1979)", False)]),
+        "c6": (
+            "(Australian Bureau of Statistics 2005)",
+            [("(Australian Bureau of Statistics 2005)", False)],
+        ),
+        "c7": ("(ABS 2005)", [("(ABS 2005)", False)]),
+        "c8": (
+            "(Gibbs 1981, p. 39, cited in Bowden & Marton 1998, p. 35)",
+            [("(Gibbs 1981, p. 39, cited in Bowden & Marton 1998, p. 35)", False)],
+        ),
+        "c9": (
+            "(My Brilliant Career, 1979)",
+            [("(", False), ("My Brilliant Career", True), (", 1979)", False)],
+        ),
+        "c10": (
+            "(Privacy Act 1988 (Cth), s. 13)",
+            [("(", False), ("Privacy Act 1988", True), (" (Cth), s. 13)", False)],
+        ),
+        "c11": (
+            "(Mabo v Queensland (No 2) 1992)",
+            [("(", False), ("Mabo v Queensland (No 2)", True), (" 1992)", False)],
+        ),
+        "c12": ("('Episode one' 2022)", [("('Episode one' 2022)", False)]),
+    }
     for cl in clusters:
-        pr = py.render_cluster(cl, p_plan)
         lr = ln.render_cluster(cl, l_plan)
-        assert lr.inline_text == pr.inline_text, cl.occurrence_id
-        assert [(r.text, r.italic) for r in lr.inline_runs] == [
-            (r.text, r.italic) for r in pr.inline_runs
-        ], cl.occurrence_id
+        exp_text, exp_runs = expected_inlines[cl.occurrence_id]
+        assert lr.inline_text == exp_text, cl.occurrence_id
+        assert [(r.text, r.italic) for r in lr.inline_runs] == exp_runs, cl.occurrence_id
 
     unseen = CitationCluster("on_demand", "narrative", (CitationItem("l4"),))
     assert ln.render_cluster(unseen, l_plan).inline_text == "Leeder et al. (1996)"
@@ -646,7 +753,7 @@ def test_live_harvard_au_lean_matches_python_core_and_extended() -> None:
 
 @_requires_cli()
 def test_live_harvard_au_missing_fields_and_unsupported_refusal() -> None:
-    ln = HarvardAuPlugin(backend="lean")
+    ln = HarvardAuPlugin()
     bk_no_place = SourceCard(
         "b1",
         SourceType.BOOK,
@@ -721,8 +828,7 @@ def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
 
 @_requires_cli()
 def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() -> None:
-    py = HarvardAuPlugin(backend="python")
-    ln = HarvardAuPlugin(backend="lean")
+    ln = HarvardAuPlugin()
 
     cards = (
         SourceCard(
@@ -767,12 +873,9 @@ def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() 
         CitationCluster("c4", "parenthetical", (CitationItem("ed_ja"),), 3),
     )
 
-    p_plan = py.plan_document(cards, clusters)
     l_plan = ln.plan_document(cards, clusters)
     assert l_plan.author_initial_disambiguation == frozenset({"ed_ak", "ed_ja"})
-    assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
     assert l_plan.group_first_mention == {"australian bureau of statistics": "c1"}
-    assert l_plan.group_first_mention == p_plan.group_first_mention
 
 
 @_requires_cli()

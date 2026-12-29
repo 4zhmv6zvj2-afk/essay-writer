@@ -31,7 +31,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/names.py": 907,
     "src/camp_cite/styles/_parse_common.py": 1499,
     "src/camp_cite/styles/base.py": 554,
-    "src/camp_cite/styles/harvard_au/_extended.py": 636,
     "src/camp_cite/styles/harvard_au/_parse.py": 854,
     "src/camp_cite/styles/harvard_ctr/_parse.py": 523,
     "src/decision_model/cache.py": 824,

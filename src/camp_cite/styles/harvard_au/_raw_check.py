@@ -1,4 +1,4 @@
-"""Self-contained Australian Harvard (UNSW) audit, sorting, missing-field, and style-detection rules."""
+"""Problem 2 raw-text checking, sorting, and style-detection rules for Australian Harvard (UNSW)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,7 @@ import re
 from typing import Any, Final
 
 from camp_cite._legal_detect import is_statute_chapter_ref
-from camp_cite.coerce import normalize_source_type
-from camp_cite.model import CheckIssue, SourceCard, SourceType
+from camp_cite.model import CheckIssue
 from camp_cite.names import fold_sort_text
 from camp_cite.styles._audit_common import (
     ACCESSED_RE,
@@ -21,11 +20,14 @@ from camp_cite.styles._audit_common import (
     issue,
     parse_sort_author_slot,
 )
+from camp_cite.styles._author_common import extract_initial_tokens, strip_leading_article
 from camp_cite.styles._parse_common import (
     looks_like_legal_reference_line,
     strip_sort_prefix,
 )
+from camp_cite.styles._shared_helpers import clean_str
 from camp_cite.styles.base import (
+    DetectionReferenceLine,
     ExtractedCitationInfo,
     InTextCheckContext,
     ParsedReferenceInfo,
@@ -33,13 +35,18 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
-from camp_cite.styles.harvard_au._authors import (
-    format_initials_stacked,
-    is_unsw_title_led_av,
-    strip_leading_article,
-)
-from camp_cite.styles.harvard_au._extended import _resolve_au_jurisdiction_label
 from camp_cite.styles.harvard_au._parse import split_unsw_author_year
+
+__all__ = [
+    "check_unsw_in_text_citation",
+    "check_unsw_reference_entry",
+    "format_initials_stacked",
+    "is_unsw_reference_italic_exempt",
+    "score_unsw_style_detection",
+    "split_unsw_reference_author_year",
+    "unsw_reference_sort_author_key",
+    "unsw_reference_sort_key",
+]
 
 _UNSW_AI_RETRIEVED_END_RE: Final[re.Pattern[str]] = re.compile(
     r"\bRetrieved\s++[^.\n]{1,40},\s*+from\s++https?://[^\s<>\"']{4,300}$",
@@ -101,78 +108,11 @@ _CTR_VOL_ISSUE_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def is_unsw_title_led_without_author(card: SourceCard) -> bool:
-    """True when UNSW Harvard treats an audiovisual card as title-led without authors."""
-    return normalize_source_type(
-        card.source_type
-    ) == SourceType.AUDIOVISUAL and is_unsw_title_led_av(card)
-
-
-def is_unsw_legal_citation_optional(card: SourceCard) -> bool:
-    """True when an Australian statute card already has title + Australian jurisdiction."""
-    return (
-        normalize_source_type(card.source_type) == SourceType.LEGISLATION
-        and bool(card.title.strip())
-        and _resolve_au_jurisdiction_label(card.jurisdiction)[1]
+def format_initials_stacked(given: str) -> str:
+    """Format personal given names into UNSW undotted stacked initials (e.g. ``G``, ``SR``, ``J-P``)."""
+    return "".join(
+        extract_initial_tokens(given, dotted=False, expand_stacked=True, clean_fn=clean_str)
     )
-
-
-def _insert_before_publisher(
-    m_list: list[str],
-    c_list: list[str],
-    *,
-    label: str,
-    note: str,
-) -> None:
-    if "publisher" in m_list:
-        m_list.insert(m_list.index("publisher"), "publisher_place")
-    else:
-        m_list.append("publisher_place")
-    pub_note = f"{label}: Missing publisher name."
-    if pub_note in c_list:
-        c_list.insert(c_list.index(pub_note), note)
-    else:
-        c_list.append(note)
-
-
-def check_unsw_missing_fields(
-    card: SourceCard,
-    missing: tuple[str, ...],
-    checklist: tuple[str, ...],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Add UNSW Harvard required-field checks (publisher place for books/chapters & accessed date for URLs)."""
-    m_list = list(missing)
-    c_list = list(checklist)
-    label = card.source_id
-    stype = normalize_source_type(card.source_type)
-
-    if stype == SourceType.BOOK and not card.publisher_place.strip():
-        _insert_before_publisher(
-            m_list,
-            c_list,
-            label=label,
-            note=f"{label}: Missing city/place of publication (required for books in Harvard (Australian / UNSW)).",
-        )
-    elif stype == SourceType.BOOK_CHAPTER and not card.publisher_place.strip():
-        _insert_before_publisher(
-            m_list,
-            c_list,
-            label=label,
-            note=f"{label}: Missing city/place of publication (required in Harvard (Australian / UNSW)).",
-        )
-
-    if (
-        card.url.strip()
-        and not card.doi.strip()
-        and card.accessed_date is None
-        and "accessed_date" not in m_list
-    ):
-        m_list.append("accessed_date")
-        c_list.append(
-            f"{label}: Missing accessed date for online source (Harvard (Australian / UNSW) includes ', accessed Day Month Year, <URL>.')."
-        )
-
-    return tuple(m_list), tuple(c_list)
 
 
 def split_unsw_reference_author_year(raw: str) -> ReferenceAuthorYearSplit | None:
@@ -376,6 +316,32 @@ def check_unsw_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ..
     return tuple(issues)
 
 
+def _has_unsw_strong_marker(raw: str) -> bool:
+    return (
+        _UNSW_ACCESSED_RE.search(raw) is not None
+        or _UNSW_ANGLE_URL_RE.search(raw) is not None
+        or _UNSW_VOL_NO_RE.search(raw) is not None
+        or (AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
+    )
+
+
+def _classify_unsw_ref_line(line: DetectionReferenceLine) -> tuple[bool, bool]:
+    raw = line.raw
+    if not raw:
+        return False, False
+    is_au_case_ref = _AU_LEGAL_CASE_REF_RE.search(raw) is not None
+    is_au_statute_ref = _AU_LEGAL_STATUTE_REF_RE.search(raw) is not None
+    has_unsw_unparen = (
+        not line.is_legal_reporter
+        and not is_statute_chapter_ref(raw)
+        and not line.has_paren_date
+        and split_unsw_author_year(raw) is not None
+    )
+    strong = has_unsw_unparen or (not line.has_paren_date and _has_unsw_strong_marker(raw))
+    soft = has_unsw_unparen or is_au_case_ref or is_au_statute_ref
+    return strong, soft
+
+
 def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetectionScore:
     """Score Australian Harvard (UNSW) compatibility and evidence across body and references."""
     cit_au_legal = (
@@ -398,29 +364,9 @@ def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetection
     ref_strong = 0
     ref_soft = 0
     for line in signals.parsed_ref_lines:
-        raw = line.raw
-        if not raw:
-            continue
-        is_au_case_ref = _AU_LEGAL_CASE_REF_RE.search(raw) is not None
-        is_au_statute_ref = _AU_LEGAL_STATUTE_REF_RE.search(raw) is not None
-        has_unsw_unparen = (
-            not line.is_legal_reporter
-            and not is_statute_chapter_ref(raw)
-            and not line.has_paren_date
-            and split_unsw_author_year(raw) is not None
-        )
-        if has_unsw_unparen or (
-            not line.has_paren_date
-            and (
-                _UNSW_ACCESSED_RE.search(raw) is not None
-                or _UNSW_ANGLE_URL_RE.search(raw) is not None
-                or _UNSW_VOL_NO_RE.search(raw) is not None
-                or (AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
-            )
-        ):
-            ref_strong += 1
-        if has_unsw_unparen or is_au_case_ref or is_au_statute_ref:
-            ref_soft += 1
+        is_strong, is_soft = _classify_unsw_ref_line(line)
+        ref_strong += int(is_strong)
+        ref_soft += int(is_soft)
 
     return StyleDetectionScore(
         body_compatible=body_compatible,

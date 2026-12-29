@@ -1398,9 +1398,11 @@ def test_unsw_roman_only_conference_paper_and_dateless_social_media_exempt(
 
 
 def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
+    import pytest
+
     from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
     from camp_cite.styles._parse_common import parse_natural_editors
-    from camp_cite.styles.harvard_au._common import RunBuilder, append_unsw_online_tail
+    from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
 
     # 1. Translator clause bounded & parse_natural_editors capped at MAX_CONTRIBUTOR_COUNT
     many_eds = ", ".join(f"A Person{i}" for i in range(MAX_CONTRIBUTOR_COUNT + 50))
@@ -1432,17 +1434,14 @@ def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
         for ch in ("\u202e", "\x07", "\u200f"):
             assert ch not in issue.message, issue.message
 
-    # 3. Literal < / > in URL percent-encoded before wrapping in <URL>
-    b = RunBuilder()
     card_angle_url = SourceCard(
         source_id="u1",
         source_type=SourceType.WEBPAGE,
         url="https://example.org/q?a=1<2>3",
         accessed_date=PartialDate(year=2024, month=5, day=1),
     )
-    append_unsw_online_tail(b, card_angle_url)
-    assert "<https://example.org/q?a=1%3C2%3E3>" in b.text
-    assert b.text.count("<") == 1 and b.text.count(">") == 1
+    with pytest.raises(LeanKernelUnavailableError, match="INVALID_URL"):
+        generate((card_angle_url,), style_id="harvard_au")
 
 
 # ---------------------------------------------------------------------------
@@ -1704,9 +1703,10 @@ def test_engine_audit_fixes_and_negative_context_guards(tmp_path: Path) -> None:
 
 def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
     from camp_cite.registry import resolve_style_alias
-    from camp_cite.styles.harvard_au._authors import is_unsw_title_led_av
-    from camp_cite.styles.harvard_au._common import RunBuilder, format_container_title
-    from camp_cite.styles.harvard_au._extended import is_unsw_film
+    from camp_cite.styles.harvard_au._lean_sections import (
+        is_harvard_au_film,
+        is_harvard_au_title_led_av,
+    )
 
     assert resolve_style_alias("Harvard (Australian/UNSW)") == "harvard_au"
 
@@ -1723,10 +1723,11 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
         publisher_place="Sydney",
     )
     gen_ep = generate((ep,), style_id="harvard_au")
-    assert "'Episode one' [First episode] 2022," in gen_ep.entries[0].text
+    assert (
+        "'Episode one' [First episode] 2022, The series: life in Sydney," in gen_ep.entries[0].text
+    )
     assert gen_ep.citations[0].parenthetical == "('Episode one' 2022)"
     assert not any(r.italic for r in gen_ep.citations[0].parenthetical_runs)
-    assert format_container_title(ep, target_casing="sentence") == "The series: life in Sydney"
 
     # Authorless AI + bracket stripping on genre
     ai_anon = SourceCard(
@@ -1755,8 +1756,10 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
         genre="microfilm",
         published_date=PartialDate(year=1990),
     )
-    assert is_unsw_film(doc_card) is True and is_unsw_title_led_av(doc_card) is True
-    assert is_unsw_film(micro_card) is False and is_unsw_title_led_av(micro_card) is False
+    assert is_harvard_au_film(doc_card) is True and is_harvard_au_title_led_av(doc_card) is True
+    assert (
+        is_harvard_au_film(micro_card) is False and is_harvard_au_title_led_av(micro_card) is False
+    )
 
     # Authored BOOK editors + volume; BOOK_CHAPTER translators + volume + blank editor guard
     bk = SourceCard(
@@ -1789,12 +1792,6 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
     assert "vol. 2, ed. B Jones," in by_id["b1"]
     assert "in Anthology: early writings, vol. 3, trans. D Brown," in by_id["c1"]
     assert "in  (ed.)" not in by_id["c1"]
-
-    # RunBuilder.ensure_period strips trailing comma + yearless conference_date keeps published year
-    rb = RunBuilder()
-    rb.append("Smith, A 2020,")
-    rb.ensure_period()
-    assert rb.text == "Smith, A 2020."
 
     conf_yearless = SourceCard(
         source_id="cf1",

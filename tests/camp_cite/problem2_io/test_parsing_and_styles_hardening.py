@@ -1286,7 +1286,7 @@ def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pag
     assert "p. 42" in generate([single], style_id="harvard_au").entries[0].text
 
     # 3-letter VCC ALL-CAPS given names (ASH, ART) reduce to single initial in harvard_au
-    from camp_cite.styles.harvard_au._authors import format_initials_stacked
+    from camp_cite.styles.harvard_au._raw_check import format_initials_stacked
 
     for given_caps, expected in (("ASH", "A"), ("ART", "A"), ("JA", "JA"), ("SRK", "SRK")):
         assert format_initials_stacked(given_caps) == expected
