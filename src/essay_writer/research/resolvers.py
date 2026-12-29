@@ -10,6 +10,21 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from essay_writer.research import registry_parse, safe_url
+from essay_writer.research.doi_lookup import (
+    DOI_LOOKUP_TIMEOUT as DOI_LOOKUP_TIMEOUT,
+)
+from essay_writer.research.doi_lookup import (
+    FIXTURE_SAMPLE as FIXTURE_SAMPLE,
+)
+from essay_writer.research.doi_lookup import (
+    crossref_doi_lookup as crossref_doi_lookup,
+)
+from essay_writer.research.doi_lookup import (
+    doi_org_lookup as doi_org_lookup,
+)
+from essay_writer.research.doi_lookup import (
+    lookup_url_secrets as _lookup_url_secrets,
+)
 from essay_writer.research.oa_links import extract_unpaywall_oa_urls
 from essay_writer.research.openalex_parse import record_from_openalex_work, valid_lookup_url
 from essay_writer.research.registry_check import (
@@ -70,16 +85,6 @@ ResolverCall = dict[str, str]
 EnrichResult = tuple[list[dict[str, Any]], list[ResolverCall], dict[str, Any]]
 
 FIXTURE_TITLE = "Maritime chokepoints and energy security"
-FIXTURE_SAMPLE: LookupRecord = {
-    "doi": "10.5555/fixture-chokepoint",
-    "container": "Journal of Transport Geography",
-    "volume": "42",
-    "issue": "3",
-    "pages": "101-112",
-    "publisher": "Elsevier",
-    "place": "London",
-    "url": "https://doi.org/10.5555/fixture-chokepoint",
-}
 OPPOSING_MARKERS = (
     "opposing view",
     "counterargument",
@@ -188,18 +193,6 @@ def _crossref_items(payload: object) -> list[Any]:
     return raw_items if isinstance(raw_items, list) else []
 
 
-def crossref_doi_lookup(doi: str) -> LookupRecord | None:
-    """Direct Crossref /works/{doi} lookup for metadata and Retraction Watch updates."""
-    if safe_url.resolver_mode() != "live" or not (cleaned := valid_doi(doi)):
-        return None
-    url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned, safe='')}"
-    if email := unpaywall_email():
-        url += "?" + urllib.parse.urlencode({"mailto": email})
-    payload = _lookup_json(url)
-    message = payload.get("message") if isinstance(payload, Mapping) else None
-    return _record_from_crossref_message(message) if isinstance(message, dict) else None
-
-
 def crossref_lookup(
     query: str,
     *,
@@ -267,10 +260,6 @@ def fixture_crossref_fetch(query: str) -> dict[str, object]:
     }
 
 
-def _lookup_url_secrets(email: str = "") -> tuple[str, ...]:
-    return tuple(s for s in (email.strip(), unpaywall_email() or "", openalex_api_key() or "") if s)
-
-
 def openalex_lookup(
     query: str,
     *,
@@ -309,29 +298,6 @@ def openalex_lookup(
             if not _has_author_surname(displays, wanted_author):
                 continue
         return record_from_openalex_work(work, extra_secrets=_lookup_url_secrets())
-    return None
-
-
-def doi_org_lookup(doi: str) -> LookupRecord | None:
-    if not (cleaned := valid_doi(doi)):
-        return None
-    mode = safe_url.resolver_mode()
-    if mode == "fixture":
-        return dict(FIXTURE_SAMPLE) if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]) else None
-    if mode != "live":
-        return None
-    payload = _lookup_json(f"https://doi.org/api/handles/{urllib.parse.quote(cleaned)}")
-    values = payload.get("values") if isinstance(payload, Mapping) else None
-    if not isinstance(values, list):
-        return None
-    secrets = _lookup_url_secrets()
-    for item in values:
-        if isinstance(item, dict) and item.get("type") == "URL":
-            data = item.get("data", {})
-            if isinstance(data, dict) and (
-                target := valid_lookup_url(data.get("value"), extra_secrets=secrets)
-            ):
-                return {"doi": cleaned, "url": target}
     return None
 
 

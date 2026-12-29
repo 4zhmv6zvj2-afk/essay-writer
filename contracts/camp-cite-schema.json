@@ -32,6 +32,7 @@
     "descriptors": { "kind": "list" },
     "year": { "kind": "text" },
     "title": { "kind": "text" },
+    "title_casing": { "kind": "text" },
     "translated_title": { "kind": "text" },
     "container_title": { "kind": "text" },
     "collection_title": { "kind": "text" },
@@ -79,7 +80,8 @@
       "url",
       "article_number",
       "translated_title",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "book": [
       "authors",
@@ -96,7 +98,8 @@
       "translated_title",
       "original_language",
       "reprint_note",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "book_chapter": [
       "authors",
@@ -112,7 +115,8 @@
       "url",
       "translated_title",
       "original_language",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "report": [
       "authors",
@@ -124,7 +128,8 @@
       "url",
       "accessed_date",
       "collection_title",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "thesis": [
       "authors",
@@ -133,7 +138,8 @@
       "genre",
       "institution",
       "archive",
-      "url"
+      "url",
+      "title_casing"
     ],
     "webpage": [
       "authors",
@@ -142,7 +148,8 @@
       "container_title",
       "url",
       "accessed_date",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "news_article": [
       "authors",
@@ -152,7 +159,8 @@
       "pages",
       "url",
       "accessed_date",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "preprint": [
       "authors",
@@ -161,7 +169,8 @@
       "archive",
       "archive_id",
       "doi",
-      "url"
+      "url",
+      "title_casing"
     ],
     "conference_paper": [
       "authors",
@@ -174,7 +183,8 @@
       "doi",
       "url",
       "conference_date",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "dataset": [
       "authors",
@@ -186,7 +196,8 @@
       "doi",
       "url",
       "collection_title",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "software": [
       "authors",
@@ -199,7 +210,8 @@
       "recipient",
       "description",
       "in_text_only",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "social_media": [
       "authors",
@@ -210,7 +222,8 @@
       "descriptors",
       "url",
       "accessed_date",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "legislation": [
       "title",
@@ -220,7 +233,8 @@
       "url",
       "accessed_date",
       "translated_title",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "case_law": [
       "title",
@@ -230,7 +244,8 @@
       "legal_citation",
       "url",
       "translated_title",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "standard": [
       "authors",
@@ -239,7 +254,8 @@
       "report_number",
       "institution",
       "publisher",
-      "url"
+      "url",
+      "title_casing"
     ],
     "audiovisual": [
       "authors",
@@ -253,7 +269,8 @@
       "translated_title",
       "medium",
       "description",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ],
     "other": [
       "authors",
@@ -271,7 +288,8 @@
       "recipient",
       "description",
       "in_text_only",
-      "ctr_section"
+      "ctr_section",
+      "title_casing"
     ]
   }
 }

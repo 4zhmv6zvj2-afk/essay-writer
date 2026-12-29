@@ -19,8 +19,9 @@ from camp_cite import (
     SourceCard,
     TextDraftInput,
 )
-from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
+from essay_writer.citations.pdf_cite_extract import extract_pdf_citation_preview
 from essay_writer.mcp.action_helpers import dispatch_tool_action
+from essay_writer.mcp.camp_cite_resolver import record_to_resolved_card, resolve_doi_card
 from essay_writer.mcp.camp_cite_serialize import (
     serialize_check_report,
     serialize_convert_report,
@@ -75,17 +76,12 @@ class _EssayWriterMetadataResolver:
         cleaned = doi.strip()
         if not cleaned or safe_url.resolver_mode() not in {"live", "fixture"}:
             return None
-        if not self._consume_budget():
-            return None
-        record = resolvers.crossref_doi_lookup(cleaned)
-        source_tag = FieldProvenance.CROSSREF
-        if record is None:
-            if not self._consume_budget():
-                return None
-            record = resolvers.doi_org_lookup(cleaned)
-        if not isinstance(record, Mapping) or not record:
-            return None
-        return _record_to_resolved_card(record, source_tag)
+        return resolve_doi_card(
+            cleaned,
+            consume_budget=self._consume_budget,
+            crossref_lookup=resolvers.crossref_doi_lookup,
+            doi_org_lookup=resolvers.doi_org_lookup,
+        )
 
     def resolve_query(
         self,
@@ -117,55 +113,7 @@ class _EssayWriterMetadataResolver:
             source_tag = FieldProvenance.OPENALEX
         if not isinstance(record, Mapping) or not record:
             return ()
-        return (_record_to_resolved_card(record, source_tag),)
-
-
-def _record_to_resolved_card(record: Mapping[str, Any], prov_tag: FieldProvenance) -> SourceCard:
-    card = source_mapping_to_card(record, source_id="resolved")
-    has_date = any(
-        isinstance(record.get(k), (str, int))
-        and not isinstance(record.get(k), bool)
-        and str(record.get(k)).strip()
-        for k in ("published_date", "year", "date")
-    )
-    if not has_date:
-        card = replace(card, published_date=None)
-    return _tag_resolved_provenance(card, prov_tag)
-
-
-def _tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance) -> SourceCard:
-    prov: dict[str, FieldProvenance | str] = dict(card.field_provenance)
-    for key, present in (
-        ("authors", bool(card.authors)),
-        ("editors", bool(card.editors)),
-        ("translators", bool(card.translators)),
-        ("other_contributors", bool(card.other_contributors)),
-        ("published_date", card.published_date is not None),
-        ("title", bool(card.title.strip())),
-        ("subtitle", bool(card.subtitle.strip())),
-        ("short_title", bool(card.short_title.strip())),
-        ("translated_title", bool(card.translated_title.strip())),
-        ("container_title", bool(card.container_title.strip())),
-        ("container_title_short", bool(card.container_title_short.strip())),
-        ("volume", bool(card.volume.strip())),
-        ("issue", bool(card.issue.strip())),
-        ("pages", bool(card.pages.strip())),
-        ("article_number", bool(card.article_number.strip())),
-        ("edition", bool(card.edition.strip())),
-        ("publisher", bool(card.publisher.strip())),
-        ("publisher_place", bool(card.publisher_place.strip())),
-        ("institution", bool(card.institution.strip())),
-        ("handle", bool(card.handle.strip())),
-        ("part_label", bool(card.part_label.strip())),
-        ("jurisdiction", bool(card.jurisdiction.strip())),
-        ("legal_citation", bool(card.legal_citation.strip())),
-        ("court", bool(card.court.strip())),
-        ("doi", bool(card.doi.strip())),
-        ("url", bool(card.url.strip())),
-    ):
-        if present and key not in prov:
-            prov[key] = prov_tag
-    return replace(card, field_provenance=prov)
+        return (record_to_resolved_card(record, source_tag),)
 
 
 def _validate_sources_arg(
@@ -519,16 +467,44 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
     )
 
 
+def _action_extract_pdf(args: Mapping[str, Any]) -> types.CallToolResult:
+    raw_file = optional_str(args, "file_path")
+    if not raw_file:
+        return error_result(
+            "camp_cite",
+            "extract_pdf",
+            "invalid-input",
+            "Please provide 'file_path' pointing to a local PDF file.",
+        )
+    allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
+    try:
+        payload = extract_pdf_citation_preview(raw_file, allow_online_lookup=allow_online)
+    except ValueError as exc:
+        return error_result("camp_cite", "extract_pdf", "invalid-input", str(exc))
+    if payload["is_scanned"]:
+        summary = "No selectable text was found in the first 3 pages of this PDF."
+    else:
+        summary = f"Extracted preview metadata from {payload['preview_pages_read']} PDF page(s)."
+    return make_result(
+        tool="camp_cite",
+        action="extract_pdf",
+        ok=True,
+        summary=summary,
+        data=payload,
+    )
+
+
 _ACTION_HANDLERS: Final[dict[str, Callable[[Mapping[str, Any]], types.CallToolResult]]] = {
     "styles": _action_styles,
     "generate": _action_generate,
     "check": _action_check,
     "convert": _action_convert,
+    "extract_pdf": _action_extract_pdf,
 }
 
 
 def handle_camp_cite(args: Mapping[str, Any]) -> types.CallToolResult:
-    """Handle standalone ``camp_cite`` MCP calls (``styles``, ``generate``, ``check``, ``convert``)."""
+    """Handle standalone ``camp_cite`` MCP calls (``styles``, ``generate``, ``check``, ``convert``, ``extract_pdf``)."""
     return dispatch_tool_action(
         "camp_cite",
         args,
@@ -536,7 +512,8 @@ def handle_camp_cite(args: Mapping[str, Any]) -> types.CallToolResult:
         lambda _action, _essay_id: args,
         action_label="an action",
         unknown_action_summary=lambda act: (
-            f"Unknown camp_cite action '{act}'. Use 'styles', 'generate', 'check', or 'convert'."
+            f"Unknown camp_cite action '{act}'. "
+            "Use 'styles', 'generate', 'check', 'convert', or 'extract_pdf'."
         ),
         unknown_action_essay_id=False,
     )

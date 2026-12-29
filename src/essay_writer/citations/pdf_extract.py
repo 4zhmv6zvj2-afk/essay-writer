@@ -276,13 +276,22 @@ def extract_page_text_pypdfium2(
     return raw
 
 
-def _extract_pages_pypdfium2(data: bytes) -> list[str] | None:
+def _resolve_page_limit(max_pages: int | None) -> int:
+    if max_pages is None:
+        return MAX_PDF_PAGES
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages <= 0:
+        raise ValueError(f"max_pages must be a positive integer, got {max_pages!r}")
+    return min(MAX_PDF_PAGES, max_pages)
+
+
+def _extract_pages_pypdfium2(data: bytes, *, max_pages: int | None = None) -> list[str] | None:
     """Extract per-page text via pypdfium2, respecting page and character caps.
 
     Returns ``None`` when pypdfium2 cannot open ``data`` (e.g. minimal synthetic
     PDFs without an xref table), or ``[""]`` when a password-locked PDF cannot
     be decrypted so raw ciphertext is never passed to the fallback stream parser.
     """
+    page_limit = _resolve_page_limit(max_pages)
     if not data or not pdf_magic(data):
         return None
     with PDFIUM_LOCK:
@@ -295,7 +304,7 @@ def _extract_pages_pypdfium2(data: bytes) -> list[str] | None:
         pages: list[str] = []
         total_chars = 0
         try:
-            page_count = min(len(doc), MAX_PDF_PAGES)
+            page_count = min(len(doc), page_limit)
             for index in range(page_count):
                 if total_chars >= MAX_DOC_TEXT_CHARS:
                     pages.append("")
@@ -344,7 +353,8 @@ def _looks_like_text_fallback(data: bytes, fallback_pages: list[str]) -> bool:
     return b"BT" in data and (b"Tj" in data or b"TJ" in data)
 
 
-def _page_texts_fallback(data: bytes) -> list[str]:
+def _page_texts_fallback(data: bytes, *, max_pages: int | None = None) -> list[str]:
+    page_limit = _resolve_page_limit(max_pages)
     found_objects = objects(data)
     budget = [MAX_DOC_STREAM_BYTES]
     content_text_cache: dict[int, str] = {}
@@ -354,7 +364,7 @@ def _page_texts_fallback(data: bytes) -> list[str]:
             matched_pages.append((number, body))
     if matched_pages:
         matched_pages.sort(key=lambda pair: pair[0])
-        matched_pages = matched_pages[:MAX_PDF_PAGES]
+        matched_pages = matched_pages[:page_limit]
         pages: list[str] = []
         total_chars = 0
         for _number, body in matched_pages:
@@ -399,23 +409,24 @@ def _page_texts_fallback(data: bytes) -> list[str]:
     return [normalize_page_text(paren_text(blob))[:MAX_DOC_TEXT_CHARS]]
 
 
-def extract_pdf_pages(data: bytes) -> list[str]:
+def extract_pdf_pages(data: bytes, *, max_pages: int | None = None) -> list[str]:
     """Extract normalized per-page text from PDF bytes with bounded fallback."""
+    page_limit = _resolve_page_limit(max_pages)
     if not data or not pdf_magic(data):
         return [""]
-    pages = _extract_pages_pypdfium2(data)
+    pages = _extract_pages_pypdfium2(data, max_pages=page_limit)
     if pages is not None:
         if any(page.strip() for page in pages):
             return pages
         if has_pdf_encrypt_name(data):
             return [""]
-        fallback = _page_texts_fallback(data)
+        fallback = _page_texts_fallback(data, max_pages=page_limit)
         if _looks_like_text_fallback(data, fallback):
             return fallback
         return pages or [""]
     if has_pdf_encrypt_name(data):
         return [""]
-    fallback = _page_texts_fallback(data)
+    fallback = _page_texts_fallback(data, max_pages=page_limit)
     if _looks_like_text_fallback(data, fallback):
         return fallback
     return [""] * max(1, len(fallback))

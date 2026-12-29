@@ -541,6 +541,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "description": "Optional author name (or list of author names) to record with add_pdf."
           },
           "year": {
@@ -569,6 +570,109 @@
           "container_title": {
             "type": "string",
             "description": "Optional journal, book, or container title to record with add_pdf."
+          },
+          "title_casing": {
+            "type": "string",
+            "enum": [
+              "raw",
+              "sentence",
+              "title"
+            ],
+            "description": "Optional title casing mode ('raw', 'sentence', or 'title') to persist with add_pdf."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Optional journal volume to record with add_pdf."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Optional journal issue number to record with add_pdf."
+          },
+          "pages": {
+            "type": "string",
+            "description": "Optional page range to record with add_pdf."
+          },
+          "article_number": {
+            "type": "string",
+            "description": "Optional article number or e-locator to record with add_pdf."
+          },
+          "edition": {
+            "type": "string",
+            "description": "Optional edition label to record with add_pdf."
+          },
+          "place": {
+            "type": "string",
+            "description": "Optional publication place to record with add_pdf."
+          },
+          "institution": {
+            "type": "string",
+            "description": "Optional issuing institution to record with add_pdf."
+          },
+          "report_number": {
+            "type": "string",
+            "description": "Optional report or standard number to record with add_pdf."
+          },
+          "conference_name": {
+            "type": "string",
+            "description": "Optional conference name to record with add_pdf."
+          },
+          "conference_location": {
+            "type": "string",
+            "description": "Optional conference location to record with add_pdf."
+          },
+          "conference_date": {
+            "type": "string",
+            "description": "Optional conference date to record with add_pdf."
+          },
+          "archive": {
+            "type": "string",
+            "description": "Optional repository or archive name to record with add_pdf."
+          },
+          "archive_id": {
+            "type": "string",
+            "description": "Optional repository or archive identifier to record with add_pdf."
+          },
+          "version": {
+            "type": "string",
+            "description": "Optional dataset or software version to record with add_pdf."
+          },
+          "url": {
+            "type": "string",
+            "description": "Optional source URL to record with add_pdf."
+          },
+          "accessed": {
+            "type": "string",
+            "description": "Optional accessed date to record with add_pdf."
+          },
+          "published_date": {
+            "type": "string",
+            "description": "Optional full publication date (YYYY, YYYY-MM, or YYYY-MM-DD) to record with add_pdf."
+          },
+          "subtitle": {
+            "type": "string",
+            "description": "Optional source subtitle to record with add_pdf."
+          },
+          "editors": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "description": "Optional editor name (or list of editor names) to record with add_pdf."
+          },
+          "translators": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "description": "Optional translator name (or list of translator names) to record with add_pdf."
           },
           "offset": {
             "type": "integer",
@@ -1203,7 +1307,7 @@
     {
       "name": "camp_cite",
       "title": "Camp Cite",
-      "description": "Standalone referencing tool (no essay project required): list supported styles (Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), generate formatted in-text citations and References lists (offline by default, optional .docx export), check a Word (.docx) document or text draft for citation-reference matching, ordering, and style lints, or convert citations and references between supported styles.",
+      "description": "Standalone referencing tool (no essay project required): list supported styles (Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), generate formatted in-text citations and References lists (offline by default, optional .docx export), check a Word (.docx) document or text draft for citation-reference matching, ordering, and style lints, convert citations and references between supported styles, or preview bounded bibliographic metadata from a local PDF (offline by default, no sidecar writes).",
       "annotations": {
         "title": "Camp Cite",
         "read_only_hint": false,
@@ -1220,9 +1324,10 @@
               "styles",
               "generate",
               "check",
-              "convert"
+              "convert",
+              "extract_pdf"
             ],
-            "description": "Standalone referencing action to perform: 'styles', 'generate', 'check', or 'convert'."
+            "description": "Standalone referencing action to perform: 'styles', 'generate', 'check', 'convert', or 'extract_pdf'."
           },
           "style_id": {
             "type": "string",
@@ -1249,7 +1354,7 @@
           },
           "allow_online_lookup": {
             "type": "boolean",
-            "description": "Optional opt-in for generate or convert to resolve missing bibliographic metadata (DOI/title/author only, never prose) via public registries. Defaults to false (offline)."
+            "description": "Optional opt-in for extract_pdf, generate, or convert to resolve missing bibliographic metadata (DOI/title/author only, never PDF text or prose) via public registries. Defaults to false (offline)."
           },
           "allow_flatten_fields": {
             "type": "boolean",
@@ -1277,7 +1382,7 @@
           },
           "file_path": {
             "type": "string",
-            "description": "Path to a Word (.docx) file to check or convert."
+            "description": "Path to a Word (.docx) file to check or convert, or a local PDF (.pdf) file to preview with extract_pdf."
           },
           "text": {
             "type": "string",

@@ -795,11 +795,11 @@ def test_add_pdf_refuses_non_pdf_fake_magic_oversized_and_corrupt_files_cleanly(
     assert res_corrupt.is_error is True
     assert not (folder / "sources" / "corrupt.pdf").exists()
 
-    # 4) Oversized PDF (> MAX_PAGE_IMAGE_PDF_BYTES) on both source_path and locator
+    # 4) Oversized PDF (> MAX_UPLOAD_FILE_BYTES) on both source_path and locator
     valid_pdf = _write_external_pdf(ext_dir, "big.pdf")
     local_big = folder / "sources" / "local-big.pdf"
     local_big.write_bytes(valid_pdf.read_bytes())
-    monkeypatch.setattr(add_pdf_mod, "MAX_PAGE_IMAGE_PDF_BYTES", 64)
+    monkeypatch.setattr(add_pdf_mod, "MAX_UPLOAD_FILE_BYTES", 64)
     res_big_ext = dispatch_writer_tool(
         "essay_research",
         {"action": "add_pdf", "essay_id": seq_id, "source_path": str(valid_pdf)},
@@ -1421,3 +1421,146 @@ def test_add_pdf_refuses_fifo_junction_and_samestat_toctou(
 
     valid_loc.unlink(missing_ok=True)
     assert store.read_db_bytes() == before_db
+
+
+def test_add_pdf_enforces_real_50_mib_cap_without_monkeypatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq_id, _folder, _store = _seed_sequence(tmp_path, monkeypatch, stage="phase3")
+    ext_dir = tmp_path / "external"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    oversized = ext_dir / "over-50mib.pdf"
+    limit = 50 * 1024 * 1024
+    with oversized.open("wb") as fh:
+        fh.write(b"%PDF-1.4\n")
+        fh.truncate(limit + 1)
+    assert add_pdf_mod.MAX_UPLOAD_FILE_BYTES == limit
+
+    res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "add_pdf", "essay_id": seq_id, "source_path": str(oversized)},
+    )
+    assert res.is_error is True
+    assert res.structured_content is not None
+    assert "50 MB" in res.structured_content["summary"]
+
+
+def test_add_pdf_persists_confirmed_biblio_fields_and_title_casing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.citations.camp_cite_adapter import evidence_record_to_source_card
+
+    seq_id, _folder, store = _seed_sequence(tmp_path, monkeypatch, stage="phase3")
+    before_count = len((store.load_evidence() or EvidenceCatalog(records=())).records)
+    ext_dir = tmp_path / "external"
+    pdf_path = _write_external_pdf(ext_dir, "confirmed-2024.pdf")
+
+    bad_res = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(pdf_path),
+            "title_casing": "shouty",
+        },
+    )
+    assert bad_res.is_error is True
+    assert bad_res.structured_content is not None
+    assert bad_res.structured_content["error_code"] == "invalid-input"
+    assert "title_casing" in bad_res.structured_content["summary"]
+
+    res = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(pdf_path),
+            "author": ["Patel, Maya", "Chen, Li\u202e"],
+            "year": "2024",
+            "title": "Transit Policy\x07 and Urban\u202e Equity",
+            "subtitle": "Evidence\u200b from Asia",
+            "doi": "https://doi.org/10.1000/Confirmed.2024",
+            "source_type": "journal_article",
+            "publisher": "Academic Press",
+            "container_title": "Transport Policy",
+            "title_casing": "sentence",
+            "volume": "42",
+            "issue": "3",
+            "pages": "101-118",
+            "article_number": "e1042",
+            "edition": "2nd",
+            "place": "London",
+            "institution": "Metro Lab",
+            "report_number": "WP-9",
+            "conference_name": "Transit Summit",
+            "conference_location": "Tokyo",
+            "conference_date": "2024-05-12",
+            "archive": "Zenodo",
+            "archive_id": "12345",
+            "version": "1.2",
+            "url": "https://example.org/confirmed",
+            "accessed": "2024-06-01",
+            "published_date": "2024-04-15",
+            "editors": ["Smith, Ada"],
+            "translators": ["Lee, Bo"],
+        },
+    )
+    assert res.is_error is False, res
+    catalog = store.load_evidence()
+    assert catalog is not None and len(catalog.records) == before_count + 1
+    rec = catalog.records[-1]
+    assert rec.title == "Transit Policy and Urban Equity"
+    assert rec.authors == ("Patel, Maya", "Chen, Li")
+    assert rec.subtitle == "Evidence from Asia"
+    assert rec.doi == "10.1000/confirmed.2024"
+    assert rec.title_casing == "sentence"
+    assert rec.volume == "42"
+    assert rec.issue == "3"
+    assert rec.pages == "101-118"
+    assert rec.article_number == "e1042"
+    assert rec.edition == "2nd"
+    assert rec.place == "London"
+    assert rec.institution == "Metro Lab"
+    assert rec.report_number == "WP-9"
+    assert rec.conference_name == "Transit Summit"
+    assert rec.conference_location == "Tokyo"
+    assert rec.conference_date == "2024-05-12"
+    assert rec.archive == "Zenodo"
+    assert rec.archive_id == "12345"
+    assert rec.version == "1.2"
+    assert rec.url == "https://example.org/confirmed"
+    assert rec.accessed == "2024-06-01"
+    assert rec.published_date == "2024-04-15"
+    assert rec.editors == ("Smith, Ada",)
+    assert rec.translators == ("Lee, Bo",)
+    assert evidence_record_to_source_card(rec).title_casing == "sentence"
+
+    too_many = [f"Author, A{i}" for i in range(201)]
+    for field_key in ("author", "editors", "translators"):
+        over_res = dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "add_pdf",
+                "essay_id": seq_id,
+                "source_path": str(pdf_path),
+                field_key: too_many,
+            },
+        )
+        assert over_res.is_error is True
+        assert over_res.structured_content is not None
+        assert over_res.structured_content["error_code"] == "invalid-input"
+        assert "200" in over_res.structured_content["summary"]
+
+    over_str = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "add_pdf",
+            "essay_id": seq_id,
+            "source_path": str(pdf_path),
+            "author": "; ".join(too_many),
+        },
+    )
+    assert over_str.is_error is True
+    assert over_str.structured_content is not None
+    assert over_str.structured_content["error_code"] == "invalid-input"
+    assert "200" in over_str.structured_content["summary"]

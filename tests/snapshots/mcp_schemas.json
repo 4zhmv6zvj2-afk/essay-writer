@@ -317,6 +317,7 @@
           "enum": [
             "check",
             "convert",
+            "extract_pdf",
             "generate",
             "styles"
           ],
@@ -822,6 +823,9 @@
         "tool"
       ],
       "properties": {
+        "accessed": {
+          "type": "string"
+        },
         "action": {
           "enum": [
             "add_pdf",
@@ -840,6 +844,15 @@
           ],
           "type": "string"
         },
+        "archive": {
+          "type": "string"
+        },
+        "archive_id": {
+          "type": "string"
+        },
+        "article_number": {
+          "type": "string"
+        },
         "author": {
           "type": [
             "array",
@@ -855,6 +868,15 @@
         "claim_graph": {
           "type": "object"
         },
+        "conference_date": {
+          "type": "string"
+        },
+        "conference_location": {
+          "type": "string"
+        },
+        "conference_name": {
+          "type": "string"
+        },
         "container_title": {
           "type": "string"
         },
@@ -864,6 +886,15 @@
         "drop_source_ids": {
           "type": "array"
         },
+        "edition": {
+          "type": "string"
+        },
+        "editors": {
+          "type": [
+            "array",
+            "string"
+          ]
+        },
         "essay_id": {
           "type": "string"
         },
@@ -872,6 +903,12 @@
         },
         "gather_floor": {
           "type": "integer"
+        },
+        "institution": {
+          "type": "string"
+        },
+        "issue": {
+          "type": "string"
         },
         "locator": {
           "type": "string"
@@ -891,6 +928,15 @@
         "offset": {
           "type": "integer"
         },
+        "pages": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "published_date": {
+          "type": "string"
+        },
         "publisher": {
           "type": "string"
         },
@@ -902,6 +948,9 @@
         },
         "records": {
           "type": "array"
+        },
+        "report_number": {
+          "type": "string"
         },
         "seed_dois": {
           "type": "array"
@@ -927,6 +976,9 @@
         "step": {
           "type": "string"
         },
+        "subtitle": {
+          "type": "string"
+        },
         "target_words": {
           "type": "integer"
         },
@@ -936,7 +988,30 @@
         "title": {
           "type": "string"
         },
+        "title_casing": {
+          "enum": [
+            "raw",
+            "sentence",
+            "title"
+          ],
+          "type": "string"
+        },
         "topic": {
+          "type": "string"
+        },
+        "translators": {
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "volume": {
           "type": "string"
         },
         "year": {

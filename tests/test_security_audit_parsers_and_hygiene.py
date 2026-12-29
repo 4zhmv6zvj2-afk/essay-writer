@@ -26,6 +26,7 @@ import pytest
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from helpers import json_url_response
 
 from essay_writer.brief import assignment_gate, brief_contract, diary, vision
 from essay_writer.citations import (
@@ -475,23 +476,26 @@ def test_research_integrity_retractions_downloads_dois_dns_search_and_url(
         "accessed": "2026-01-01",
     }
     monkeypatch.setattr(
-        resolvers,
-        "_lookup_json",
-        lambda url: (
-            {
-                "message": {
-                    "DOI": "10.5555/retracted-full",
-                    "updated-by": [
-                        {
-                            "DOI": "10.5555/retraction-notice",
-                            "type": "retraction",
-                            "source": "retraction-watch",
-                        }
-                    ],
-                }
-            }
+        resolvers.safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            json_url_response(
+                url,
+                {
+                    "message": {
+                        "DOI": "10.5555/retracted-full",
+                        "updated-by": [
+                            {
+                                "DOI": "10.5555/retraction-notice",
+                                "type": "retraction",
+                                "source": "retraction-watch",
+                            }
+                        ],
+                    }
+                },
+            )
             if urllib.parse.urlparse(url).hostname == "api.crossref.org"
-            else None
+            else json_url_response(url, {}, status=404)
         ),
     )
     enriched, _, _ = resolvers.apply_lookup_fields(

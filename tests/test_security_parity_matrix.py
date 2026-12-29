@@ -131,6 +131,7 @@ READONLY_OR_ARCHIVE_EXEMPT_ACTIONS: Final[frozenset[ToolActionKey]] = frozenset(
         ("camp_cite", "generate"),
         ("camp_cite", "check"),
         ("camp_cite", "convert"),
+        ("camp_cite", "extract_pdf"),
         ("essay_ui_sources_state", None),
         ("essay_ui_writing_sheet", "load"),
         ("essay_ui_draft_state", None),

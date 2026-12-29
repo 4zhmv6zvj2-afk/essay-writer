@@ -156,6 +156,27 @@ _ESSAY_RESEARCH_KEYS: dict[tuple[str, str], frozenset[str]] = {
             "source_type",
             "publisher",
             "container_title",
+            "title_casing",
+            "volume",
+            "issue",
+            "pages",
+            "article_number",
+            "edition",
+            "place",
+            "institution",
+            "report_number",
+            "conference_name",
+            "conference_location",
+            "conference_date",
+            "archive",
+            "archive_id",
+            "version",
+            "url",
+            "accessed",
+            "published_date",
+            "subtitle",
+            "editors",
+            "translators",
         }
     ),
     ("essay_research", "prune_evidence"): frozenset({"action", "essay_id", "drop_source_ids"}),
@@ -278,6 +299,7 @@ _CAMP_CITE_KEYS: dict[tuple[str, str], frozenset[str]] = {
     ("camp_cite", "check"): frozenset(
         {"action", "style_id", "sources", "file_path", "text", "body", "references"}
     ),
+    ("camp_cite", "extract_pdf"): frozenset({"action", "file_path", "allow_online_lookup"}),
     ("camp_cite", "convert"): frozenset(
         {
             "action",

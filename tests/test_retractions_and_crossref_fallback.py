@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import json_url_response
 
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import parse_section_markdown
@@ -158,7 +159,13 @@ def test_crossref_doi_lookup_catches_retraction_watch_notice_in_lookup_chain(
             return None
         return None
 
-    monkeypatch.setattr(resolvers, "_lookup_json", fake_lookup)
+    def fake_open_url(url: str, **_kwargs: Any) -> Any:
+        payload = fake_lookup(url)
+        if payload is None:
+            return json_url_response(url, {}, status=404)
+        return json_url_response(url, payload)
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", fake_open_url)
     source = {
         "id": "doi:10.5555/retracted-doi",
         "locator": "uploads/MOD1004AA/paper.pdf",

@@ -969,3 +969,32 @@ def test_normalize_page_text_preserves_tex_quotes_and_acute_apostrophes() -> Non
         accented
         == "M\u00fcller wrote a r\u00e9sum\u00e9 at a caf\u00e9 tr\u00e8s d\u00e9j\u00e0 \u00e0 la carte fran\u00e7ais."
     )
+
+
+def test_extract_pdf_pages_honors_max_pages_on_pdfium_and_fallback() -> None:
+    import pytest
+
+    pdf_bytes = _standard_pages_pdf([[f"Page {idx} unique body text"] for idx in range(1, 7)])
+    preview = pdf_extract.extract_pdf_pages(pdf_bytes, max_pages=3)
+    assert len(preview) == 3
+    assert "Page 1 unique body text" in preview[0]
+    assert "Page 3 unique body text" in preview[2]
+
+    full = pdf_extract.extract_pdf_pages(pdf_bytes)
+    assert len(full) == 6
+    assert "Page 6 unique body text" in full[5]
+
+    fallback_preview = pdf_extract._page_texts_fallback(pdf_bytes, max_pages=2)
+    assert len(fallback_preview) == 2
+    assert "Page 1" in fallback_preview[0]
+    assert "Page 2" in fallback_preview[1]
+
+    for bad in (0, -1, True, False):
+        with pytest.raises(ValueError, match="max_pages"):
+            pdf_extract.extract_pdf_pages(pdf_bytes, max_pages=bad)
+        with pytest.raises(ValueError, match="max_pages"):
+            pdf_extract.extract_pdf_pages(b"", max_pages=bad)
+        with pytest.raises(ValueError, match="max_pages"):
+            pdf_extract._extract_pages_pypdfium2(pdf_bytes, max_pages=bad)
+        with pytest.raises(ValueError, match="max_pages"):
+            pdf_extract._page_texts_fallback(pdf_bytes, max_pages=bad)
