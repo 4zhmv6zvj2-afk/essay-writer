@@ -15,6 +15,15 @@
     "internal"
   ],
   "refusals": {
+    "all-sections-drafted": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "All planned sections are already drafted and no open revision items remain. Run independent review on the saved draft, or pick a specific section to revise.",
+        "zh-HK": "所有計劃段落均已起草，且沒有待處理的修訂項目。請對已儲存的草稿執行獨立審查，或選擇特定段落進行修訂。",
+        "zh-CN": "所有计划段落均已起草，且没有待处理的修订项目。请对已保存的草稿执行独立审查，或选择特定段落进行修订。"
+      }
+    },
     "ambiguous-source-style": {
       "category": "validation",
       "retryable": true,

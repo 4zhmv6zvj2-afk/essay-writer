@@ -43,6 +43,7 @@ from essay_writer.domain.stylometry import (
 )
 from essay_writer.domain.stylometry_cleaning import contains_cjk, scrub_excerpt
 from essay_writer.engine.evidence_verify import load_verified_source_texts
+from essay_writer.engine.fsm_errors import WorkflowGateError as WorkflowGateError
 from essay_writer.engine.fsm_models import (
     PHASE_ORDER as PHASE_ORDER,
 )
@@ -77,17 +78,6 @@ from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_codecs import VersionArchiveReason, utc_now_iso
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import PRESETS, load_saved_stylometric_profile
-
-
-class WorkflowGateError(ValueError):
-    """Structured student-stop refusal raised when a required confirmation stop is pending."""
-
-    def __init__(self, code: str, message: str, *, next_step: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.next_step = next_step
-
 
 STUDENT_NOTE_INSTRUCTIONS: Final[str] = (
     "Preserve the student's argument order, concrete examples, and @S# citation anchors. "
@@ -582,8 +572,13 @@ def next_section_slice(
         elif open_tickets_all:
             target_section_id = open_tickets_all[0].section_id
         else:
-            raise ValueError(
-                "All planned sections are already drafted; pass section_id to revise a section."
+            raise WorkflowGateError(
+                "all-sections-drafted",
+                "All planned sections are already drafted; pass section_id to revise a section.",
+                next_step=(
+                    "Run independent review on the saved draft, "
+                    "or pass section_id to revise a specific section."
+                ),
             )
 
     existing_sec = sections_by_id.get(target_section_id)
