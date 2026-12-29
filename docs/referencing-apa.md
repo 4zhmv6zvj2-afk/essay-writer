@@ -7,7 +7,7 @@ For `apa7`, formatting, disambiguation, and missing-field diagnostics execute so
 - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Publication Manual of the American Psychological Association* (7th ed.) rules to the Lean implementation — a documented review process, not a mathematical proof of an English-language book. Dedicated reference-example checks for APA 7th (and UNSW Harvard) are in progress.
 - **Link 2 (Lean proofs):** Lean 4 proofs inside `camp-cite-cli` checking core structural guarantees — the sorting algorithm and ordering rules, safe JSON encoding/decoding, refusing unsupported source types, and formatting examples checked at build time — rather than proving every style-book rule across all inputs.
 
-Essay Writer supports three referencing styles; this guide covers **APA 7th Edition** (`apa7`). The other supported styles are documented in [referencing-harvard.md](referencing-harvard.md) (Cite Them Right, UK, 13th ed., `harvard_ctr`, default when a brief is silent) and [referencing-harvard-au.md](referencing-harvard-au.md) (Australian / UNSW, `harvard_au`).
+Essay Writer supports three referencing styles; this guide covers **APA 7th Edition** (`apa7`). The other supported styles are documented in [referencing-harvard.md](referencing-harvard.md) (Cite Them Right, UK, 13th ed., `harvard_ctr`, default when a brief is silent) and [referencing-harvard-au.md](referencing-harvard-au.md) (Australian / UNSW, `harvard_au`), both also executed through the pinned Lean 4 `camp-cite-cli` (`v0.4.0`) kernel.
 
 ## Official Handbook Section Map
 

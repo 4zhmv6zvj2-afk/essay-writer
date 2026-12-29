@@ -864,3 +864,208 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
     mix_bib = {e.source_id: e.text for e in lean_plugin.render_bibliography(mix_plan)}
     assert mix_bib["who20"] == "World Health Organization. (2020). Global report."
     assert set(mix_bib) == {"who20", "jones22"}
+
+
+def test_apa_probe_ids_sanitized_and_collisions_suffixed() -> None:
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Guide",
+        publisher="Press",
+    )
+    colliding = (
+        CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("__probe_p_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+    )
+    encoded = encode_apa_document_for_lean((card,), colliding)
+    probe_clusters = [
+        cl for cl in encoded.document["clusters"] if cl["id"] in encoded.probe_cluster_map
+    ]
+    assert [cl["id"] for cl in probe_clusters] == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    for cl in probe_clusters:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in cl["id"]
+        assert cl["items"] == [{"recordId": "s1"}]
+    assert encoded.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
+
+    plain_encoded = encode_apa_document_for_lean((card,), ())
+    assert list(plain_encoded.probe_cluster_map) == ["__probe_p_s1", "__probe_n_s1"]
+    for pid in plain_encoded.probe_cluster_map:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in pid
+    with pytest.raises(ValueError, match="collide after sanitization"):
+        encode_apa_document_for_lean((card, SourceCard("s1", SourceType.BOOK, title="Dup")))
+
+
+def test_live_apa_dirty_source_id_preserves_bibliography_and_subset() -> None:
+    from camp_cite.styles.harvard_ctr._lean_locator import locate_camp_cite_cli
+
+    try:
+        locate_camp_cite_cli()
+    except LeanKernelUnavailableError:
+        pytest.skip("Verified camp-cite-cli is not configured")
+
+    plugin = Apa7Plugin()
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Guide",
+        publisher="Press",
+    )
+    cluster = CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0)
+    plan = plugin.plan_document((card,), (cluster,))
+    bib = plugin.render_bibliography(plan)
+    assert [entry.source_id for entry in bib] == [dirty_sid]
+    assert bib[0].text == "Patel, R. (2024). Guide. Press."
+    assert plan.bibliography_order == (dirty_sid,)
+    assert plugin.render_cluster(cluster, plan).inline_text == "(Patel, 2024)"
+    subset = plugin.plan_subset(plan, (dirty_sid,))
+    assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]
+
+
+def test_apa_dirty_source_id_sanitized_in_diagnostics_notes_warnings_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import camp_cite
+
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=-500, raw="500 BCE"),
+        title="Guide",
+        doi="not-a-doi",
+        url="ftp://example.org/file",
+        retracted=True,
+        reprint_note="Reprinted 2025",
+        recipient="Reader",
+        extra={"original_publisher": "Old Press"},
+    )
+    sec_cl = CitationCluster(
+        "sec",
+        "parenthetical",
+        (CitationItem(dirty_sid, secondary_of=SecondaryRef("Miller", "500 BCE")),),
+    )
+    encoded = encode_apa_document_for_lean((card,), (sec_cl,))
+    assert encoded.diagnostics
+    for diag in encoded.diagnostics:
+        assert diag.source_id == "s1"
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in diag.source_id
+            assert ch not in diag.message
+
+    _missing, notes = apa_lean_diagnostics_to_missing_fields(
+        card, encoded.diagnostics, was_bare_offline=True
+    )
+    assert notes
+    for note in notes:
+        for ch in ("\u202e", "\x00", "\n"):
+            assert ch not in note
+
+    def fake_cli(req: Mapping[str, Any], **_kw: Any) -> dict[str, Any]:
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel, n.d.)"}],
+                    "plain": "(Patel, n.d.)",
+                }
+                for cl in req["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (n.d.). Guide."}],
+                    "plain": "Patel, R. (n.d.). Guide.",
+                }
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr("camp_cite.styles.apa7._lean_bridge.run_camp_cite_cli_json", fake_cli)
+    gen = camp_cite.generate((card,), style_id="apa7")
+    assert gen.warnings == ("s1: Retracted work flagged.",)
+    plugin = Apa7Plugin()
+    plan = plugin.plan_document((card,), ())
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.render_cluster(
+            CitationCluster("u", "parenthetical", (CitationItem("missing\u202e1\x00\n"),)), plan
+        )
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.plan_subset(plan, ("missing\u202e1\x00\n",))
+
+
+def test_apa_ondemand_anchor_deduplicates_dirty_source_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dirty_sid = "s\u202e1\x00\n"
+    card_a = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Alpha",
+    )
+    card_b = SourceCard(
+        "s2",
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="R."),),
+        published_date=PartialDate(year=2024),
+        title="Beta",
+    )
+    requests_seen: list[dict[str, Any]] = []
+
+    def fake_cli(req: Mapping[str, Any], **_kw: Any) -> dict[str, Any]:
+        requests_seen.append(json.loads(json.dumps(req)))
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel, 2024a)"}],
+                    "plain": "(Patel, 2024a)",
+                }
+                for cl in req["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024a). Alpha."}],
+                    "plain": "Patel, R. (2024a). Alpha.",
+                },
+                {
+                    "recordId": "s2",
+                    "runs": [{"style": "plain", "text": "Patel, R. (2024b). Beta."}],
+                    "plain": "Patel, R. (2024b). Beta.",
+                },
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr("camp_cite.styles.apa7._lean_bridge.run_camp_cite_cli_json", fake_cli)
+    plugin = Apa7Plugin()
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("s2"),), 1),
+    )
+    plan = plugin.plan_document((card_a, card_b), clusters)
+    plugin.render_cluster(
+        CitationCluster("od", "parenthetical", (CitationItem(dirty_sid, Locator("page", "7")),)),
+        plan,
+    )
+    assert len(requests_seen) == 2
+    anchor_ids = [
+        cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
+    ]
+    assert anchor_ids == []

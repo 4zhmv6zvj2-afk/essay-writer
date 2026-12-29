@@ -1,4 +1,4 @@
-"""Tests for the opt-in UNSW Australian Harvard Lean 4 wire bridge."""
+"""Tests for the UNSW Australian Harvard Lean 4 wire bridge."""
 
 from __future__ import annotations
 
@@ -85,7 +85,9 @@ def _requires_cli() -> pytest.MarkDecorator:
 def test_harvard_au_plugin_backend_default_and_validation() -> None:
     default_plugin = HarvardAuPlugin()
     assert default_plugin.metadata.style_id == "harvard_au"
-    assert default_plugin._backend == "python"
+    assert default_plugin._backend == "lean"
+    python_plugin = HarvardAuPlugin(backend="python")
+    assert python_plugin._backend == "python"
     lean_plugin = HarvardAuPlugin(backend="lean")
     assert lean_plugin._backend == "lean"
     with pytest.raises(ValueError, match="Unsupported HarvardAuPlugin backend"):
@@ -687,6 +689,20 @@ def test_source_id_control_bidi_sanitized_in_probes_and_diagnostics() -> None:
         if str(cl.get("id", "")).startswith("__probe_")
     ]
     assert probe_ids == ["__probe_p_s1", "__probe_n_s1"]
+    colliding = encode_harvard_au_document_for_lean(
+        (card,),
+        (
+            CitationCluster("__probe_p_s1", "parenthetical", (CitationItem(dirty_sid),), 0),
+            CitationCluster("__probe_n_s1__1", "narrative", (CitationItem(dirty_sid),), 1),
+        ),
+    )
+    assert list(colliding.probe_cluster_map) == ["__probe_p_s1__2", "__probe_n_s1__2"]
+    assert colliding.probe_cluster_map == {
+        "__probe_p_s1__2": (dirty_sid, "parenthetical"),
+        "__probe_n_s1__2": (dirty_sid, "narrative"),
+    }
+    with pytest.raises(ValueError, match="collide after sanitization"):
+        encode_harvard_au_document_for_lean((card, SourceCard("s1", SourceType.BOOK, title="Dup")))
     for diag in encoded.diagnostics:
         for ch in ("\u202e", "\x00", "\n"):
             assert ch not in diag.source_id
@@ -757,3 +773,133 @@ def test_live_editor_uppercase_initial_disambiguation_and_group_first_mention() 
     assert l_plan.author_initial_disambiguation == p_plan.author_initial_disambiguation
     assert l_plan.group_first_mention == {"australian bureau of statistics": "c1"}
     assert l_plan.group_first_mention == p_plan.group_first_mention
+
+
+@_requires_cli()
+def test_live_harvard_au_dirty_source_id_preserves_bibliography_and_subset() -> None:
+    plugin = HarvardAuPlugin()
+    dirty_sid = "s\u202e1\x00\n"
+    card = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Coastal guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+    )
+    cluster = CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0)
+    plan = plugin.plan_document((card,), (cluster,))
+    bib = plugin.render_bibliography(plan)
+    assert [entry.source_id for entry in bib] == [dirty_sid]
+    assert bib[0].text == "Patel, R 2024, Coastal guide, Harbour Press, Sydney."
+    assert plan.bibliography_order == (dirty_sid,)
+    assert plugin.render_cluster(cluster, plan).inline_text == "(Patel 2024)"
+    subset = plugin.plan_subset(plan, (dirty_sid,))
+    assert [entry.source_id for entry in plugin.render_bibliography(subset)] == [dirty_sid]
+
+
+def test_harvard_au_dirty_source_id_sanitized_in_warnings_errors_and_anchors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import camp_cite
+
+    dirty_sid = "s\u202e1\x00\n"
+    card_a = SourceCard(
+        dirty_sid,
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Alpha guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+        retracted=True,
+    )
+    card_b = SourceCard(
+        "s2",
+        SourceType.BOOK,
+        authors=(Contributor(family="Patel", given="Riya"),),
+        published_date=PartialDate(year=2024),
+        title="Beta guide",
+        publisher="Harbour Press",
+        publisher_place="Sydney",
+    )
+    sec_encoded = encode_harvard_au_document_for_lean(
+        (card_a,),
+        (
+            CitationCluster(
+                "sec",
+                "parenthetical",
+                (CitationItem(dirty_sid, secondary_of=SecondaryRef("Gibbs", "500 BCE")),),
+            ),
+        ),
+    )
+    assert any(d.code == "UNSUPPORTED_BCE_DATE" for d in sec_encoded.diagnostics)
+    for diag in sec_encoded.diagnostics:
+        assert diag.source_id == "s1"
+
+    requests_seen: list[dict[str, Any]] = []
+
+    def fake_cli(req: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        requests_seen.append(json.loads(json.dumps(req)))
+        return {
+            "verdict": "ready",
+            "renderedClusters": [
+                {
+                    "id": cl["id"],
+                    "runs": [{"style": "plain", "text": "(Patel 2024a)"}],
+                    "plain": "(Patel 2024a)",
+                }
+                for cl in req["clusters"]
+            ],
+            "bibliography": [
+                {
+                    "recordId": "s1",
+                    "runs": [
+                        {
+                            "style": "plain",
+                            "text": "Patel, R 2024a, Alpha guide, Harbour Press, Sydney.",
+                        }
+                    ],
+                    "plain": "Patel, R 2024a, Alpha guide, Harbour Press, Sydney.",
+                },
+                {
+                    "recordId": "s2",
+                    "runs": [
+                        {
+                            "style": "plain",
+                            "text": "Patel, R 2024b, Beta guide, Harbour Press, Sydney.",
+                        }
+                    ],
+                    "plain": "Patel, R 2024b, Beta guide, Harbour Press, Sydney.",
+                },
+            ],
+            "diagnostics": [],
+        }
+
+    monkeypatch.setattr("camp_cite.styles.harvard_au._lean_bridge.run_camp_cite_cli_json", fake_cli)
+    gen = camp_cite.generate((card_a,), style_id="harvard_au")
+    assert gen.warnings == ("s1: Retracted work flagged.",)
+    requests_seen.clear()
+
+    plugin = HarvardAuPlugin()
+    clusters = (
+        CitationCluster("c1", "parenthetical", (CitationItem(dirty_sid),), 0),
+        CitationCluster("c2", "parenthetical", (CitationItem("s2"),), 1),
+    )
+    plan = plugin.plan_document((card_a, card_b), clusters)
+    plugin.render_cluster(
+        CitationCluster("od", "parenthetical", (CitationItem(dirty_sid, Locator("page", "7")),)),
+        plan,
+    )
+    assert len(requests_seen) == 2
+    anchor_ids = [
+        cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
+    ]
+    assert anchor_ids == []
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.render_cluster(
+            CitationCluster("u", "parenthetical", (CitationItem("missing\u202e1\x00\n"),)), plan
+        )
+    with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
+        plugin.plan_subset(plan, ("missing\u202e1\x00\n",))

@@ -21,7 +21,7 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
   - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Cite Them Right* (13th ed.) rules to the Lean implementation — a documented review process, not a mathematical proof of an English-language book. Local checks compare `harvard_ctr` output against *Cite Them Right* reference examples.
   - **Link 2 (Lean proofs):** Lean 4 proofs inside `camp-cite-cli` checking core structural guarantees — the sorting algorithm and ordering rules, safe JSON encoding/decoding, refusing unsupported source types, and formatting examples checked at build time — rather than proving every style-book rule across all inputs.
 
-`harvard_au` (Australian / UNSW; see `docs/referencing-harvard-au.md`) and `apa7` (APA 7th Edition; see `docs/referencing-apa.md`) are separate supported styles.
+`harvard_au` (Australian / UNSW; see `docs/referencing-harvard-au.md`) and `apa7` (APA 7th Edition; see `docs/referencing-apa.md`) are separate supported styles, both also executed by the pinned Lean 4 `camp-cite-cli` (`v0.4.0`) kernel.
 
 ## Official Handbook Section Map (Cite Them Right, 13th ed.)
 
