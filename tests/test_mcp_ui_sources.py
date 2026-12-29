@@ -256,6 +256,7 @@ def _isolated_stdio_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
             "SYSTEMROOT",
             "COMSPEC",
             "VIRTUAL_ENV",
+            "CAMP_CITE_CLI_PATH",
         }
     }
     env["PYTHONPATH"] = _REPO_SRC

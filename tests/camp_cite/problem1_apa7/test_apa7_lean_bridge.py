@@ -767,7 +767,37 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
     )
     assert "title" in missing
     assert "journal" in missing
+    assert "volume" in missing
+    assert any("Missing volume/pages or DOI" in n for n in notes)
     assert notes
+
+    retracted_missing, retracted_notes = check_missing_fields_apa_lean(
+        SourceCard(
+            "ret_j",
+            SourceType.JOURNAL_ARTICLE,
+            title="Withdrawn study",
+            container_title="Journal of Tests",
+            volume="1",
+            published_date=PartialDate(year=2024),
+            retracted=True,
+            retraction_doi="10.5555/retract.2024",
+        )
+    )
+    assert "volume" not in retracted_missing
+    assert any(
+        "flagged as retracted (notice DOI: 10.5555/retract.2024)" in n for n in retracted_notes
+    )
+
+    in_press_missing, _ = check_missing_fields_apa_lean(
+        SourceCard(
+            "ip_j",
+            SourceType.JOURNAL_ARTICLE,
+            title="Forthcoming study",
+            container_title="Journal of Tests",
+            published_date=PartialDate(status="in_press"),
+        )
+    )
+    assert "volume" not in in_press_missing
 
     who20 = SourceCard(
         "who20",

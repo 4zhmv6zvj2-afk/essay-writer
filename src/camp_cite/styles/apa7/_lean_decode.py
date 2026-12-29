@@ -261,6 +261,11 @@ def apa_lean_diagnostics_to_missing_fields(
     label = card.source_id
     stype = normalize_source_type(card.source_type)
 
+    if card.retracted:
+        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        notes.append(
+            f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
+        )
     if was_bare_offline:
         notes.append(
             f"{label}: Generated offline from an identifier/title only — supply full bibliographic details or enable online lookup."
@@ -287,4 +292,18 @@ def apa_lean_diagnostics_to_missing_fields(
         notes.append(
             f"{label}: Missing publication year — confirm the date or verify that 'n.d.' is intended."
         )
+    is_unpublished_status = card.published_date is not None and card.published_date.status in {
+        "in_press",
+        "forthcoming",
+        "advance_online",
+    }
+    if (
+        stype == SourceType.JOURNAL_ARTICLE
+        and "volume" not in missing
+        and not card.volume.strip()
+        and not card.doi.strip()
+        and not is_unpublished_status
+    ):
+        missing.append("volume")
+        notes.append(f"{label}: Missing volume/pages or DOI — check the published article details.")
     return tuple(missing), tuple(notes)
