@@ -5,13 +5,13 @@ from __future__ import annotations
 import errno
 import io
 import os
-import re
 import stat
 import zipfile
 from pathlib import Path
 from typing import Final
 
 import camp_cite._docx_security as _sec
+from camp_cite.coerce import strip_control_and_bidi
 
 MAX_DOCX_FILE_BYTES: Final[int] = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES: Final[int] = 2_000
@@ -29,10 +29,7 @@ _ENCRYPTED_MARKERS: Final[tuple[bytes, ...]] = (
     "EncryptedPackage".encode("utf-16le"),
 )
 
-_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
-    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
-)
+_strip_control_and_bidi = strip_control_and_bidi
 
 
 class DocxRefusalError(Exception):
@@ -43,12 +40,6 @@ class DocxRefusalError(Exception):
         self.code = code
         self.reason = reason
         self.next_step = next_step
-
-
-def _strip_control_and_bidi(text: str) -> str:
-    if not text:
-        return ""
-    return _CONTROL_AND_BIDI_RE.sub("", text)
 
 
 def reject_symlink_chain(path: Path) -> None:

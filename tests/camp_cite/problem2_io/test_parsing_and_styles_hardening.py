@@ -1290,3 +1290,92 @@ def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pag
 
     for given_caps, expected in (("ASH", "A"), ("ART", "A"), ("JA", "JA"), ("SRK", "SRK")):
         assert format_initials_stacked(given_caps) == expected
+
+
+def test_coerce_control_parity_aliases_initial_dedupe_and_trailing_dots() -> None:
+    from dataclasses import replace
+
+    import pytest
+
+    from camp_cite.coerce import (
+        mapping_to_source_card,
+        sanitize_text_field,
+        source_card_to_mapping,
+    )
+    from camp_cite.model import TextRun
+    from camp_cite.styles._style_common import collect_cited_cards, merge_runs
+
+    assert sanitize_text_field("A&#x200b;&#x034f;&#x9b;&#x85;&#xE0100;B&nbsp;C\xa0D") == "AB C D"
+    assert sanitize_text_field("A\x9b\u034f\U000e0100\u200c\u200dB") == "A\u200c\u200dB"
+    assert sanitize_text_field("&lt;script&gt;") == "&lt;script&gt;"
+
+    merged = merge_runs((TextRun("A\x9b\u034f\u200b\U000e0100\u200dB"),))
+    assert merged == (TextRun("A\u200dB"),)
+    with pytest.raises(ValueError, match=r"^bad1 is not in the list\.$"):
+        collect_cited_cards(
+            (),
+            (CitationCluster("c1", "parenthetical", (CitationItem("bad\x9b\x85\u034f1"),)),),
+        )
+
+    chapter = mapping_to_source_card(
+        {
+            "source_id": "CH1",
+            "source_type": "book_chapter",
+            "authors": ["Fletcher, N.", "Fletcher, N", "Fletcher, Nora", "Rowe, B.."],
+            "year": "2024",
+            "title": "Chapter title",
+            "book_title": "Edited Volume.. ",
+            "retracted": True,
+            "retraction_doi": "10.5555/ret&#x200b;\x9b\u034f",
+        }
+    )
+    assert chapter.container_title == "Edited Volume"
+    assert chapter.retraction_doi == "10.5555/ret"
+    assert [(a.family, a.given) for a in chapter.authors] == [
+        ("Fletcher", "N."),
+        ("Fletcher", "Nora"),
+        ("Rowe", "B."),
+    ]
+    raw_dirty_card = replace(chapter, retraction_doi="10.5555/dirty\x9b\u034f")
+    assert source_card_to_mapping(raw_dirty_card)["retraction_doi"] == "10.5555/dirty"
+
+    dot_us = mapping_to_source_card(
+        {
+            "source_id": "US1",
+            "source_type": "journal_article",
+            "authors": ["Lee, N.A.", "Lee, N. A.", "Lee, N A"],
+            "container_title": "Journal of the U.S.. ",
+        }
+    )
+    assert dot_us.container_title == "Journal of the U.S."
+    assert len(dot_us.authors) == 1
+
+    abbrev_journal = mapping_to_source_card(
+        {
+            "source_id": "J1",
+            "source_type": "journal_article",
+            "authors": ["Rowe, B."],
+            "container_title": "J. Biol. Chem.",
+        }
+    )
+    assert abbrev_journal.container_title == "J. Biol. Chem."
+    assert abbrev_journal.authors[0].given == "B."
+
+    messy_journal = SourceCard(
+        source_id="MJ1",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Fletcher", "N."), Contributor("Fletcher", "N")),
+        published_date=PartialDate(year=2024),
+        title="Transit shifts",
+        container_title="Transport Research Quarterly.. ",
+        volume="10",
+        issue="2",
+        pages="12-20",
+    )
+    for style_id in ("harvard_ctr", "apa7", "harvard_au"):
+        gen = generate([messy_journal], style_id=style_id)
+        txt = gen.entries[0].text
+        assert ".." not in txt, (style_id, txt)
+        assert txt.count("Fletcher") == 1, (style_id, txt)
+        chk = check(TextDraftInput(body="See (Fletcher, 2024).", references=txt), style_id=style_id)
+        assert not any(i.code == "double-punctuation" for i in chk.issues), (style_id, chk.issues)

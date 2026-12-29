@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final, Protocol, runtime_checkable
 
-from camp_cite.coerce import normalize_source_type
+from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import (
     CheckIssue,
     CheckReport,
@@ -41,9 +41,8 @@ _TRAILING_COURT_YEAR_RE: Final[re.Pattern[str]] = re.compile(
 _CASE_V_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
 
 
-# ---------------------------------------------------------------------------
-# Shared Immutable Context / Input Models for Polymorphic Style Hooks
-# ---------------------------------------------------------------------------
+def _clean_diag(value: str) -> str:
+    return " ".join(strip_control_and_bidi(value).split())
 
 
 @dataclass(frozen=True)
@@ -154,11 +153,6 @@ class StyleDetectionScore:
     exclusive_body: bool = False
     ref_strong: int = 0
     ref_soft: int = 0
-
-
-# ---------------------------------------------------------------------------
-# StylePlugin Protocol & BaseStylePlugin Defaults
-# ---------------------------------------------------------------------------
 
 
 @runtime_checkable
@@ -299,11 +293,13 @@ class BaseStylePlugin:
         """
         missing: list[str] = []
         checklist: list[str] = []
-        label = card.source_id
+        label = _clean_diag(card.source_id)
         stype = normalize_source_type(card.source_type)
 
         if card.retracted:
-            notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+            notice = (
+                f" (notice DOI: {_clean_diag(card.retraction_doi)})" if card.retraction_doi else ""
+            )
             checklist.append(
                 f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
             )
@@ -540,7 +536,7 @@ class BaseStylePlugin:
             count_clause = f"the source has fewer than {tgt_cutoff} authors or {tgt_cutoff}+ authors ('et al.')"
         label = self._conversion_et_al_label()
         return (
-            f"Left {raw_citation} untouched at {location}: {label} 'et al.' cannot be "
+            f"Left {_clean_diag(raw_citation)} untouched at {_clean_diag(location)}: {label} 'et al.' cannot be "
             f"safely expanded to {target_style.display_name} without knowing whether "
             f"{count_clause}."
         )
@@ -561,11 +557,12 @@ class BaseStylePlugin:
         issues: list[CheckIssue] = []
         notes: list[str] = []
         target_name = self.metadata.display_name
+        safe_id = _clean_diag(card.source_id)
 
         if has_elided_authors and not self.metadata.capabilities.supports_elided_authors:
             src_label = elided_source_label or source_style.display_name
             elided_msg = (
-                f"{card.source_id}: Source {src_label} reference elides middle authors "
+                f"{safe_id}: Source {src_label} reference elides middle authors "
                 f"('...' / '. . .') which cannot be reconstructed offline for {target_name}."
             )
             notes.append(elided_msg)
@@ -574,8 +571,8 @@ class BaseStylePlugin:
                     code="elided-author-list",
                     severity="warning",
                     message=elided_msg,
-                    location=f"Reference {card.source_id}",
-                    source_id=card.source_id,
+                    location=f"Reference {safe_id}",
+                    source_id=safe_id,
                     suggestion="Verify whether all authors should be restored from the original publication or kept as 'et al.'.",
                 )
             )
@@ -594,9 +591,9 @@ class BaseStylePlugin:
                     else f"{prefix}{orig.year}"
                 )
             else:
-                orig_label = orig.raw.strip()
+                orig_label = _clean_diag(orig.raw)
             orig_msg = (
-                f"{card.source_id}: Original publication date ({orig_label}) is not "
+                f"{safe_id}: Original publication date ({orig_label}) is not "
                 f"rendered in {target_name} — verify whether the original work "
                 "date should be noted manually."
             )
@@ -606,8 +603,8 @@ class BaseStylePlugin:
                     code="original-date-omitted",
                     severity="warning",
                     message=orig_msg,
-                    location=f"Reference {card.source_id}",
-                    source_id=card.source_id,
+                    location=f"Reference {safe_id}",
+                    source_id=safe_id,
                     suggestion="Note the original publication date manually if required by your brief.",
                 )
             )

@@ -10,7 +10,11 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite._engine_convert_match import strip_placeholder_entry
-from camp_cite.coerce import mapping_to_source_card, normalize_source_type
+from camp_cite.coerce import (
+    dedupe_contributors,
+    mapping_to_source_card,
+    normalize_source_type,
+)
 from camp_cite.docx_io import write_references_docx
 from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
 from camp_cite.model import (
@@ -150,7 +154,29 @@ def _card_from_input(
     default_id = f"S{index + 1}"
     if isinstance(raw, SourceCard):
         sid = raw.source_id.strip() or default_id
-        card = replace(raw, source_id=sid) if sid != raw.source_id else raw
+        authors = dedupe_contributors(raw.authors)
+        editors = dedupe_contributors(raw.editors)
+        translators = dedupe_contributors(raw.translators)
+        other = dedupe_contributors(raw.other_contributors)
+        changed = (
+            sid != raw.source_id
+            or authors is not raw.authors
+            or editors is not raw.editors
+            or translators is not raw.translators
+            or other is not raw.other_contributors
+        )
+        card = (
+            replace(
+                raw,
+                source_id=sid,
+                authors=authors,
+                editors=editors,
+                translators=translators,
+                other_contributors=other,
+            )
+            if changed
+            else raw
+        )
         return _tag_user_provenance(card), False
 
     if isinstance(raw, str):
@@ -324,7 +350,7 @@ def generate(
                 )
             elif was_bare:
                 warnings.append(
-                    f"{card.source_id}: Online lookup found no matching bibliographic record."
+                    f"{clean_field_text(card.source_id)}: Online lookup found no matching bibliographic record."
                 )
         elif was_bare and resolver is None:
             bare_offline_ids.add(card.source_id)

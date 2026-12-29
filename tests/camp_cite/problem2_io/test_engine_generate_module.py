@@ -268,3 +268,26 @@ def test_generate_online_resolution_skips_non_registry_titles() -> None:
     assert [title for title, _, _ in resolver.query_calls] == ["Query Paper", "Missing Bare Title"]
     assert any("S3: Online lookup found no matching" in w for w in result.warnings)
     assert not any("Example Act" in title for title, _, _ in resolver.query_calls)
+
+
+def test_generate_sanitizes_bare_lookup_miss_warning_and_dedupes_source_card_authors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver = _StubResolver()
+    bare_card = SourceCard(
+        source_id="miss\x9b\u034f\U000e01001",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        title="Unfound Paper",
+    )
+    monkeypatch.setattr(eg, "_card_from_input", lambda _raw, _idx: (bare_card, True))
+    res_miss = eg.generate(["Unfound Paper"], style_id="harvard_ctr", resolver=resolver)
+    assert res_miss.warnings == ("miss1: Online lookup found no matching bibliographic record.",)
+    monkeypatch.undo()
+
+    dup_card = _complete_journal_card(
+        source_id="D1",
+        authors=(_author("Fletcher", "N."), _author("Fletcher", "N"), _author("Fletcher", "N.")),
+    )
+    coerced, _ = eg._card_from_input(dup_card, 0)
+    assert len(coerced.authors) == 1
+    assert coerced.authors[0].given == "N."

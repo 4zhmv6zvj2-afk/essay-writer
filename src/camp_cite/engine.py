@@ -466,29 +466,21 @@ def _check_citation_reference_completeness(
 
     for ref in parsed_refs:
         if ref.index not in matched_ref_indices and ref.lead_key:
+            safe_author = strip_control_and_bidi(ref.author_slot)[:40]
             if has_unread_containers:
-                issues.append(
-                    CheckIssue(
-                        code="uncited-reference",
-                        severity="info",
-                        message=(
-                            f"{ref.location} ('{ref.author_slot[:40]}') was not found in scanned body text; "
-                            "document also contains unread footnotes, endnotes, or text boxes where it may be cited."
-                        ),
-                        location=ref.location,
-                        suggestion="Confirm whether this work is cited inside footnotes, endnotes, or text boxes.",
-                    )
+                sev: Literal["info", "error"] = "info"
+                msg = (
+                    f"{ref.location} ('{safe_author}') was not found in scanned body text; "
+                    "document also contains unread footnotes, endnotes, or text boxes where it may be cited."
+                )
+                sug = (
+                    "Confirm whether this work is cited inside footnotes, endnotes, or text boxes."
                 )
             else:
-                issues.append(
-                    CheckIssue(
-                        code="uncited-reference",
-                        severity="error",
-                        message=f"{ref.location} ('{ref.author_slot[:40]}') is listed in References but never cited in the text.",
-                        location=ref.location,
-                        suggestion="Either cite this work in the body or remove it from the References list.",
-                    )
-                )
+                sev = "error"
+                msg = f"{ref.location} ('{safe_author}') is listed in References but never cited in the text."
+                sug = "Either cite this work in the body or remove it from the References list."
+            issues.append(CheckIssue("uncited-reference", sev, msg, ref.location, suggestion=sug))
     return issues
 
 
@@ -505,16 +497,17 @@ def _check_sources_and_verify(
     for card in normalized_cards:
         stype_src = normalize_source_type(card.source_type)
         if stype_src == SourceType.SOCIAL_MEDIA and not card.url.strip() and not card.doi.strip():
+            safe_id = " ".join(strip_control_and_bidi(card.source_id).split())
             issues.append(
                 CheckIssue(
                     code="social-media-ephemeral-no-url",
                     severity="warning",
                     message=(
-                        f"{card.source_id}: Social media post has no URL — unarchived/ephemeral "
+                        f"{safe_id}: Social media post has no URL — unarchived/ephemeral "
                         "posts (stories/livestreams) are generally treated as in-text personal "
                         "communications rather than reference-list entries."
                     ),
-                    source_id=card.source_id,
+                    source_id=safe_id,
                     suggestion="Add a recoverable post URL or cite as an in-text personal communication.",
                 )
             )

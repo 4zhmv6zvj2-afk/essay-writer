@@ -1993,3 +1993,77 @@ def test_ctr_ondemand_anchor_deduplicates_dirty_source_id(
         cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
     ]
     assert anchor_ids == []
+
+
+def test_ctr_forbidden_control_parity_and_diagnostic_sanitization() -> None:
+    import camp_cite
+    from camp_cite.styles.harvard_ctr._lean_decode import (
+        decode_lean_plan,
+        lean_diagnostics_to_missing_fields,
+    )
+    from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
+    from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
+
+    forbidden = (
+        "\x00\x09\x0a\x0d\x1f\x7f\x85\x9b\u00ad\u034f\u061c\u180e"
+        "\u200b\u200e\u200f\u2028\u2029\u202a\u202e\u2060\u2066\u2069"
+        "\ud800\ufeff\ufff9\ufffb\ufffe\uffff\U000e0000\U000e0100\U000e0fff"
+    )
+    assert sanitize_clean_text(f"A{forbidden}\u200c\u200dB") == "A\u200c\u200dB"
+    assert clean_field_text("A\x85B\u2028C\u2029D\u034fE\U000e0100F\nG") == "ABCDEF G"
+
+    dirty_card = SourceCard(
+        "s\x9b1\u034f",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Smith\u034f", given="A."),),
+        published_date=PartialDate(year=2024),
+        title="Model\u034f Study\U000e0100",
+        container_title="Policy\x9b Review",
+        volume="1",
+        pages="1-5",
+        retracted=True,
+        retraction_doi="10.5555/retract\x9b\u034f\U000e0100\u200b",
+    )
+    _, notes = lean_diagnostics_to_missing_fields(dirty_card, ())
+    assert any("10.5555/retract" in n for n in notes)
+    for note in notes:
+        for bad in ("\x9b", "\u034f", "\U000e0100", "\u200b"):
+            assert bad not in note
+
+    enc = EncodedWireDocument(
+        document={"clusters": []},
+        diagnostics=(),
+        cited_ids=(),
+        cluster_ids=(),
+        probe_cluster_map={},
+        secondary_counter=0,
+        record_id_map={"s1": "s1"},
+    )
+    plan = decode_lean_plan(
+        {
+            "verdict": "needs_input",
+            "renderedClusters": [],
+            "bibliography": [],
+            "diagnostics": [
+                {
+                    "code": "BAD\x9b_CODE\u200b",
+                    "severity": "warning",
+                    "message": "Bad\u034f message\U000e0100",
+                    "recordId": "s\x9b1",
+                }
+            ],
+        },
+        enc,
+        {"s1": dirty_card},
+    )
+    diag = plan.extra["lean_diagnostics"][0]
+    assert diag.code == "BAD_CODE"
+    assert diag.message == "Bad message"
+    assert diag.source_id == "s1"
+
+    for style_id in ("harvard_ctr", "apa7", "harvard_au"):
+        gen = camp_cite.generate([dirty_card], style_id=style_id)
+        assert gen.entries
+        for bad in ("\x9b", "\u034f", "\U000e0100", "\u200b"):
+            assert bad not in gen.entries[0].text
+            assert all(bad not in note for note in gen.before_you_submit)

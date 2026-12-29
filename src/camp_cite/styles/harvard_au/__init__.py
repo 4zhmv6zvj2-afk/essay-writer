@@ -61,6 +61,7 @@ from camp_cite.styles.harvard_ctr._lean_decode import (
     plan_lean_subset,
     render_lean_bibliography,
 )
+from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 
 __all__ = [
     "CORE_SUPPORTED_SOURCE_TYPES",
@@ -223,13 +224,14 @@ class HarvardAuPlugin(BaseStylePlugin):
         for cluster in clusters:
             for item in cluster.items:
                 if card_ids and item.source_id not in card_ids:
+                    safe_id = clean_field_text(item.source_id)
                     issues.append(
                         CheckIssue(
                             code="orphan-citation",
                             severity="error",
-                            message=f"Citation item {item.source_id!r} has no matching SourceCard.",
-                            location=cluster.occurrence_id,
-                            source_id=item.source_id,
+                            message=f"Citation item {safe_id!r} has no matching SourceCard.",
+                            location=clean_field_text(cluster.occurrence_id),
+                            source_id=safe_id,
                         )
                     )
         for idx, raw_ref in enumerate(references):

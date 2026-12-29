@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import Any, Final
 
 from camp_cite.casing import to_sentence_case
-from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
+from camp_cite.coerce import (
+    normalize_container_title,
+    normalize_source_type,
+    strip_control_and_bidi,
+)
 from camp_cite.model import CheckIssue, FieldProvenance, SourceCard, SourceType
 from camp_cite.pages import clean_issue_value, page_value_kind
 from camp_cite.styles._field_common import ARTICLE_PREFIX_RE, VOLUME_PREFIX_RE
@@ -49,7 +53,7 @@ _TRAIL_PUNCT: Final[frozenset[str]] = frozenset({":", ",", ";", ".", "?", "!", "
 
 
 def _format_container_for_lean(card: SourceCard, section: str) -> tuple[str, bool]:
-    raw = clean_field_text(strip_control_and_bidi(card.container_title))
+    raw = normalize_container_title(clean_field_text(strip_control_and_bidi(card.container_title)))
     if not raw:
         return "", False
     prov = container_provenance(card)
@@ -202,7 +206,8 @@ def _append_pre_wire_diagnostics(
 ) -> None:
     label = clean_field_text(card.source_id)
     if card.retracted:
-        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        retraction_doi = clean_field_text(card.retraction_doi or "")
+        notice = f" (notice DOI: {retraction_doi})" if card.retraction_doi else ""
         diagnostics.append(
             CheckIssue(
                 code="RETRACTED_WORK",

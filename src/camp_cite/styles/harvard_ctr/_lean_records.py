@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-from camp_cite.coerce import contributors_from_raw, normalize_source_type
+from camp_cite.coerce import (
+    contributors_from_raw,
+    normalize_container_title,
+    normalize_source_type,
+)
 from camp_cite.model import CheckIssue, SourceCard, SourceType
 from camp_cite.names import strip_trailing_editor_paren
 from camp_cite.pages import page_value_kind
@@ -54,7 +58,7 @@ def _resolve_container_and_media(
     stype: SourceType,
     section: str,
 ) -> tuple[str, str, str]:
-    container = clean_field_text(card.container_title)
+    container = normalize_container_title(clean_field_text(card.container_title))
     if (
         section in {"G22.1a", "G22.2a"}
         and container.casefold() == clean_field_text(card.title).casefold()
