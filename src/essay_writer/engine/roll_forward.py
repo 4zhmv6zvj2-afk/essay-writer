@@ -31,6 +31,7 @@ from essay_writer.engine.roll_forward_copy import (
 )
 from essay_writer.engine.roll_forward_freeze import (
     build_roll_forward_result,
+    extract_displayable_tutor_comments,
     freeze_superseded_siblings,
 )
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
@@ -868,6 +869,7 @@ def roll_forward_sequence(
                     evidence=evidence,
                     parent_manuscript=parent_ms,
                     docx_bytes=edited_bytes,
+                    manual_citations=staging_store.load_manual_citations(),
                 )
                 replace_preserving_privacy(
                     staging / "imported-edits.docx",
@@ -875,11 +877,7 @@ def roll_forward_sequence(
                     is_private=is_private_source_file(edited_path_obj),
                 )
 
-            imported_tutor_comments = (
-                [comment.to_dict() for comment in word_result.tutor_comments]
-                if word_result is not None and word_result.tutor_comments
-                else []
-            )
+            imported_tutor_comments = extract_displayable_tutor_comments(word_result)
             staging_store.reset_for_roll_forward(
                 child_id,
                 target_stage=stage,

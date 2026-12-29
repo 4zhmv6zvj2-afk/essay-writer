@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import replace
 from typing import Any, Protocol
 
-from camp_cite import DocumentCitationPlan, SourceCard, StylePlugin, TextRun
+from camp_cite import CitationCluster, DocumentCitationPlan, SourceCard, StylePlugin, TextRun
 from essay_writer.citations.camp_cite_adapter import (
     source_mapping_to_card,
+    style_display_name,
     style_saved_reference_line,
 )
-from essay_writer.student_voice import strip_word_labels
+from essay_writer.citations.manual_citations import (
+    PartitionedCitationPlan,
+    plan_document_with_manual_partition,
+    sort_and_merge_bibliography_rows,
+)
+from essay_writer.student_voice import scrub_local_paths_preserving_urls, strip_word_labels
 from essay_writer.word.citation_fields import clean_text as _clean_text
 from essay_writer.word.citation_fields import is_seq as _is_seq
 from essay_writer.word.docx_primitives import strip_control_and_bidi
@@ -70,16 +78,127 @@ def _build_exact_reference_lookup(
         seen_ids.add(sid)
         cards.append(source_mapping_to_card(row, source_id=sid))
     if cards:
-        full_plan = prepared.plugin.plan_document(cards)
-        for entry in prepared.plugin.render_bibliography(full_plan):
-            key = strip_control_and_bidi(entry.text).strip()
-            if key:
-                exact_by_text[key] = entry.runs
+        partitioned = plan_document_with_manual_partition(
+            prepared.plugin, cards, (), style_id=prepared.referencing_style
+        )
+        if partitioned.lean_plan is not None:
+            for entry in prepared.plugin.render_bibliography(partitioned.lean_plan):
+                key = strip_control_and_bidi(entry.text).strip()
+                if key:
+                    exact_by_text[key] = entry.runs
     for entry in prepared.plugin.render_bibliography(prepared.plan):
         key = strip_control_and_bidi(entry.text).strip()
         if key and key not in exact_by_text:
             exact_by_text[key] = entry.runs
     return exact_by_text
+
+
+def render_partitioned_bibliography_rows(
+    partitioned: PartitionedCitationPlan,
+    *,
+    cited_ids: Sequence[str],
+    omitted_ids: AbstractSet[str],
+) -> list[tuple[TextRun, ...]]:
+    """Render Lean and active manual references for cited sources in sorted order."""
+    cited_set = set(cited_ids)
+    lean_entries: Sequence[Any] = ()
+    if partitioned.lean_plan is not None:
+        filtered_order = tuple(
+            sid
+            for sid in partitioned.lean_plan.bibliography_order
+            if sid in cited_set and sid not in omitted_ids
+        )
+        if filtered_order:
+            bib_plan = replace(partitioned.lean_plan, bibliography_order=filtered_order)
+            lean_entries = partitioned.plugin.render_bibliography(bib_plan)
+    manual_entries = [
+        entry
+        for sid, entry in partitioned.active_manual_by_id.items()
+        if sid in cited_set and sid not in omitted_ids
+    ]
+    return sort_and_merge_bibliography_rows(
+        lean_entries,
+        manual_entries,
+        omitted_ids=omitted_ids,
+        scrub_fn=scrub_local_paths_preserving_urls,
+    )
+
+
+def extract_manual_citations_opt(
+    requirements: Mapping[str, Any],
+) -> Mapping[str, Mapping[str, Mapping[str, str]]] | None:
+    raw = requirements.get("manual_citations")
+    return raw if isinstance(raw, Mapping) else None
+
+
+def plan_render_citations(
+    plugin: StylePlugin,
+    cards: Sequence[SourceCard],
+    clusters: Sequence[CitationCluster],
+    *,
+    canon_style: str,
+    cited_ids: Sequence[str],
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None,
+    render_error: str | None,
+) -> tuple[PartitionedCitationPlan, DocumentCitationPlan, str | None]:
+    """Run partitioned Lean planning and record a fail-closed error for refused unmapped citations."""
+    partitioned = plan_document_with_manual_partition(
+        plugin, cards, clusters, style_id=canon_style, manual_citations=manual_citations
+    )
+    plan = partitioned.lean_plan or DocumentCitationPlan(
+        style_id=canon_style, cards={}, bibliography_order=()
+    )
+    err = render_error
+    if err is None:
+        missing_manual = next(
+            (cid for cid in cited_ids if cid in partitioned.refused_without_manual_ids), None
+        )
+        if missing_manual is not None:
+            err = (
+                f"{missing_manual}: citation is not supported in "
+                f"{style_display_name(canon_style)} and has no manual citation."
+            )
+    return partitioned, plan, err
+
+
+def index_render_sources(
+    sources: Sequence[Mapping[str, Any]],
+) -> tuple[
+    tuple[dict[str, Any], ...],
+    dict[str, dict[str, Any]],
+    set[str],
+    str | None,
+]:
+    if not _is_seq(sources):
+        return (), {}, set(), "Sources must be a sequence."
+    if any(not isinstance(item, Mapping) for item in sources):
+        return (), {}, set(), "Each source must be an object."
+
+    prepared: list[dict[str, Any]] = []
+    by_lookup: dict[str, dict[str, Any]] = {}
+    dups: set[str] = set()
+    canons: set[str] = set()
+    dup_canon_error: str | None = None
+
+    for src in sources:
+        row = dict(src)
+        short_id = _clean_text(row.get("short_id"))
+        canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
+        if canon:
+            if canon in canons:
+                if dup_canon_error is None:
+                    dup_canon_error = f"{canon}: two sources share one source id."
+            else:
+                canons.add(canon)
+            row["source_id"] = canon
+        prepared.append(row)
+        key = short_id or canon
+        if key in by_lookup:
+            dups.add(key)
+        elif key:
+            by_lookup[key] = row
+
+    return tuple(prepared), by_lookup, dups, dup_canon_error
 
 
 def style_explicit_reference_lines(

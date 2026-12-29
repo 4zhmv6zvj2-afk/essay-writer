@@ -19,6 +19,7 @@ from essay_writer.mcp.common import (
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.download_state import STATE_NAME as DOWNLOAD_RUN_NAME
 from essay_writer.research.search_state import SEARCH_RESULTS_FILENAME
+from essay_writer.store.sequence_codecs import filter_displayable_tutor_comments
 from essay_writer.store.sequence_db import (
     DRAFT_JSON_NAME,
     SEQUENCE_DB_NAME,
@@ -195,7 +196,7 @@ def enrich_roll_forward_tutor_comments(
 
     raw_comments = rolled.get("tutor_comments")
     tutor_comments = (
-        [dict(c) for c in raw_comments if isinstance(c, Mapping)]
+        filter_displayable_tutor_comments([c for c in raw_comments if isinstance(c, Mapping)])
         if isinstance(raw_comments, list)
         else []
     )

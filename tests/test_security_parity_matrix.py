@@ -98,6 +98,7 @@ MUTATING_ESSAY_ID_ACTIONS: Final[frozenset[ToolActionKey]] = frozenset(
         ("essay_ui_draft_edit_sentence", None),
         ("essay_ui_draft_save_section", None),
         ("essay_ui_source_set_title_casing", None),
+        ("essay_ui_source_set_manual_citation", None),
         ("essay_review", "record_verdict"),
     }
 )
@@ -146,6 +147,7 @@ _UI_SEQUENCE_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
         "essay_ui_draft_edit_sentence",
         "essay_ui_draft_save_section",
         "essay_ui_source_set_title_casing",
+        "essay_ui_source_set_manual_citation",
     }
 )
 
@@ -350,6 +352,11 @@ def _dummy_args_for(
         ("essay_ui_source_set_title_casing", None): {
             "source_id": "S1",
             "title_casing": "sentence",
+        },
+        ("essay_ui_source_set_manual_citation", None): {
+            "source_id": "S1",
+            "in_text": "(Smith, 2020)",
+            "reference_text": "Smith, A. (2020) Example reference.",
         },
         ("essay_review", "record_verdict"): {"passed": True, "ir_sha256": ir_sha256},
     }

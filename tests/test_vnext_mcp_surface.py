@@ -1935,10 +1935,11 @@ def test_all_eight_tools_carry_explicit_tool_annotations() -> None:
             assert ann.destructive_hint is False
             assert ann.open_world_hint is False
     assert seen == set(expected_hints)
-    assert len(WRITER_APP_TOOL_SPECS) == 7
+    assert len(WRITER_APP_TOOL_SPECS) == 8
     expected_app_hints = {
         "essay_ui_sources_state": (True, False, True, False),
         "essay_ui_source_set_title_casing": (False, False, True, False),
+        "essay_ui_source_set_manual_citation": (False, False, True, False),
         "essay_ui_writing_sheet": (False, False, False, False),
         "essay_ui_draft_state": (True, False, True, False),
         "essay_ui_draft_edit_sentence": (False, False, False, False),
@@ -1997,7 +1998,7 @@ def test_protocol_version_floor_and_2026_07_28_wire_calls(
         return responses
 
     for label, srv_builder, expected_count, sample_tool, sample_args in (
-        ("writer", build_vnext_writer_server, 14, "camp_cite", {"action": "styles"}),
+        ("writer", build_vnext_writer_server, 15, "camp_cite", {"action": "styles"}),
         (
             "reviewer",
             build_vnext_reviewer_server,
@@ -2134,7 +2135,7 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
 
     all_tools = [*ALL_WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
     assert len(all_tools) == len(ALL_WRITER_TOOL_SPECS) + len(REVIEWER_TOOL_SPECS)
-    assert len(all_tools) == 15
+    assert len(all_tools) == 16
     for tool in all_tools:
         schema_json = json.dumps(tool.input_schema)
         assert "previewFingerprint" not in schema_json, tool.name
@@ -3379,7 +3380,7 @@ def test_reviewer_server_exposes_rules_resource_and_preserves_instructions() -> 
 @pytest.mark.contract
 def test_all_14_mcp_tools_document_every_top_level_parameter() -> None:
     all_specs = (*WRITER_TOOL_SPECS, *WRITER_APP_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
-    assert len(all_specs) == 15
+    assert len(all_specs) == 16
 
     missing: list[str] = []
     middle_dot_hits: list[str] = []

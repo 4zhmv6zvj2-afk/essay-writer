@@ -45,6 +45,10 @@ from camp_cite.styles.harvard_ctr import (
     sort_name,
 )
 from camp_cite.styles.harvard_ctr import style_reference_line as _style_harvard_reference_line
+from essay_writer.citations.manual_citation_gates import (
+    collect_surface_lists_for_record,
+)
+from essay_writer.citations.manual_citations import plan_document_with_manual_partition
 from essay_writer.citations.record_mapping import evidence_record_to_mapping
 from essay_writer.citations.writer_markers import MarkerSpan, marker_ids
 from essay_writer.domain.ir import (
@@ -604,12 +608,20 @@ def plan_citation_surfaces(
     records: Sequence[EvidenceRecord],
     *,
     referencing_style: str | None = None,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> dict[str, CitationSurfacePlan]:
     """Plan disambiguated author, year, and title-only citation surfaces once via ``camp_cite``."""
     canon_style = normalize_essay_style(referencing_style)
     plugin = get_essay_style(canon_style)
     cards = [evidence_record_to_source_card(rec) for rec in records]
-    plan = plugin.plan_document(cards) if cards else None
+    partitioned = (
+        plan_document_with_manual_partition(
+            plugin, cards, (), style_id=canon_style, manual_citations=manual_citations
+        )
+        if cards
+        else None
+    )
+    plan = partitioned.lean_plan if partitioned is not None else None
     fallback_nd = no_date_year_key()
 
     out: dict[str, CitationSurfacePlan] = {}
@@ -618,43 +630,22 @@ def plan_citation_surfaces(
         year_suffix = plan.year_suffixes.get(rec.source_id, "") if plan is not None else ""
         base_year_raw = rec.year.strip() or fallback_nd
         base_year_norm = normalize_year_key(base_year_raw) or fallback_nd
-
-        rendered_authors: list[str] = []
-        rendered_years: list[str] = [base_year_raw]
-        title_only: list[str] = []
-
-        if year_suffix and not base_year_norm.endswith(year_suffix):
-            rendered_years.append(f"{base_year_norm}{year_suffix}")
-
-        if plan is not None:
-            cluster = CitationCluster(
-                occurrence_id="first",
-                form="parenthetical",
-                items=(CitationItem(source_id=rec.source_id),),
-                position_index=0,
-            )
-            try:
-                rendered = plugin.render_cluster(cluster, plan).inline_text.strip()
-            except ValueError:
-                rendered = ""
-            if rendered:
-                r_auth, r_yr, r_title = _extract_rendered_author_and_year(
-                    rendered, plugin, is_legislation=is_leg
-                )
-                rendered_authors.extend(r_auth)
-                rendered_years.extend(r_yr)
-                title_only.extend(r_title)
-
-        if is_leg:
-            for legal_surface in (rec.short_title.strip(), rec.title.strip()):
-                if legal_surface:
-                    title_only.append(legal_surface)
-
+        authors, years, title_only = collect_surface_lists_for_record(
+            rec,
+            is_legislation=is_leg,
+            year_suffix=year_suffix,
+            fallback_nd=fallback_nd,
+            base_year_raw=base_year_raw,
+            base_year_norm=base_year_norm,
+            plugin=plugin,
+            partitioned=partitioned,
+            extract_fn=_extract_rendered_author_and_year,
+        )
         out[rec.source_id] = CitationSurfacePlan(
             source_id=rec.source_id,
-            rendered_authors=tuple(dict.fromkeys(a for a in rendered_authors if a)),
-            rendered_years=tuple(dict.fromkeys(y for y in rendered_years if y)),
-            title_only_surfaces=tuple(dict.fromkeys(t for t in title_only if t)),
+            rendered_authors=authors,
+            rendered_years=years,
+            title_only_surfaces=title_only,
             year_suffix=year_suffix,
             is_legislation=is_leg,
         )

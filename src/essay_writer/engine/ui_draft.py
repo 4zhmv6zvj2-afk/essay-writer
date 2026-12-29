@@ -86,6 +86,7 @@ from essay_writer.engine.ui_draft_markers import (
     build_citation_formatter,
     reattach_locked_markers,
     render_span_text,
+    resolve_citation_pdf_page,
     verify_reattached_citations,
 )
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
@@ -136,6 +137,7 @@ class DraftSnapshot:
     is_compiled: bool
     version_archived: bool
     phase: str
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] = ()  # type: ignore[assignment]
 
 
 def _contains_forged_marker(text: str) -> bool:
@@ -212,13 +214,6 @@ def _clean_prose_text(
     return " ".join(collapsed.split()).strip()
 
 
-_PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:pp?\.|pages?)\s*|pp?\s+)", re.IGNORECASE
-)
-_PAGE_LIST_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[,;]")
-_PAGE_RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[-–—\u2212]")
-
-
 def _resolve_citation_pdf_page(
     source_id: str,
     page: str | None,
@@ -226,33 +221,13 @@ def _resolve_citation_pdf_page(
     pdf_page_maps_by_id: Mapping[str, Mapping[str, int]],
     pdf_total_pages_by_id: Mapping[str, int],
 ) -> tuple[int | None, int | None]:
-    if not source_id or not isinstance(page, str):
-        return None, None
-    page_map = pdf_page_maps_by_id.get(source_id)
-    if not page_map:
-        return None, None
-    total_pages = pdf_total_pages_by_id.get(source_id)
-    cleaned = " ".join(strip_forbidden_unicode_chars(page).split()).strip()
-    if not cleaned:
-        return None, None
-    candidates: list[str] = [cleaned]
-    stripped = _PAGE_PREFIX_RE.sub("", cleaned).strip()
-    if stripped and stripped not in candidates:
-        candidates.append(stripped)
-    first_part = _PAGE_LIST_SPLIT_RE.split(stripped or cleaned, maxsplit=1)[0].strip()
-    first_part = _PAGE_PREFIX_RE.sub("", first_part).strip()
-    if first_part and first_part not in candidates:
-        candidates.append(first_part)
-    leading = _PAGE_RANGE_SPLIT_RE.split(first_part, maxsplit=1)[0].strip()
-    if leading and leading not in candidates:
-        candidates.append(leading)
-    for token in candidates:
-        found = page_map.get(token)
-        if found is None:
-            found = page_map.get(token.lower())
-        if found is not None:
-            return found, total_pages
-    return None, None
+    return resolve_citation_pdf_page(
+        source_id,
+        page,
+        pdf_page_maps_by_id=pdf_page_maps_by_id,
+        pdf_total_pages_by_id=pdf_total_pages_by_id,
+        strip_forbidden_fn=strip_forbidden_unicode_chars,
+    )
 
 
 def _format_sentence_citations(
@@ -388,6 +363,7 @@ def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
             is_compiled=snap.compiled,
             version_archived=snap.version_archived,
             phase=derive_phase(snap).value,
+            manual_citations=snap.manual_citations,
         )
 
     return read_readonly_sequence(seq_id, db_file, _read)
@@ -642,13 +618,13 @@ def load_draft_state(
             if node.section_id and node.heading_localized.strip():
                 loc_headings.setdefault(node.section_id, node.heading_localized.strip())
 
-    # Compute canonical rendered body word counts across ALL sections.
     exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
     total_word_count, section_word_counts = count_manuscript_word_breakdown(
         manuscript,
         evidence=evidence,
         referencing_style=referencing_style,
         exclude_in_text_citations=exclude_cites,
+        manual_citations=snapshot.manual_citations,
     )
     section_summaries: list[DraftSectionSummary] = []
     sec_index_map: dict[str, int] = {}
@@ -750,10 +726,11 @@ def load_draft_state(
             if truncated:
                 break
 
-    # Pre-plan citations using ALL manuscript spans so year-disambiguation (2022a/2022b)
-    # matches the full document deterministically across single-section loads and edits.
     plugin, plan, records_by_id = build_citation_formatter(
-        referencing_style, evidence, _collect_manuscript_spans(manuscript)
+        referencing_style,
+        evidence,
+        _collect_manuscript_spans(manuscript),
+        manual_citations=snapshot.manual_citations,
     )
 
     paged_source_ids: set[str] = set()
@@ -987,6 +964,7 @@ def edit_draft_sentence(
                         referencing_style=ref_style,
                         evidence=snapshot.evidence,
                         all_manuscript_spans=all_ms_spans,
+                        manual_citations=snapshot.manual_citations,
                     )
                     verify_error = verify_reattached_citations(rebuilt_text, sent)
                     if verify_error is not None:

@@ -525,7 +525,7 @@ def test_open_sources_and_wire_db_path_precedence(
         assert "Custom database paths are not allowed" in res.structured_content["summary"]
 
     assert {s.name for s in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)} == set(MAIN_TOOLS)
-    assert len(ALL_WRITER_TOOL_SPECS) == 14
+    assert len(ALL_WRITER_TOOL_SPECS) == 15
 
 
 def test_whitespace_action_non_mapping_args_delete_step_and_ui_schema_unit(
@@ -796,3 +796,12 @@ def test_ui_action_allowlist_and_schema_hardening() -> None:
         assert res_tc.structured_content is not None
         assert res_tc.structured_content["error_code"] == "invalid-input"
         assert res_tc.structured_content["essay_id"] is None
+
+        res_mc = reject_wire_or_schema_args(
+            "essay_ui_source_set_manual_citation",
+            {"essay_id": bad_eid, "source_id": "S1", "clear": True},
+        )
+        assert res_mc is not None and res_mc.is_error is True, repr(bad_eid)
+        assert res_mc.structured_content is not None
+        assert res_mc.structured_content["error_code"] == "invalid-input"
+        assert res_mc.structured_content["essay_id"] is None

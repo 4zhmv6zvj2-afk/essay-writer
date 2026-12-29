@@ -35,7 +35,6 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_ui_page_maps,
-    resolve_verified_pdf_uri,
 )
 from essay_writer.engine.gates import count_manuscript_words
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
@@ -56,7 +55,18 @@ from essay_writer.engine.ui_delete_archived import (
 from essay_writer.engine.ui_sources_casing import (
     count_cited_sources as _count_cited_sources,
 )
-from essay_writer.engine.ui_sources_casing import format_sources_with_guardrails
+from essay_writer.engine.ui_sources_casing import (
+    format_sources_with_guardrails,
+)
+from essay_writer.engine.ui_sources_casing import (
+    resolve_sources_pdfs as _resolve_sources_pdfs,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    STUDENT_DELIVERABLE_KEYS as _STUDENT_DELIVERABLE_KEYS,
+)
+from essay_writer.engine.ui_sources_scrub import (
+    format_sources_state_summary as _format_sources_state_summary,
+)
 from essay_writer.engine.ui_sources_scrub import (
     scrub_citation_meta_map,
     scrub_claim_graph_dict,
@@ -66,6 +76,7 @@ from essay_writer.engine.ui_sources_scrub import (
     scrub_project_options,
     scrub_string_map,
     scrub_title_casing_advisories_map,
+    scrub_tutor_comments,
     scrub_ui_text,
 )
 from essay_writer.engine.ui_sources_scrub import (
@@ -93,12 +104,6 @@ MAX_ACTIVITY_VERDICTS = 40
 _OOXML_ZIP_MAGIC = b"PK\x03\x04"
 _MAX_DELIVERABLE_BYTES = 100 * 1024 * 1024
 _READ_CHUNK_BYTES = 65536
-_STUDENT_DELIVERABLE_KEYS: tuple[tuple[str, str], ...] = (
-    ("docx_path", "Final essay (.docx)"),
-    ("findings_path", "Review findings (.docx)"),
-    ("comments_path", "Comments copy (.docx)"),
-    ("track_changes_path", "Tracked changes (.docx)"),
-)
 
 
 @dataclass(frozen=True)
@@ -157,27 +162,6 @@ def _build_compiled_ai_declaration(
     decl["question"] = scrub_ui_text(str(decl.get("question", "")))
     decl["statement"] = scrub_ui_text(str(decl.get("statement", "")), allow_multiline_ws=True)
     return decl
-
-
-def _resolve_sources_pdfs(
-    essay_id: str,
-    evidence: EvidenceCatalog | None,
-) -> tuple[dict[str, str], set[str]]:
-    if evidence is None:
-        return {}, set()
-    pdf_uris: dict[str, str] = {}
-    missing_ids: set[str] = set()
-    for rec in evidence.records:
-        uri, missing = resolve_verified_pdf_uri(
-            essay_id,
-            rec.locator,
-            source_id=rec.source_id,
-        )
-        if uri is not None:
-            pdf_uris[rec.source_id] = uri
-        if missing:
-            missing_ids.add(rec.source_id)
-    return pdf_uris, missing_ids
 
 
 def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
@@ -373,6 +357,8 @@ class _SelectedSnapshot:
     is_compiled: bool
     raw_deliverables: dict[str, str]
     deliverable_hashes: dict[str, str]
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]]
+    tutor_comments: list[dict[str, Any]]
 
 
 def _build_decision_checks_dict(
@@ -602,6 +588,8 @@ def _read_selected_snapshot(
             is_compiled=is_compiled,
             raw_deliverables=raw_deliverables,
             deliverable_hashes=deliverable_hashes,
+            manual_citations=snap.manual_citations,
+            tutor_comments=ro_store.load_tutor_comments(),
         )
 
     return read_readonly_sequence(seq_id, db_file, _read)
@@ -654,7 +642,9 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if evidence is not None and len(evidence.records) > MAX_UI_SOURCES
         else evidence
     )
-    guardrails = format_sources_with_guardrails(capped_evidence, raw_style)
+    guardrails = format_sources_with_guardrails(
+        capped_evidence, raw_style, manual_citations=snapshot.manual_citations
+    )
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     pdf_page_index_maps, pdf_total_pages = load_verified_pdf_ui_page_maps(
         seq_id,
@@ -752,6 +742,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         deliverables=verified_deliverables,
         ui_language=ui_lang,
         decision_checks=decision_checks_dict,
+        tutor_comments=scrub_tutor_comments(snapshot.tutor_comments),
     )
     can_trash_archived = False
     trash_scope = ""
@@ -774,10 +765,12 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         trash_state_sha256=trash_state_sha256,
     )
     source_count = payload.counts.total
-    summary = (
-        f"Loaded {source_count} source(s) for {seq_id} "
-        f"({payload.counts.cited} cited, {payload.counts.planned} planned, "
-        f"{payload.counts.unused} unused)."
+    summary = _format_sources_state_summary(
+        seq_id,
+        source_count,
+        payload.counts.cited,
+        payload.counts.planned,
+        payload.counts.unused,
     )
     return SourcesViewState(
         payload=payload,

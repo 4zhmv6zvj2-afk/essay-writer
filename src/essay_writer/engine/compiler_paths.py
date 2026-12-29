@@ -1,14 +1,29 @@
-"""Output-directory lexical and confinement validation for compiler deliverables."""
+"""Output-directory validation and deterministic compile helpers."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.camp_cite_adapter import (
+    evidence_record_to_source_card,
+    format_reference_for_style,
+    get_essay_style,
+)
+from essay_writer.citations.manual_citations import plan_document_with_manual_partition
+from essay_writer.domain.ai_declaration import build_ai_use_declaration
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    EvidenceCatalog,
+    EvidenceRecord,
+    ManuscriptIR,
+    ReviewVerdict,
+)
+from essay_writer.domain.manual_citation_codec import manual_citations_digest
 from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.lexical_guards import validate_lexical_path_text
-from essay_writer.workspace.paths import has_symlink_ancestor
+from essay_writer.workspace.paths import has_symlink_ancestor, relative, workspace_root
 
 
 def resolve_confined_output_dir(
@@ -55,3 +70,116 @@ def resolve_confined_output_dir(
     ):
         raise error_cls("invalid-output-dir", outside_message, details=details)
     return dest_dir
+
+
+def format_evidence_map_references(
+    records: Sequence[EvidenceRecord],
+    referencing_style: str,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
+) -> dict[str, str]:
+    """Format bibliography reference lines for the private local evidence map."""
+    formatted: dict[str, str] = {}
+    if not records:
+        return formatted
+    try:
+        plugin = get_essay_style(referencing_style)
+        cards = [evidence_record_to_source_card(rec) for rec in records]
+        partitioned = plan_document_with_manual_partition(
+            plugin,
+            cards,
+            (),
+            style_id=referencing_style,
+            manual_citations=manual_citations,
+        )
+        if partitioned.lean_plan is not None:
+            for bib_entry in plugin.render_bibliography(partitioned.lean_plan):
+                if bib_entry.text.strip():
+                    formatted[bib_entry.source_id] = bib_entry.text.strip()
+        for sid, m_entry in partitioned.active_manual_by_id.items():
+            formatted[sid] = m_entry.reference_text
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    for rec in records:
+        if rec.source_id in formatted:
+            continue
+        try:
+            text, _runs = format_reference_for_style(
+                rec.to_dict(), referencing_style=referencing_style
+            )
+            formatted[rec.source_id] = text.strip() or rec.title
+        except (ValueError, TypeError, KeyError, AttributeError):
+            formatted[rec.source_id] = rec.title
+    return formatted
+
+
+def assert_manual_citations_sha(
+    expected_sha: str | None,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None,
+    *,
+    ir_sha256: str,
+    error_cls: Callable[..., Exception],
+) -> None:
+    """Refuse compile/approval when the manual-citations sidecar changed since preview."""
+    if expected_sha is None:
+        return
+    live_sha = manual_citations_digest(manual_citations)
+    if expected_sha.strip() != live_sha:
+        raise error_cls(
+            "unreviewed-manuscript",
+            "Your manual citations changed after this draft was reviewed. "
+            "Re-run independent review on the latest draft before approving or compiling.",
+            details={"ir_sha256": ir_sha256},
+        )
+
+
+def portable_deliverable_ref(path: Path, db_parent: Path) -> str:
+    """Return a portable relative or basename reference for a compiled deliverable path."""
+    try:
+        if path.parent.resolve() == db_parent.resolve():
+            return path.name
+    except OSError:
+        pass
+    try:
+        if path.resolve().is_relative_to(workspace_root().resolve()):
+            return relative(path)
+    except OSError:
+        pass
+    return path.name
+
+
+def build_compiled_ai_declaration_payload(
+    *,
+    essay_id: str,
+    manuscript: ManuscriptIR,
+    contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
+    verdict: ReviewVerdict,
+    gate_report: Any,
+    provenance_events: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Build the post-compile AI-use declaration including any manual unverified citations."""
+    manual_exported = sum(
+        1 for a in gate_report.advisories if a.code == "citation-manual-unverified"
+    )
+    return build_ai_use_declaration(
+        essay_id=essay_id,
+        question=contract.question if contract is not None else manuscript.title,
+        genre=contract.genre if contract is not None else "essay",
+        body_words=gate_report.word_count,
+        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
+        cited_source_count=len(gate_report.cited_ids),
+        student_seed_count=len(manuscript.seed_notes),
+        provenance_events=provenance_events,
+        review_passed=bool(verdict.passed),
+        student_approved=True,
+        unverified_citations_exported=manual_exported,
+    )
+
+
+def attach_manual_citations_requirement(
+    requirements: dict[str, Any],
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None,
+) -> dict[str, Any]:
+    if manual_citations:
+        requirements["manual_citations"] = manual_citations
+    return requirements

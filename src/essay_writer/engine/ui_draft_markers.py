@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 from camp_cite import SourceCard
@@ -12,6 +12,11 @@ from essay_writer.citations.camp_cite_adapter import (
     get_essay_style,
     marker_span_to_cluster,
     normalize_essay_style,
+)
+from essay_writer.citations.manual_citations import (
+    PartitionedCitationPlan,
+    plan_document_with_manual_partition,
+    render_cluster_with_manual,
 )
 from essay_writer.citations.writer_markers import (
     MarkerSpan,
@@ -63,6 +68,8 @@ def build_citation_formatter(
     referencing_style: str,
     evidence: EvidenceCatalog | None,
     spans_to_plan: Sequence[MarkerSpan],
+    *,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> tuple[Any, Any, dict[str, EvidenceRecord]]:
     records_by_id: dict[str, EvidenceRecord] = {}
     cards: list[SourceCard] = []
@@ -84,7 +91,13 @@ def build_citation_formatter(
         except (ValueError, TypeError):
             continue
     try:
-        plan = plugin.plan_document(cards, clusters)
+        plan: Any = plan_document_with_manual_partition(
+            plugin,
+            cards,
+            clusters,
+            style_id=norm_style,
+            manual_citations=manual_citations,
+        )
     except (ValueError, TypeError, KeyError):
         plan = None
     return plugin, plan, records_by_id
@@ -105,7 +118,11 @@ def render_span_text(
                 occurrence_id=f"s{pos_index}",
                 position_index=pos_index,
             )
-            rendered = plugin.render_cluster(cluster, plan)
+            rendered = (
+                render_cluster_with_manual(cluster, plan)
+                if isinstance(plan, PartitionedCitationPlan)
+                else plugin.render_cluster(cluster, plan)
+            )
             text = str(getattr(rendered, "inline_text", "") or "").strip()
             if text:
                 return text
@@ -206,6 +223,7 @@ def reattach_locked_markers(
     referencing_style: str = "harvard_ctr",
     evidence: EvidenceCatalog | None = None,
     all_manuscript_spans: Sequence[MarkerSpan] | None = None,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str:
     """Re-attach ``target``'s locked citation marker(s) cleanly, preserving narrative spans."""
     clean_prose = " ".join(prose.split()).strip()
@@ -218,7 +236,7 @@ def reattach_locked_markers(
     if narrative_spans:
         plan_spans = all_manuscript_spans if all_manuscript_spans is not None else narrative_spans
         plugin, plan, records_by_id = build_citation_formatter(
-            referencing_style, evidence, plan_spans
+            referencing_style, evidence, plan_spans, manual_citations=manual_citations
         )
         for idx, span in enumerate(narrative_spans):
             span_keys = {
@@ -378,3 +396,47 @@ def verify_reattached_citations(rebuilt_text: str, target: SentenceUnit) -> str 
     if actual_anchor_keys != expected_anchor_keys:
         return "Citations are kept automatically and cannot be added, removed, or altered."
     return None
+
+
+_PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:pp?\.|pages?)\s*|pp?\s+)", re.IGNORECASE
+)
+_PAGE_LIST_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[,;]")
+_PAGE_RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[-–—\u2212]")
+
+
+def resolve_citation_pdf_page(
+    source_id: str,
+    page: str | None,
+    *,
+    pdf_page_maps_by_id: Mapping[str, Mapping[str, int]],
+    pdf_total_pages_by_id: Mapping[str, int],
+    strip_forbidden_fn: Callable[[str], str],
+) -> tuple[int | None, int | None]:
+    if not source_id or not isinstance(page, str):
+        return None, None
+    page_map = pdf_page_maps_by_id.get(source_id)
+    if not page_map:
+        return None, None
+    total_pages = pdf_total_pages_by_id.get(source_id)
+    cleaned = " ".join(strip_forbidden_fn(page).split()).strip()
+    if not cleaned:
+        return None, None
+    candidates: list[str] = [cleaned]
+    stripped = _PAGE_PREFIX_RE.sub("", cleaned).strip()
+    if stripped and stripped not in candidates:
+        candidates.append(stripped)
+    first_part = _PAGE_LIST_SPLIT_RE.split(stripped or cleaned, maxsplit=1)[0].strip()
+    first_part = _PAGE_PREFIX_RE.sub("", first_part).strip()
+    if first_part and first_part not in candidates:
+        candidates.append(first_part)
+    leading = _PAGE_RANGE_SPLIT_RE.split(first_part, maxsplit=1)[0].strip()
+    if leading and leading not in candidates:
+        candidates.append(leading)
+    for token in candidates:
+        found = page_map.get(token)
+        if found is None:
+            found = page_map.get(token.lower())
+        if found is not None:
+            return found, total_pages
+    return None, None

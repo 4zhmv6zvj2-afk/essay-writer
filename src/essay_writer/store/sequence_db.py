@@ -33,6 +33,7 @@ from essay_writer.store.sequence_codecs import (
 from essay_writer.store.sequence_db_approvals import SequenceApprovalsMixin
 from essay_writer.store.sequence_db_artifacts import SequenceArtifactsMixin
 from essay_writer.store.sequence_db_lifecycle import SequenceLifecycleMixin
+from essay_writer.store.sequence_db_manual_citations import SequenceManualCitationsMixin
 from essay_writer.store.sequence_db_manuscripts import SequenceManuscriptsMixin
 from essay_writer.store.sequence_db_recovery import (
     SEQUENCE_DB_NAME as SEQUENCE_DB_NAME,
@@ -177,6 +178,7 @@ class SequenceStore(
     SequenceManuscriptsMixin,
     SequenceReviewsTxMixin,
     SequenceApprovalsMixin,
+    SequenceManualCitationsMixin,
     SequenceLifecycleMixin,
 ):
     """Transactional single-file SQLite store for one essay sequence."""

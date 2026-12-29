@@ -10,6 +10,27 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from essay_ui._activity_tutor_comments import (
+    ActivityClaimCheck as ActivityClaimCheck,
+)
+from essay_ui._activity_tutor_comments import (
+    ActivityDeliverable as ActivityDeliverable,
+)
+from essay_ui._activity_tutor_comments import (
+    ActivityRequestedChange as ActivityRequestedChange,
+)
+from essay_ui._activity_tutor_comments import (
+    ActivityTutorComment as ActivityTutorComment,
+)
+from essay_ui._activity_tutor_comments import (
+    ChangeSeverity as ChangeSeverity,
+)
+from essay_ui._activity_tutor_comments import (
+    ClaimCheckStatus as ClaimCheckStatus,
+)
+from essay_ui._activity_tutor_comments import (
+    coerce_activity_tutor_comments as _coerce_activity_tutor_comments,
+)
 from essay_ui._model_helpers import (
     as_mapping as _as_mapping,
 )
@@ -87,9 +108,6 @@ from essay_ui.activity_text import (
 
 ACTIVITY_VIEW_SCHEMA_VERSION: Final[int] = 1
 
-ChangeSeverity = Literal["blocker", "advisory"]
-ClaimCheckStatus = Literal["Supported", "Advisory", "Needs revision"]
-
 _MAX_FACT_CHECK_ITEMS: Final[int] = 12
 _MAX_CHANGES: Final[int] = 40
 _MAX_CLAIM_CHECKS: Final[int] = 40
@@ -128,43 +146,6 @@ class ActivityFlowEdge:
     tone: Tone
     active: bool
     event_ids: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class ActivityRequestedChange:
-    section_label: str
-    reason: str
-    excerpt: str
-    suggested_action: str
-    severity: ChangeSeverity = "blocker"
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class ActivityClaimCheck:
-    section_label: str
-    source_id: str
-    status_label: ClaimCheckStatus
-    essay_claim: str
-    source_says: str
-    suggested_fix: str
-    severity: ChangeSeverity = "advisory"
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class ActivityDeliverable:
-    key: str
-    label: str
-    filename: str
-    file_uri: str | None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -429,6 +410,8 @@ class ActivityViewPayload:
     review_round_count: int
     empty_reason: str | None
     decision_checks: DecisionChecksSummary | None = None
+    tutor_comments: tuple[ActivityTutorComment, ...] = ()
+    tutor_comment_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return dataclass_to_dict(self)
@@ -1259,6 +1242,7 @@ def build_activity_view(
     deliverables: Sequence[Mapping[str, Any] | object] = (),
     ui_language: str = "en",
     decision_checks: DecisionChecksSummary | Mapping[str, Any] | None = None,
+    tutor_comments: Sequence[Mapping[str, Any] | object] = (),
 ) -> ActivityViewPayload:
     """Build a plain-English, float-free Progress & Review view payload."""
     lang = normalize_ui_language(ui_language)
@@ -1303,6 +1287,7 @@ def build_activity_view(
         if assembler.events
         else "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here."
     )
+    coerced_comments = _coerce_activity_tutor_comments(tutor_comments)
     return ActivityViewPayload(
         ACTIVITY_VIEW_SCHEMA_VERSION,
         lang,
@@ -1314,4 +1299,6 @@ def build_activity_view(
         assembler.review_round_count,
         empty_reason,
         decision_checks=_coerce_decision_checks(decision_checks),
+        tutor_comments=coerced_comments,
+        tutor_comment_count=len(coerced_comments),
     )

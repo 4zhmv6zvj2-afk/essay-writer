@@ -10,6 +10,8 @@ export const inject = ["connection", "tools"];
 export const ALLOWED_APP_TOOLS = Object.freeze(
   new Set([
     "essay_ui_sources_state",
+    "essay_ui_source_set_title_casing",
+    "essay_ui_source_set_manual_citation",
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",
@@ -841,7 +843,9 @@ export function createHostHandlers(ctx, options = {}) {
     );
     if (
       callOutcome.status === 200 &&
-      validated.name === "essay_ui_sources_state" &&
+      (validated.name === "essay_ui_sources_state" ||
+        validated.name === "essay_ui_source_set_title_casing" ||
+        validated.name === "essay_ui_source_set_manual_citation") &&
       isPlainObject(callOutcome.body) &&
       callOutcome.body.isError !== true &&
       isPlainObject(callOutcome.body.structuredContent)

@@ -27,14 +27,8 @@ from essay_ui.evidence_map import (
     build_evidence_map_html,
     validate_relative_pdf_href,
 )
-from essay_writer.citations.camp_cite_adapter import (
-    evidence_record_to_source_card,
-    format_reference_for_style,
-    get_essay_style,
-    style_display_name,
-)
+from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.decisions.provenance_summary import summarize_decision_audit_provenance
-from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -55,7 +49,16 @@ from essay_writer.domain.manuscript_codec import (
     manuscript_to_pack,
 )
 from essay_writer.domain.progress import report_progress
-from essay_writer.engine.compiler_paths import resolve_confined_output_dir
+from essay_writer.engine.compiler_paths import (
+    assert_manual_citations_sha,
+    attach_manual_citations_requirement,
+    build_compiled_ai_declaration_payload,
+    portable_deliverable_ref,
+    resolve_confined_output_dir,
+)
+from essay_writer.engine.compiler_paths import (
+    format_evidence_map_references as _format_evidence_map_references,
+)
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_page_index_maps,
     resolve_verified_pdf_uri,
@@ -97,7 +100,6 @@ from essay_writer.workspace.paths import (
     has_symlink_ancestor,
     module_code,
     path_has_symlink_from,
-    relative,
     sequence_number,
     work_dir,
     workspace_root,
@@ -448,35 +450,6 @@ def _resolve_physical_pdf_page(
     return None
 
 
-def _format_evidence_map_references(
-    records: Sequence[EvidenceRecord],
-    referencing_style: str,
-) -> dict[str, str]:
-    formatted: dict[str, str] = {}
-    if not records:
-        return formatted
-    try:
-        plugin = get_essay_style(referencing_style)
-        cards = [evidence_record_to_source_card(rec) for rec in records]
-        plan = plugin.plan_document(cards)
-        for bib_entry in plugin.render_bibliography(plan):
-            if bib_entry.text.strip():
-                formatted[bib_entry.source_id] = bib_entry.text.strip()
-    except (ValueError, TypeError, KeyError, AttributeError):
-        pass
-    for rec in records:
-        if rec.source_id in formatted:
-            continue
-        try:
-            text, _runs = format_reference_for_style(
-                rec.to_dict(), referencing_style=referencing_style
-            )
-            formatted[rec.source_id] = text.strip() or rec.title
-        except (ValueError, TypeError, KeyError, AttributeError):
-            formatted[rec.source_id] = rec.title
-    return formatted
-
-
 def _collect_manuscript_evidence_usage(
     manuscript: ManuscriptIR,
 ) -> tuple[dict[str, list[str]], dict[str, list[tuple[str, str, str | None, str]]]]:
@@ -569,6 +542,7 @@ def _render_private_evidence_map_html(
     gate_report: GateReport,
     referencing_style: str,
     compiled_at: str,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str:
     cited_ids: list[str] = []
     seen_sids: set[str] = set()
@@ -584,7 +558,9 @@ def _render_private_evidence_map_html(
             if rec is not None and not rec.retracted:
                 cited_records.append(rec)
 
-    formatted_refs = _format_evidence_map_references(cited_records, referencing_style)
+    formatted_refs = _format_evidence_map_references(
+        cited_records, referencing_style, manual_citations=manual_citations
+    )
     pages_by_sid, excerpts_by_sid = _collect_manuscript_evidence_usage(manuscript)
 
     page_index_maps: dict[str, dict[str, tuple[int, int]]] = {}
@@ -726,6 +702,7 @@ def verify_ready_for_compile(
     expected_ir_sha256: str | None = None,
     expected_contract_sha256: str | None = None,
     expected_evidence_sha256: str | None = None,
+    expected_manual_citations_sha256: str | None = None,
     word_count_acknowledged: bool | None = None,
 ) -> CompileReadiness:
     """Verify archive lock, manuscript/SHA bindings, plan approval, verdict, live gates, and approval."""
@@ -828,6 +805,13 @@ def verify_ready_for_compile(
             ),
             details={"ir_sha256": manuscript.ir_sha256},
         )
+
+    assert_manual_citations_sha(
+        expected_manual_citations_sha256,
+        snapshot.manual_citations,
+        ir_sha256=manuscript.ir_sha256,
+        error_cls=CompileError,
+    )
 
     verdict = snapshot.passing_verdict
     if verdict is None or not snapshot.review_passed:
@@ -937,9 +921,13 @@ def compile_deliverables(
         )
 
     active_style = contract.referencing_style if contract is not None else "harvard_ctr"
+    manual_citations = readiness.evaluation.snapshot.manual_citations
     draft_record = pack_to_render_draft(manuscript, referencing_style=active_style)
     word_sources = evidence_to_word_sources(evidence)
-    requirements = _build_word_requirements(essay_id, manuscript, contract)
+    requirements = attach_manual_citations_requirement(
+        _build_word_requirements(essay_id, manuscript, contract),
+        manual_citations,
+    )
 
     report_progress(2, 4, "Building Word essay")
     try:
@@ -1015,24 +1003,12 @@ def compile_deliverables(
                     track_changes_path = tc_stats.output_path
                     track_changes_sha256 = tc_stats.sha256
 
-    def _portable_deliverable_ref(path: Path) -> str:
-        try:
-            if path.parent.resolve() == active_store.db_path.parent.resolve():
-                return path.name
-        except OSError:
-            pass
-        try:
-            if path.resolve().is_relative_to(workspace_root().resolve()):
-                return relative(path)
-        except OSError:
-            pass
-        return path.name
-
+    db_parent = active_store.db_path.parent
     recorded_deliverables: dict[str, str] = {
-        "docx_path": _portable_deliverable_ref(docx_path),
-        "findings_path": _portable_deliverable_ref(findings_path),
-        "comments_path": _portable_deliverable_ref(comments_path),
-        "provenance_path": _portable_deliverable_ref(provenance_path),
+        "docx_path": portable_deliverable_ref(docx_path, db_parent),
+        "findings_path": portable_deliverable_ref(findings_path, db_parent),
+        "comments_path": portable_deliverable_ref(comments_path, db_parent),
+        "provenance_path": portable_deliverable_ref(provenance_path, db_parent),
     }
     recorded_hashes: dict[str, str] = {
         docx_path.name: docx_sha256,
@@ -1050,7 +1026,9 @@ def compile_deliverables(
         "provenance_file": provenance_path.name,
     }
     if track_changes_path is not None and track_changes_sha256 is not None:
-        recorded_deliverables["track_changes_path"] = _portable_deliverable_ref(track_changes_path)
+        recorded_deliverables["track_changes_path"] = portable_deliverable_ref(
+            track_changes_path, db_parent
+        )
         recorded_hashes[track_changes_path.name] = track_changes_sha256
         archive_details["track_changes_sha256"] = track_changes_sha256
         archive_details["track_changes_file"] = track_changes_path.name
@@ -1067,6 +1045,7 @@ def compile_deliverables(
         gate_report=gate_report,
         referencing_style=active_style,
         compiled_at=compiled_at,
+        manual_citations=manual_citations,
     )
     refuse_repo_write(evidence_map_path)
     if has_symlink_ancestor(evidence_map_path):
@@ -1107,18 +1086,14 @@ def compile_deliverables(
         before_commit=_write_provenance,
     )
 
-    # Chat-only University AI-Use Declaration (NEVER written into <module>-final.docx).
-    ai_use_declaration = build_ai_use_declaration(
+    ai_use_declaration = build_compiled_ai_declaration_payload(
         essay_id=active_store.essay_id,
-        question=contract.question if contract is not None else manuscript.title,
-        genre=contract.genre if contract is not None else "essay",
-        body_words=gate_report.word_count,
-        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
-        cited_source_count=len(gate_report.cited_ids),
-        student_seed_count=len(manuscript.seed_notes),
+        manuscript=manuscript,
+        contract=contract,
+        evidence=evidence,
+        verdict=verdict,
+        gate_report=gate_report,
         provenance_events=provenance_events,
-        review_passed=bool(verdict.passed),
-        student_approved=True,
     )
 
     report_progress(4, 4, "Finishing essay export")

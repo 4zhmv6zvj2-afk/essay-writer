@@ -71,6 +71,7 @@ EXPECTED_WHEEL_WRITER_TOOLS = [
     "camp_cite",
     "essay_ui_sources_state",
     "essay_ui_source_set_title_casing",
+    "essay_ui_source_set_manual_citation",
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",

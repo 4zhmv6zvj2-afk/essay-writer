@@ -814,29 +814,12 @@ _W15_PARA_ID: Final[str] = f"{{{_W15_NS}}}paraId"
 _W15_PARA_ID_PARENT: Final[str] = f"{{{_W15_NS}}}paraIdParent"
 _W15_DONE: Final[str] = f"{{{_W15_NS}}}done"
 
-
-@dataclass(frozen=True)
-class TutorComment:
-    """One sanitized Microsoft Word margin comment extracted from ``word/comments.xml``."""
-
-    comment_id: str
-    author: str
-    date: str | None
-    comment_text: str
-    quoted_excerpt: str
-    section_heading: str
-    resolved: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "comment_id": self.comment_id,
-            "author": self.author,
-            "date": self.date,
-            "comment_text": self.comment_text,
-            "quoted_excerpt": self.quoted_excerpt,
-            "section_heading": self.section_heading,
-            "resolved": self.resolved,
-        }
+from essay_writer.word.tutor_comments import (  # noqa: E402
+    TutorComment as TutorComment,
+)
+from essay_writer.word.tutor_comments import (  # noqa: E402
+    build_tutor_comment as _build_tutor_comment,
+)
 
 
 def normalize_heading_key(text: str) -> str:
@@ -1271,14 +1254,16 @@ def extract_docx_comments_from_bytes(
                     para_ids_by_raw_id=para_ids_by_raw_id,
                 )
                 extracted.append(
-                    TutorComment(
-                        comment_id=f"tutor-comment-{idx}",
+                    _build_tutor_comment(
+                        idx,
                         author=author,
                         date=date_val,
                         comment_text=comment_text,
                         quoted_excerpt=quoted_excerpt,
                         section_heading=section_heading,
                         resolved=is_resolved,
+                        para_ids=para_ids,
+                        parent_by_para=parent_by_para,
                     )
                 )
             return tuple(extracted)

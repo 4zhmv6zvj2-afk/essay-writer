@@ -19,6 +19,7 @@ from itertools import islice
 from typing import Any, Final, Literal
 
 from essay_writer.brief.brief_checks import decorative_citations
+from essay_writer.citations.manual_citation_gates import audit_cited_sources_lean_and_manual
 from essay_writer.citations.textutil import is_reference_heading, sentences
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
 from essay_writer.domain.claim_audit import short_citation_for_record
@@ -71,28 +72,24 @@ from essay_writer.engine.gate_render_bridge import (
 from essay_writer.engine.gate_render_bridge import (
     evidence_to_word_sources as evidence_to_word_sources,
 )
+from essay_writer.engine.gate_render_bridge import inside_quote as _inside_quote
+from essay_writer.engine.gate_render_bridge import is_fragment_sentence as _is_fragment_sentence
 from essay_writer.engine.gate_render_bridge import (
     normalize_cover_key as _normalize_cover_key,
 )
 from essay_writer.engine.gate_render_bridge import (
     pack_to_render_draft as pack_to_render_draft,
 )
+from essay_writer.engine.gate_render_bridge import rejoin_dotted as _rejoin_dotted
+from essay_writer.engine.gate_render_bridge import short_mid_token as _short_mid_token
 from essay_writer.engine.gate_render_bridge import (
     validate_visual_grid as _validate_visual_grid,
 )
+from essay_writer.engine.gate_render_bridge import wrapped_in_quotes as _wrapped_in_quotes
 
 _LEADING_HEADING_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}\.?[)\s]+)"
 )
-_DOTTED_ANY_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\b(?:e\.\s+g|i\.\s+e)\.")
-_DOTTED_PAIR: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    (re.compile(r"(?i)\be\.\s+g\."), "e.g."),
-    (re.compile(r"(?i)\bi\.\s+e\."), "i.e."),
-)
-_FRAGMENT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)^(?:[a-z]\.|e\.g\.|i\.e\.|etc\.|et\s+al\.|cf\.|vs\.)$"
-)
-_NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
 )
@@ -245,42 +242,6 @@ def _collect_unit_anchors(
 def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str]:
     """Return any cited page numbers not found in ``printed_pages``."""
     return missing_printed_pages(page_spec, printed_pages)
-
-
-def _inside_quote(spans: Sequence[tuple[int, int]], start: int, end: int) -> bool:
-    return any(left <= start and end <= right for left, right in spans)
-
-
-def _wrapped_in_quotes(body: str, start: int, end: int) -> bool:
-    if start < 1 or end >= len(body):
-        return False
-    return body[start - 1] in '"“' and body[end] in '"”'
-
-
-def _rejoin_dotted(text: str) -> str:
-    if ("e." not in text and "E." not in text and "i." not in text and "I." not in text) or (
-        _DOTTED_ANY_RE.search(text) is None
-    ):
-        return text
-    for pat, repl in _DOTTED_PAIR:
-        text = pat.sub(repl, text)
-    return text
-
-
-def _is_fragment_sentence(sentence: str) -> bool:
-    text = sentence.strip()
-    if _FRAGMENT_SENTENCE_RE.fullmatch(text):
-        return True
-    letters = _NON_LETTER_RE.sub("", text)
-    return len(letters) <= 1
-
-
-def _short_mid_token(body: str, start: int, end: int) -> bool:
-    if end - start > 4:
-        return False
-    if start > 0 and (body[start - 1].isalnum() or body[start - 1] == "."):
-        return True
-    return end < len(body) and body[end].isalnum()
 
 
 def _audit_unquoted_exact(
@@ -1255,6 +1216,7 @@ def run_unified_gates(
     word_count_acknowledged: bool = False,
     use_default_stylometry_profile: bool = True,
     page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> GateReport:
     """Run all 4 deterministic gate groups in a single pass on ``manuscript``."""
     exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
@@ -1265,6 +1227,7 @@ def run_unified_gates(
         evidence=evidence,
         referencing_style=ref_style,
         exclude_in_text_citations=exclude_cites,
+        manual_citations=manual_citations,
     )
 
     gate1_findings, cited_ids = _run_gate1_citations(
@@ -1279,6 +1242,13 @@ def run_unified_gates(
         disk_blockers=disk_blockers,
         para_entries=para_entries,
     )
+    lean_manual_findings, _manual_cnt = audit_cited_sources_lean_and_manual(
+        cited_ids,
+        evidence=evidence,
+        referencing_style=ref_style,
+        manual_citations=manual_citations,
+    )
+    gate1_findings.extend(lean_manual_findings)
 
     gate2_findings = _run_gate2_contract(
         manuscript,

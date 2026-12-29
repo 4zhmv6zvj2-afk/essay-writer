@@ -348,6 +348,16 @@ def require_typed_tuple[T](value: object, item_type: type[T], name: str) -> tupl
     return tuple(out)
 
 
+def require_evidence_mapping(data: object, name: str) -> Mapping[str, Any]:
+    m = require_mapping(data, name)
+    for forbidden in ("manual_citation", "manual_citations", "manual_unverified"):
+        if forbidden in m:
+            raise ValueError(
+                f"{name} cannot include {forbidden!r}; manual citations are saved only via the Companion UI."
+            )
+    return m
+
+
 def require_mapping(data: object, name: str) -> Mapping[str, Any]:
     if not isinstance(data, Mapping):
         raise TypeError(f"{name} must be a mapping, got {type(data).__name__}")

@@ -23,6 +23,9 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.stylometry_clarity import refresh_legacy_standard_profile
 from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
+from essay_writer.store.sequence_db_manual_citations import (
+    prune_manual_citations_for_catalog_tx,
+)
 
 
 def _has_active_review_or_compile_seal(conn: Any, prev_ir_sha256: str | None) -> tuple[bool, bool]:
@@ -188,6 +191,7 @@ class SequenceArtifactsMixin(_ops.StoreSessionBase):
                 "(id, catalog_sha256, payload_json, updated_at) VALUES (1, ?, ?, ?)",
                 (digest, payload, now),
             )
+            prune_manual_citations_for_catalog_tx(conn, {rec.source_id for rec in catalog.records})
             pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
             _ops.sync_latest_manuscript_binding(
                 conn, evidence_sha256=digest, now=now, pruned_tx_ids=pruned_tx_ids

@@ -9,6 +9,15 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, content_sha256
+from essay_writer.domain.manual_citation_codec import (
+    DRAFT_APPROVED_MANUAL_DIGEST_KEY as DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+)
+from essay_writer.domain.manual_citation_codec import (
+    MANUAL_CITATIONS_META_KEY as MANUAL_CITATIONS_META_KEY,
+)
+from essay_writer.domain.manual_citation_codec import (
+    REVIEW_MANUAL_CITATIONS_DIGEST_KEY as REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
+)
 from essay_writer.domain.text_norm import BIDI_AND_CONTROL_TRANS
 from essay_writer.store.sequence_db_recovery import SEQUENCE_DB_NAME
 from essay_writer.workspace.paths import work_dir
@@ -40,6 +49,8 @@ MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 
 FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
     DRAFT_APPROVED_META_KEY,
+    DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+    REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
     PLAN_APPROVED_META_KEY,
     WORD_COUNT_ACK_META_KEY,
     "word_count_acknowledged",
@@ -245,18 +256,34 @@ def normalize_tutor_comments(
         quoted_excerpt = _clean_tutor_text(raw.get("quoted_excerpt"), MAX_TUTOR_EXCERPT_CHARS)
         section_heading = _clean_tutor_text(raw.get("section_heading"), MAX_TUTOR_HEADING_CHARS)
         resolved = bool(raw.get("resolved", False))
-        normalized.append(
-            {
-                "comment_id": comment_id,
-                "author": author,
-                "date": date_val,
-                "comment_text": comment_text,
-                "quoted_excerpt": quoted_excerpt,
-                "section_heading": section_heading,
-                "resolved": resolved,
-            }
-        )
+        is_reply = bool(raw.get("is_reply", False))
+        entry: dict[str, Any] = {
+            "comment_id": comment_id,
+            "author": author,
+            "date": date_val,
+            "comment_text": comment_text,
+            "quoted_excerpt": quoted_excerpt,
+            "section_heading": section_heading,
+            "resolved": resolved,
+        }
+        if is_reply:
+            entry["is_reply"] = True
+        normalized.append(entry)
     return normalized
+
+
+def filter_displayable_tutor_comments(
+    comments: Sequence[Any],
+) -> list[dict[str, Any]]:
+    """Return only unresolved top-level tutor comments (dropping Word replies and resolved items)."""
+    out: list[dict[str, Any]] = []
+    for raw in comments:
+        if not isinstance(raw, Mapping):
+            continue
+        if bool(raw.get("resolved", False)) or bool(raw.get("is_reply", False)):
+            continue
+        out.append(dict(raw))
+    return out
 
 
 def compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) -> str:

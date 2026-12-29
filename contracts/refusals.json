@@ -96,6 +96,15 @@
         "zh-CN": "这份 Word 文件包含参考文献管理软件的动态字段。请直接在该软件内切换格式，或选择转换为纯文本副本。"
       }
     },
+    "citation-manual-unverified": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "This cited source uses a manual citation entered by you and was not checked automatically. Review the in-text citation and reference entry against your style guide before submitting.",
+        "zh-HK": "這項引用採用你手動輸入的格式，未經自動檢查。提交前請對照引用格式指南核對文內引用與參考文獻條目。",
+        "zh-CN": "该引用采用你手动输入的格式，未经自动检查。提交前请对照引用格式指南核对文内引用与参考文献条目。"
+      }
+    },
     "citation-marker-issue": {
       "category": "blocked",
       "retryable": true,
@@ -184,6 +193,15 @@
         "en": "Do not add a manual References heading to the draft. Remove that heading because the reference list is generated automatically.",
         "zh-HK": "請勿手動加入「參考文獻」標題。請移除該標題，系統會自動產生參考文獻部分。",
         "zh-CN": "请勿手动加入「参考文献」标题。请移除该标题，系统会自动生成参考文献部分。"
+      }
+    },
+    "citation-refused-unsupported": {
+      "category": "blocked",
+      "retryable": true,
+      "messages": {
+        "en": "A cited source type is not supported in the active referencing style. Open Sources and Citations to enter a manual citation for it, or switch to a supported style.",
+        "zh-HK": "目前使用的引用格式暫未支援這類來源。請開啟來源與引用頁面手動輸入引用格式，或切換至受支援的格式。",
+        "zh-CN": "当前使用的引用格式暂不支持此类来源。请打开来源与引用页面手动输入引用格式，或切换至受支持的格式。"
       }
     },
     "citation-rejected-source": {
@@ -490,6 +508,15 @@
         "en": "Legacy .doc files are not supported. Open the file in Word, save it as .docx, and try again.",
         "zh-HK": "不支援舊版 .doc 檔案。請先在 Word 開啟並另存為 .docx，然後再試。",
         "zh-CN": "不支持旧版 .doc 文件。请先在 Word 中打开并另存为 .docx，然后再试。"
+      }
+    },
+    "manual-citation-not-refused": {
+      "category": "blocked",
+      "retryable": false,
+      "messages": {
+        "en": "Manual citations are only allowed when this source cannot be formatted automatically in the active referencing style.",
+        "zh-HK": "只有在目前引用格式未能自動排版的來源，才可使用手動引用。",
+        "zh-CN": "只有在当前引用格式无法自动排版的来源，才可使用手动引用。"
       }
     },
     "missing-manuscript": {

@@ -16,6 +16,7 @@ from essay_writer.domain.ir import ManuscriptIR, canonical_json
 from essay_writer.store.sequence_codecs import (
     COMPILED_DELIVERABLES_META_KEY,
     COMPILED_IR_META_KEY,
+    DRAFT_APPROVED_MANUAL_DIGEST_KEY,
     DRAFT_APPROVED_META_KEY,
     IR_BOUND_PENDING_ACTIONS,
     VALID_VERSION_ARCHIVE_REASONS,
@@ -256,6 +257,7 @@ def invalidate_review_compile_tx(conn: Any, *, extra_keys: Sequence[str] = ()) -
         conn,
         *extra_keys,
         DRAFT_APPROVED_META_KEY,
+        DRAFT_APPROVED_MANUAL_DIGEST_KEY,
         COMPILED_IR_META_KEY,
         COMPILED_DELIVERABLES_META_KEY,
     )
