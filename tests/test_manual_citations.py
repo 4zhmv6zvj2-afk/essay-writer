@@ -889,7 +889,7 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
     comments_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     <w:comments xmlns:w="{w_ns}" xmlns:w14="{w14_ns}">
       <w:comment w:id="1" w:author="Dr. Chan" w:date="2026-03-14T10:00:00Z">
-        <w:p w14:paraId="11111111"><w:r><w:t>Top-level comment with /Users/tutor/private.docx path.</w:t></w:r></w:p>
+        <w:p w14:paraId="11111111"><w:r><w:t>Top-level comment with /Users/alice/private.docx path.</w:t></w:r></w:p>
       </w:comment>
       <w:comment w:id="2" w:author="Student Reply" w:date="2026-03-14T11:00:00Z">
         <w:p w14:paraId="22222222"><w:r><w:t>Reply that must be dropped in v1.</w:t></w:r></w:p>
@@ -939,7 +939,7 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
     assert len(activity["tutor_comments"]) == 1
     tc = activity["tutor_comments"][0]
     assert tc["author"] == "Dr. Chan"
-    assert "/Users/tutor/private.docx" not in tc["comment_text"]
+    assert "/Users/alice/private.docx" not in tc["comment_text"]
     # E9: author name excluded from Technical receipt (readiness / decision_checks / events)
     assert "Dr. Chan" not in str(activity.get("readiness"))
     assert "Dr. Chan" not in str(activity.get("decision_checks"))
