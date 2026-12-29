@@ -7,7 +7,6 @@ import { z } from "zod";
 import {
   type UiLang,
   fmtCheckSummaryAria,
-  fmtCitationRuleLabel,
   fmtClaimCheckDisclosure,
   fmtCompareVersionsChat,
   fmtContinueFromLabel,
@@ -38,15 +37,27 @@ import {
   fmtWsWordHandoff,
   localizeCheckLabel,
   localizeCheckStageTitle,
-  localizeCitationVerdict,
   localizeDeliverableLabel,
   localizeKnownText,
   localizeMove,
   localizeReferencingStyle,
-  localizeSourceOrigin,
   normalizeUiLang,
   t,
 } from "./i18n";
+import {
+  type CitationVerdict,
+  type ManualCitation,
+  type ManualCitationUiState,
+  READ_ONLY_MANUAL_REFUSAL_CODES,
+  type SourceCitationDiagnostic,
+  type SourceOrigin,
+  buildCitationDetailsSection,
+  isManualSaved,
+  parseCitationDiagnostics,
+  parseCitationVerdict,
+  parseManualCitation,
+  parseSourceOrigin,
+} from "./citation_details";
 import {
   type DraftAskScope,
   type DraftProseFont,
@@ -287,18 +298,6 @@ interface SourceDecisionVerdicts {
   total: number;
 }
 
-type CitationVerdict = "" | "ready" | "needs_input" | "refused";
-type SourceOrigin = "" | "crossref" | "openalex" | "pdf" | "user_entered" | "unverified";
-
-interface SourceCitationDiagnostic {
-  code: string;
-  severity: "error" | "warning" | "info";
-  message: string;
-  location: string;
-  source_id: string;
-  suggestion: string;
-}
-
 interface SourceCardView {
   source_id: string;
   status: SourceStatus;
@@ -330,6 +329,7 @@ interface SourceCardView {
   source_origin: SourceOrigin;
   missing_fields: string[];
   citation_diagnostics: SourceCitationDiagnostic[];
+  manual_citation: ManualCitation | null;
 }
 
 interface SourcesCounts {
@@ -491,6 +491,53 @@ let copyListFeedback: "copied" | "failed" | null = null;
 let copyListTimer: number | null = null;
 const copyRefFeedback = new Map<string, "copied" | "failed">();
 const copyRefTimers = new Map<string, number>();
+const manualUiByKey = new Map<string, ManualCitationUiState>();
+let manualMutationSeq = 0;
+
+function manualStateKey(essayId: string | null, sourceId: string): string {
+  return `${essayId ?? ""}\0${sourceId}`;
+}
+
+function getManualUiState(essayId: string | null, sourceId: string): ManualCitationUiState {
+  const key = manualStateKey(essayId, sourceId);
+  const existing = manualUiByKey.get(key);
+  if (existing) {
+    return existing;
+  }
+  return {
+    open: false,
+    editing: false,
+    clearConfirm: false,
+    inText: "",
+    referenceText: "",
+    saving: false,
+    validationError: null,
+  };
+}
+
+function patchManualUiState(
+  essayId: string | null,
+  sourceId: string,
+  patch: Partial<ManualCitationUiState>,
+): void {
+  const key = manualStateKey(essayId, sourceId);
+  const next = Object.assign({}, getManualUiState(essayId, sourceId), patch);
+  manualUiByKey.set(key, next);
+}
+
+function clearManualUiState(): void {
+  manualMutationSeq += 1;
+  manualUiByKey.clear();
+}
+
+function isManualCitationInteractionActive(): boolean {
+  for (const state of manualUiByKey.values()) {
+    if (state.open || state.editing || state.clearConfirm || state.saving) {
+      return true;
+    }
+  }
+  return false;
+}
 
 let draftPayload: DraftViewPayload | null = null;
 let draftEssayId: string | null = null;
@@ -1270,158 +1317,80 @@ function parseDecisionVerdicts(raw: unknown): SourceDecisionVerdicts | null {
   return { supported, overclaims, contradicted, not_addressed, uncertain, total };
 }
 
-function parseCitationVerdict(raw: unknown): CitationVerdict {
-  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  return s === "ready" || s === "needs_input" || s === "refused" ? s : "";
-}
-
-function parseSourceOrigin(raw: unknown): SourceOrigin {
-  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  return s === "crossref" ||
-    s === "openalex" ||
-    s === "pdf" ||
-    s === "user_entered" ||
-    s === "unverified"
-    ? s
-    : "";
-}
-
-function parseCitationDiagnostics(raw: unknown): SourceCitationDiagnostic[] {
-  if (!Array.isArray(raw)) {
-    return [];
+async function submitManualCitation(
+  essayId: string,
+  sourceId: string,
+  inText: string,
+  referenceText: string,
+  clear: boolean,
+): Promise<void> {
+  const key = manualStateKey(essayId, sourceId);
+  const prev = getManualUiState(essayId, sourceId);
+  if (prev.saving) {
+    return;
   }
-  const out: SourceCitationDiagnostic[] = [];
-  for (const item of raw) {
-    if (out.length >= 20) {
-      break;
-    }
-    if (!isRecord(item)) {
-      continue;
-    }
-    const code = cleanStr(item.code).trim();
-    const message = cleanStr(item.message, "", true).trim();
-    if (!code && !message) {
-      continue;
-    }
-    const sevRaw = cleanStr(item.severity).trim().toLowerCase();
-    const severity: "error" | "warning" | "info" =
-      sevRaw === "error" || sevRaw === "info" ? sevRaw : "warning";
-    out.push({
-      code,
-      severity,
-      message: message || code,
-      location: cleanStr(item.location).trim(),
-      source_id: cleanStr(item.source_id).trim(),
-      suggestion: cleanStr(item.suggestion, "", true).trim(),
+  const mySeq = ++manualMutationSeq;
+  patchManualUiState(essayId, sourceId, { saving: true, validationError: null });
+  syncRefreshBtnDisabled();
+  render();
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_source_set_manual_citation",
+      arguments: {
+        essay_id: essayId,
+        source_id: sourceId,
+        in_text: clear ? "" : inText,
+        reference_text: clear ? "" : referenceText,
+        clear,
+      },
     });
-  }
-  return out;
-}
-
-function buildCitationGuardrailElements(
-  card: SourceCardView,
-  payload: SourcesViewPayload,
-): { metaRow: HTMLElement | null; callout: HTMLElement | null } {
-  const ruleLabel = fmtCitationRuleLabel(
-    currentLang,
-    card.citation_style_id || payload.referencing_style,
-    payload.referencing_style_label,
-    card.citation_section_rule_id,
-  );
-  const originLabel = localizeSourceOrigin(currentLang, card.source_origin);
-  const verdictLabel = localizeCitationVerdict(currentLang, card.citation_verdict);
-
-  let metaRow: HTMLElement | null = null;
-  if (ruleLabel || originLabel || verdictLabel) {
-    metaRow = el("div", "source-cite-meta");
-    if (ruleLabel) {
-      metaRow.appendChild(el("span", "source-cite-rule", ruleLabel));
+    if (mySeq !== manualMutationSeq || currentPayload?.active_essay_id !== essayId) {
+      return;
     }
-    if (originLabel) {
-      const originCls =
-        card.source_origin === "unverified"
-          ? "source-cite-origin source-cite-origin-unverified"
-          : "source-cite-origin";
-      metaRow.appendChild(el("span", originCls, originLabel));
+    const sc = isRecord(result.structuredContent) ? result.structuredContent : null;
+    const errorCode = sc ? asString(sc.error_code).trim() : "";
+    if (result.isError) {
+      patchManualUiState(essayId, sourceId, { saving: false });
+      setNotice(
+        READ_ONLY_MANUAL_REFUSAL_CODES.has(errorCode)
+          ? t(currentLang, "manual.readOnly")
+          : t(currentLang, "manual.saveFailed"),
+        "error",
+      );
+      pendingFocusKey = clear ? `manual-clear-confirm:${sourceId}` : `manual-save:${sourceId}`;
+      render();
+      return;
     }
-    if (verdictLabel) {
-      const tone: ActivityTone =
-        card.citation_verdict === "refused"
-          ? "danger"
-          : card.citation_verdict === "needs_input"
-            ? "warn"
-            : "ok";
-      const verdictCls =
-        card.citation_verdict === "refused"
-          ? "source-cite-verdict source-cite-verdict-danger"
-          : card.citation_verdict === "needs_input"
-            ? "source-cite-verdict source-cite-verdict-warn"
-            : "source-cite-verdict";
-      const verdictEl = el("span", verdictCls);
-      verdictEl.appendChild(buildStatusDot(tone));
-      verdictEl.appendChild(document.createTextNode(verdictLabel));
-      metaRow.appendChild(verdictEl);
+    const parsed = parsePayload(result.structuredContent);
+    if (!parsed) {
+      patchManualUiState(essayId, sourceId, { saving: false });
+      setNotice(t(currentLang, "manual.saveFailed"), "error");
+      pendingFocusKey = clear ? `manual-clear-confirm:${sourceId}` : `manual-save:${sourceId}`;
+      render();
+      return;
     }
-  }
-
-  const showCallout =
-    card.citation_verdict === "refused" ||
-    card.citation_verdict === "needs_input" ||
-    card.source_origin === "unverified" ||
-    card.citation_diagnostics.length > 0;
-  if (!showCallout) {
-    return { metaRow, callout: null };
-  }
-
-  const isRefused = card.citation_verdict === "refused";
-  const callout = el(
-    "div",
-    isRefused
-      ? "source-cite-callout source-cite-callout-refused"
-      : "source-cite-callout source-cite-callout-warn",
-  );
-  const head = el("div", "source-cite-callout-head");
-  head.appendChild(buildStatusDot(isRefused ? "danger" : "warn"));
-  head.appendChild(
-    el(
-      "span",
-      undefined,
-      isRefused
-        ? t(currentLang, "cite.refusedHeading")
-        : t(currentLang, "cite.diagnosticsHeading"),
-    ),
-  );
-  callout.appendChild(head);
-
-  if (card.missing_fields.length > 0) {
-    const missingP = el("p", "source-cite-missing");
-    missingP.appendChild(
-      el("strong", "review-label", t(currentLang, "cite.missingFieldsPrefix")),
-    );
-    missingP.appendChild(document.createTextNode(card.missing_fields.join(", ")));
-    callout.appendChild(missingP);
-  }
-
-  if (card.citation_diagnostics.length > 0) {
-    const list = el("ul", "source-cite-diag-list");
-    for (const diag of card.citation_diagnostics) {
-      const li = el("li", "source-cite-diag-item");
-      if (diag.code) {
-        li.appendChild(el("span", "cite-key-mono source-cite-diag-code", diag.code));
-        li.appendChild(document.createTextNode(" "));
-      }
-      li.appendChild(document.createTextNode(diag.message));
-      if (diag.suggestion) {
-        li.appendChild(el("span", "source-cite-diag-suggestion", ` (${diag.suggestion})`));
-      }
-      list.appendChild(li);
+    manualUiByKey.delete(key);
+    currentPayload = parsed;
+    currentLang = parsed.ui_language;
+    lastPayloadFingerprint = computePayloadFingerprint(parsed);
+    setNotice(null);
+    if (!clear) {
+      announceStatus(t(currentLang, "manual.saved"));
     }
-    callout.appendChild(list);
-  } else if (card.source_origin === "unverified") {
-    callout.appendChild(el("p", "source-cite-missing", t(currentLang, "cite.unverifiedWarning")));
+    pendingFocusKey = clear ? `manual-open:${sourceId}` : `source-row:${sourceId}`;
+    render();
+    syncLivePolling();
+  } catch {
+    if (mySeq !== manualMutationSeq || currentPayload?.active_essay_id !== essayId) {
+      return;
+    }
+    patchManualUiState(essayId, sourceId, { saving: false });
+    setNotice(t(currentLang, "manual.saveFailed"), "error");
+    pendingFocusKey = clear ? `manual-clear-confirm:${sourceId}` : `manual-save:${sourceId}`;
+    render();
+  } finally {
+    syncRefreshBtnDisabled();
   }
-
-  return { metaRow, callout };
 }
 
 function parsePayload(raw: unknown): SourcesViewPayload | null {
@@ -1553,6 +1522,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       source_origin: parseSourceOrigin(entry.source_origin),
       missing_fields: cleanStrArray(entry.missing_fields).slice(0, 20),
       citation_diagnostics: parseCitationDiagnostics(entry.citation_diagnostics),
+      manual_citation: parseManualCitation(entry.manual_citation),
     });
   }
 
@@ -3260,6 +3230,10 @@ function renderSourceRow(
     metaLine.appendChild(el("span", undefined, " · "));
     metaLine.appendChild(el("span", "source-row-missing-pdf", t(currentLang, "badge.pdfMissing")));
   }
+  if (isManualSaved(card)) {
+    metaLine.appendChild(document.createTextNode(" "));
+    metaLine.appendChild(el("span", "source-row-manual", t(currentLang, "manual.badge")));
+  }
   mainCol.appendChild(metaLine);
 
   toggleBtn.appendChild(mainCol);
@@ -3431,58 +3405,94 @@ function renderSourceRow(
     body.appendChild(usageBlock);
   }
 
-  const { metaRow: citeMetaRow, callout: citeCallout } = buildCitationGuardrailElements(
+  const makeCopyButton = (
+    copyKey: string,
+    textToCopy: string,
+    multiline: boolean,
+  ): HTMLButtonElement => {
+    const copyBtn = el("button", "btn-text source-copy-ref-btn");
+    copyBtn.type = "button";
+    copyBtn.dataset.sourceId = copyKey;
+    copyBtn.appendChild(createCopyIcon());
+    const refState = copyRefFeedback.get(copyKey);
+    const initialCopyLabel =
+      refState === "copied"
+        ? t(currentLang, "card.copied")
+        : refState === "failed"
+          ? t(currentLang, "card.copyFailed")
+          : t(currentLang, "card.copy");
+    copyBtn.appendChild(el("span", "source-copy-ref-label", initialCopyLabel));
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copyText(sanitizeUiText(textToCopy, { multiline }));
+      const nextState: "copied" | "failed" = ok ? "copied" : "failed";
+      const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
+      copyRefFeedback.set(copyKey, nextState);
+      syncCopyRefButtonLabel(copyKey);
+      announceStatus(feedback);
+      const prevTimer = copyRefTimers.get(copyKey);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+      const nextTimer = window.setTimeout(() => {
+        copyRefTimers.delete(copyKey);
+        copyRefFeedback.delete(copyKey);
+        syncCopyRefButtonLabel(copyKey);
+      }, 1500);
+      copyRefTimers.set(copyKey, nextTimer);
+    });
+    return copyBtn;
+  };
+
+  const essayKey = payload.active_essay_id;
+  const citeSection = buildCitationDetailsSection({
+    lang: currentLang,
     card,
-    payload,
-  );
-  if (card.formatted_reference || citeMetaRow || citeCallout) {
-    const refBlock = el("div", "section-block");
-    const refHead = el("div", "section-header-row");
-    refHead.appendChild(el("h4", "section-label", t(currentLang, "card.reference")));
-    if (card.formatted_reference) {
-      const copyBtn = el("button", "btn-text source-copy-ref-btn");
-      copyBtn.type = "button";
-      copyBtn.dataset.sourceId = card.source_id;
-      copyBtn.appendChild(createCopyIcon());
-      const refState = copyRefFeedback.get(card.source_id);
-      const initialCopyLabel =
-        refState === "copied"
-          ? t(currentLang, "card.copied")
-          : refState === "failed"
-            ? t(currentLang, "card.copyFailed")
-            : t(currentLang, "card.copy");
-      copyBtn.appendChild(el("span", "source-copy-ref-label", initialCopyLabel));
-      copyBtn.addEventListener("click", async () => {
-        const ok = await copyText(sanitizeUiText(card.formatted_reference));
-        const nextState: "copied" | "failed" = ok ? "copied" : "failed";
-        const feedback = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
-        copyRefFeedback.set(card.source_id, nextState);
-        syncCopyRefButtonLabel(card.source_id);
-        announceStatus(feedback);
-        const prevTimer = copyRefTimers.get(card.source_id);
-        if (prevTimer !== undefined) {
-          window.clearTimeout(prevTimer);
+    referencingStyle: payload.referencing_style,
+    referencingStyleLabel: payload.referencing_style_label,
+    readOnly: payload.read_only,
+    callbacks: {
+      getUiState: (sid) => getManualUiState(essayKey, sid),
+      setUiState: (sid, patch) => patchManualUiState(essayKey, sid, patch),
+      onSave: (sid, inText, refText) => {
+        if (essayKey) {
+          void submitManualCitation(essayKey, sid, inText, refText, false);
         }
-        const nextTimer = window.setTimeout(() => {
-          copyRefTimers.delete(card.source_id);
-          copyRefFeedback.delete(card.source_id);
-          syncCopyRefButtonLabel(card.source_id);
-        }, 1500);
-        copyRefTimers.set(card.source_id, nextTimer);
-      });
-      refHead.appendChild(copyBtn);
-    }
-    refBlock.appendChild(refHead);
-    if (citeMetaRow) {
-      refBlock.appendChild(citeMetaRow);
-    }
-    if (card.formatted_reference) {
-      refBlock.appendChild(el("p", "source-ref-block", card.formatted_reference));
-    }
-    if (citeCallout) {
-      refBlock.appendChild(citeCallout);
-    }
-    body.appendChild(refBlock);
+      },
+      onClear: (sid) => {
+        if (essayKey) {
+          void submitManualCitation(essayKey, sid, "", "", true);
+        }
+      },
+      onCancelForm: (sid, mode) => {
+        manualUiByKey.delete(manualStateKey(essayKey, sid));
+        pendingFocusKey = mode === "edit" ? `manual-edit:${sid}` : `manual-open:${sid}`;
+        render();
+      },
+      onStartEdit: (sid, current) => {
+        patchManualUiState(essayKey, sid, {
+          editing: true,
+          clearConfirm: false,
+          inText: current.in_text,
+          referenceText: current.reference_text,
+          validationError: null,
+        });
+        render();
+      },
+      onRequestClear: (sid) => {
+        patchManualUiState(essayKey, sid, { clearConfirm: true });
+        pendingFocusKey = `manual-clear-keep:${sid}`;
+        render();
+      },
+      onCancelClear: (sid) => {
+        patchManualUiState(essayKey, sid, { clearConfirm: false });
+        pendingFocusKey = `manual-clear:${sid}`;
+        render();
+      },
+      makeCopyButton,
+    },
+  });
+  if (citeSection) {
+    body.appendChild(citeSection);
   }
 
   const actions = el("div", "source-row-actions");
@@ -5893,7 +5903,8 @@ function isLivePollBlockedByInteraction(): boolean {
     wsWordMenuOpen ||
     draftMoreMenuOpen ||
     trashConfirmOpenForEssayId !== null ||
-    wsSkipConfirmOpen
+    wsSkipConfirmOpen ||
+    isManualCitationInteractionActive()
   );
 }
 
@@ -6069,6 +6080,9 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
 
   setNotice(null);
 
+  if (!sameEssay) {
+    clearManualUiState();
+  }
   if (wsEssayId && parsed.active_essay_id && parsed.active_essay_id !== wsEssayId) {
     resetWsForEssaySwitch();
     if (activeTab === "writing_sheet") {
@@ -6137,6 +6151,9 @@ async function fetchSourcesState(
     }
     const parsed = parsePayload(result.structuredContent);
     if (parsed) {
+      if (prevEssayId !== parsed.active_essay_id) {
+        clearManualUiState();
+      }
       currentPayload = parsed;
       currentLang = parsed.ui_language;
       lastPayloadFingerprint = computePayloadFingerprint(parsed);
@@ -6273,6 +6290,21 @@ document.addEventListener("keydown", (event) => {
     pendingFocusKey = "trash-archived-btn";
     render();
     return;
+  }
+  if (activeTab === "sources") {
+    for (const [key, state] of manualUiByKey.entries()) {
+      if (state.clearConfirm && !state.saving) {
+        const prefix = `${currentPayload?.active_essay_id ?? ""}\0`;
+        if (key.startsWith(prefix)) {
+          const sid = key.slice(prefix.length);
+          event.preventDefault();
+          patchManualUiState(currentPayload?.active_essay_id ?? null, sid, { clearConfirm: false });
+          pendingFocusKey = `manual-clear:${sid}`;
+          render();
+          return;
+        }
+      }
+    }
   }
   if (activeTab === "writing_sheet" && wsSkipConfirmOpen && !wsBusy) {
     event.preventDefault();
@@ -6423,6 +6455,7 @@ function switchSelectedEssay(targetEssayId: string): void {
   clearToast();
   clearCopyTimers();
   clearSourceFlash();
+  clearManualUiState();
   expandedSourceIds.clear();
   sourcesUserToggled = false;
   setNotice(null);

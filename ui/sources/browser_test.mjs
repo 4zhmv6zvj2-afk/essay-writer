@@ -251,6 +251,7 @@ function makeFixtures() {
         source_origin: "crossref",
         missing_fields: [],
         citation_diagnostics: [],
+        manual_citation: null,
       },
       {
         source_id: "S2",
@@ -307,6 +308,7 @@ function makeFixtures() {
             suggestion: "Confirm the publisher from the original source.",
           },
         ],
+        manual_citation: null,
       },
       {
         source_id: "S3",
@@ -362,6 +364,7 @@ function makeFixtures() {
             suggestion: "Choose a supported Cite Them Right section.",
           },
         ],
+        manual_citation: null,
       },
     ],
     activity: {
@@ -588,6 +591,8 @@ function makeFixtures() {
         missing_pdf_count: 0,
         retracted_count: 0,
       },
+      tutor_comments: [],
+      tutor_comment_count: 0,
     },
   };
 
@@ -851,6 +856,8 @@ function makeFixtures() {
       review_round_count: 0,
       empty_reason: "No activity saved yet.",
       decision_checks: null,
+      tutor_comments: [],
+      tutor_comment_count: 0,
     },
   };
 
@@ -978,6 +985,12 @@ function buildHostHtml(fixtures) {
         let emptyMode = false;
         let archivedTrashed = false;
         let editCounter = 0;
+        let uiLangOverride = null;
+        let sourcesOverride = null;
+        let archivedSourcesOverride = null;
+        let manualFailureMode = null;
+        let manualDelayMs = 0;
+        let liveSourcesState = JSON.parse(JSON.stringify(fixtures.sourcesState));
         const cspViolations = [];
         const toolCalls = [];
         let liveWritingSheet = JSON.parse(JSON.stringify(fixtures.writingSheetState));
@@ -988,6 +1001,12 @@ function buildHostHtml(fixtures) {
           emptyMode = false;
           archivedTrashed = false;
           editCounter = 0;
+          uiLangOverride = null;
+          sourcesOverride = null;
+          archivedSourcesOverride = null;
+          manualFailureMode = null;
+          manualDelayMs = 0;
+          liveSourcesState = JSON.parse(JSON.stringify(fixtures.sourcesState));
           toolCalls.length = 0;
           liveWritingSheet = JSON.parse(JSON.stringify(fixtures.writingSheetState));
           liveDraftSec1 = JSON.parse(JSON.stringify(fixtures.draftState));
@@ -1024,19 +1043,76 @@ function buildHostHtml(fixtures) {
               return { isError: false, structuredContent: fixtures.emptySourcesState };
             }
             if (safeArgs.essay_id === "ARC7020-1" && !archivedTrashed) {
+              const baseArch = archivedSourcesOverride || fixtures.archivedSourcesState;
               return {
                 isError: false,
-                structuredContent: Object.assign({}, fixtures.archivedSourcesState, {
+                structuredContent: Object.assign({}, baseArch, {
+                  ui_language: uiLangOverride || baseArch.ui_language,
                   projects: currentProjects(),
                 }),
               };
             }
+            const baseMain = sourcesOverride || liveSourcesState;
             return {
               isError: false,
-              structuredContent: Object.assign({}, fixtures.sourcesState, {
+              structuredContent: Object.assign({}, baseMain, {
+                ui_language: uiLangOverride || baseMain.ui_language,
                 projects: currentProjects(),
               }),
             };
+          }
+          if (name === "essay_ui_source_set_manual_citation") {
+            if (manualFailureMode === "readonly") {
+              return {
+                isError: true,
+                structuredContent: {
+                  ok: false,
+                  error_code: "version-archived-readonly",
+                  summary: "This version is read-only.",
+                },
+              };
+            }
+            if (manualFailureMode === "error") {
+              return {
+                isError: true,
+                structuredContent: {
+                  ok: false,
+                  error_code: "manual-citation-not-refused",
+                  summary: "Could not save manual citation.",
+                },
+              };
+            }
+            const baseMain = sourcesOverride || liveSourcesState;
+            const isClear = Boolean(safeArgs.clear);
+            const nextSources = baseMain.sources.map((src) => {
+              if (src.source_id !== safeArgs.source_id) {
+                return src;
+              }
+              if (isClear) {
+                return Object.assign({}, src, {
+                  citation_verdict: "refused",
+                  manual_citation: null,
+                });
+              }
+              return Object.assign({}, src, {
+                citation_verdict: "manual_unverified",
+                manual_citation: {
+                  in_text: String(safeArgs.in_text || ""),
+                  reference_text: String(safeArgs.reference_text || ""),
+                },
+              });
+            });
+            const nextState = Object.assign({}, baseMain, {
+              ui_language: uiLangOverride || baseMain.ui_language,
+              sources: nextSources,
+              projects: currentProjects(),
+            });
+            if (sourcesOverride) {
+              sourcesOverride = nextState;
+            } else {
+              liveSourcesState = nextState;
+            }
+            return { isError: false, structuredContent: nextState };
           }
           if (name === "essay_ui_writing_sheet") {
             if (emptyMode) {
@@ -1231,8 +1307,16 @@ function buildHostHtml(fixtures) {
             initialized = true;
           } else if (msg.method === "tools/call") {
             const params = msg.params || {};
-            const resp = handleToolCall(params.name, params.arguments);
-            postToFrame({ jsonrpc: "2.0", id: msg.id, result: resp });
+            const respond = () => {
+              const resp = handleToolCall(params.name, params.arguments);
+              postToFrame({ jsonrpc: "2.0", id: msg.id, result: resp });
+            };
+            if (params.name === "essay_ui_source_set_manual_citation" && manualDelayMs > 0) {
+              const delay = manualDelayMs;
+              setTimeout(respond, delay);
+            } else {
+              respond();
+            }
           } else if (msg.method === "ui/message" || msg.method === "ui/update-model-context") {
             if (msg.id !== undefined) {
               postToFrame({ jsonrpc: "2.0", id: msg.id, result: {} });
@@ -1245,8 +1329,24 @@ function buildHostHtml(fixtures) {
           getTheme: () => currentTheme,
           getCspViolations: () => cspViolations.slice(),
           getToolCalls: () => toolCalls.slice(),
+          getBaseSourcesState: () => JSON.parse(JSON.stringify(fixtures.sourcesState)),
+          getBaseArchivedState: () => JSON.parse(JSON.stringify(fixtures.archivedSourcesState)),
           setEmptyMode: (flag) => {
             emptyMode = Boolean(flag);
+          },
+          setManualOptions: (opts) => {
+            const safe = opts && typeof opts === "object" ? opts : {};
+            manualFailureMode = safe.failureMode ?? null;
+            manualDelayMs = Number(safe.delayMs || 0);
+          },
+          setSourcesOverride: (state) => {
+            sourcesOverride = state ? JSON.parse(JSON.stringify(state)) : null;
+          },
+          setArchivedSourcesOverride: (state) => {
+            archivedSourcesOverride = state ? JSON.parse(JSON.stringify(state)) : null;
+          },
+          setLanguage: (lang) => {
+            uiLangOverride = lang || null;
           },
           resetRuntimeState,
           setTheme: (theme) => {
@@ -1743,20 +1843,21 @@ async function checkSourcesPopover(cdp, label) {
 
   await waitFor(
     cdp,
-    `${label}: S1 renders ready citation rule, Crossref origin, and no diagnostic callout`,
+    `${label}: S1 renders ready provenance line with rule ID and origin, no note`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const row = doc.querySelector('article[data-source-id="S1"]');
       if (!row) return false;
-      const meta = row.querySelector(".source-cite-meta");
-      if (!meta) return false;
-      const txt = meta.textContent || "";
+      const prov = row.querySelector(".cite-prov");
+      if (!prov) return false;
+      const txt = prov.textContent || "";
       return (
-        txt.includes("G2.1") &&
-        txt.includes("Crossref") &&
-        txt.includes("Citation ready") &&
+        txt.includes("rule G2.1") &&
+        txt.includes("from Crossref") &&
         !txt.includes("\\u00b7") &&
-        !row.querySelector(".source-cite-callout")
+        !row.querySelector(".source-cite-meta") &&
+        !row.querySelector(".source-cite-callout") &&
+        !row.querySelector(".attention-item")
       );
     })()`,
   );
@@ -1764,22 +1865,22 @@ async function checkSourcesPopover(cdp, label) {
   await clickInFrame(cdp, 'article[data-source-id="S2"] .source-row-toggle');
   await waitFor(
     cdp,
-    `${label}: S2 renders needs_input, Unverified origin, and diagnostic callout`,
+    `${label}: S2 renders needs_input and unverified in one attention-item note`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const row = doc.querySelector('article[data-source-id="S2"]');
       if (!row) return false;
-      const meta = row.querySelector(".source-cite-meta");
-      const callout = row.querySelector(".source-cite-callout");
-      if (!meta || !callout) return false;
-      const metaTxt = meta.textContent || "";
-      const calloutTxt = callout.textContent || "";
+      const prov = row.querySelector(".cite-prov");
+      const notes = row.querySelectorAll(".attention-item");
+      if (!prov || notes.length !== 1) return false;
+      const provTxt = prov.textContent || "";
+      const noteTxt = notes[0].textContent || "";
       return (
-        metaTxt.includes("G1.1") &&
-        metaTxt.includes("Unverified") &&
-        metaTxt.includes("Needs details") &&
-        !metaTxt.includes("\\u00b7") &&
-        calloutTxt.includes("Missing publisher name")
+        provTxt.includes("rule G1.1") &&
+        !provTxt.includes("\\u00b7") &&
+        noteTxt.includes("Needs input") &&
+        noteTxt.includes("Add publisher to finish this citation.") &&
+        noteTxt.includes("We couldn't match these details to a published record.")
       );
     })()`,
   );
@@ -1787,26 +1888,461 @@ async function checkSourcesPopover(cdp, label) {
   await clickInFrame(cdp, 'article[data-source-id="S3"] .source-row-toggle');
   await waitFor(
     cdp,
-    `${label}: S3 renders refused UNSUPPORTED_SECTION callout`,
+    `${label}: S3 renders refused UNSUPPORTED_SECTION note with collapsed Enter manually below it`,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const row = doc.querySelector('article[data-source-id="S3"]');
       if (!row) return false;
-      const meta = row.querySelector(".source-cite-meta");
-      const callout = row.querySelector(".source-cite-callout-refused");
-      if (!meta || !callout) return false;
-      const metaTxt = meta.textContent || "";
-      const calloutTxt = callout.textContent || "";
+      const prov = row.querySelector(".cite-prov");
+      const note = row.querySelector(".attention-item");
+      const details = row.querySelector("details.manual-entry");
+      if (!prov || !note || !details) return false;
+      const provTxt = prov.textContent || "";
+      const noteTxt = note.textContent || "";
       return (
-        metaTxt.includes("G19.18") &&
-        metaTxt.includes("User-entered") &&
-        metaTxt.includes("Unsupported rule") &&
-        !metaTxt.includes("\\u00b7") &&
-        calloutTxt.includes("UNSUPPORTED_SECTION") &&
-        calloutTxt.includes("not supported by the verified citation kernel")
+        !provTxt.includes("rule ") &&
+        !provTxt.includes("\\u00b7") &&
+        !row.querySelector(".source-ref-block") &&
+        !note.contains(details) &&
+        !details.open &&
+        noteTxt.includes("Not supported in Harvard") &&
+        noteTxt.includes("not supported by the verified citation kernel")
       );
     })()`,
   );
+}
+
+async function refreshSourcesInFrame(cdp, label) {
+  await clickInFrame(cdp, "#refresh-btn");
+  await waitFor(
+    cdp,
+    `${label}: refresh completed`,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.getElementById("refresh-btn");
+      return Boolean(btn && !btn.disabled && doc.querySelector(".source-list"));
+    })()`,
+  );
+}
+
+async function selectModuleInFrame(cdp, moduleCode) {
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const sel = doc.getElementById("project-select");
+      if (!sel) throw new Error("Missing #project-select");
+      sel.value = ${JSON.stringify(moduleCode)};
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`,
+  );
+}
+
+async function ensureSourceExpanded(cdp, sourceId) {
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const btn = doc.querySelector('article[data-source-id=${JSON.stringify(sourceId)}] .source-row-toggle');
+      if (!btn) throw new Error("Missing source toggle for " + ${JSON.stringify(sourceId)});
+      if (btn.getAttribute("aria-expanded") !== "true") {
+        btn.click();
+      }
+    })()`,
+  );
+}
+
+async function checkManualAndEdgeCitationFlows(cdp) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 820,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evalValue(cdp, `window.__uiHost.resetRuntimeState(); window.__uiHost.setTheme("light");`);
+  await clickInFrame(cdp, "#tab-sources");
+  await refreshSourcesInFrame(cdp, "manual reset");
+
+  await ensureSourceExpanded(cdp, "S3");
+  await waitFor(
+    cdp,
+    "S3 collapsed Enter manually disclosure rendered",
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector('article[data-source-id="S3"] details.manual-entry'))`,
+  );
+  await clickInFrame(cdp, 'article[data-source-id="S3"] details.manual-entry > summary');
+  await waitFor(
+    cdp,
+    "S3 manual form opens with Save disabled",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const saveBtn = doc.querySelector('[data-focus-key="manual-save:S3"]');
+      return Boolean(saveBtn && saveBtn.disabled);
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      const refEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="reference_text"]');
+      inEl.value = "a".repeat(201);
+      inEl.dispatchEvent(new Event("input", { bubbles: true }));
+      refEl.value = "Ng, M. (2022). Legacy Archival Map.";
+      refEl.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await waitFor(
+    cdp,
+    "Over-limit pasted text is not truncated and shows aria-live counter with is-over",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      const counter = doc.querySelector('article[data-source-id="S3"] .char-count');
+      const saveBtn = doc.querySelector('[data-focus-key="manual-save:S3"]');
+      return Boolean(
+        inEl && inEl.value.length === 201 &&
+        counter && !counter.hidden && counter.classList.contains("is-over") &&
+        counter.getAttribute("aria-live") === "polite" &&
+        counter.textContent.includes("201 / 200") &&
+        saveBtn && saveBtn.disabled
+      );
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      window.__uiHost.setManualOptions({ failureMode: "error", delayMs: 0 });
+      const doc = document.getElementById("app-frame").contentDocument;
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      inEl.value = "(Ng, 2022)";
+      inEl.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await clickInFrame(cdp, '[data-focus-key="manual-save:S3"]');
+  await waitFor(
+    cdp,
+    "Save failure shows notice-bar error and keeps typed draft",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const notice = doc.getElementById("notice-bar");
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      return Boolean(
+        notice && !notice.hidden && notice.dataset.kind === "error" &&
+        notice.textContent.includes("Couldn't save. Try again.") &&
+        inEl && inEl.value === "(Ng, 2022)" &&
+        !doc.querySelector('article[data-source-id="S3"] .manual-badge')
+      );
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `window.__uiHost.setManualOptions({ failureMode: "readonly", delayMs: 0 });`,
+  );
+  await clickInFrame(cdp, '[data-focus-key="manual-save:S3"]');
+  await waitFor(
+    cdp,
+    "Read-only refusal maps to Open the current version copy",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const notice = doc.getElementById("notice-bar");
+      return Boolean(
+        notice && !notice.hidden && notice.dataset.kind === "error" &&
+        notice.textContent.includes("Open the current version to enter it.")
+      );
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `window.__uiHost.setManualOptions({ failureMode: null, delayMs: 0 });`,
+  );
+  await clickInFrame(cdp, '[data-focus-key="manual-save:S3"]');
+  await waitFor(
+    cdp,
+    "Manual save renders hollow ochre badge, collapsed meta text without U+00B7, in-text row, and actions",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S3"]');
+      if (!row) return false;
+      const metaManual = row.querySelector(".source-row-meta .source-row-manual");
+      const dot = row.querySelector(".status-dot-manual");
+      const badge = row.querySelector(".manual-badge");
+      const prov = row.querySelector(".cite-prov");
+      const inText = row.querySelector(".manual-intext-value");
+      return Boolean(
+        metaManual && metaManual.textContent === "Manual / unverified" &&
+        !(metaManual.previousSibling && (metaManual.previousSibling.textContent || "").includes("\\u00b7")) &&
+        dot && badge && badge.textContent.includes("Manual / unverified") &&
+        inText && inText.textContent === "(Ng, 2022)" &&
+        prov && prov.textContent === "Entered by you, not checked" &&
+        row.querySelector('[data-focus-key="manual-edit:S3"]') &&
+        row.querySelector('[data-focus-key="manual-clear:S3"]')
+      );
+    })()`,
+  );
+
+  await clickInFrame(cdp, '[data-focus-key="manual-edit:S3"]');
+  await waitFor(
+    cdp,
+    "Edit reopens prefilled inline form",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      return Boolean(inEl && inEl.value === "(Ng, 2022)");
+    })()`,
+  );
+  await clickInFrame(cdp, '[data-focus-key="manual-cancel:S3"]');
+  await waitFor(
+    cdp,
+    "Cancel restores saved manual view",
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector('article[data-source-id="S3"] .manual-badge'))`,
+  );
+
+  await clickInFrame(cdp, '[data-focus-key="manual-clear:S3"]');
+  await waitFor(
+    cdp,
+    "Clear inline confirmation moves focus immediately to Keep",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const keepBtn = doc.querySelector('[data-focus-key="manual-clear-keep:S3"]');
+      return Boolean(keepBtn && doc.activeElement === keepBtn && doc.querySelector(".manual-confirm-row"));
+    })()`,
+  );
+  await pressEscape(cdp);
+  await waitFor(
+    cdp,
+    "Escape cancels Clear confirmation and focuses Clear",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const clearBtn = doc.querySelector('[data-focus-key="manual-clear:S3"]');
+      return Boolean(clearBtn && doc.activeElement === clearBtn && !doc.querySelector(".manual-confirm-row"));
+    })()`,
+  );
+
+  await clickInFrame(cdp, '[data-focus-key="manual-clear:S3"]');
+  await clickInFrame(cdp, '[data-focus-key="manual-clear-confirm:S3"]');
+  await waitFor(
+    cdp,
+    "Confirm Clear calls clear=true and restores refusal note and collapsed Enter manually",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const calls = window.__uiHost.getToolCalls();
+      const cleared = calls.some((c) => c.name === "essay_ui_source_set_manual_citation" && c.args && c.args.clear === true);
+      const details = doc.querySelector('article[data-source-id="S3"] details.manual-entry');
+      return Boolean(cleared && details && !details.open && !doc.querySelector('article[data-source-id="S3"] .manual-badge'));
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      const base = window.__uiHost.getBaseSourcesState();
+      const longRef = "Author, A. (2024). " + "Long title segment ".repeat(90) + "https://example.org/" + "a".repeat(220) + " 10.1000/" + "b".repeat(100);
+      base.sources = [
+        Object.assign({}, base.sources[0], {
+          source_id: "S1",
+          citation_verdict: "ready",
+          source_origin: "unverified",
+          citation_diagnostics: [],
+          formatted_reference: longRef.slice(0, 2000),
+        }),
+        Object.assign({}, base.sources[1], {
+          source_id: "S2",
+          citation_verdict: "needs_input",
+          source_origin: "user_entered",
+          missing_fields: ["year", "publisher"],
+          citation_diagnostics: [
+            { code: "MISSING_YEAR", severity: "warning", message: "Missing year.", location: "", source_id: "S2", suggestion: "" },
+            { code: "D1", severity: "error", message: "Error diagnostic one.", location: "", source_id: "S2", suggestion: "Fix error one." },
+            { code: "D2", severity: "warning", message: "Warning diagnostic two.", location: "", source_id: "S2", suggestion: "" },
+            { code: "D3", severity: "warning", message: "Warning diagnostic three.", location: "", source_id: "S2", suggestion: "" },
+            { code: "D4", severity: "info", message: "Info diagnostic four.", location: "", source_id: "S2", suggestion: "" },
+          ],
+        }),
+        Object.assign({}, base.sources[2], {
+          source_id: "S3",
+          citation_verdict: "refused",
+          source_origin: "user_entered",
+          citation_diagnostics: [
+            { code: "BAD_DATE", severity: "error", message: "Date could not be parsed.", location: "", source_id: "S3", suggestion: "Use a four-digit year." },
+          ],
+        }),
+      ];
+      base.counts.total = 3;
+      window.__uiHost.setSourcesOverride(base);
+    })()`,
+  );
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 360,
+    height: 780,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await refreshSourcesInFrame(cdp, "edge cases 360");
+  await waitFor(
+    cdp,
+    "ready + unverified renders warning origin text and UNVERIFIED_METADATA fallback",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S1"]');
+      const warn = row && row.querySelector(".cite-prov-warn");
+      const note = row && row.querySelector(".attention-item");
+      return Boolean(warn && warn.textContent.includes("Unverified details") && note && note.textContent.includes("We couldn't match these details"));
+    })()`,
+  );
+  await assertNoHorizontalOverflow(cdp, "360px long 2000-char ref and URL/DOI");
+
+  await ensureSourceExpanded(cdp, "S2");
+  await waitFor(
+    cdp,
+    "needs_input caps at 3 lines and shows 2 more disclosure without duplicating MISSING_YEAR",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S2"]');
+      const note = row && row.querySelector(".attention-item");
+      const more = note && note.querySelector("details > summary");
+      const txt = note ? note.textContent : "";
+      return Boolean(
+        txt.includes("Add year and publisher to finish this citation.") &&
+        !txt.includes("Missing year.") &&
+        more && more.textContent.trim() === "2 more"
+      );
+    })()`,
+  );
+
+  await ensureSourceExpanded(cdp, "S3");
+  await waitFor(
+    cdp,
+    "refused non-UNSUPPORTED_SECTION renders error note without Enter manually",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const row = doc.querySelector('article[data-source-id="S3"]');
+      const errNote = row && row.querySelector(".attention-item-error");
+      return Boolean(
+        errNote && errNote.textContent.includes("Couldn't format") &&
+        errNote.textContent.includes("Date could not be parsed.") &&
+        errNote.textContent.includes("Use a four-digit year.") &&
+        !row.querySelector("details.manual-entry")
+      );
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      const arch = window.__uiHost.getBaseArchivedState();
+      const base = window.__uiHost.getBaseSourcesState();
+      arch.sources = [
+        Object.assign({}, base.sources[2], { source_id: "S3" }),
+        Object.assign({}, base.sources[2], {
+          source_id: "S4",
+          title: "Saved Manual Test",
+          citation_verdict: "manual_unverified",
+          manual_citation: { in_text: "(Ng, 2022)", reference_text: "Ng, M. (2022). Saved." },
+        }),
+      ];
+      arch.counts.total = 2;
+      window.__uiHost.setArchivedSourcesOverride(arch);
+    })()`,
+  );
+  await selectModuleInFrame(cdp, "ARC7020");
+  await waitFor(
+    cdp,
+    "Read-only archived essay hides Enter manually and Edit/Clear",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const s3 = doc.querySelector('article[data-source-id="S3"]');
+      return Boolean(s3 && s3.textContent.includes("Open the current version to enter it.") && !s3.querySelector("details.manual-entry"));
+    })()`,
+  );
+  await ensureSourceExpanded(cdp, "S4");
+  await waitFor(
+    cdp,
+    "Read-only saved manual citation shows badge and Copy without Edit/Clear",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const s4 = doc.querySelector('article[data-source-id="S4"]');
+      return Boolean(
+        s4 && s4.querySelector(".manual-badge") &&
+        s4.querySelector(".source-copy-ref-btn") &&
+        !s4.querySelector('[data-focus-key="manual-edit:S4"]') &&
+        !s4.querySelector('[data-focus-key="manual-clear:S4"]')
+      );
+    })()`,
+  );
+
+  await evalValue(
+    cdp,
+    `(() => {
+      window.__uiHost.resetRuntimeState();
+      window.__uiHost.setManualOptions({ failureMode: null, delayMs: 250 });
+    })()`,
+  );
+  await selectModuleInFrame(cdp, "URB7010");
+  await waitFor(
+    cdp,
+    "Switched back to URB7010-1",
+    `Boolean(document.getElementById("app-frame").contentDocument.querySelector('article[data-source-id="S3"]'))`,
+  );
+  await ensureSourceExpanded(cdp, "S3");
+  await clickInFrame(cdp, 'article[data-source-id="S3"] details.manual-entry > summary');
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const inEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="in_text"]');
+      const refEl = doc.querySelector('textarea[data-manual-source-id="S3"][data-manual-field="reference_text"]');
+      inEl.value = "(Late, 2022)";
+      inEl.dispatchEvent(new Event("input", { bubbles: true }));
+      refEl.value = "Late, A. (2022). Ignored.";
+      refEl.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await clickInFrame(cdp, '[data-focus-key="manual-save:S3"]');
+  await selectModuleInFrame(cdp, "ARC7020");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await waitFor(
+    cdp,
+    "Late save response from URB7010-1 is ignored after switching to ARC7020-1",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const strip = doc.getElementById("readonly-strip");
+      return Boolean(strip && !strip.hidden && !doc.querySelector(".manual-badge"));
+    })()`,
+  );
+
+  for (const [lang, expected] of [
+    ["zh-HK", "手動輸入"],
+    ["zh-CN", "手动输入"],
+  ]) {
+    await evalValue(
+      cdp,
+      `window.__uiHost.resetRuntimeState(); window.__uiHost.setLanguage(${JSON.stringify(lang)});`,
+    );
+    await selectModuleInFrame(cdp, "URB7010");
+    await waitFor(
+      cdp,
+      `${lang}: switched to URB7010`,
+      `(() => {
+        const doc = document.getElementById("app-frame").contentDocument;
+        const s3 = doc.querySelector('article[data-source-id="S3"]');
+        return Boolean(s3 && doc.documentElement.lang === ${JSON.stringify(lang)});
+      })()`,
+    );
+    await ensureSourceExpanded(cdp, "S3");
+    await waitFor(
+      cdp,
+      `${lang}: localized Enter manually label rendered`,
+      `(() => {
+        const doc = document.getElementById("app-frame").contentDocument;
+        const s3 = doc.querySelector('article[data-source-id="S3"]');
+        return Boolean(s3 && s3.textContent.includes(${JSON.stringify(expected)}));
+      })()`,
+    );
+  }
 }
 
 async function checkWritingSheetSkipFlow(cdp, label) {
@@ -2345,6 +2881,7 @@ async function runMatrix(cdp, url) {
     }
   }
 
+  await checkManualAndEdgeCitationFlows(cdp);
   assert.deepEqual(errors, [], `Browser runtime/console errors detected: ${errors.join(" | ")}`);
   return checksPassed;
 }
