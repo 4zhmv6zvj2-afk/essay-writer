@@ -1153,3 +1153,48 @@ def test_apa_retraction_doi_and_lean_diagnostics_sanitized() -> None:
     assert diag.code == "APA_CODE"
     assert diag.message == "Apa msg"
     assert diag.source_id == "s1"
+
+
+@_requires_cli()
+def test_real_cli_apa7_preserves_lowercase_after_abbreviations() -> None:
+    plugin = Apa7Plugin()
+    cases = (
+        (
+            "ecoli",
+            "Antibiotic resistance in E. coli strains",
+            "Antibiotic resistance in E. coli strains.",
+        ),
+        (
+            "cf",
+            "Models cf. earlier findings",
+            "Models cf. earlier findings.",
+        ),
+        (
+            "vs",
+            "Acute vs. chronic pain outcomes",
+            "Acute vs. chronic pain outcomes.",
+        ),
+        (
+            "etal",
+            "Replication of Smith et al. findings",
+            "Replication of Smith et al. findings.",
+        ),
+    )
+    cards = tuple(
+        SourceCard(
+            cid,
+            SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="A."),),
+            published_date=PartialDate(year=2024),
+            title=title,
+            container_title="Microbiology Today",
+            volume="12",
+            issue="1",
+            pages="10-20",
+        )
+        for cid, title, _expected in cases
+    )
+    plan = plugin.plan_document(cards, ())
+    bib = {entry.source_id: entry.text for entry in plugin.render_bibliography(plan)}
+    for cid, _title, expected in cases:
+        assert expected in bib[cid], f"{cid}: {bib[cid]}"
