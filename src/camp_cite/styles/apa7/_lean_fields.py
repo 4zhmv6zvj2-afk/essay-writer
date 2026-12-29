@@ -5,9 +5,13 @@ from __future__ import annotations
 import calendar
 import re
 from typing import Any, Final
-from urllib.parse import urlsplit
 
-from camp_cite.identifiers import canonical_url
+from camp_cite.identifiers import (
+    canonical_url,
+    is_valid_lean_url,
+    normalize_lean_doi,
+    normalize_lean_http_url,
+)
 from camp_cite.model import Contributor, Locator, PartialDate, SourceCard
 from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
@@ -17,10 +21,7 @@ from camp_cite.styles._field_common import (
     effective_bib_date_obj_common,
     normalize_page_ranges,
 )
-from camp_cite.styles._style_common import (
-    display_doi,
-    expand_numeric_page_range,
-)
+from camp_cite.styles._style_common import expand_numeric_page_range
 from camp_cite.styles.apa7._author_text import clean_str, format_initials
 from camp_cite.styles.harvard_ctr._lean_fields import is_bce_date
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
@@ -55,11 +56,6 @@ _STATUTE_PREFIXED_RE: Final[re.Pattern[str]] = re.compile(
     r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)\s*+(.+)$",
     re.IGNORECASE,
 )
-_DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:doi:\s*+|(?:https?://)?(?:(?:dx|www)\.)?doi\.org(?::(?:80|443))?/)",
-    re.IGNORECASE,
-)
-_VALID_DOI_BODY_RE: Final[re.Pattern[str]] = re.compile(r"^10\.\d{4,9}/\S+$")
 _RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*+[-\u2010\u2011\u2013\u2014]\s*+")
 _CIRCA_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:ca?\.?|circa)\s++", re.IGNORECASE)
 _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
@@ -86,39 +82,16 @@ _TIMESTAMP_RANGE_RE: Final[re.Pattern[str]] = re.compile(
 
 def normalize_apa_doi_for_lean(raw: str) -> str | None:
     """Canonicalize any valid DOI form to ``https://doi.org/10....`` without trailing dot."""
-    cleaned = sanitize_clean_text(raw).strip()
-    if not cleaned:
-        return None
-    body = display_doi(cleaned)
-    if not body:
-        return None
-    while updated := _DOI_PREFIX_RE.sub("", body).strip().rstrip("."):
-        if updated == body:
-            break
-        body = updated
-    if _VALID_DOI_BODY_RE.fullmatch(body) is None:
-        return None
-    candidate = sanitize_clean_text(f"https://doi.org/{body}").rstrip(".").strip()
-    if not candidate or any(ch.isspace() for ch in candidate):
-        return None
-    parsed = urlsplit(candidate)
-    if "@" in parsed.netloc:
-        return None
-    return candidate
+    return normalize_lean_doi(raw, allow_www_and_default_ports=True)
 
 
 def normalize_apa_url_for_lean(raw: str) -> str | None:
     """Normalize an HTTP(S) URL for Lean wire validation, rejecting userinfo and trailing dots."""
-    cleaned = sanitize_clean_text(raw).strip()
-    if not cleaned:
+    checked = normalize_lean_http_url(raw)
+    if checked is None:
         return None
-    norm = sanitize_clean_text(canonical_url(cleaned)).rstrip(".").strip()
-    if not norm or any(ch.isspace() for ch in norm):
-        return None
-    parsed = urlsplit(norm)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or "@" in parsed.netloc:
-        return None
-    return norm
+    norm = canonical_url(checked)
+    return norm if norm and is_valid_lean_url(norm) else None
 
 
 def _encode_role(role: str) -> str | dict[str, str]:

@@ -8,7 +8,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from camp_cite.coerce import normalize_source_type
-from camp_cite.model import Contributor, Locator, PartialDate, SourceCard, SourceType
+from camp_cite.identifiers import normalize_lean_doi, normalize_lean_http_url
+from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
 from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
 from camp_cite.styles._field_common import EN_DASH, MONTH_NAMES
@@ -23,9 +24,11 @@ __all__ = [
     "WIRE_MAX_DEPTH",
     "WIRE_MAX_ELEMENTS",
     "WIRE_MAX_STRING_LEN",
+    "WIRE_MAX_TITLE_CHARS",
+    "WIRE_MAX_TOTAL_CLUSTER_ITEMS",
     "encode_contributor_for_lean",
     "encode_date_status_for_lean",
-    "encode_locator_for_lean",
+    "encode_page_span",
     "encode_page_string_for_lean",
     "encode_partial_date_for_lean",
     "is_bce_date",
@@ -39,6 +42,8 @@ WIRE_MAX_BYTES: Final[int] = 1_048_576
 WIRE_MAX_DEPTH: Final[int] = 32
 WIRE_MAX_ELEMENTS: Final[int] = 1_024
 WIRE_MAX_STRING_LEN: Final[int] = 16_384
+WIRE_MAX_TITLE_CHARS: Final[int] = 4_096
+WIRE_MAX_TOTAL_CLUSTER_ITEMS: Final[int] = 4_096
 _PART_EDITOR_SECTIONS: Final[frozenset[str]] = frozenset(
     {"G1.6", "G1.7b", "G1.10", "G1.14a", "G1.14b", "G8.2"}
 )
@@ -58,16 +63,7 @@ class LeanWireBoundsError(ValueError):
 _KNOWN_LEAN_ROLES: Final[frozenset[str]] = frozenset(
     {"author", "editor", "translator", "compiler", "illustrator", "narrator"}
 )
-_BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"^10\.\d{4,9}/\S+$")
-_DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^doi:\s*+", re.IGNORECASE)
-_DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:https?://)?(?:dx\.)?doi\.org/(.+)$", re.IGNORECASE
-)
-_HTTP_SCHEME_RE: Final[re.Pattern[str]] = re.compile(r"^(https?)://(\S+)$", re.IGNORECASE)
 _RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*+[-\u2010\u2011\u2013\u2014]\s*+")
-_ACT_SCENE_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d+)\.(\d+):\s*+(\d+(?:[-\u2013]\d+)?)$"
-)
 _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
 _UK_DMY_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{1,2})\s++([A-Za-z]+),?\s++(\d{4})$")
 _US_MDY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]+)\s++(\d{1,2}),?\s++(\d{4})$")
@@ -78,48 +74,16 @@ _MONTH_MAP: Final[dict[str, int]] = {
     **{m[:3].casefold(): i for i, m in enumerate(MONTH_NAMES, start=1)},
     "sept": 9,
 }
-_STATUTE_PREFIXED_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)",
-    re.IGNORECASE,
-)
-_VERBATIM_LOCATOR_LABELS: Final[dict[str, tuple[str, str]]] = {
-    "chapter": ("ch.", "chs."),
-    "section": ("s.", "ss."),
-    "figure": ("fig.", "figs."),
-    "table": ("table", "tables"),
-    "line": ("line", "lines"),
-    "statute_section": ("s.", "ss."),
-}
 
 
 def normalize_url_for_lean(raw: str, *, is_doi: bool = False) -> str | None:
     """Normalize a URL or DOI to a Lean-valid ``http://``/``https://`` string without trailing dot."""
-    cleaned = sanitize_clean_text(raw).strip()
-    if not cleaned:
-        return None
     if is_doi:
-        cleaned = _DOI_PREFIX_RE.sub("", cleaned).strip()
-    elif _DOI_PREFIX_RE.match(cleaned):
-        candidate = _DOI_PREFIX_RE.sub("", cleaned).strip().rstrip(".")
-        return f"https://doi.org/{candidate}" if _BARE_DOI_RE.fullmatch(candidate) else None
-    cleaned = cleaned.rstrip(".").strip()
-    if not cleaned or any(ch.isspace() for ch in cleaned):
-        return None
-    doi_url = _DOI_URL_RE.fullmatch(cleaned)
-    if doi_url is not None and is_doi:
-        body = doi_url.group(1).rstrip(".")
-        return f"https://doi.org/{body}" if body else None
-    if _BARE_DOI_RE.fullmatch(cleaned):
-        return f"https://doi.org/{cleaned}"
-    if is_doi:
-        return None
-    scheme_m = _HTTP_SCHEME_RE.fullmatch(cleaned)
-    if scheme_m is None:
-        return None
-    host_and_path = scheme_m.group(2).rstrip(".")
-    if not host_and_path or host_and_path.startswith("/"):
-        return None
-    return f"{scheme_m.group(1).lower()}://{host_and_path}"
+        return normalize_lean_doi(raw)
+    stripped = raw.strip(" ")
+    if stripped.casefold().startswith("doi:") or stripped.startswith("10."):
+        return normalize_lean_doi(raw)
+    return normalize_lean_http_url(raw)
 
 
 def _encode_role(role: str) -> str | dict[str, str]:
@@ -139,6 +103,15 @@ def _resolve_person_surname(contributor: Contributor) -> str:
     return raw_family or ndp or clean_field_text(contributor.literal)
 
 
+def _resolve_static_person_name(contributor: Contributor) -> str:
+    literal = clean_field_text(contributor.literal)
+    if literal:
+        return literal
+    return " ".join(
+        p for p in (clean_field_text(contributor.family), clean_field_text(contributor.given)) if p
+    )
+
+
 def encode_contributor_for_lean(
     contributor: Contributor,
     *,
@@ -156,19 +129,22 @@ def encode_contributor_for_lean(
         return out
 
     role = role_override if role_override is not None else (contributor.role or "author")
-    if contributor.is_mononym or (contributor.static_ordering and not contributor.given.strip()):
-        mononym = clean_field_text(contributor.literal or contributor.family)
-        if not mononym:
+    if contributor.is_mononym or contributor.static_ordering:
+        if contributor.is_mononym:
+            fixed_name = clean_field_text(contributor.literal or contributor.family)
+        else:
+            fixed_name = _resolve_static_person_name(contributor)
+        if not fixed_name:
             return None
-        mononym_person: dict[str, Any] = {
+        fixed_person: dict[str, Any] = {
             "kind": "person",
-            "surname": mononym,
+            "surname": fixed_name,
             "initials": "",
             "role": _encode_role(role),
         }
         if suf := clean_field_text(contributor.suffix):
-            mononym_person["suffix"] = suf
-        return mononym_person
+            fixed_person["suffix"] = suf
+        return fixed_person
 
     surname = _resolve_person_surname(contributor)
     if not surname:
@@ -190,6 +166,16 @@ def encode_contributor_for_lean(
 def _format_initials_first_person(contributor: Contributor) -> str:
     if contributor.is_organisation:
         return clean_field_text(contributor.literal or contributor.family)
+    if contributor.is_mononym or contributor.static_ordering:
+        base = (
+            clean_field_text(contributor.literal or contributor.family)
+            if contributor.is_mononym
+            else _resolve_static_person_name(contributor)
+        )
+        if not base:
+            return ""
+        suf = clean_field_text(contributor.suffix)
+        return f"{base}, {suf}" if suf else base
     ndp = clean_field_text(contributor.non_dropping_particle)
     dp = clean_field_text(contributor.dropping_particle)
     raw_fam = clean_field_text(contributor.family or contributor.literal)
@@ -310,7 +296,7 @@ def encode_date_status_for_lean(card: SourceCard) -> dict[str, Any]:
     )
 
 
-def _encode_page_span(start: str, end: str) -> dict[str, Any]:
+def encode_page_span(start: str, end: str) -> dict[str, Any]:
     if start.isascii() and start.isdigit() and end.isascii() and end.isdigit():
         expanded = expand_numeric_page_range(start, end)
         return {"kind": "numericRange", "start": int(start), "finish": int(expanded)}
@@ -329,70 +315,12 @@ def encode_page_string_for_lean(raw_pages: str) -> dict[str, Any] | None:
         return {"kind": "list", "pages": parts} if parts else None
     span = _RANGE_SPLIT_RE.split(cleaned, maxsplit=1)
     if len(span) == 2 and span[0] and span[1]:
-        return _encode_page_span(span[0], span[1])
+        return encode_page_span(span[0], span[1])
     if cleaned.isascii() and cleaned.isdigit():
         return {"kind": "single", "page": int(cleaned)}
     if is_roman_numeral(cleaned):
         return {"kind": "roman", "value": cleaned}
     return {"kind": "statute", "pinpoint": f"p. {cleaned}"}
-
-
-def _encode_paragraph_locator(val: str, end: str) -> dict[str, Any]:
-    if val.isascii() and val.isdigit() and (not end or (end.isascii() and end.isdigit())):
-        out: dict[str, Any] = {"kind": "para", "start": int(val)}
-        if end:
-            out["finish"] = int(end)
-        return out
-    body = f"{val}{EN_DASH}{end}" if end else val
-    lbl = "paras." if (end or "," in val) else "para."
-    return {"kind": "statute", "pinpoint": f"{lbl} {body}"}
-
-
-def _encode_other_locator(val: str, raw: str) -> dict[str, Any]:
-    target = raw or val
-    asl = _ACT_SCENE_LINE_RE.fullmatch(target)
-    if asl is not None:
-        return {
-            "kind": "actSceneLine",
-            "act": asl.group(1),
-            "scene": asl.group(2),
-            "line": asl.group(3),
-        }
-    return {"kind": "statute", "pinpoint": target}
-
-
-def _encode_verbatim_locator(kind: str, val: str, end: str, raw: str) -> dict[str, Any]:
-    if kind == "statute_section":
-        if raw and _STATUTE_PREFIXED_RE.match(raw):
-            return {"kind": "statute", "pinpoint": raw}
-        if _STATUTE_PREFIXED_RE.match(val):
-            return {"kind": "statute", "pinpoint": f"{val}{EN_DASH}{end}" if end else val}
-    single_lbl, plural_lbl = _VERBATIM_LOCATOR_LABELS.get(kind, ("", ""))
-    body = f"{val}{EN_DASH}{end}" if end else val
-    lbl = plural_lbl if (end or "," in val) else single_lbl
-    return {"kind": "statute", "pinpoint": f"{lbl} {body}".strip() if lbl else body}
-
-
-def encode_locator_for_lean(locator: Locator | None) -> dict[str, Any] | None:
-    """Encode a Core ``Locator`` (all 11 kinds) into a Lean wire ``Locator`` dict."""
-    if locator is None:
-        return None
-    val = clean_field_text(locator.value)
-    end = clean_field_text(locator.end_value or "")
-    raw = clean_field_text(locator.raw)
-    if not val and not raw:
-        return None
-    if locator.kind == "page":
-        return _encode_page_span(val, end) if end else encode_page_string_for_lean(val)
-    if locator.kind == "page_range":
-        return _encode_page_span(val, end) if end else encode_page_string_for_lean(val or raw)
-    if locator.kind == "paragraph":
-        return _encode_paragraph_locator(val, end)
-    if locator.kind == "timestamp":
-        return {"kind": "timestamp", "value": f"{val}{EN_DASH}{end}" if end else val}
-    if locator.kind == "other":
-        return _encode_other_locator(val, raw)
-    return _encode_verbatim_locator(locator.kind, val, end, raw)
 
 
 def _promote_other_contributor_creators(card: SourceCard) -> list[dict[str, Any]]:
@@ -490,9 +418,50 @@ def _walk_wire_bounds(value: object, depth: int) -> None:
             _walk_wire_bounds(v, depth + 1)
 
 
+def _check_title_char_count(title_val: object, key: str) -> None:
+    if isinstance(title_val, str):
+        count = len(title_val)
+    elif isinstance(title_val, list):
+        count = sum(
+            len(tok["text"])
+            for tok in title_val
+            if isinstance(tok, Mapping) and isinstance(tok.get("text"), str)
+        )
+    else:
+        return
+    if count > WIRE_MAX_TITLE_CHARS:
+        raise LeanWireBoundsError(
+            f"Record {key} length {count} exceeds limit ({WIRE_MAX_TITLE_CHARS}).",
+            code="STRING_TOO_LONG",
+        )
+
+
+def _validate_document_semantic_bounds(document: Mapping[str, Any]) -> None:
+    records = document.get("records")
+    if isinstance(records, list):
+        for rec in records:
+            if not isinstance(rec, Mapping):
+                continue
+            for title_key in ("title", "originalTitle", "shortTitle"):
+                _check_title_char_count(rec.get(title_key), title_key)
+    clusters = document.get("clusters")
+    if isinstance(clusters, list):
+        total_items = sum(
+            len(cl["items"])
+            for cl in clusters
+            if isinstance(cl, Mapping) and isinstance(cl.get("items"), list)
+        )
+        if total_items > WIRE_MAX_TOTAL_CLUSTER_ITEMS:
+            raise LeanWireBoundsError(
+                f"Total cluster item count {total_items} exceeds limit ({WIRE_MAX_TOTAL_CLUSTER_ITEMS}).",
+                code="COLLECTION_TOO_LARGE",
+            )
+
+
 def validate_wire_bounds(document: Mapping[str, Any]) -> bytes:
     """Validate Lean wire bounds and return UTF-8 JSON bytes."""
     _walk_wire_bounds(document, 1)
+    _validate_document_semantic_bounds(document)
     encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > WIRE_MAX_BYTES:
         raise LeanWireBoundsError(

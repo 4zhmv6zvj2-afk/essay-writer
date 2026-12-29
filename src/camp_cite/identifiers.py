@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import unicodedata
 from typing import Final
@@ -11,6 +12,17 @@ MAX_DOI_CHARS: Final[int] = 256
 _MAX_DOI_INPUT_CHARS: Final[int] = 2048
 _DOI_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org"})
 _DOI_LABEL = re.compile(r"\Adoi:\s*", re.IGNORECASE)
+_DOI_LABEL_ASCII_RE: Final[re.Pattern[str]] = re.compile(r"\Adoi: *+", re.IGNORECASE)
+_DOI_PREFIX_STRICT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:https?://)?(?:dx\.)?doi\.org/(.+)\Z",
+    re.IGNORECASE,
+)
+_DOI_CANON_HOST_RE: Final[re.Pattern[str]] = re.compile(r"\Ahttps?://(?:dx\.)?doi\.org/(.+)\Z")
+_HTTP_SCHEME_STRICT_RE: Final[re.Pattern[str]] = re.compile(r"\A(https?)://(.+)\Z", re.IGNORECASE)
+_AUTH_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[/?#]")
+_DOI_REG_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4,}(?:\.[0-9]+)*\Z")
+_ILLEGAL_URL_ASCII: Final[frozenset[str]] = frozenset('<>"\\{}|^`')
+_IPV6_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF:.")
 _DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https://(?:(?:dx|www)\.)?doi\.org(?::443)?|"
     r"http://(?:(?:dx|www)\.)?doi\.org(?::80)?|"
@@ -234,6 +246,152 @@ def canonical_url(value: object) -> str:
     else:
         netloc = f"{userinfo}{host_display}:{port}"
     return urlunsplit((scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _is_forbidden_lean_control(code: int) -> bool:
+    return (
+        code <= 0x1F
+        or (0x7F <= code <= 0x9F)
+        or code in {0x00AD, 0x034F, 0x061C, 0x180E, 0x200B, 0x200E, 0x200F, 0xFEFF}
+        or (0x2028 <= code <= 0x202E)
+        or (0x2060 <= code <= 0x206F)
+        or (0xD800 <= code <= 0xDFFF)
+        or (0xFFF9 <= code <= 0xFFFB)
+        or (0xFFFE <= code <= 0xFFFF)
+        or (0xE0000 <= code <= 0xE0FFF)
+    )
+
+
+def _is_illegal_url_char(ch: str) -> bool:
+    if ch in _ILLEGAL_URL_ASCII:
+        return True
+    code = ord(ch)
+    if _is_forbidden_lean_control(code) or code in {0x200C, 0x200D}:
+        return True
+    if code in {0x00A0, 0x1680, 0x202F, 0x205F, 0x2800, 0x3000, 0x3164}:
+        return True
+    if 0x2000 <= code <= 0x200A:
+        return True
+    return ch.isspace()
+
+
+def _valid_lean_port(port: str) -> bool:
+    if not port or port[0] == "0" or len(port) > 5:
+        return False
+    if not (port.isascii() and port.isdigit()):
+        return False
+    return 1 <= int(port) <= 65535
+
+
+def _valid_lean_ipv6(inside: str) -> bool:
+    if not inside or any(ch not in _IPV6_CHARS for ch in inside):
+        return False
+    try:
+        ipaddress.IPv6Address(inside)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_lean_dns_host(host: str) -> bool:
+    if not host or len(host) > 253:
+        return False
+    for label in host.split("."):
+        if not label or len(label) > 63 or label[0] == "-" or label[-1] == "-":
+            return False
+        if not all(ch.isascii() and (ch.isalnum() or ch == "-") for ch in label):
+            return False
+    return True
+
+
+def _valid_lean_authority(auth: str) -> bool:
+    if not auth or "@" in auth:
+        return False
+    if auth.startswith("["):
+        end = auth.find("]")
+        if end < 0:
+            return False
+        inside = auth[1:end]
+        tail = auth[end + 1 :]
+        if not _valid_lean_ipv6(inside):
+            return False
+        return tail == "" or (tail.startswith(":") and _valid_lean_port(tail[1:]))
+    host, sep, port = auth.partition(":")
+    if not _valid_lean_dns_host(host):
+        return False
+    return not sep or _valid_lean_port(port)
+
+
+def is_valid_lean_url(raw: str) -> bool:
+    """Return True when ``raw`` satisfies Lean's ``NormalizedUrl.ofString?`` checks."""
+    if not raw or raw.endswith("."):
+        return False
+    if raw.startswith("https://"):
+        rest = raw[8:]
+    elif raw.startswith("http://"):
+        rest = raw[7:]
+    else:
+        return False
+    if any(_is_illegal_url_char(ch) for ch in rest):
+        return False
+    auth = _AUTH_SPLIT_RE.split(rest, maxsplit=1)[0]
+    return _valid_lean_authority(auth)
+
+
+def is_valid_lean_doi(raw: str) -> bool:
+    """Return True when ``raw`` satisfies Lean's ``NormalizedUrl.isValidDoi`` without query/fragment."""
+    if not is_valid_lean_url(raw):
+        return False
+    match = _DOI_CANON_HOST_RE.fullmatch(raw)
+    if match is None:
+        return False
+    body = match.group(1)
+    if not body.startswith("10.") or "?" in body or "#" in body:
+        return False
+    reg, sep, suffix = body[3:].partition("/")
+    if not sep or not suffix or suffix[0] == "/" or not _DOI_REG_RE.fullmatch(reg):
+        return False
+    return not any(seg in {".", ".."} for seg in body.split("/"))
+
+
+def _prepare_lean_url_text(raw: str) -> str | None:
+    text = raw.strip(" ")
+    if not text or any(_is_illegal_url_char(ch) for ch in text):
+        return None
+    if text.endswith("..") or text.endswith("/."):
+        return None
+    if text.endswith("."):
+        text = text[:-1]
+    return text or None
+
+
+def normalize_lean_doi(raw: str, *, allow_www_and_default_ports: bool = False) -> str | None:
+    """Validate and normalize a DOI string to ``https://doi.org/10....`` without silent stripping."""
+    text = raw.strip(" ")
+    if not text:
+        return None
+    text = _DOI_LABEL_ASCII_RE.sub("", text)
+    body = _prepare_lean_url_text(text)
+    if body is None:
+        return None
+    pat = _DOI_URL_RE if allow_www_and_default_ports else _DOI_PREFIX_STRICT_RE
+    match = pat.fullmatch(body)
+    if match is not None:
+        body = match.group(1)
+    candidate = f"https://doi.org/{body}"
+    return candidate if is_valid_lean_doi(candidate) else None
+
+
+def normalize_lean_http_url(raw: str) -> str | None:
+    """Validate an HTTP(S) URL against Lean rules without mutating illegal characters or dot-segments."""
+    text = _prepare_lean_url_text(raw)
+    if text is None:
+        return None
+    match = _HTTP_SCHEME_STRICT_RE.fullmatch(text)
+    if match is None:
+        return None
+    candidate = f"{match.group(1).lower()}://{match.group(2)}"
+    return candidate if is_valid_lean_url(candidate) else None
 
 
 def _valid_isbn10(digits: str) -> bool:
