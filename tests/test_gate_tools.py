@@ -918,6 +918,12 @@ def test_pre_push_hook_path_filtering_and_release_tag_enforcement(tmp_path: Path
     repo_cli, log_cli = _setup_pre_push_repo(tmp_path / "case_cli_missing", verify_stamp_rc=0)
     locator_stub = repo_cli / "src" / "camp_cite" / "styles" / "harvard_ctr" / "_lean_locator.py"
     locator_stub.parent.mkdir(parents=True, exist_ok=True)
+    for pkg in (
+        repo_cli / "src" / "camp_cite",
+        repo_cli / "src" / "camp_cite" / "styles",
+        repo_cli / "src" / "camp_cite" / "styles" / "harvard_ctr",
+    ):
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
     locator_stub.write_text(
         "def locate_camp_cite_cli():\n    raise RuntimeError('missing camp-cite-cli')\n",
         encoding="utf-8",
