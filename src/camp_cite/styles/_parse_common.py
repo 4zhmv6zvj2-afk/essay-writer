@@ -82,7 +82,10 @@ _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"|\d{1,2}:\d{2}(?::\d{2})?(?:\s*+[-\u2013\u2014]\s*+\d{1,2}:\d{2}(?::\d{2})?)?)$",
     re.IGNORECASE,
 )
-_WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'\u2019-]{2,40}")
+_WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0590-\u05FF\u0600-\u06FF\u0900-\u097F"
+    r"\u1E00-\u1EFF\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF'\u2019-]{2,40}"
+)
 _LEADING_INITIALS_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE]\.(?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
     r"|(?:[A-Z\u00C0-\u00D6\u00D8-\u00DE](?:[-\u2010\u2011][A-Z\u00C0-\u00D6\u00D8-\u00DE])?\s++)+(?=(?:[a-z\u00DF-\u00FF]{1,6}\s++)*+[A-Z\u00C0-\u024F][a-z\u00C0-\u024F'\u2019-]))"
@@ -135,7 +138,7 @@ _PLACEHOLDER_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
     r"\[missing[^\]]{0,60}\]", re.IGNORECASE
 )
 _TRAILING_ORG_ABBR_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[(?:@[^\s\]]{1,60}|[ur]/[A-Za-z0-9_-]{1,60}|[A-Z][A-Z0-9&.-]{1,15}|[^\]\n]{1,120})\]$"
+    r"(?:\[[^\]\n]{1,120}\]|\s++\((?P<paren_abbr>[A-Z][A-Z0-9&.-]{1,15})\))$"
 )
 
 _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
@@ -528,9 +531,11 @@ def _split_given_and_dropping_particle(token: str) -> tuple[str, str]:
 
 def _looks_like_initials_only(token: str) -> bool:
     given_core, _dp = _split_given_and_dropping_particle(token)
-    if not given_core:
-        return False
-    return _INITIALS_OR_STACKED_RE.fullmatch(given_core) is not None
+    return bool(given_core) and _INITIALS_OR_STACKED_RE.fullmatch(given_core) is not None
+
+
+def _is_author_start_char(ch: str) -> bool:
+    return ch.isalpha() and not ch.islower()
 
 
 def _looks_like_initials_or_given(token: str) -> bool:
@@ -540,9 +545,7 @@ def _looks_like_initials_or_given(token: str) -> bool:
     if _INITIALS_OR_STACKED_RE.fullmatch(given_core):
         return True
     words = given_core.split()
-    if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words if w):
-        return True
-    return False
+    return 1 <= len(words) <= 3 and all(_is_author_start_char(w[0]) for w in words if w)
 
 
 def _strip_particles_for_key(folded: str) -> str:
@@ -567,7 +570,12 @@ def lead_author_key(author_text: str) -> str:
     cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
     if not cleaned:
         return ""
-    cleaned = _TRAILING_ORG_ABBR_RE.sub("", cleaned).strip(" ,.;:")
+    abbr_m = _TRAILING_ORG_ABBR_RE.search(cleaned)
+    if abbr_m is not None:
+        base = cleaned[: abbr_m.start()].strip(" ,.;:")
+        p_abbr = abbr_m.group("paren_abbr")
+        if p_abbr is None or p_abbr.replace(".", "").casefold() == org_acronym(base):
+            cleaned = base
     if len(cleaned) >= 2 and (
         (cleaned[0] in ("'", "\u2018") and cleaned[-1] in ("'", "\u2019"))
         or (cleaned[0] in ('"', "\u201c") and cleaned[-1] in ('"', "\u201d"))
@@ -749,10 +757,8 @@ def is_plausible_author_phrase(author_text: str) -> bool:
     cleaned = author_text.strip(" ,.;:")
     if not cleaned or len(cleaned) > 110:
         return False
-    # Allow social-media handles (@handle, u/handle, r/subreddit) regardless of casing
     if re.fullmatch(r"(?:@[A-Za-z0-9_.-]{1,60}|[ur]/[A-Za-z0-9_-]{1,60})", cleaned):
         return True
-    # Allow APA anonymous quoted title or CTR single-quoted case name
     if (
         (cleaned.startswith('"') and cleaned.endswith(('"', '",')))
         or (cleaned.startswith("\u201c") and cleaned.endswith(("\u201d", "\u201d,")))
@@ -760,28 +766,26 @@ def is_plausible_author_phrase(author_text: str) -> bool:
     ):
         return True
     low_padded = f" {cleaned.casefold()} "
-    if any(marker in low_padded for marker in _PROSE_CLAUSE_MARKERS):
+    if (
+        any(marker in low_padded for marker in _PROSE_CLAUSE_MARKERS)
+        or re.search(r"[\u3002\uff01\uff1f\uff1b\uff1a]", cleaned) is not None
+    ):
         return False
     words = _WORD_TOKEN_RE.findall(cleaned)
     if not words or len(words) > 12:
         return False
-    first_low = words[0].casefold()
-    if first_low in _NON_AUTHOR_FIRST_WORDS:
-        is_legal_title = (
-            len(words) >= 2
-            and words[0][0].isupper()
-            and any(w in _LEGAL_INSTRUMENT_KEYWORDS for w in words)
-        )
-        if not is_legal_title:
-            return False
-    if not any(w[0].isupper() for w in words):
+    if words[0].casefold() in _NON_AUTHOR_FIRST_WORDS and not (
+        len(words) >= 2
+        and words[0][0].isupper()
+        and any(w in _LEGAL_INSTRUMENT_KEYWORDS for w in words)
+    ):
+        return False
+    if not any(_is_author_start_char(w[0]) for w in words):
         return False
     digit_check = cleaned
     if re.search(r"\bv\.?\s++", cleaned, re.IGNORECASE):
         digit_check = _CASE_NO_QUAL_RE.sub("", cleaned)
-    if re.search(r"(?<![A-Za-z0-9])\d", digit_check):
-        return False
-    return True
+    return re.search(r"(?<![A-Za-z0-9])\d", digit_check) is None
 
 
 def iter_balanced_paren_spans(
@@ -1001,7 +1005,7 @@ def extract_narrative_author_span(
             idx -= 1
             continue
         is_author_initial = _NARRATIVE_INITIAL_RE.fullmatch(unquoted_head) is not None
-        if unquoted_head and unquoted_head[0].isupper():
+        if unquoted_head and _is_author_start_char(unquoted_head[0]):
             if has_trailing_comma:
                 if (
                     not seen_conj_or_et_al
@@ -1169,7 +1173,6 @@ def _parse_single_parenthetical_segment(
 
     warnings: list[str] = []
 
-    # Check for same-author collapsed years (", 2021, 2022") vs locator (", p. 12")
     extra_years: list[str] = []
     locator: Locator | None = None
     locator_raw = ""
@@ -1190,7 +1193,6 @@ def _parse_single_parenthetical_segment(
                 locator = parse_locator(part)
                 idx += 1
                 continue
-            # Unrecognized trailing text inside a citation item (could be a locator or suffix)
             rest = ", ".join(tail_parts[idx:])
             if _LOCATOR_TAIL_RE.fullmatch(rest):
                 locator_raw = rest

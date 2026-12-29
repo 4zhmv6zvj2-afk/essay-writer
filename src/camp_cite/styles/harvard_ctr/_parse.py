@@ -62,7 +62,7 @@ _AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(
 )
 _PREPRINT_TAG_RE: Final[re.Pattern[str]] = re.compile(r"\s*+\[\s*+Preprint\s*+\]", re.IGNORECASE)
 _CHAPTER_IN_RE: Final[re.Pattern[str]] = re.compile(
-    r"^in\s++([^()]{2,140})\(\s*+eds?\.?\s*+\)\s++(.+)$",
+    r"^in\s++([^()]{2,140})\(\s*+eds?\.?\s*+\),?\s++(.+)$",
     re.IGNORECASE,
 )
 _TRAILING_PAGES_RE: Final[re.Pattern[str]] = re.compile(

@@ -1290,3 +1290,256 @@ def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pag
 
     for given_caps, expected in (("ASH", "A"), ("ART", "A"), ("JA", "JA"), ("SRK", "SRK")):
         assert format_initials_stacked(given_caps) == expected
+
+
+def test_ctr_book_chapter_comma_after_editor_round_trip() -> None:
+    harvard = get_style("harvard_ctr")
+    card = SourceCard(
+        source_id="ch1",
+        source_type=SourceType.BOOK_CHAPTER,
+        authors=(Contributor(family="Adams", given="R."),),
+        editors=(Contributor(family="Benson", given="C."),),
+        published_date=PartialDate(year=2023),
+        title="Chapter title",
+        container_title="Book Title",
+        publisher="Publisher",
+        pages="45-68",
+    )
+    ctr_line = generate((card,), style_id="harvard_ctr").entries[0].text
+    assert "(ed.)," in ctr_line
+
+    for ref_line, expected_ed_count in (
+        (ctr_line, 1),
+        (
+            "Adams, R. (2023) 'Chapter title', in C. Benson and D. Patel (eds.), "
+            "Book Title. Publisher, pp. 45\u201368.",
+            2,
+        ),
+        (
+            "Adams, R. (2023) 'Chapter title', in C. Benson (ed.) "
+            "Book Title. Publisher, pp. 45\u201368.",
+            1,
+        ),
+    ):
+        parsed = harvard.parse_references((ref_line,))
+        c = parsed[0].card
+        assert c is not None
+        assert c.source_type == SourceType.BOOK_CHAPTER, ref_line
+        assert len(c.editors) == expected_ed_count
+        assert c.editors[0].family == "Benson"
+        assert c.container_title == "Book Title"
+        assert c.publisher == "Publisher"
+        assert c.pages in {"45-68", "45\u201368"}
+
+    draft = TextDraftInput(body="Findings align (Adams, 2023).", references=ctr_line)
+    rep_apa = convert(draft, target_style="apa7", source_style="harvard_ctr")
+    assert rep_apa.verdict == "ready", rep_apa.issues
+    assert rep_apa.citations_converted == 1
+    assert "In C. Benson (Ed.)," in rep_apa.converted_text
+
+    rep_au_no_city = convert(draft, target_style="harvard_au", source_style="harvard_ctr")
+    assert rep_au_no_city.citations_converted == 1
+    assert "in C Benson (ed.)," in rep_au_no_city.converted_text
+    assert [i.code for i in rep_au_no_city.issues] == ["missing-target-field"]
+    assert "book chapters" in rep_au_no_city.issues[0].message
+
+    draft_with_city = TextDraftInput(
+        body="Findings align (Adams, 2023).",
+        references=(
+            "Adams, R. (2023) 'Chapter title', in C. Benson (ed.), "
+            "Book Title. London: Publisher, pp. 45\u201368."
+        ),
+    )
+    for target, expected_marker in (
+        ("apa7", "In C. Benson (Ed.),"),
+        ("harvard_au", "in C Benson (ed.),"),
+    ):
+        rep = convert(draft_with_city, target_style=target, source_style="harvard_ctr")
+        assert rep.verdict == "ready", (target, rep.issues)
+        assert rep.citations_converted == 1
+        assert expected_marker in rep.converted_text, (target, rep.converted_text)
+
+    journal = harvard.parse_references(
+        ("Adams, R. (2023) 'Article title', Policy Review, 12(1), pp. 10\u201320.",)
+    )[0].card
+    assert journal is not None
+    assert journal.source_type == SourceType.JOURNAL_ARTICLE
+    assert journal.editors == ()
+
+
+def test_trailing_paren_org_abbreviation_links_across_styles() -> None:
+    from camp_cite.styles._parse_common import lead_author_key
+
+    assert lead_author_key("Coastal Hydrology Board (CHB)") == "coastal hydrology board"
+    assert lead_author_key("Coastal Hydrology Board [CHB]") == "coastal hydrology board"
+    assert lead_author_key("National Transport Commission (NTC)") == "national transport commission"
+    assert lead_author_key("World Health Organization (WHO)") == "world health organization"
+
+    # Negative guards: non-acronyms, jurisdictions, and mismatched acronyms are preserved
+    assert lead_author_key("National Transport Commission (BOGUS)") == (
+        "national transport commission (bogus)"
+    )
+    assert lead_author_key("Smith, J. (ed.)") == "smith"
+    assert lead_author_key("Smith (eds.)") == "smith (eds.)"
+    assert lead_author_key("Smith (2023)") == "smith (2023)"
+    assert lead_author_key("Privacy Act 1988 (Cth)") == "privacy act 1988 (cth)"
+    assert lead_author_key("Crimes Act 1900 (NSW)") == "crimes act 1900 (nsw)"
+    assert lead_author_key("Housing Act 1985 (UK)") == "housing act 1985 (uk)"
+
+    ctr_draft = TextDraftInput(
+        body="Levels rose (Coastal Hydrology Board (CHB), 2023).",
+        references=(
+            "Coastal Hydrology Board (2023) 'Flow metrics', Hydrology Review, 4(2), pp. 10\u201320."
+        ),
+    )
+    ck_ctr = check(ctr_draft, style_id="harvard_ctr")
+    assert ck_ctr.verdict == "ready", ck_ctr.issues
+
+    for target in ("apa7", "harvard_au"):
+        rep = convert(ctr_draft, target_style=target, source_style="harvard_ctr")
+        assert rep.verdict == "ready", (target, rep.issues)
+        assert rep.citations_converted == 1
+        body_out, refs_out = rep.converted_text.split("\n\nReferences\n", 1)
+        ck_out = check(TextDraftInput(body=body_out, references=refs_out), style_id=target)
+        assert ck_out.verdict == "ready", (target, ck_out.issues)
+
+    # Mismatched abbreviation must still fail check() and convert()
+    bogus_draft = TextDraftInput(
+        body="Levels rose (Coastal Hydrology Board (BOGUS), 2023).",
+        references=(
+            "Coastal Hydrology Board (2023) 'Flow metrics', Hydrology Review, 4(2), pp. 10\u201320."
+        ),
+    )
+    assert "orphan-citation" in {i.code for i in check(bogus_draft, style_id="harvard_ctr").issues}
+    bogus_conv = convert(bogus_draft, target_style="apa7", source_style="harvard_ctr")
+    assert bogus_conv.citations_converted == 0
+    assert "unresolved-citation" in {i.code for i in bogus_conv.issues}
+
+
+def test_non_latin_author_date_citations_check_convert_and_timing() -> None:
+    from camp_cite.styles._parse_common import (
+        is_plausible_author_phrase,
+        parse_author_date_citations,
+    )
+
+    for valid_author in (
+        "Иванов",
+        "Иванов-Петров",
+        "田中",
+        "김철수",
+        "Nguyễn",
+        "शर्मा",
+        "Αναγνωστόπουλος",
+    ):
+        assert is_plausible_author_phrase(valid_author) is True, valid_author
+
+    for prose_non_author in (
+        "в тексте",
+        "примерно",
+        "см. таблицу",
+        "αυτό",
+        "这是测试。",
+        "注：",
+        "see figure",
+    ):
+        assert is_plausible_author_phrase(prose_non_author) is False, prose_non_author
+
+    assert (
+        parse_author_date_citations(
+            "Note (в 2023 году) and (примерно, 2023) and (これはテストです。2023)."
+        )
+        == ()
+    )
+
+    cases = (
+        (
+            {
+                "harvard_ctr": "Study shows (Иванов, 2023).",
+                "apa7": "Study shows (Иванов, 2023).",
+                "harvard_au": "Study shows (Иванов 2023).",
+            },
+            "Иванов",
+            {
+                "harvard_ctr": "Иванов, А. (2023) 'River study', Hydrology Review, 4(2), pp. 10\u201320.",
+                "apa7": "Иванов, А. (2023). River study. Hydrology Review, 4(2), 10\u201320.",
+                "harvard_au": "Иванов, А 2023, 'River study', Hydrology Review, vol. 4, no. 2, pp. 10-20.",
+            },
+        ),
+        (
+            {
+                "harvard_ctr": "Иванов (2023) reports gains.",
+                "apa7": "Иванов (2023) reports gains.",
+                "harvard_au": "Иванов (2023) reports gains.",
+            },
+            "Иванов",
+            {
+                "harvard_ctr": "Иванов, А. (2023) 'River study', Hydrology Review, 4(2), pp. 10\u201320.",
+                "apa7": "Иванов, А. (2023). River study. Hydrology Review, 4(2), 10\u201320.",
+                "harvard_au": "Иванов, А 2023, 'River study', Hydrology Review, vol. 4, no. 2, pp. 10-20.",
+            },
+        ),
+        (
+            {
+                "harvard_ctr": "Study shows (田中, 2023).",
+                "apa7": "Study shows (田中, 2023).",
+                "harvard_au": "Study shows (田中 2023).",
+            },
+            "田中",
+            {
+                "harvard_ctr": "田中, 太郎 (2023) 'Urban study', Policy Review, 8(1), pp. 5\u201319.",
+                "apa7": "田中, 太郎 (2023). Urban study. Policy Review, 8(1), 5\u201319.",
+                "harvard_au": "田中, 太郎 2023, 'Urban study', Policy Review, vol. 8, no. 1, pp. 5-19.",
+            },
+        ),
+        (
+            {
+                "harvard_ctr": "田中 (2023) reports gains.",
+                "apa7": "田中 (2023) reports gains.",
+                "harvard_au": "田中 (2023) reports gains.",
+            },
+            "田中",
+            {
+                "harvard_ctr": "田中, 太郎 (2023) 'Urban study', Policy Review, 8(1), pp. 5\u201319.",
+                "apa7": "田中, 太郎 (2023). Urban study. Policy Review, 8(1), 5\u201319.",
+                "harvard_au": "田中, 太郎 2023, 'Urban study', Policy Review, vol. 8, no. 1, pp. 5-19.",
+            },
+        ),
+    )
+
+    for bodies_by_style, author, refs_by_style in cases:
+        for style_id, ref in refs_by_style.items():
+            body = bodies_by_style[style_id]
+            ck = check(TextDraftInput(body=body, references=ref), style_id=style_id)
+            assert ck.verdict == "ready", (author, style_id, ck.issues)
+            for target_id in ("harvard_ctr", "apa7", "harvard_au"):
+                if target_id == style_id:
+                    continue
+                cv = convert(
+                    TextDraftInput(body=body, references=ref),
+                    target_style=target_id,
+                    source_style=style_id,
+                )
+                assert cv.verdict == "ready", (author, style_id, target_id, cv.issues)
+                assert cv.citations_converted == 1, (author, style_id, target_id, cv.converted_text)
+
+    # Verify CJK family, given reference parses as one author, not two
+    cjk_card = (
+        get_style("harvard_ctr")
+        .parse_references(
+            ("田中, 太郎 (2023) 'Urban study', Policy Review, 8(1), pp. 5\u201319.",)
+        )[0]
+        .card
+    )
+    assert cjk_card is not None
+    assert len(cjk_card.authors) == 1
+    assert cjk_card.authors[0].family == "田中"
+    assert cjk_card.authors[0].given == "太郎"
+
+    repeated = ("Иванов " * 5000) + "(Иванов, 2023) " + ("田中" * 10000) + " (田中, 2023)"
+    t0 = time.process_time()
+    cands = parse_author_date_citations(repeated)
+    is_plausible_author_phrase("田中" * 40)
+    is_plausible_author_phrase("Иванов" * 15)
+    elapsed = time.process_time() - t0
+    assert len(cands) == 2
+    assert elapsed < 1.0, f"Repeated non-Latin parse took {elapsed:.3f}s"
