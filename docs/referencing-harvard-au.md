@@ -2,7 +2,7 @@
 
 Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id: "harvard_au"`) as a dedicated style alongside **Harvard (Cite Them Right, UK)** (`harvard_ctr`; [referencing-harvard.md](referencing-harvard.md)) and **APA 7th Edition** (`apa7`; [referencing-apa.md](referencing-apa.md)).
 
-`harvard_au` formatting, disambiguation, and missing-field diagnostics execute solely through the pinned Lean 4 `camp-cite-cli` (`v0.4.1`) kernel (`camp_cite.styles.harvard_au`), while Python retains Problem 2 raw-text checking, parsing, and `.docx` I/O.
+`harvard_au` formatting, disambiguation, and missing-field diagnostics execute solely through the pinned Lean 4 `camp-cite-cli` (`v0.4.2`) kernel (`camp_cite.styles.harvard_au`), while Python retains Problem 2 raw-text checking, parsing, and `.docx` I/O.
 
 - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping UNSW Sydney Harvard rules (and documented AGPS/APA/AGLC adaptations) to the Lean implementation — a documented review process, not a mathematical proof of an English-language guide. Dedicated reference-example checks for UNSW Harvard (and APA 7th) are in progress.
 - **Link 2 (Lean proofs):** Lean 4 proofs inside `camp-cite-cli` checking core structural guarantees — the sorting algorithm and ordering rules, safe JSON encoding/decoding, refusing unsupported source types, and formatting examples checked at build time — rather than proving every style-book rule across all inputs.
