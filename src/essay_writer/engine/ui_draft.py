@@ -53,6 +53,7 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     strip_citation_markers,
 )
+from essay_writer.domain.review_enforcement import actionable_claim_support_notes
 from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
@@ -437,7 +438,7 @@ def _attach_exact_hash_notes(
         return first_drafted_target
 
     if verdict is not None and verdict.ir_sha256 == manuscript.ir_sha256:
-        for cs_note in verdict.claim_support_notes:
+        for cs_note in actionable_claim_support_notes(verdict.claim_support_notes):
             target = _resolve_target(cs_note.section_id, cs_note.sentence_id, cs_note.essay_claim)
             if target is None:
                 continue
@@ -706,7 +707,6 @@ def load_draft_state(
     else:
         filter_mode = "section"
 
-    # Choose selected section for single-section view.
     chosen_sec: SectionIR | None = None
     if raw_section_id:
         chosen_sec = next((s for s in manuscript.sections if s.section_id == raw_section_id), None)
@@ -718,7 +718,6 @@ def load_draft_state(
     selected_section_id = chosen_sec.section_id
     selected_section_word_count = section_word_counts.get(selected_section_id, 0)
 
-    # Collect target (section, para_idx, sent_idx, sent, notes) ONLY for returned prose.
     selected_rows: list[
         tuple[SectionIR, int, int, SentenceUnit, tuple[DraftSentenceNote, ...]]
     ] = []

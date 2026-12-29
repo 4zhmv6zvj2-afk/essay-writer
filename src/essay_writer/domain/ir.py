@@ -1285,7 +1285,7 @@ class ClaimSupportNote(_p.IRModel):
     essay_claim: str
     source_says: str
     suggested_fix: str = ""
-    severity: GateSeverity = "advisory"
+    severity: _p.ClaimSupportSeverity = "advisory"
 
     def __post_init__(self) -> None:
         _p.require_str(self.section_id, "section_id")
@@ -1294,7 +1294,7 @@ class ClaimSupportNote(_p.IRModel):
         _p.require_str(self.essay_claim, "essay_claim")
         _p.require_str(self.source_says, "source_says")
         _p.require_str(self.suggested_fix, "suggested_fix", allow_empty=True)
-        _p.require_enum(self.severity, _p.VALID_SEVERITIES, "severity")
+        _p.require_enum(self.severity, _p.VALID_CLAIM_SUPPORT_SEVERITIES, "severity")
 
     def to_dict(self) -> dict[str, Any]:
         return {

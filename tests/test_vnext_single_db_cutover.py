@@ -404,6 +404,7 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
             "essay_id": seq_id,
             "ir_sha256": res_inspect.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Draft is grounded in the opened sources.",
         },
     )
     assert res_verdict.is_error is False, res_verdict
@@ -503,6 +504,7 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
             "essay_id": seq_id,
             "ir_sha256": res_re_inspect.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Restored draft remains grounded in the opened sources.",
         },
     )
     assert res_re_verdict.is_error is False, res_re_verdict

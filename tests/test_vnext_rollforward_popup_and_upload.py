@@ -292,6 +292,22 @@ def _compile_v1_via_mcp(
             "essay_id": v1_id,
             "ir_sha256": inspected_v1["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Draft integrates the opened sources clearly across both criteria.",
+            "rubric_rows": [
+                {"criterion": "Critical Evaluation", "feedback": "Balanced critique."},
+                {"criterion": "Academic Style", "feedback": "Accurate citations."},
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in inspected_v1["data"]["required_disposition_targets"]
+            ],
         }
     )
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": v1_id})
@@ -452,6 +468,22 @@ def test_full_e2e_v1_archive_edited_docx_upload_gate1_review_compile_v2(
             "essay_id": v2_id,
             "ir_sha256": inspected["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Revised draft satisfies both saved rubric criteria.",
+            "rubric_rows": [
+                {"criterion": "Critical Evaluation", "feedback": "Balanced critique."},
+                {"criterion": "Academic Style", "feedback": "Accurate citations."},
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in inspected["data"]["required_disposition_targets"]
+            ],
         }
     )
     assert verdict["data"]["verdict"]["passed"] is True

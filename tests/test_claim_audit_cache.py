@@ -1666,6 +1666,9 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
             "ir_sha256": ctx2.manuscript.ir_sha256,
             "passed": True,
             "examiner_summary": "Claims align with the cited passages.",
+            "rubric_rows": [
+                {"criterion": "Evidence", "feedback": "Uses verified sources accurately."}
+            ],
         },
     ).structured_content
     assert verdict_res is not None and verdict_res["ok"] is True

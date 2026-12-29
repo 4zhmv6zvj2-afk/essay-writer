@@ -435,6 +435,7 @@ def test_record_verdict_preserves_plain_text_craft_findings_and_rubric_assessmen
                     "status": "met",
                 },
             ],
+            "examiner_summary": "Both criteria are met with one optional transition tweak.",
         },
     )
     sc = res.structured_content
@@ -477,6 +478,7 @@ def test_record_verdict_preserves_plain_text_craft_findings_and_rubric_assessmen
             "essay_id": seq_id,
             "ir_sha256": ms_craft.ir_sha256,
             "passed": True,
+            "examiner_summary": "Invalid craft finding input test.",
             "craft_findings": [12345],
         },
     )

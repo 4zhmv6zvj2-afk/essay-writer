@@ -723,6 +723,9 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
             "ir_sha256": rctx["manuscript"]["ir_sha256"],
             "passed": True,
             "examiner_summary": "The essay weighs the opened transport evidence accurately.",
+            "rubric_rows": [
+                {"criterion": "Evidence", "feedback": "Uses verified sources accurately."}
+            ],
         },
     ).structured_content
     assert isinstance(verdict_res, dict) and verdict_res["ok"] is True

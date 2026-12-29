@@ -70,6 +70,9 @@ from essay_ui.activity_text import (
     prettify_section_id as _prettify_section_id,
 )
 from essay_ui.activity_text import (
+    resolve_claim_check_status as _resolve_claim_check_status,
+)
+from essay_ui.activity_text import (
     resolve_you_and_writer_statuses as _resolve_you_and_writer_statuses,
 )
 from essay_ui.activity_text import (
@@ -606,12 +609,7 @@ def _build_claim_checks(
         if (n := _as_mapping(raw)) is None:
             continue
         fix = _sanitize_student_text(n.get("suggested_fix"), max_chars=300)
-        sev: ChangeSeverity = (
-            "blocker" if _str(n.get("severity")).strip() == "blocker" else "advisory"
-        )
-        status: ClaimCheckStatus = (
-            "Needs revision" if sev == "blocker" else ("Advisory" if fix else "Supported")
-        )
+        sev, status = _resolve_claim_check_status(_str(n.get("severity")), has_fix=bool(fix))
         checks.append(
             ActivityClaimCheck(
                 _section_label(_str(n.get("section_id")), headings),

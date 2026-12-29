@@ -198,6 +198,13 @@ def _seed_reviewed_essay(
             "essay_id": essay_id,
             "ir_sha256": str(inspected.structured_content["data"]["ir_sha256"]),
             "passed": True,
+            "examiner_summary": "Draft uses verified sources clearly against the rubric.",
+            "rubric_rows": [
+                {
+                    "criterion": "Analysis",
+                    "feedback": "Clear, evidence-backed analysis.",
+                }
+            ],
         }
     ).is_error
     assert not handle_compile({"action": "approve_draft", "essay_id": essay_id}).is_error

@@ -400,3 +400,16 @@ def humanize_blocker_code(code: str) -> str:
         if cleaned.startswith(prefix):
             return msg
     return "An automatic check flagged an item to fix."
+
+
+def resolve_claim_check_status(
+    raw_severity: str,
+    *,
+    has_fix: bool,
+) -> tuple[Literal["blocker", "advisory"], Literal["Supported", "Advisory", "Needs revision"]]:
+    cleaned = raw_severity.strip()
+    if cleaned == "blocker":
+        return "blocker", "Needs revision"
+    if cleaned == "supported" or not has_fix:
+        return "advisory", "Supported"
+    return "advisory", "Advisory"

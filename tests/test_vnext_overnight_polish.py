@@ -170,6 +170,7 @@ def test_compile_returns_complete_phase_and_version_archived_immediately(
             "essay_id": seq_id,
             "ir_sha256": inspected["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Draft is grounded in the opened sources.",
         }
     )
     approved = _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq_id})

@@ -851,6 +851,22 @@ def test_roll_forward_stage_4_from_edited_docx_to_compiled_v2_without_touching_v
             "essay_id": v2_id,
             "ir_sha256": res_insp_v2.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "Version 2 satisfies both saved rubric criteria.",
+            "rubric_rows": [
+                {"criterion": "Critical Evaluation", "feedback": "Balanced critique."},
+                {"criterion": "Academic Style", "feedback": "Accurate citations."},
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in res_insp_v2.structured_content["data"]["required_disposition_targets"]
+            ],
         },
     )
     assert res_pass.is_error is False

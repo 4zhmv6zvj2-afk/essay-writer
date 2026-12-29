@@ -948,12 +948,18 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
             ],
             "rubric_rows": [
                 {
+                    "criterion": "Critical evaluation",
+                    "status": "needs_work",
+                    "weakness": "Needs stronger weighing of rural equity against peak traffic gains.",
+                    "fix_first": "Pair Section 1 findings explicitly against Jones (2024).",
+                },
+                {
                     "criterion": "Use of evidence",
                     "status": "needs_work",
                     "weakness": "Section 1 overstates Smith (2023) as a citywide petrol ban.",
                     "fix_first": "Rewrite sentence 1 in Section 1 to match the 18 percent peak-traffic finding.",
                     "section_refs": ["sec-1"],
-                }
+                },
             ],
             "examiner_summary": (
                 "Your Use of evidence (50%) needs one factual correction first: Section 1 claims a "
@@ -1031,6 +1037,18 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
                     "suggested_fix": "optionally mention the 14 percent central-corridor figure",
                     "severity": "advisory",
                 }
+            ],
+            "rubric_rows": [
+                {
+                    "criterion": "Critical evaluation",
+                    "status": "strong",
+                    "feedback": "Weighs inner-zone traffic gains against rural commuter equity.",
+                },
+                {
+                    "criterion": "Use of evidence",
+                    "status": "strong",
+                    "feedback": "Claims accurately reflect Smith (2023) and Jones (2024).",
+                },
             ],
             "examiner_summary": (
                 "Both Critical evaluation (50%) and Use of evidence (50%) are solidly addressed across "
@@ -1431,6 +1449,16 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
             "essay_id": seq_id,
             "ir_sha256": sha_b,
             "passed": True,
+            "rubric_rows": [
+                {
+                    "criterion": "Critical evaluation",
+                    "feedback": "Weighs both studies clearly.",
+                },
+                {
+                    "criterion": "Use of evidence",
+                    "feedback": "Matches Smith (2023) and Jones (2024).",
+                },
+            ],
             "examiner_summary": "The revised draft matches both opened sources clearly.",
         },
     )

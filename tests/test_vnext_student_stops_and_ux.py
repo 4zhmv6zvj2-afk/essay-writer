@@ -484,6 +484,24 @@ def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
             "essay_id": seq_id,
             "ir_sha256": rev_insp.structured_content["data"]["ir_sha256"],
             "passed": True,
+            "examiner_summary": "The draft balances empirical findings with commuter equity.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical synthesis",
+                    "feedback": "Balances empirical findings with commuter equity.",
+                }
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": t["section_id"],
+                    "sentence_id": t["sentence_id"],
+                    "source_id": t["source_id"],
+                    "essay_claim": "Cited claim reviewed against the opened source.",
+                    "source_says": "Checked against the opened source excerpt.",
+                    "severity": "supported",
+                }
+                for t in rev_insp.structured_content["data"]["required_disposition_targets"]
+            ],
         },
     )
     assert rev_res.is_error is False
@@ -562,6 +580,24 @@ def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
                 "essay_id": seq_id,
                 "ir_sha256": rev_insp2.structured_content["data"]["ir_sha256"],
                 "passed": True,
+                "examiner_summary": "The updated draft balances empirical findings with equity.",
+                "rubric_rows": [
+                    {
+                        "criterion": "Critical synthesis",
+                        "feedback": "Balances empirical findings with commuter equity.",
+                    }
+                ],
+                "claim_support_notes": [
+                    {
+                        "section_id": t["section_id"],
+                        "sentence_id": t["sentence_id"],
+                        "source_id": t["source_id"],
+                        "essay_claim": "Cited claim reviewed against the opened source.",
+                        "source_says": "Checked against the opened source excerpt.",
+                        "severity": "supported",
+                    }
+                    for t in rev_insp2.structured_content["data"]["required_disposition_targets"]
+                ],
             },
         ).is_error
         is False

@@ -333,6 +333,19 @@ def test_compile_returns_ai_declaration_in_chat_and_never_writes_it_to_final_doc
     ms_rev = store.load_latest_manuscript()
     assert ms_rev is not None
     # Seal independent review & approve draft via MCP tools.
+    inspected = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert inspected.is_error is False and inspected.structured_content is not None
+    claim_notes = [
+        {
+            "section_id": t["section_id"],
+            "sentence_id": t["sentence_id"],
+            "source_id": t["source_id"],
+            "essay_claim": "Cited claim reviewed against the opened source.",
+            "source_says": "Checked against the opened source excerpt.",
+            "severity": "supported",
+        }
+        for t in inspected.structured_content["data"]["required_disposition_targets"]
+    ]
     rev = dispatch_reviewer_tool(
         "essay_review",
         {
@@ -341,6 +354,13 @@ def test_compile_returns_ai_declaration_in_chat_and_never_writes_it_to_final_doc
             "ir_sha256": ms_rev.ir_sha256,
             "passed": True,
             "examiner_summary": "Clear argument backed by opened transport studies.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical evaluation",
+                    "feedback": "Weighs the opened transport studies clearly.",
+                }
+            ],
+            "claim_support_notes": claim_notes,
         },
     )
     assert rev.is_error is False
@@ -407,6 +427,19 @@ def test_compile_returns_ai_declaration_in_chat_and_never_writes_it_to_final_doc
     seq2_id, _folder2, store2 = _seed_ready_project(tmp_path, monkeypatch, module="URB8101")
     ms_rev2 = store2.load_latest_manuscript()
     assert ms_rev2 is not None
+    inspected2 = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq2_id})
+    assert inspected2.is_error is False and inspected2.structured_content is not None
+    claim_notes2 = [
+        {
+            "section_id": t["section_id"],
+            "sentence_id": t["sentence_id"],
+            "source_id": t["source_id"],
+            "essay_claim": "Cited claim reviewed against the opened source.",
+            "source_says": "Checked against the opened source excerpt.",
+            "severity": "supported",
+        }
+        for t in inspected2.structured_content["data"]["required_disposition_targets"]
+    ]
     rev2 = dispatch_reviewer_tool(
         "essay_review",
         {
@@ -415,6 +448,13 @@ def test_compile_returns_ai_declaration_in_chat_and_never_writes_it_to_final_doc
             "ir_sha256": ms_rev2.ir_sha256,
             "passed": True,
             "examiner_summary": "Well-evidenced draft.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical evaluation",
+                    "feedback": "Weighs the opened transport studies clearly.",
+                }
+            ],
+            "claim_support_notes": claim_notes2,
         },
     )
     assert rev2.is_error is False
@@ -904,6 +944,19 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     assert ms_after.ir_sha256 == ms_before.ir_sha256
 
     # 4. Archived version stays byte-for-byte intact while allowing read-only trim_check.
+    inspected = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert inspected.is_error is False and inspected.structured_content is not None
+    claim_notes = [
+        {
+            "section_id": t["section_id"],
+            "sentence_id": t["sentence_id"],
+            "source_id": t["source_id"],
+            "essay_claim": "Cited claim reviewed against the opened source.",
+            "source_says": "Checked against the opened source excerpt.",
+            "severity": "supported",
+        }
+        for t in inspected.structured_content["data"]["required_disposition_targets"]
+    ]
     rev = dispatch_reviewer_tool(
         "essay_review",
         {
@@ -912,6 +965,13 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
             "ir_sha256": ms_after.ir_sha256,
             "passed": True,
             "examiner_summary": "Ready for archive.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical evaluation",
+                    "feedback": "Balanced evaluation backed by opened evidence.",
+                }
+            ],
+            "claim_support_notes": claim_notes,
         },
     )
     assert rev.is_error is False
