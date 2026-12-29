@@ -100,7 +100,6 @@ _COMMON_DERIVATIONAL_SUFFIXES: Final[tuple[str, ...]] = (
     "ible",
     "ical",
     "ically",
-    "ician",
     "iveness",
     "ativity",
     "ality",

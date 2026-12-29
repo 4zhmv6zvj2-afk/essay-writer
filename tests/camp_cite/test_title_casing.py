@@ -593,8 +593,12 @@ def test_honorifics_common_surnames_generational_suffixes_and_guards(
             "Study of e-learning and n-dimensional spaces",
         ),
         (
-            "The Mathematician's Theorem and the Engineer's Method",
-            "The mathematician's theorem and the engineer's method",
+            "The Engineer's Method and the Author's Model",
+            "The engineer's method and the author's model",
+        ),
+        (
+            "The Teacher's Role and the Sister's Law",
+            "The teacher's role and the sister's law",
         ),
         (
             "The Villain's Disease and the Hero's Journey",
@@ -603,6 +607,14 @@ def test_honorifics_common_surnames_generational_suffixes_and_guards(
         (
             "The Soldier's Dilemma and the Sailor's Paradox",
             "The soldier's dilemma and the sailor's paradox",
+        ),
+        (
+            "The Preacher's Truth and the Prisoner's Dilemma",
+            "The preacher's truth and the prisoner's dilemma",
+        ),
+        (
+            "The Phoenician's Route and the Galician's Coast",
+            "The Phoenician's route and the Galician's coast",
         ),
         (
             "The Brain's Function, a Patient's Disease, and the State's Law",
@@ -685,6 +697,9 @@ def test_institutional_advisory_without_the_leading_trim_and_linear_time() -> No
     )
     generic_res = generate((generic_card,), style_id="apa7")
     assert generic_res.before_you_submit == ()
+    assert uncertain_lowercased_title_words(
+        "Studies of Galician Art", rendered_title="Studies of galician art"
+    ) == ("Galician",)
 
     long_title = "Foo " * 3000 + "Court"
     t0 = time.process_time()
