@@ -38,7 +38,7 @@ from essay_writer.citations.camp_cite_adapter import (
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
 from essay_writer.research.sources import is_retracted_source
-from essay_writer.student_voice import prose_for_surface
+from essay_writer.student_voice import prose_for_surface, scrub_local_paths_preserving_urls
 from essay_writer.word.citation_fields import CitationFieldRead as CitationFieldRead
 from essay_writer.word.citation_fields import MatchedField as MatchedField
 from essay_writer.word.citation_fields import PlainCitation as PlainCitation
@@ -1304,7 +1304,7 @@ def _render_references_section(
         cleaned_runs = [
             (piece, run_spec)
             for run_spec in runs
-            if (piece := strip_control_and_bidi(run_spec.text))
+            if (piece := scrub_local_paths_preserving_urls(strip_control_and_bidi(run_spec.text)))
         ]
         if not cleaned_runs:
             continue

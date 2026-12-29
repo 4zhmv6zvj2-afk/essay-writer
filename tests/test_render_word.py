@@ -888,3 +888,149 @@ def test_render_word_explicit_lean_match_verbatim_while_fallback_keeps_strip_wor
     assert all(
         (t.text or "") != "" for r in auto_bib_xml.findall("w:r", ns) for t in r.findall("w:t", ns)
     )
+
+
+def test_render_word_redacts_local_paths_preserving_urls_dois_and_words() -> None:
+    from lxml import etree
+
+    sources = [
+        {
+            "source_id": "s1",
+            "short_id": "S1",
+            "author": "Smith, A.",
+            "year": "2024",
+            "title": "How to dig and Confirm /Users/alice/Private/notes.pdf",
+            "publisher": (
+                r"Press C:\Users\alice\notes.pdf /home/bob/doc.pdf "
+                r"/Volumes/Drive/x.pdf ~/p.pdf \\server\share\notes.pdf"
+            ),
+            "source_type": "book",
+            "doi": "10.1000/private/dig/Confirm/42",
+        },
+        {
+            "source_id": "s2",
+            "short_id": "S2",
+            "author": "Jones, B.",
+            "year": "2023",
+            "title": "Online Confirm and dig guide",
+            "source_type": "webpage",
+            "accessed": "10 May 2024",
+            "url": "https://example.org/Users/alice/private/dig/Confirm/report.pdf",
+        },
+        {
+            "source_id": "s3",
+            "short_id": "S3",
+            "author": "Clark, C.",
+            "year": "2022",
+            "title": "DOI user segment check",
+            "container": "Journal of Checks",
+            "volume": "3",
+            "pages": "1-4",
+            "doi": "10.1000/Users/alice/42",
+        },
+    ]
+    draft = {
+        "title": "Path Redaction",
+        "sections": [{"heading": "Intro", "paragraphs": ["Claim [@S1, p. 4; @S2; @S3]."]}],
+    }
+    raw = render_word(draft, sources, {"module": "TST101", "referencing_style": "harvard_ctr"})
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    all_ref_texts = [
+        "".join(t.text or "" for t in p.findall(".//w:t", ns))
+        for p in root.findall(".//w:p", ns)
+        if any(
+            tok in "".join(t.text or "" for t in p.findall(".//w:t", ns))
+            for tok in ("Smith, A.", "Jones, B.", "Clark, C.")
+        )
+    ]
+    assert len(all_ref_texts) == 3
+    joined_refs = "\n".join(all_ref_texts)
+    for leaked in (
+        "/Users/alice/Private/notes.pdf",
+        r"C:\Users\alice\notes.pdf",
+        "/home/bob/doc.pdf",
+        "/Volumes/Drive/x.pdf",
+        "~/p.pdf",
+        r"\\server\share\notes.pdf",
+    ):
+        assert leaked not in joined_refs, f"Local path leaked: {leaked!r} in {joined_refs!r}"
+    assert "dig" in joined_refs and "Confirm" in joined_refs
+    assert "look-up" not in joined_refs and "approve" not in joined_refs
+    assert "10.1000/private/dig/Confirm/42" in joined_refs
+    assert "10.1000/Users/alice/42" in joined_refs
+    assert "https://example.org/Users/alice/private/dig/Confirm/report.pdf" in joined_refs
+
+
+def test_render_word_instr_text_strips_controls_and_skips_control_only_bib_rows() -> None:
+    from camp_cite.model import TextRun
+    from essay_writer.word import render as word_render
+
+    sources = [
+        {
+            "source_id": "s1",
+            "short_id": "S1",
+            "author": "Smith, A.",
+            "year": "2024",
+            "title": "Control guard",
+            "publisher": "OUP",
+            "source_type": "book",
+        }
+    ]
+    prepared = word_render._prepare_render_draft(
+        [{"heading": "Intro", "paragraphs": ["Claim [@S1, p. 4]."]}],
+        sources=sources,
+        visuals=(),
+        exclude_citations=False,
+        referencing_style="harvard_ctr",
+    )
+
+    class _DirtyInstrPrepared:
+        def __init__(self, base: Any) -> None:
+            self._base = base
+            self.plugin = base.plugin
+            self.sources = base.sources
+            self.referencing_style = base.referencing_style
+            self.plan = base.plan
+            self.cited_ids = base.cited_ids
+
+        def render_span(self, *args: Any, **kwargs: Any) -> Any:
+            del args, kwargs
+            return word_render._RenderedCitation(
+                visible="(Smith, 2024, p. 4)",
+                inline_runs=(TextRun("(Smith, 2024, p. 4)"),),
+                field_items=(("s1\u202e\x00", "4\u2066\x07"), ("s2\u202e", "9\x00")),
+            )
+
+        def listed_reference_ids(self) -> tuple[str, ...]:
+            return ("s1",)
+
+        def render_bibliography_rows(self) -> list[tuple[TextRun, ...]]:
+            return [
+                (TextRun("\u202e\x00"), TextRun("\x07\u2066")),
+                (TextRun("Smith, A. (2024) Ok."),),
+            ]
+
+    dirty = _DirtyInstrPrepared(prepared)
+    doc = Document()
+    para = doc.add_paragraph()
+    word_render._render_span_text(para, "See [@S1, p. 4].", dirty, 12)  # type: ignore[arg-type]
+    instr_nodes = para._p.findall(qn("w:r"))
+    instr_texts = [
+        el.text or "" for r in instr_nodes if (el := r.find(qn("w:instrText"))) is not None
+    ]
+    assert instr_texts == [' CITATION "s1" \\p "4" \\m "s2" \\p "9" ']
+    for bad in ("\x00", "\x07", "\u202e", "\u2066"):
+        assert bad not in instr_texts[0]
+
+    bib_doc = Document()
+    word_render._render_references_section(
+        bib_doc,
+        dirty,  # type: ignore[arg-type]
+        {"sections": []},
+        {"referencing_style": "harvard_ctr"},
+        head_pt=14,
+        body_pt=12,
+    )
+    assert [p.text for p in bib_doc.paragraphs] == ["References", "Smith, A. (2024) Ok."]
