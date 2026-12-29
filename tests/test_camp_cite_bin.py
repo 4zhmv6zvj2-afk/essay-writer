@@ -357,15 +357,17 @@ def test_explicit_camp_cite_cli_path_missing_tampered_or_symlink_fails_closed(
     assert res_symlink.structured_content["data"]["reason"] == "symlink_refused"
 
 
+@pytest.mark.parametrize("flag_value", ["1", "true", "yes", "on", "ON", "True"])
 def test_camp_cite_no_auto_download_env_skips_download_and_refuses_cleanly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag_value: str
 ) -> None:
-    _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=False)
+    _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
+    monkeypatch.setenv("CAMP_CITE_NO_AUTO_DOWNLOAD", flag_value)
     downloads: list[int] = []
 
     def _forbid_download(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         downloads.append(1)
-        raise AssertionError("CAMP_CITE_NO_AUTO_DOWNLOAD=1 must skip auto-download")
+        raise AssertionError("CAMP_CITE_NO_AUTO_DOWNLOAD must skip auto-download")
 
     monkeypatch.setattr(camp_cite_bin, "ensure_camp_cite_cli", _forbid_download)
 
@@ -841,3 +843,136 @@ def test_unsupported_platform_surfaces_early_warning_in_styles_and_intake(
     )
     assert saved_au.is_error is False and saved_au.structured_content is not None
     assert "platform_warning" not in saved_au.structured_content["data"]
+
+
+def test_supported_platform_omits_early_warning_in_styles_and_intake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
+    monkeypatch.setattr(locator.sys, "platform", "darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+
+    styles_res = dispatch_writer_tool("camp_cite", {"action": "styles"})
+    assert styles_res.is_error is False and styles_res.structured_content is not None
+    assert "platform_warning" not in styles_res.structured_content["data"]
+    assert "Note:" not in styles_res.structured_content["summary"]
+
+    created = handle_project({"action": "create", "module": "MOD2026"})
+    assert not created.is_error and created.structured_content is not None
+    essay_id = str(created.structured_content["essay_id"])
+
+    saved_ctr = handle_intake(
+        {
+            "action": "save_contract",
+            "essay_id": essay_id,
+            "question": "How does transit shape urban mobility?",
+            "genre": "essay",
+            "min_words": 500,
+            "max_words": 1500,
+            "target_words": 1000,
+            "referencing_style": "harvard_ctr",
+        }
+    )
+    assert saved_ctr.is_error is False and saved_ctr.structured_content is not None
+    assert "platform_warning" not in saved_ctr.structured_content["data"]
+    assert "Note:" not in saved_ctr.structured_content["summary"]
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "machine"),
+    [
+        ("darwin", "x86_64"),
+        ("linux", "aarch64"),
+    ],
+)
+def test_unsupported_platform_local_override_requires_allow_unpinned_and_enforces_security(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sys_platform: str,
+    machine: str,
+) -> None:
+    binary_bytes = _real_binary_bytes()
+    _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
+    monkeypatch.setattr(locator.sys, "platform", sys_platform)
+    monkeypatch.setattr("platform.machine", lambda: machine)
+
+    local_bin = tmp_path / "local-camp-cite-cli"
+    local_bin.write_bytes(binary_bytes)
+    local_bin.chmod(0o755)
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(local_bin))
+    monkeypatch.delenv("CAMP_CITE_ALLOW_UNPINNED_CLI", raising=False)
+    locator.clear_verified_hash_cache()
+
+    styles_without_flag = dispatch_writer_tool("camp_cite", {"action": "styles"})
+    assert styles_without_flag.is_error is False and styles_without_flag.structured_content
+    assert "platform_warning" in styles_without_flag.structured_content["data"]
+
+    refused_without_flag = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_ctr", "sources": [_SAMPLE_BOOK]},
+    )
+    assert refused_without_flag.is_error is True and refused_without_flag.structured_content
+    assert refused_without_flag.structured_content["error_code"] == "camp-cite-cli-unavailable"
+    assert refused_without_flag.structured_content["data"]["reason"] == "unsupported_platform"
+
+    monkeypatch.setenv("CAMP_CITE_ALLOW_UNPINNED_CLI", "1")
+    locator.clear_verified_hash_cache()
+
+    styles_with_flag = dispatch_writer_tool("camp_cite", {"action": "styles"})
+    assert styles_with_flag.is_error is False and styles_with_flag.structured_content
+    assert "platform_warning" not in styles_with_flag.structured_content["data"]
+
+    status_with_flag = locator.describe_lean_kernel_status()
+    assert status_with_flag["reason"] == "unpinned_override"
+    assert status_with_flag["source"] == "env"
+    assert status_with_flag["resolved_path"] == str(local_bin.resolve())
+
+    ok_with_flag = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_ctr", "sources": [_SAMPLE_BOOK]},
+    )
+    assert ok_with_flag.is_error is False and ok_with_flag.structured_content
+    assert "Smith, J. (2024)" in ok_with_flag.structured_content["data"]["entries"][0]["text"]
+
+    link_bin = tmp_path / "symlink-local-cli"
+    link_bin.symlink_to(local_bin)
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(link_bin))
+    locator.clear_verified_hash_cache()
+    refused_link = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "harvard_ctr", "sources": [_SAMPLE_BOOK]},
+    )
+    assert refused_link.is_error is True and refused_link.structured_content
+    assert refused_link.structured_content["error_code"] == "camp-cite-cli-unavailable"
+    assert refused_link.structured_content["data"]["reason"] == "symlink_refused"
+
+
+def test_acknowledge_word_count_preflights_without_mutating_when_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    essay_id = _seed_reviewed_essay(tmp_path, monkeypatch)
+    store = SequenceStore(essay_id, read_only=True)
+    manuscript = store.load_latest_manuscript()
+    assert manuscript is not None
+    assert store.is_word_count_acknowledged(manuscript.ir_sha256) is False
+
+    monkeypatch.delenv("CAMP_CITE_CLI_PATH", raising=False)
+    monkeypatch.setenv("CAMP_CITE_CACHE_DIR", str(tmp_path / "wc-offline-cache"))
+    monkeypatch.delenv("CAMP_CITE_NO_AUTO_DOWNLOAD", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_RESOLVERS", raising=False)
+    locator.clear_verified_hash_cache()
+    reset_autofetch_state()
+
+    def _offline_opener(url: str, max_bytes: int, timeout: float) -> Any:
+        del url, max_bytes, timeout
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(camp_cite_bin, "_default_opener", _offline_opener)
+
+    res = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "acknowledge_word_count", "essay_id": essay_id},
+    )
+    assert res.is_error is True and res.structured_content is not None
+    assert res.structured_content["error_code"] == "camp-cite-cli-unavailable"
+    assert store.is_word_count_acknowledged(manuscript.ir_sha256) is False

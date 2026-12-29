@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, Final
 
 from mcp import types
 
@@ -21,21 +21,36 @@ from essay_writer.mcp.camp_cite_errors import (
     format_lean_kernel_error,
     has_explicit_cli_path,
     is_auto_download_disabled,
+    is_lean_backed_style,
 )
-from essay_writer.mcp.common import error_result
+from essay_writer.mcp.common import coerce_bool, error_result, optional_str, store_for
 from essay_writer.store.sequence_db import SequenceStore
 
 __all__ = [
     "preflight_camp_cite_cli_for_essay_id",
     "preflight_camp_cite_cli_for_store",
     "preflight_pending_tx_camp_cite",
+    "preflight_tool_action_camp_cite",
     "reset_autofetch_state",
     "run_with_camp_cite_autofetch",
 ]
 
 _AUTO_FETCH_LOCK = threading.Lock()
 _FAILED_AUTO_FETCH: dict[str, dict[str, Any]] = {}
-_PREFLIGHT_PENDING_ACTIONS: frozenset[str] = frozenset({"commit_section", "approve_draft"})
+_PREFLIGHT_ALWAYS_PENDING_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"commit_section", "approve_draft"}
+)
+_PREFLIGHT_DRAFTED_PENDING_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"approve_plan", "writing_sheet_import", "writing_sheet_skip", "restore_backup"}
+)
+_PREFLIGHT_DRAFTED_TOOL_ACTIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("essay_draft", "acknowledge_word_count"),
+        ("essay_draft", "writing_sheet_import"),
+        ("essay_intake", "save_contract"),
+        ("essay_research", "approve_plan"),
+    }
+)
 
 
 def reset_autofetch_state() -> None:
@@ -135,11 +150,19 @@ def _lean_refusal_result(
     )
 
 
-def preflight_camp_cite_cli_for_store(store: SequenceStore) -> None:
+def preflight_camp_cite_cli_for_store(
+    store: SequenceStore,
+    *,
+    only_if_drafted: bool = False,
+) -> None:
     """Ensure ``camp-cite-cli`` is ready before a mutating save+gate call needs Lean."""
-    contract = store.load_contract() if store.exists() else None
+    if not store.exists():
+        return
+    if only_if_drafted and store.load_latest_manuscript() is None:
+        return
+    contract = store.load_contract()
     style = contract.referencing_style if contract is not None else "harvard_ctr"
-    if style == "harvard_au":
+    if not is_lean_backed_style(style):
         return
     try:
         locate_camp_cite_cli()
@@ -154,14 +177,43 @@ def preflight_camp_cite_cli_for_store(store: SequenceStore) -> None:
         ) from exc
 
 
-def preflight_camp_cite_cli_for_essay_id(essay_id: str) -> None:
-    """Preflight ``camp-cite-cli`` for an existing essay before mutating its draft."""
+def preflight_camp_cite_cli_for_essay_id(
+    essay_id: str,
+    *,
+    args: Mapping[str, Any] | None = None,
+    only_if_drafted: bool = False,
+) -> None:
+    """Preflight ``camp-cite-cli`` for an existing essay before mutating its persisted state."""
     try:
-        store = SequenceStore.open_readonly(essay_id)
+        store = (
+            store_for(essay_id, args, read_only=True)
+            if args is not None
+            else SequenceStore.open_readonly(essay_id)
+        )
     except (ValueError, OSError):
         return
-    if store.exists():
-        preflight_camp_cite_cli_for_store(store)
+    preflight_camp_cite_cli_for_store(store, only_if_drafted=only_if_drafted)
+
+
+def preflight_tool_action_camp_cite(
+    tool: str,
+    action: str,
+    essay_id: str | None,
+    args: Mapping[str, Any],
+) -> None:
+    """Preflight ``camp-cite-cli`` for mutating MCP tool actions that evaluate gates or phase."""
+    if not essay_id:
+        return
+    key = (tool, action)
+    if key == ("essay_draft", "commit_section"):
+        is_preview = (
+            coerce_bool(args.get("stage_preview"), default=False)
+            or optional_str(args, "step") == "preview"
+        )
+        preflight_camp_cite_cli_for_essay_id(essay_id, args=args, only_if_drafted=is_preview)
+        return
+    if key in _PREFLIGHT_DRAFTED_TOOL_ACTIONS:
+        preflight_camp_cite_cli_for_essay_id(essay_id, args=args, only_if_drafted=True)
 
 
 def preflight_pending_tx_camp_cite(
@@ -169,13 +221,13 @@ def preflight_pending_tx_camp_cite(
     pending: PendingAction | None,
     decision: str,
 ) -> None:
-    """Preflight ``camp-cite-cli`` before consuming a staged draft/compile confirmation."""
-    if (
-        decision == "confirm"
-        and pending is not None
-        and pending.action in _PREFLIGHT_PENDING_ACTIONS
-    ):
+    """Preflight ``camp-cite-cli`` before consuming a staged confirmation that needs Lean."""
+    if decision != "confirm" or pending is None:
+        return
+    if pending.action in _PREFLIGHT_ALWAYS_PENDING_ACTIONS:
         preflight_camp_cite_cli_for_store(store)
+    elif pending.action in _PREFLIGHT_DRAFTED_PENDING_ACTIONS:
+        preflight_camp_cite_cli_for_store(store, only_if_drafted=True)
 
 
 def run_with_camp_cite_autofetch(

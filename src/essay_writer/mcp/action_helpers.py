@@ -8,7 +8,10 @@ from typing import Any
 from mcp import types
 
 from essay_writer.domain.ir import PendingAction
-from essay_writer.mcp.camp_cite_autofetch import run_with_camp_cite_autofetch
+from essay_writer.mcp.camp_cite_autofetch import (
+    preflight_tool_action_camp_cite,
+    run_with_camp_cite_autofetch,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
     error_result,
@@ -157,9 +160,14 @@ def dispatch_tool_action[CtxT](
             summary,
             essay_id=essay_id if unknown_action_essay_id else None,
         )
+
+    def _run() -> types.CallToolResult:
+        preflight_tool_action_camp_cite(tool, action, essay_id, args)
+        return handler(build_context(action, essay_id))
+
     return run_with_camp_cite_autofetch(
         tool,
         action,
-        lambda: handler(build_context(action, essay_id)),
+        _run,
         essay_id=essay_id,
     )

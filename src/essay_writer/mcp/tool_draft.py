@@ -26,7 +26,6 @@ from essay_writer.mcp.action_helpers import (
     staged_preview_result,
     wants_stage_preview,
 )
-from essay_writer.mcp.camp_cite_autofetch import preflight_camp_cite_cli_for_store
 from essay_writer.mcp.common import (
     coerce_bool,
     error_result,
@@ -298,7 +297,6 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
             client_capabilities=ctx.client_capabilities,
         )
 
-    preflight_camp_cite_cli_for_store(ctx.store)
     commit_res = commit_section(
         ctx.store,
         section_id,

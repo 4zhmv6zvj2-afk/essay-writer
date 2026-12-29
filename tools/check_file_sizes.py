@@ -86,7 +86,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/mcp/confirm_mw.py": 595,
     "src/essay_writer/mcp/server_vnext.py": 835,
     "src/essay_writer/mcp/tool_camp_cite.py": 486,
-    "src/essay_writer/mcp/tool_draft.py": 497,
+    "src/essay_writer/mcp/tool_draft.py": 495,
     "src/essay_writer/mcp/tool_intake.py": 531,
     "src/essay_writer/mcp/tool_research.py": 813,
     "src/essay_writer/mcp/tool_system.py": 627,

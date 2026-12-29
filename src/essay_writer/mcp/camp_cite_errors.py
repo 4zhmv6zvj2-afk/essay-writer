@@ -7,18 +7,19 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from essay_writer.citations.lean_kernel import (
+    ENV_ALLOW_UNPINNED,
     ENV_CLI_PATH,
     LeanKernelUnavailableError,
     detect_platform,
     unsupported_platform_message,
 )
 from essay_writer.engine.compiler import CompileError
+from essay_writer.research import safe_url
 
 CAMP_CITE_UNAVAILABLE_CODE: Final[str] = "camp-cite-cli-unavailable"
 ENV_NO_AUTO_DOWNLOAD: Final[str] = "CAMP_CITE_NO_AUTO_DOWNLOAD"
-ENV_RESOLVERS: Final[str] = "ESSAY_WRITER_RESOLVERS"
-_DISABLED_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes"})
-_LEAN_BACKED_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
+_DISABLED_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+LEAN_BACKED_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
 
 DEFAULT_UNAVAILABLE_NEXT_STEP: Final[str] = (
     "Connect to the internet and try again so Essay Writer can download and verify "
@@ -26,16 +27,22 @@ DEFAULT_UNAVAILABLE_NEXT_STEP: Final[str] = (
 )
 
 
+def is_lean_backed_style(style_id: str) -> bool:
+    """Return True when ``style_id`` executes citation formatting via ``camp-cite-cli``."""
+    return style_id in LEAN_BACKED_STYLES
+
+
 def is_no_auto_download_env(env: Mapping[str, str] | None = None) -> bool:
     """Return True when ``CAMP_CITE_NO_AUTO_DOWNLOAD`` is explicitly enabled."""
     active_env = os.environ if env is None else env
-    return active_env.get(ENV_NO_AUTO_DOWNLOAD, "").strip().lower() in _DISABLED_VALUES
+    return active_env.get(ENV_NO_AUTO_DOWNLOAD, "").strip().casefold() in _DISABLED_VALUES
 
 
 def is_resolvers_off(env: Mapping[str, str] | None = None) -> bool:
     """Return True when ``ESSAY_WRITER_RESOLVERS=off`` puts Essay Writer in offline mode."""
-    active_env = os.environ if env is None else env
-    mode = active_env.get(ENV_RESOLVERS, "live").strip().casefold() or "live"
+    if env is None:
+        return safe_url.resolver_mode() == "off"
+    mode = env.get("ESSAY_WRITER_RESOLVERS", "live").strip().casefold() or "live"
     return mode == "off"
 
 
@@ -48,6 +55,14 @@ def has_explicit_cli_path(env: Mapping[str, str] | None = None) -> bool:
     """Return True when the caller explicitly configured ``CAMP_CITE_CLI_PATH``."""
     active_env = os.environ if env is None else env
     return bool(active_env.get(ENV_CLI_PATH, "").strip())
+
+
+def has_unpinned_cli_override(env: Mapping[str, str] | None = None) -> bool:
+    """Return True when both ``CAMP_CITE_CLI_PATH`` and ``CAMP_CITE_ALLOW_UNPINNED_CLI=1`` are set."""
+    active_env = os.environ if env is None else env
+    return (
+        has_explicit_cli_path(active_env) and active_env.get(ENV_ALLOW_UNPINNED, "").strip() == "1"
+    )
 
 
 def extract_lean_kernel_error(exc: BaseException) -> LeanKernelUnavailableError | None:
@@ -65,9 +80,9 @@ def unsupported_platform_warning(
     env: Mapping[str, str] | None = None,
 ) -> str | None:
     """Return Core's canonical unsupported-platform warning when Lean is unavailable here."""
-    if style_id is not None and style_id not in _LEAN_BACKED_STYLES:
+    if style_id is not None and not is_lean_backed_style(style_id):
         return None
-    if has_explicit_cli_path(env) or detect_platform() is not None:
+    if has_unpinned_cli_override(env) or detect_platform() is not None:
         return None
     return unsupported_platform_message()
 
