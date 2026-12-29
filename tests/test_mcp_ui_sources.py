@@ -272,7 +272,7 @@ def _isolated_stdio_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
 # ---------------------------------------------------------------------------
 
 
-def test_writer_advertises_resources_and_reviewer_does_not() -> None:
+def test_writer_and_reviewer_advertise_only_own_resources() -> None:
     writer = build_vnext_writer_server()
     reviewer = build_vnext_reviewer_server()
 

@@ -204,7 +204,7 @@
           },
           "essay_id": {
             "type": "string",
-            "description": "Essay version ID (for example 'URB7010-1'); optional when reading or clearing global voice settings or uploading an unassigned file."
+            "description": "Essay version ID (for example 'URB7010-1'); optional for voice profile actions (read, save, clear), unassigned uploads, and roll-forward uploads when module is supplied."
           },
           "contract": {
             "type": "object",
@@ -531,7 +531,7 @@
           },
           "locator": {
             "type": "string",
-            "description": "Downloaded file path, saved source ID (for example 'S1'), or DOI for open_source or add_pdf."
+            "description": "For open_source, a downloaded file path, saved source ID (for example 'S1'), or DOI. For add_pdf, a relative path to an existing PDF inside the essay folder."
           },
           "source_id": {
             "type": "string",
