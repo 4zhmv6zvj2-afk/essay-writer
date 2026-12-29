@@ -486,15 +486,30 @@ def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     build_job = _job(release_text, "build")
     release_job = _job(release_text, "release")
+
+    build_pub_step = _step(build_job, "Verify the release is not already published")
+    assert 'gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"' in build_pub_step
+    assert "gh release view" not in build_pub_step
+    assert r"\(HTTP 404\)" in build_pub_step
+    assert 'if [[ "${TAG}" == *-* ]]; then' in build_pub_step
+    assert "is_prerelease=true" in build_pub_step
+    assert "is_prerelease=false" in build_pub_step
+    assert "IS_PRERELEASE=${is_prerelease}" in build_pub_step
+
+    draft_step = _step(release_job, "Verify the release is a draft")
+    assert 'is_draft="$(gh release view "${TAG}" --json isDraft --jq \'.isDraft\')"' in draft_step
+    assert 'if [ "${is_draft}" != "true" ]; then' in draft_step
+    assert (
+        'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
+        in draft_step
+    )
+    assert 'if [[ "${TAG}" == *-* ]]; then' in draft_step
+    assert 'if [ "${is_prerelease}" != "${expected_prerelease}" ]; then' in draft_step
+    assert "IS_PRERELEASE=${is_prerelease}" in draft_step
+
     for job in (build_job, release_job):
         prep_step = _step(job, "Prepare packaging files for tags cut before this workflow")
         assert "fetch_from_default tools/generate_desktop_compat.py" not in prep_step
-        draft_step = _step(job, "Verify the release is a draft")
-        assert (
-            'if [ "${is_prerelease}" != "true" ] && [ "${is_prerelease}" != "false" ]; then'
-            in draft_step
-        )
-        assert "IS_PRERELEASE=${is_prerelease}" in draft_step
         assert _step_index(job, "Build twice and require identical hashes") < _step_index(
             job, "Generate desktop-compat.json"
         )
