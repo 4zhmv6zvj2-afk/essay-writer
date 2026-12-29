@@ -123,14 +123,15 @@ def _build_descriptors(card: SourceCard, section: str) -> list[str]:
 
 
 def _append_non_wire_diagnostics(card: SourceCard, diagnostics: list[CheckIssue]) -> None:
+    label = clean_field_text(card.source_id)
     if card.retracted:
         notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
         diagnostics.append(
             CheckIssue(
                 code="RETRACTED_WORK",
                 severity="warning",
-                message=f"Source '{card.source_id}' is flagged as retracted{notice}.",
-                source_id=card.source_id,
+                message=f"Source '{label}' is flagged as retracted{notice}.",
+                source_id=label,
             )
         )
     if card.reprint_note.strip():
@@ -139,10 +140,10 @@ def _append_non_wire_diagnostics(card: SourceCard, diagnostics: list[CheckIssue]
                 code="UNSUPPORTED_REPRINT_NOTE",
                 severity="info",
                 message=(
-                    f"Source '{card.source_id}' includes reprint_note "
+                    f"Source '{label}' includes reprint_note "
                     f"('{clean_field_text(card.reprint_note)}'), which APA 7th wire format cannot encode separately."
                 ),
-                source_id=card.source_id,
+                source_id=label,
             )
         )
     orig_pub = clean_field_text(str(card.extra.get("original_publisher", "") or ""))
@@ -152,10 +153,10 @@ def _append_non_wire_diagnostics(card: SourceCard, diagnostics: list[CheckIssue]
                 code="UNSUPPORTED_ORIGINAL_PUBLISHER",
                 severity="info",
                 message=(
-                    f"Source '{card.source_id}' includes original_publisher "
+                    f"Source '{label}' includes original_publisher "
                     f"('{orig_pub}'), which APA 7th wire format cannot encode separately."
                 ),
-                source_id=card.source_id,
+                source_id=label,
             )
         )
     if card.recipient.strip() and not card.in_text_only:
@@ -164,10 +165,10 @@ def _append_non_wire_diagnostics(card: SourceCard, diagnostics: list[CheckIssue]
                 code="UNSUPPORTED_RECIPIENT",
                 severity="info",
                 message=(
-                    f"Source '{card.source_id}' includes recipient "
+                    f"Source '{label}' includes recipient "
                     f"('{clean_field_text(card.recipient)}'), which APA 7th wire format omits."
                 ),
-                source_id=card.source_id,
+                source_id=label,
             )
         )
 
@@ -231,6 +232,7 @@ def _populate_urls_and_dates(
     card: SourceCard,
     diagnostics: list[CheckIssue],
 ) -> None:
+    label = clean_field_text(card.source_id)
     if card.doi.strip():
         norm_doi = normalize_apa_doi_for_lean(card.doi)
         if norm_doi is not None:
@@ -240,8 +242,8 @@ def _populate_urls_and_dates(
                 CheckIssue(
                     code="INVALID_DOI",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid DOI omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid DOI omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if card.url.strip():
@@ -253,8 +255,8 @@ def _populate_urls_and_dates(
                 CheckIssue(
                     code="INVALID_URL",
                     severity="warning",
-                    message=f"Source '{card.source_id}' has an invalid URL omitted from the wire payload.",
-                    source_id=card.source_id,
+                    message=f"Source '{label}' has an invalid URL omitted from the wire payload.",
+                    source_id=label,
                 )
             )
     if card.is_dynamic_web:
@@ -279,15 +281,16 @@ def _append_bce_warning(
         if (card.published_date is not None and card.published_date.raw.strip())
         else str(card.published_date.year if card.published_date is not None else "")
     )
+    label = clean_field_text(card.source_id)
     diagnostics.append(
         CheckIssue(
             code="UNSUPPORTED_BCE_DATE",
             severity="warning",
             message=(
-                f"Source '{card.source_id}' publication date '{raw_desc}' "
+                f"Source '{label}' publication date '{raw_desc}' "
                 "uses a BCE/BC era date that camp-cite-cli represents as 'no date'."
             ),
-            source_id=card.source_id,
+            source_id=label,
         )
     )
 

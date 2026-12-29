@@ -197,7 +197,7 @@ def _decode_diagnostics(
             sev: IssueSeverity = raw_sev if raw_sev in _VALID_SEVERITIES else "warning"  # type: ignore[assignment]
             msg = str(item.get("message", "")).strip() or code
             rec_id = item.get("recordId")
-            sid = str(rec_id).strip() if isinstance(rec_id, str) else ""
+            sid = clean_field_text(rec_id) if isinstance(rec_id, str) else ""
             key = (code, sid, msg)
             if key not in seen:
                 seen.add(key)
@@ -254,6 +254,7 @@ def _decode_rendered_clusters(
 def _decode_bibliography(
     raw_bib: object,
     card_map: Mapping[str, SourceCard],
+    record_id_map: Mapping[str, str],
 ) -> tuple[dict[str, ReferenceEntry], tuple[str, ...], dict[str, str]]:
     bib_entries: dict[str, ReferenceEntry] = {}
     bib_order: list[str] = []
@@ -263,8 +264,11 @@ def _decode_bibliography(
     for item in raw_bib:
         if not isinstance(item, Mapping):
             continue
-        sid = item.get("recordId")
-        if not isinstance(sid, str) or sid not in card_map:
+        wire_sid = item.get("recordId")
+        if not isinstance(wire_sid, str):
+            continue
+        sid = record_id_map.get(wire_sid, wire_sid)
+        if sid not in card_map:
             continue
         runs = decode_text_runs(item.get("runs"))
         plain = item.get("plain")
@@ -306,7 +310,7 @@ def decode_lean_plan(
         reply.get("renderedClusters"), encoded
     )
     bib_entries, bib_order, year_suffixes = _decode_bibliography(
-        reply.get("bibliography"), card_map
+        reply.get("bibliography"), card_map, encoded.record_id_map
     )
     probe_ids = frozenset(encoded.probe_cluster_map)
     base_clusters = tuple(
@@ -381,7 +385,7 @@ def plan_lean_subset(
         if not sid or sid in seen:
             continue
         if sid not in plan.cards:
-            raise ValueError(f"{sid} is not in the list.")
+            raise ValueError(f"{clean_field_text(sid)} is not in the list.")
         seen.add(sid)
         chosen.append(sid)
 
@@ -434,7 +438,7 @@ def lean_diagnostics_to_missing_fields(
     """Convert Lean kernel diagnostics for one card into ``(missing_fields, checklist_notes)``."""
     missing: list[str] = []
     notes: list[str] = []
-    label = card.source_id
+    label = clean_field_text(card.source_id)
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:

@@ -37,12 +37,12 @@ def _disambiguation_anchors(
     }
     return [
         {
-            "id": f"__anchor_{clean_field_text(sid)}",
+            "id": f"__anchor_{clean_sid}",
             "mode": "parenthetical",
-            "items": [{"recordId": clean_field_text(sid)}],
+            "items": [{"recordId": clean_sid}],
         }
         for sid in plan.bibliography_order
-        if sid in plan.year_suffixes and sid not in seen
+        if sid in plan.year_suffixes and (clean_sid := clean_field_text(sid)) not in seen
     ]
 
 
@@ -83,7 +83,7 @@ def render_style_cluster_lean(
         (it.source_id for it in cluster.items if it.source_id not in plan.cards), None
     )
     if missing_id is not None:
-        raise ValueError(f"{missing_id} is not in the list.")
+        raise ValueError(f"{clean_field_text(missing_id)} is not in the list.")
 
     cached = lookup_lean_cluster(cluster, plan)
     if cached is not None:
