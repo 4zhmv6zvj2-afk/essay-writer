@@ -16,6 +16,7 @@ from helpers import setup_workspace
 
 from camp_cite.styles.harvard_ctr import _lean_locator as locator
 from essay_writer.install import camp_cite_bin
+from essay_writer.mcp import camp_cite_errors
 from essay_writer.mcp.camp_cite_autofetch import reset_autofetch_state
 from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
 from essay_writer.mcp.tool_camp_cite import handle_camp_cite
@@ -797,12 +798,30 @@ def test_failed_autofetch_is_memoized_per_process_until_reset_or_binary_present(
     assert attempts == 2
 
 
+def _patch_warning_platform(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    sys_platform: str,
+    machine: str,
+) -> None:
+    """Override platform detection only for MCP warning checks, keeping sys.platform intact."""
+    monkeypatch.setattr(
+        camp_cite_errors,
+        "detect_platform",
+        lambda: locator.detect_platform(sys_platform=sys_platform, machine=machine),
+    )
+    monkeypatch.setattr(
+        camp_cite_errors,
+        "unsupported_platform_message",
+        lambda: locator.unsupported_platform_message(sys_platform=sys_platform, machine=machine),
+    )
+
+
 def test_unsupported_platform_surfaces_early_warning_in_styles_and_intake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
-    monkeypatch.setattr(locator.sys, "platform", "darwin")
-    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    _patch_warning_platform(monkeypatch, sys_platform="darwin", machine="x86_64")
 
     styles_res = dispatch_writer_tool("camp_cite", {"action": "styles"})
     assert styles_res.is_error is False and styles_res.structured_content is not None
@@ -849,8 +868,7 @@ def test_supported_platform_omits_early_warning_in_styles_and_intake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_clean_home(tmp_path, monkeypatch, allow_auto_download=True)
-    monkeypatch.setattr(locator.sys, "platform", "darwin")
-    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    _patch_warning_platform(monkeypatch, sys_platform="darwin", machine="arm64")
 
     styles_res = dispatch_writer_tool("camp_cite", {"action": "styles"})
     assert styles_res.is_error is False and styles_res.structured_content is not None
