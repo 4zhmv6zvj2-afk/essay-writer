@@ -131,6 +131,7 @@ def encode_apa_cluster_for_lean(
         _encode_apa_cluster_item(
             item,
             suppress_author=cluster.suppress_author,
+            suppress_date=cluster.suppress_date,
             secondary_records=secondary_records,
             next_secondary_idx=next_secondary_idx,
             existing_ids=existing_ids,
@@ -145,6 +146,7 @@ def _encode_apa_cluster_item(
     item: CitationItem,
     *,
     suppress_author: bool,
+    suppress_date: bool = False,
     secondary_records: list[dict[str, Any]],
     next_secondary_idx: list[int],
     existing_ids: set[str],
@@ -178,6 +180,8 @@ def _encode_apa_cluster_item(
         wire_item["locator"] = loc
     if suppress_author:
         wire_item["suppressAuthor"] = True
+    if suppress_date:
+        wire_item["suppressDate"] = True
     return wire_item
 
 

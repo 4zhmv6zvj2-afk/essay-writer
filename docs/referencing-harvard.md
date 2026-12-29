@@ -17,11 +17,11 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 - This note is the checked handbook.
 - EndNote style to select: **Harvard**
 - CSL file: none checked in. Do not invent a CSL file from memory or from an old script.
-- The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns across 17 `SourceType` templates. For `harvard_ctr`, formatting, disambiguation, and diagnostics execute through the pinned Lean 4 `camp-cite-cli` (`v0.4.2`) kernel (`camp_cite.styles.harvard_ctr`), while Python retains Problem 2 raw-text checking, saved-line styling fallback, parsing, and `.docx` I/O.
-  - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Cite Them Right* (13th ed.) rules to the Lean implementation — a documented review process, not a mathematical proof of an English-language book. Dated `2026-12-29` local official-guide reference checks in `camp-cite-lean` (landing in `camp-cite-cli v0.4.3`; Core currently pins `v0.4.2` until `v0.4.3` is published) passed `231/231` for *Cite Them Right* (13th ed.), alongside `116/117` for APA 7th across `28/32` implemented leaves (`1` deferred truncation quote divergence; `4` leaves without worked examples in the local set), `42/44` for UNSW Australian Harvard (`42/42` unambiguous across `14/16` UNSW official leaves; `2` deferred cases reflecting comma/period disagreement across UNSW's own HTML pages), and `57/57` on the public synthetic cross-style bank across all 3 styles. No verbatim copyrighted examples are committed to this repository.
+- The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns across 17 `SourceType` templates. For `harvard_ctr`, formatting, disambiguation, and diagnostics execute through the pinned Lean 4 `camp-cite-cli` (`v0.4.4`) kernel (`camp_cite.styles.harvard_ctr`), while Python retains Problem 2 raw-text checking, saved-line styling fallback, parsing, and `.docx` I/O.
+  - **Link 1 (handbook to spec):** human-reviewed traceability ledger and maintainer review mapping *Cite Them Right* (13th ed.) rules to the Lean implementation — a documented review process, not a mathematical proof of an English-language book. Dated `2026-12-29` local official-guide reference checks in `camp-cite-lean` (included in pinned `camp-cite-cli v0.4.4`) passed `231/231` for *Cite Them Right* (13th ed.), alongside `116/117` for APA 7th across `28/32` implemented leaves (`1` deferred truncation quote divergence; `4` leaves without worked examples in the local set), `42/44` for UNSW Australian Harvard (`42/42` unambiguous across `14/16` UNSW official leaves; `2` deferred cases reflecting comma/period disagreement across UNSW's own HTML pages), and `57/57` on the public synthetic cross-style bank across all 3 styles. No verbatim copyrighted examples are committed to this repository.
   - **Link 2 (Lean proofs):** Lean 4 proofs inside `camp-cite-cli` checking core structural guarantees — the sorting algorithm and ordering rules, safe JSON encoding/decoding, refusing unsupported source types, and formatting examples checked at build time — rather than proving every style-book rule across all inputs.
 
-`harvard_au` (Australian / UNSW; see `docs/referencing-harvard-au.md`) and `apa7` (APA 7th Edition; see `docs/referencing-apa.md`) are separate supported styles, both also executed by the pinned Lean 4 `camp-cite-cli` (`v0.4.2`) kernel.
+`harvard_au` (Australian / UNSW; see `docs/referencing-harvard-au.md`) and `apa7` (APA 7th Edition; see `docs/referencing-apa.md`) are separate supported styles, both also executed by the pinned Lean 4 `camp-cite-cli` (`v0.4.4`) kernel.
 
 ## Official Handbook Section Map (Cite Them Right, 13th ed.)
 
@@ -43,7 +43,7 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 | `conference_paper` | Conferences (published proceedings & unpublished papers) | `(Author, Year)` |
 | `dataset` | Datasets | `(Author, Year)` |
 | `standard` | Standards (BSI, ISO, IEEE, ASTM) | `(Organisation, Year)` |
-| `other` | General author-date fallback | `(Author, Year)` |
+| `other` | General author-date fallback (emits a non-blocking `GENERIC_FALLBACK_USED` warning with `verdict="ready"` when no explicit `ctr_section` is set) | `(Author, Year)` |
 
 ## What the tutorial requires
 
@@ -114,7 +114,7 @@ Older guides and worked examples occasionally show `et al.` in a reference-list 
 
 ## What the Word file prints today
 
-The `harvard_ctr` plugin in `src/camp_cite/styles/harvard_ctr/` executes formatting, disambiguation, and missing-field diagnostics through the pinned Lean 4 `camp-cite-cli` (`v0.4.2`) binary (wired into Essay Writer via `src/essay_writer/citations/camp_cite_adapter.py` and `src/essay_writer/word/render.py`), while Python handles Problem 2 raw-text checks, saved-line run styling fallback, parsing, and `.docx` I/O. Every compiled student-facing Word deliverable (`<module>-final.docx`) using `harvard_ctr` uses this same list. A surname alone is not an entry.
+The `harvard_ctr` plugin in `src/camp_cite/styles/harvard_ctr/` executes formatting, disambiguation, and missing-field diagnostics through the pinned Lean 4 `camp-cite-cli` (`v0.4.4`) binary (wired into Essay Writer via `src/essay_writer/citations/camp_cite_adapter.py` and `src/essay_writer/word/render.py`), while Python handles Problem 2 raw-text checks, saved-line run styling fallback, parsing, and `.docx` I/O. Every compiled student-facing Word deliverable (`<module>-final.docx`) using `harvard_ctr` uses this same list. A surname alone is not an entry.
 
 - Heading: **References**.
 - A journal title, law report/database name, book title, report title, film title, legislation title, software/standard title, or conference proceedings title is italic. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic.

@@ -323,6 +323,22 @@ def encode_record_for_lean(
     _validate_legal_record_fields(card, stype)
 
     label = clean_field_text(card.source_id)
+    if (
+        stype == SourceType.OTHER
+        and not clean_field_text(card.ctr_section)
+        and not clean_field_text(str(card.extra.get("ctr_section", "") or ""))
+    ):
+        diagnostics.append(
+            CheckIssue(
+                code="GENERIC_FALLBACK_USED",
+                severity="warning",
+                message=(
+                    "Formatted using a closest-match CTR 13th fallback because source_type "
+                    "is 'other' with no explicit ctr_section; verify against Cite Them Right (13th ed.)."
+                ),
+                source_id=label,
+            )
+        )
     if card.has_et_al and len(card.authors) < 4:
         diagnostics.append(
             CheckIssue(

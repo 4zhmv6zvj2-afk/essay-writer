@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 from camp_cite.coerce import normalize_source_type
@@ -41,6 +42,39 @@ _REFERENCE_WORK_RAW_TYPES: Final[frozenset[str]] = frozenset(
 )
 _REVIEW_RAW_TYPES: Final[frozenset[str]] = frozenset(
     {"review", "review_book", "book_review", "film_review"}
+)
+_MUSIC_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "music",
+        "song",
+        "album",
+        "audio_recording",
+        "sound_recording",
+        "music_recording",
+        "musical_recording",
+        "track",
+    }
+)
+_NON_MUSIC_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "podcast",
+        "podcast_episode",
+        "tv_episode",
+        "tv_programme",
+        "film",
+        "movie",
+        "motion_picture",
+        "video",
+        "webinar",
+    }
+)
+_MUSIC_GENRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:music|musical\s++recording|music\s++recording|audio\s++recording|sound\s++recording|songs?|albums?|track)\b",
+    re.IGNORECASE,
+)
+_NON_MUSIC_AV_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:podcast|podcasts|video|videos|film|films|movie|movies|motion\s++picture|episode|episodes|tv|television|webinar)\b",
+    re.IGNORECASE,
 )
 
 
@@ -129,6 +163,22 @@ def _route_software_section(card: SourceCard) -> str:
     return "10.10_software"
 
 
+def _is_music_recording(card: SourceCard) -> bool:
+    raw = _norm_raw_type(card)
+    genre = card.genre.strip().casefold()
+    if raw in _NON_MUSIC_RAW_TYPES or _NON_MUSIC_AV_RE.search(genre) is not None:
+        return False
+    roles = {
+        c.role.strip().casefold().replace("-", "_").replace(" ", "_")
+        for c in (*card.authors, *card.other_contributors)
+    }
+    if "host" in roles or "director" in roles:
+        return False
+    if raw in _MUSIC_RAW_TYPES:
+        return True
+    return _MUSIC_GENRE_RE.search(genre) is not None
+
+
 def _route_audiovisual_section(card: SourceCard) -> str:
     raw = _norm_raw_type(card)
     genre = card.genre.strip().casefold()
@@ -136,6 +186,8 @@ def _route_audiovisual_section(card: SourceCard) -> str:
         c.role.strip().casefold().replace("-", "_").replace(" ", "_")
         for c in (*card.authors, *card.other_contributors)
     }
+    if _is_music_recording(card):
+        return "10.13_music"
     if is_av_episode(card):
         if raw in {"podcast", "podcast_episode"} or "podcast" in genre or "host" in roles:
             return "10.13_podcast_episode"
@@ -179,4 +231,6 @@ def resolve_apa_section(card: SourceCard) -> str:
         return router(card)
     if stype == SourceType.WEBPAGE:
         return "10.16"
+    if stype == SourceType.OTHER and _is_music_recording(card):
+        return "10.13_music"
     return _SIMPLE_APA_SECTIONS.get(stype, "other")

@@ -315,6 +315,7 @@ def marker_span_to_cluster(
     position_index: int,
     id_map: Mapping[str, str] | None = None,
     suppress_author: bool = False,
+    suppress_date: bool = False,
 ) -> CitationCluster:
     """Convert an Essay Writer ``MarkerSpan`` into a ``camp_cite.CitationCluster``."""
     items: list[CitationItem] = []
@@ -331,19 +332,14 @@ def marker_span_to_cluster(
             if item.primary_author
             else None
         )
-        items.append(
-            CitationItem(
-                source_id=sid,
-                locator=locator,
-                secondary_of=secondary,
-            )
-        )
+        items.append(CitationItem(source_id=sid, locator=locator, secondary_of=secondary))
     return CitationCluster(
         occurrence_id=occurrence_id,
         form=span.form,
         items=tuple(items),
         position_index=position_index,
         suppress_author=suppress_author,
+        suppress_date=suppress_date,
     )
 
 

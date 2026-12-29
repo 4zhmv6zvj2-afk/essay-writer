@@ -26,7 +26,7 @@ EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/coerce.py": 1298,
     "src/camp_cite/docx_io.py": 1538,
-    "src/camp_cite/engine.py": 1641,
+    "src/camp_cite/engine.py": 1640,
     "src/camp_cite/names.py": 907,
     "src/camp_cite/styles/_parse_common.py": 1499,
     "src/camp_cite/styles/base.py": 553,
@@ -43,7 +43,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/brief/brief_checks.py": 599,
     "src/essay_writer/brief/cover_spec.py": 1238,
     "src/essay_writer/brief/referencing_detect.py": 924,
-    "src/essay_writer/citations/camp_cite_adapter.py": 592,
+    "src/essay_writer/citations/camp_cite_adapter.py": 588,
     "src/essay_writer/citations/not_in_sources.py": 844,
     "src/essay_writer/citations/pdf_folio_extract.py": 980,
     "src/essay_writer/citations/pdf_metadata.py": 762,

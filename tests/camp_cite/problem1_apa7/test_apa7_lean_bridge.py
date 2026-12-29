@@ -1198,3 +1198,219 @@ def test_real_cli_apa7_preserves_lowercase_after_abbreviations() -> None:
     bib = {entry.source_id: entry.text for entry in plugin.render_bibliography(plan)}
     for cid, _title, expected in cases:
         assert expected in bib[cid], f"{cid}: {bib[cid]}"
+
+
+@_requires_cli()
+def test_apa7_suppress_date_encoding_cache_isolation_and_live_rendering() -> None:
+    from camp_cite.styles.harvard_ctr._lean_decode import cluster_signature
+
+    card = SourceCard(
+        "s1",
+        SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Field methods",
+        publisher="Example Press",
+    )
+    cl_dated = CitationCluster(
+        "c_dated",
+        "parenthetical",
+        (CitationItem("s1", locator=Locator("page", "8")),),
+        0,
+        suppress_author=True,
+    )
+    cl_page_only = CitationCluster(
+        "c_page",
+        "parenthetical",
+        (CitationItem("s1", locator=Locator("page", "8")),),
+        1,
+        suppress_author=True,
+        suppress_date=True,
+    )
+    cl_author_page = CitationCluster(
+        "c_auth_page",
+        "parenthetical",
+        (CitationItem("s1", locator=Locator("page", "8")),),
+        2,
+        suppress_date=True,
+    )
+    assert cluster_signature(cl_dated) != cluster_signature(cl_page_only)
+
+    encoded = encode_apa_document_for_lean((card,), (cl_dated, cl_page_only, cl_author_page))
+    by_cid = {cl["id"]: cl["items"][0] for cl in encoded.document["clusters"]}
+    assert "suppressDate" not in by_cid["c_dated"]
+    assert by_cid["c_page"]["suppressDate"] is True
+    assert by_cid["c_page"]["suppressAuthor"] is True
+    assert by_cid["c_auth_page"]["suppressDate"] is True
+    assert "suppressAuthor" not in by_cid["c_auth_page"]
+
+    plugin = Apa7Plugin()
+    plan = plugin.plan_document((card,), (cl_dated, cl_page_only, cl_author_page))
+    assert plugin.render_cluster(cl_dated, plan).inline_text == "(2022, p. 8)"
+    assert plugin.render_cluster(cl_page_only, plan).inline_text == "(p. 8)"
+    assert plugin.render_cluster(cl_author_page, plan).inline_text == "(Smith, p. 8)"
+
+
+@_requires_cli()
+def test_apa7_music_10_13_routing_and_live_rendering() -> None:
+    routing_cases = (
+        (SourceCard("r1", SourceType.AUDIOVISUAL, raw_source_type="album"), "10.13_music"),
+        (SourceCard("r2", SourceType.AUDIOVISUAL, raw_source_type="song"), "10.13_music"),
+        (
+            SourceCard(
+                "r3",
+                SourceType.AUDIOVISUAL,
+                raw_source_type="track",
+                container_title="Nocturnes for Strings",
+            ),
+            "10.13_music",
+        ),
+        (
+            SourceCard("r4", SourceType.AUDIOVISUAL, raw_source_type="sound_recording"),
+            "10.13_music",
+        ),
+        (SourceCard("r5", SourceType.AUDIOVISUAL, genre="Music recording"), "10.13_music"),
+        (SourceCard("r6", SourceType.OTHER, raw_source_type="music"), "10.13_music"),
+        (SourceCard("r7", SourceType.OTHER, genre="Song"), "10.13_music"),
+        (SourceCard("r8", SourceType.OTHER, genre="Album"), "10.13_music"),
+        (
+            SourceCard(
+                "neg1", SourceType.AUDIOVISUAL, raw_source_type="podcast", genre="Music podcast"
+            ),
+            "10.13_podcast",
+        ),
+        (
+            SourceCard("neg2", SourceType.AUDIOVISUAL, genre="Audio podcast about songs"),
+            "10.13_podcast",
+        ),
+        (
+            SourceCard(
+                "neg3",
+                SourceType.AUDIOVISUAL,
+                raw_source_type="podcast",
+                genre="Song breakdown podcast",
+                container_title="Daily Notes",
+                part_label="Episode 2",
+            ),
+            "10.13_podcast_episode",
+        ),
+        (SourceCard("neg4", SourceType.AUDIOVISUAL, genre="Music video"), "10.14_video"),
+        (SourceCard("neg5", SourceType.AUDIOVISUAL, genre="Musical film"), "10.12_film"),
+    )
+    for card, expected in routing_cases:
+        assert resolve_apa_section(card) == expected, card.source_id
+
+    album = SourceCard(
+        "m_album",
+        SourceType.AUDIOVISUAL,
+        raw_source_type="album",
+        authors=(Contributor(family="Vance", given="Elena"),),
+        published_date=PartialDate(year=2021),
+        title="Nocturnes for Strings",
+        descriptors=("Album",),
+        publisher="Northstar Records",
+        url="https://example.org/albums/nocturnes",
+    )
+    track = SourceCard(
+        "m_track",
+        SourceType.AUDIOVISUAL,
+        raw_source_type="song",
+        authors=(Contributor(family="Vance", given="Elena"),),
+        published_date=PartialDate(year=2021),
+        title="Harbor Light",
+        container_title="Nocturnes for Strings",
+        descriptors=("Song",),
+        publisher="Northstar Records",
+    )
+    rerec = SourceCard(
+        "m_rerec",
+        SourceType.OTHER,
+        genre="Song",
+        authors=(Contributor(family="Vance", given="Elena"),),
+        published_date=PartialDate(year=2023),
+        original_date=PartialDate(year=1998),
+        title="Winter Prelude",
+        container_title="Archive Sessions",
+        descriptors=("Song",),
+        publisher="Northstar Records",
+    )
+    plugin = Apa7Plugin()
+    plan = plugin.plan_document((album, track, rerec), ())
+    assert plan.extra["lean_verdict"] == "ready"
+    assert not any(d.code == "GENERIC_FALLBACK_USED" for d in plan.extra["lean_diagnostics"])
+    bib = {e.source_id: e for e in plugin.render_bibliography(plan)}
+
+    assert (
+        bib["m_album"].text
+        == "Vance, E. (2021b). Nocturnes for strings [Album]. Northstar Records. https://example.org/albums/nocturnes"
+    )
+    assert [r.text for r in bib["m_album"].runs if r.italic] == ["Nocturnes for strings"]
+
+    assert (
+        bib["m_track"].text
+        == "Vance, E. (2021a). Harbor light [Song]. On Nocturnes for strings. Northstar Records."
+    )
+    assert [r.text for r in bib["m_track"].runs if r.italic] == ["Nocturnes for strings"]
+
+    assert (
+        bib["m_rerec"].text
+        == "Vance, E. (2023). Winter prelude [Song]. On Archive sessions. Northstar Records. (Original work recorded 1998)"
+    )
+
+
+@_requires_cli()
+def test_apa7_generic_fallback_warning_nonblocking_and_docx_export(tmp_path: Any) -> None:
+    from camp_cite.docx_io import write_references_docx
+
+    other_card = SourceCard(
+        "o1",
+        SourceType.OTHER,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Archival field notes",
+        publisher="Example Archive",
+    )
+    plugin = Apa7Plugin()
+    plan = plugin.plan_document((other_card,), ())
+    assert plan.extra["lean_verdict"] == "ready"
+    fallback_diags = [
+        d for d in plan.extra["lean_diagnostics"] if d.code == "GENERIC_FALLBACK_USED"
+    ]
+    assert len(fallback_diags) == 1
+    assert fallback_diags[0].severity == "warning"
+    assert fallback_diags[0].source_id == "o1"
+
+    missing, notes = check_missing_fields_apa_lean(other_card)
+    assert missing == ()
+    assert any("generic APA 7th fallback" in n for n in notes)
+
+    out_docx = tmp_path / "apa_other.docx"
+    entries = plugin.render_bibliography(plan)
+    write_references_docx(
+        entries,
+        out_docx,
+        layout=plugin.metadata.bibliography_layout,
+        style_display_name=plugin.metadata.display_name,
+    )
+    assert out_docx.is_file() and out_docx.stat().st_size > 0
+
+    webpage_card = SourceCard(
+        "w1",
+        SourceType.WEBPAGE,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Open data guide",
+        url="https://example.org/guide",
+    )
+    explicit_card = SourceCard(
+        "e1",
+        SourceType.OTHER,
+        authors=(Contributor(family="Smith", given="Alex"),),
+        published_date=PartialDate(year=2022),
+        title="Custom book",
+        publisher="Example Press",
+        extra={"apa_section": "10.2"},
+    )
+    clean_plan = plugin.plan_document((webpage_card, explicit_card), ())
+    assert clean_plan.extra["lean_verdict"] == "ready"
+    assert not any(d.code == "GENERIC_FALLBACK_USED" for d in clean_plan.extra["lean_diagnostics"])

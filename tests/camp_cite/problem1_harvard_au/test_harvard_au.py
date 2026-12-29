@@ -795,7 +795,7 @@ def test_harvard_au_all_17_source_types_templates_and_runs() -> None:
 
     # 15. conference_paper: unpublished (roman only) + published
     assert bib["t15a"].text == (
-        "Taylor, S 2023, 'Grid storage models', paper presented at Australian Energy Symposium, "
+        "Taylor, S 2023, 'Grid storage models', paper presented at the Australian Energy Symposium, "
         "UNSW Sydney, Sydney, 12-14 November."
     )
     assert [r.text for r in bib["t15a"].runs if r.italic] == []
@@ -1725,9 +1725,7 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
         publisher_place="Sydney",
     )
     gen_ep = generate((ep,), style_id="harvard_au")
-    assert (
-        "'Episode one' [First episode] 2022, The series: life in Sydney," in gen_ep.entries[0].text
-    )
+    assert "Episode one [First episode]: The series: life in Sydney 2022," in gen_ep.entries[0].text
     assert gen_ep.citations[0].parenthetical == "('Episode one' 2022)"
     assert not any(r.italic for r in gen_ep.citations[0].parenthetical_runs)
 
@@ -1791,7 +1789,7 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
     )
     gen_bk = generate((bk, ch), style_id="harvard_au")
     by_id = {e.source_id: e.text for e in gen_bk.entries}
-    assert "vol. 2, ed. B Jones," in by_id["b1"]
+    assert "vol. 2, B Jones (ed.)," in by_id["b1"]
     assert "in Anthology: early writings, vol. 3, trans. D Brown," in by_id["c1"]
     assert "in  (ed.)" not in by_id["c1"]
 

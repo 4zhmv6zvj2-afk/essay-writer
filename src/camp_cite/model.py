@@ -142,6 +142,7 @@ class CitationCluster:
     items: tuple[CitationItem, ...]
     position_index: int = 0
     suppress_author: bool = False
+    suppress_date: bool = False
 
 
 @dataclass(frozen=True)

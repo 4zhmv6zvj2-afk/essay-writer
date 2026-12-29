@@ -1304,12 +1304,11 @@ def _link_convert_citations(
                     )
                     continue
 
-                new_cluster = CitationCluster(
+                new_cluster = replace(
+                    cand.cluster,
                     occurrence_id=f"conv-{occ_counter}",
-                    form=cand.cluster.form,
                     items=tuple(resolved_items),
                     position_index=occ_counter,
-                    suppress_author=cand.cluster.suppress_author,
                 )
                 occ_counter += 1
                 linked_targets.append((is_table, para.index, cand, new_cluster))
