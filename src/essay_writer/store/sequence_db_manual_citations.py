@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Set as AbstractSet
+from dataclasses import replace as _replace_dc
 from typing import Any
 
 import essay_writer.store.sequence_codecs as _codecs
@@ -75,6 +76,20 @@ def _write_manual_citations_tx(
         _ops.delete_meta_tx(conn, MANUAL_CITATIONS_META_KEY)
 
 
+def _advance_manuscript_revision_for_manual_citation_tx(
+    conn: Any,
+    *,
+    now: str,
+    pruned_tx_ids: list[str],
+) -> None:
+    latest = _ops.latest_manuscript_tx(conn)
+    if latest is None:
+        return
+    updated = _replace_dc(latest, ir_sha256="", revision=latest.revision + 1)
+    _ops.write_manuscript_row_tx(conn, updated, now)
+    pruned_tx_ids.extend(_ops.prune_stale_ir_state(conn, updated.ir_sha256))
+
+
 class SequenceManualCitationsMixin(_ops.StoreSessionBase):
     """Sidecar ``manual_citations`` storage with strict seal invalidation."""
 
@@ -137,6 +152,9 @@ class SequenceManualCitationsMixin(_ops.StoreSessionBase):
                     updated = dict(sorted(current.items()))
                     _write_manual_citations_tx(conn, updated)
                     pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
+                    _advance_manuscript_revision_for_manual_citation_tx(
+                        conn, now=now, pruned_tx_ids=pruned_tx_ids
+                    )
                     _ops.delete_meta_tx(conn, DRAFT_APPROVED_MANUAL_DIGEST_KEY)
                     _ops.set_meta_tx(
                         conn,
@@ -164,6 +182,9 @@ class SequenceManualCitationsMixin(_ops.StoreSessionBase):
                     updated = dict(sorted(current.items()))
                     _write_manual_citations_tx(conn, updated)
                     pruned_tx_ids.extend(_ops.invalidate_review_compile_tx(conn))
+                    _advance_manuscript_revision_for_manual_citation_tx(
+                        conn, now=now, pruned_tx_ids=pruned_tx_ids
+                    )
                     _ops.delete_meta_tx(conn, DRAFT_APPROVED_MANUAL_DIGEST_KEY)
                     _ops.set_meta_tx(
                         conn,

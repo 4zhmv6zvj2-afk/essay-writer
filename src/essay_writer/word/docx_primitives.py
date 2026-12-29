@@ -52,6 +52,8 @@ from essay_writer.word.docx_ooxml import paragraph_page_break_flags as paragraph
 from essay_writer.word.docx_ooxml import read_docx_bytes_bounded as _read_docx_bytes_bounded
 from essay_writer.word.docx_ooxml import strip_control_and_bidi as strip_control_and_bidi
 from essay_writer.word.docx_ooxml import validate_docx_archive as _validate_docx_archive
+from essay_writer.word.tutor_comments import TutorComment
+from essay_writer.word.tutor_comments import build_tutor_comment as _build_tutor_comment
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 
 if TYPE_CHECKING:
@@ -813,13 +815,6 @@ _W15_COMMENT_EX: Final[str] = f"{{{_W15_NS}}}commentEx"
 _W15_PARA_ID: Final[str] = f"{{{_W15_NS}}}paraId"
 _W15_PARA_ID_PARENT: Final[str] = f"{{{_W15_NS}}}paraIdParent"
 _W15_DONE: Final[str] = f"{{{_W15_NS}}}done"
-
-from essay_writer.word.tutor_comments import (  # noqa: E402
-    TutorComment as TutorComment,
-)
-from essay_writer.word.tutor_comments import (  # noqa: E402
-    build_tutor_comment as _build_tutor_comment,
-)
 
 
 def normalize_heading_key(text: str) -> str:

@@ -21,6 +21,7 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
 )
 from essay_writer.domain.manual_citation_codec import manual_citations_digest
+from essay_writer.student_voice import scrub_local_paths_preserving_urls
 from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.lexical_guards import validate_lexical_path_text
 from essay_writer.workspace.paths import has_symlink_ancestor, relative, workspace_root
@@ -96,7 +97,7 @@ def format_evidence_map_references(
                 if bib_entry.text.strip():
                     formatted[bib_entry.source_id] = bib_entry.text.strip()
         for sid, m_entry in partitioned.active_manual_by_id.items():
-            formatted[sid] = m_entry.reference_text
+            formatted[sid] = scrub_local_paths_preserving_urls(m_entry.reference_text)
     except (ValueError, TypeError, KeyError, AttributeError):
         pass
     for rec in records:
@@ -183,3 +184,59 @@ def attach_manual_citations_requirement(
     if manual_citations:
         requirements["manual_citations"] = manual_citations
     return requirements
+
+
+def build_ui_compiled_ai_declaration(
+    seq_id: str,
+    *,
+    is_compiled: bool,
+    contract: AssignmentContract | None,
+    manuscript: ManuscriptIR | None,
+    evidence: EvidenceCatalog | None,
+    verdict: ReviewVerdict | None,
+    provenance_events: Sequence[Mapping[str, Any]],
+    draft_approved: bool,
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None,
+    referencing_style: str,
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None,
+    count_words_fn: Callable[..., int],
+    count_cited_fn: Callable[[ManuscriptIR], int],
+    count_manual_fn: Callable[[ManuscriptIR, Mapping[str, Mapping[str, Any]]], int],
+    scrub_fn: Callable[..., str],
+) -> dict[str, Any] | None:
+    if not is_compiled or manuscript is None:
+        return None
+    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
+    body_words = count_words_fn(
+        manuscript,
+        evidence=evidence,
+        referencing_style=referencing_style,
+        exclude_in_text_citations=exclude_cites,
+        manual_citations=manual_citations,
+    )
+    raw_question = (
+        contract.question
+        if contract is not None and contract.question.strip()
+        else manuscript.title
+    )
+    review_passed = bool(
+        verdict is not None and verdict.passed and verdict.ir_sha256 == manuscript.ir_sha256
+    )
+    manual_exported = count_manual_fn(manuscript, citation_meta_by_id or {})
+    decl = build_ai_use_declaration(
+        essay_id=seq_id,
+        question=scrub_fn(raw_question),
+        genre=contract.genre if contract is not None else "essay",
+        body_words=body_words,
+        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
+        cited_source_count=count_cited_fn(manuscript),
+        student_seed_count=len(manuscript.seed_notes),
+        provenance_events=provenance_events,
+        review_passed=review_passed,
+        student_approved=bool(draft_approved or is_compiled),
+        unverified_citations_exported=manual_exported,
+    )
+    decl["essay_id"] = scrub_fn(str(decl.get("essay_id", "")))
+    decl["question"] = scrub_fn(str(decl.get("question", "")))
+    decl["statement"] = scrub_fn(str(decl.get("statement", "")), allow_multiline_ws=True)
+    return decl

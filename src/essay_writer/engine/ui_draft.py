@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -137,7 +137,7 @@ class DraftSnapshot:
     is_compiled: bool
     version_archived: bool
     phase: str
-    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] = ()  # type: ignore[assignment]
+    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] = field(default_factory=dict)
 
 
 def _contains_forged_marker(text: str) -> bool:

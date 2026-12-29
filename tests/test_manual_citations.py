@@ -156,24 +156,34 @@ def test_sqlite_manual_citations_sidecar_compatibility_lifecycle_and_seals(
     assert store.load_evidence() is not None
     assert store.load_evidence().catalog_sha256 == orig_catalog_sha  # type: ignore[union-attr]
     assert len(store.load_tutor_comments()) == 1
+    ms_after_set = store.load_latest_manuscript()
+    assert ms_after_set is not None
+    assert ms_after_set.ir_sha256 != saved_ms.ir_sha256
     assert store.load_passing_verdict_for(saved_ms.ir_sha256) is None
     assert store.is_draft_approved_for_compile(saved_ms.ir_sha256) is False
     prov_types = [ev["event_type"] for ev in store.list_provenance()]
     assert "manual_citation_saved" in prov_types
 
-    store.save_review_verdict(verdict)
-    store.approve_draft_for_compile(saved_ms.ir_sha256)
-    assert store.load_passing_verdict_for(saved_ms.ir_sha256) is not None
-    assert store.is_draft_approved_for_compile(saved_ms.ir_sha256) is True
+    verdict_after_set = ReviewVerdict(
+        ir_sha256=ms_after_set.ir_sha256,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        reviewer_seat="reviewer",
+        examiner_summary="Solid draft.",
+    )
+    store.save_review_verdict(verdict_after_set)
+    store.approve_draft_for_compile(ms_after_set.ir_sha256)
+    assert store.load_passing_verdict_for(ms_after_set.ir_sha256) is not None
+    assert store.is_draft_approved_for_compile(ms_after_set.ir_sha256) is True
 
-    # Clearing invalidates review and compile sign-off even when returning to empty sidecar
     cleared = store.set_manual_citation("S2", "apa7", clear=True)
     assert cleared == {}
-    assert store.load_passing_verdict_for(saved_ms.ir_sha256) is None
-    assert store.is_draft_approved_for_compile(saved_ms.ir_sha256) is False
+    assert store.load_passing_verdict_for(ms_after_set.ir_sha256) is None
+    assert store.is_draft_approved_for_compile(ms_after_set.ir_sha256) is False
     assert "manual_citation_cleared" in [ev["event_type"] for ev in store.list_provenance()]
 
-    # Prune cleanup removes manual entries for dropped source_ids
     store.set_manual_citation(
         "S2",
         "apa7",
@@ -341,7 +351,6 @@ def test_double_locked_e3_partitioning_and_style_switching(
         },
     }
 
-    # S1 is supported -> manual entry stays DORMANT; S2 is refused in apa7 -> ACTIVE
     apa_part = plan_document_with_manual_partition(
         get_essay_style("apa7"),
         cards,
@@ -356,7 +365,6 @@ def test_double_locked_e3_partitioning_and_style_switching(
     assert "S1" in apa_part.lean_plan.cards
     assert "S2" not in apa_part.lean_plan.cards
 
-    # Switch to harvard_ctr where S2 is supported -> S2 manual entry becomes DORMANT (Lean wins)
     ctr_part = plan_document_with_manual_partition(
         get_essay_style("harvard_ctr"),
         cards,
@@ -367,7 +375,6 @@ def test_double_locked_e3_partitioning_and_style_switching(
     assert ctr_part.active_manual_by_id == {}
     assert ctr_part.refused_unsupported_ids == frozenset()
 
-    # Switch to another unsupported style (harvard_au) with no harvard_au entry -> refused without manual
     _patch_s2_unsupported(monkeypatch, unsupported_styles=frozenset({"apa7", "harvard_au"}))
     au_part = plan_document_with_manual_partition(
         get_essay_style("harvard_au"),
@@ -379,7 +386,6 @@ def test_double_locked_e3_partitioning_and_style_switching(
     assert au_part.active_manual_by_id == {}
     assert au_part.refused_without_manual_ids == frozenset({"S2"})
 
-    # Non-UNSUPPORTED_SECTION refusal must NEVER activate manual citation
     _patch_s2_unsupported(
         monkeypatch,
         unsupported_styles=frozenset({"apa7"}),
@@ -394,7 +400,6 @@ def test_double_locked_e3_partitioning_and_style_switching(
     )
     assert other_refusal.active_manual_by_id == {}
 
-    # Locked alphabetical sort key fixture (E5)
     raw_refs = [
         "World Health Organization. (2022). Mental health report.",
         "Jones, A. (2020). Climate governance. Policy Review.",
@@ -488,7 +493,6 @@ def test_render_word_mixed_clusters_reference_sort_scrub_and_relink(
     assert "https://doi.org/10.1037/t00742-000" in ref_lines[0]
     assert ref_lines[1].startswith("Jones,")
 
-    # Round-trip .docx roll-forward relinks manual (Beck, 1996) and Lean (Jones, 2020)
     out_docx = tmp_path / "mixed.docx"
     out_docx.write_bytes(docx_bytes)
     relinked = import_edited_word_manuscript(
@@ -512,7 +516,11 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     from helpers import write_standard_pdf
 
     from essay_writer.domain.ir import ClaimGraph, ClaimNode, EvidenceSpanRef
-    from essay_writer.engine.compiler import CompileError, compile_deliverables
+    from essay_writer.engine.compiler import (
+        CompileError,
+        compile_deliverables,
+        verify_ready_for_compile,
+    )
     from essay_writer.engine.evidence_verify import verify_and_open_evidence
     from essay_writer.engine.reviewer import (
         build_review_verdict,
@@ -581,7 +589,7 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     store.approve_plan()
     store.set_writing_sheet_status("skipped")
 
-    ms = store.save_manuscript(
+    store.save_manuscript(
         ManuscriptIR(
             sequence_id=essay_id,
             revision=1,
@@ -612,7 +620,6 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
         )
     )
 
-    # 1. Without manual citation: Gate 1 blocker citation-refused-unsupported blocks approve/compile
     eval_blocked = evaluate_sequence(store)
     assert eval_blocked.gate_report is not None
     assert eval_blocked.gate_report.passed is False
@@ -624,7 +631,6 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     )
     assert approve_blocked.is_error is True
 
-    # 2. Save active manual citation -> blocker clears, advisory citation-manual-unverified appears
     store.set_manual_citation(
         "S2",
         "apa7",
@@ -636,7 +642,6 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     assert eval_manual.gate_report.passed is True
     assert any(a.code == "citation-manual-unverified" for a in eval_manual.gate_report.advisories)
 
-    # Preview surfaces the exact manual citation export note
     preview = dispatch_writer_tool("essay_compile", {"action": "preview", "essay_id": essay_id})
     assert preview.is_error is False
     assert preview.structured_content is not None
@@ -645,7 +650,6 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     assert pdata["manual_citation_note"] == "1 citation entered manually, not checked."
     assert "1 citation entered manually, not checked." in pdata["two_line_check"]["file_check"]
 
-    # Reviewer context includes Manual / unverified note and allows passing verdict
     ctx = inspect_for_review(essay_id)
     ctx_dict = ctx.to_dict()
     assert any(
@@ -659,8 +663,7 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     )
     record_review_verdict(essay_id, verdict)
 
-    # Approve and compile -> findings.docx includes advisory, ai_use_declaration records unverified=1
-    store.approve_draft_for_compile(ms.ir_sha256)
+    store.approve_draft_for_compile(ctx.manuscript.ir_sha256)
     compiled = compile_deliverables(essay_id, store=store)
     findings_text = "\n".join(p.text for p in Document(compiled.findings_path).paragraphs)
     assert "manual" in findings_text.casefold()
@@ -668,22 +671,56 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
     assert compiled.ai_use_declaration["unverified_citations_exported"] == 1
     assert "zero unverified citations" not in compiled.ai_use_declaration["statement"].casefold()
 
-    # Compile must fail if manual citation is cleared after review/approval
-    # (verified via CompileError on a fresh sequence)
+    ui_compiled = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    assert ui_compiled.is_error is False
+    assert ui_compiled.structured_content is not None
+    ui_decl = ui_compiled.structured_content["data"]["ai_use_declaration"]
+    assert ui_decl is not None
+    assert ui_decl["unverified_citations_exported"] == 1
+    assert "zero unverified citations" not in ui_decl["statement"].casefold()
+
     essay_id_2 = "MC3002-1"
+    folder2 = work_dir(essay_id_2)
+    folder2.mkdir(parents=True, exist_ok=True)
+    write_standard_pdf(
+        folder2,
+        "sources/jones-2020.pdf",
+        [
+            [
+                "1",
+                "Climate Governance",
+                "Policy evidence shows steady institutional adaptation across cities.",
+            ]
+        ],
+    )
+    write_standard_pdf(
+        folder2,
+        "sources/beck-1996.pdf",
+        [
+            [
+                "4",
+                "Beck Depression Inventory",
+                "Assessment scales measure symptom severity reliably across adult populations.",
+            ]
+        ],
+    )
     store2 = SequenceStore(essay_id_2)
     c_sha2 = store2.save_contract(_make_contract("apa7"))
-    store2.save_evidence(catalog)
+    verified2 = verify_and_open_evidence(essay_id_2, EvidenceCatalog(records=(s1, s2)))
+    store2.save_evidence(verified2.catalog)
     store2.save_claim_graph(
         ClaimGraph(
-            thesis_or_purpose="Test.",
+            thesis_or_purpose="Policy and assessment.",
             nodes=(
                 ClaimNode(
                     claim_id="c1",
                     section_id="sec-1",
-                    claim_text="Test.",
+                    claim_text="Policy and assessment findings.",
                     rhetorical_move="argument",
-                    evidence_refs=(EvidenceSpanRef(source_id="S2"),),
+                    evidence_refs=(
+                        EvidenceSpanRef(source_id="S1"),
+                        EvidenceSpanRef(source_id="S2"),
+                    ),
                 ),
             ),
         )
@@ -695,8 +732,8 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
             sequence_id=essay_id_2,
             revision=1,
             contract_sha256=c_sha2,
-            evidence_sha256=catalog.catalog_sha256,
-            title="Test",
+            evidence_sha256=verified2.catalog.catalog_sha256,
+            title="Mutation Kill Check",
             sections=(
                 SectionIR(
                     section_id="sec-1",
@@ -706,6 +743,11 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
                         (
                             SentenceUnit(
                                 sentence_id="s1",
+                                text="Policy evidence shows steady institutional adaptation across cities [@S1].",
+                                origin="assistant",
+                            ),
+                            SentenceUnit(
+                                sentence_id="s2",
                                 text="Assessment scales measure symptom severity reliably across adult populations [@S2].",
                                 origin="assistant",
                             ),
@@ -715,8 +757,37 @@ def test_gate1_blocker_advisory_preview_findings_and_reviewer_context(
             ),
         )
     )
-    with pytest.raises(CompileError):
+    store2.set_manual_citation(
+        "S2",
+        "apa7",
+        in_text="(Beck, 1996)",
+        reference_text="Beck, A. T. (1996). Beck Depression Inventory. Psychological Corporation.",
+    )
+    ctx2 = inspect_for_review(essay_id_2)
+    record_review_verdict(
+        essay_id_2,
+        build_review_verdict(
+            ctx2,
+            passed=True,
+            examiner_summary="Reviewed with manual citation.",
+        ),
+    )
+    store2.approve_draft_for_compile(ctx2.manuscript.ir_sha256)
+    readiness_before = verify_ready_for_compile(store2, require_student_approval=True)
+    assert readiness_before.manuscript.ir_sha256 == ctx2.manuscript.ir_sha256
+
+    store2.set_manual_citation(
+        "S2",
+        "apa7",
+        in_text="(Beck, 1996b)",
+        reference_text="Beck, A. T. (1996b). Revised Beck Depression Inventory.",
+    )
+    with pytest.raises(CompileError) as exc_mut:
+        verify_ready_for_compile(store2, require_student_approval=True)
+    assert exc_mut.value.code == "unreviewed-manuscript"
+    with pytest.raises(CompileError) as exc_compile:
         compile_deliverables(essay_id_2, store=store2)
+    assert exc_compile.value.code == "unreviewed-manuscript"
 
 
 def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch(
@@ -738,7 +809,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert all(t.name != "essay_ui_source_set_manual_citation" for t in WRITER_TOOL_SPECS)
     assert by_name["essay_ui_source_set_manual_citation"].meta == {"ui": {"visibility": ["app"]}}
 
-    # Supported source S1 MUST be refused with manual-citation-not-refused
     refused_s1 = dispatch_writer_tool(
         "essay_ui_source_set_manual_citation",
         {
@@ -752,7 +822,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert refused_s1.structured_content is not None
     assert refused_s1.structured_content["error_code"] == "manual-citation-not-refused"
 
-    # Hostile marker syntax / XML rejected with invalid-input
     bad_syntax = dispatch_writer_tool(
         "essay_ui_source_set_manual_citation",
         {
@@ -766,7 +835,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert bad_syntax.structured_content is not None
     assert bad_syntax.structured_content["error_code"] == "invalid-input"
 
-    # Refused source S2 succeeds and projects manual_unverified + scrubbed manual_citation
     saved = dispatch_writer_tool(
         "essay_ui_source_set_manual_citation",
         {
@@ -785,7 +853,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert "/Users/student/secret.pdf" not in sources["S2"]["manual_citation"]["reference_text"]
     assert sources["S1"]["manual_citation"] is None
 
-    # E3 style switch: switch to harvard_ctr (S2 supported) -> dormant; switch back -> restored!
     store.save_contract(_make_contract("harvard_ctr"))
     ctr_state = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
     assert ctr_state.is_error is False
@@ -802,7 +869,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert apa_sources["S2"]["citation_verdict"] == "manual_unverified"
     assert apa_sources["S2"]["manual_citation"]["in_text"] == "(Beck, 1996)"
 
-    # Clear works -> returns to refused + manual_citation None
     cleared = dispatch_writer_tool(
         "essay_ui_source_set_manual_citation",
         {"essay_id": essay_id, "source_id": "S2", "clear": True},
@@ -813,7 +879,6 @@ def test_app_tool_set_manual_citation_double_lock_projection_and_e3_style_switch
     assert clr_sources["S2"]["citation_verdict"] == "refused"
     assert clr_sources["S2"]["manual_citation"] is None
 
-    # Archived essay version refuses mutation
     store.mark_version_archived("a" * 64, reason="compiled")
     arch_res = dispatch_writer_tool(
         "essay_ui_source_set_manual_citation",
@@ -914,14 +979,12 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
             zout.writestr("word/commentsExtended.xml", comments_ext_xml)
     docx_bytes = out_buf.getvalue()
 
-    # Low-level extraction keeps all 3 comments and flags is_reply + resolved
     raw_extracted = extract_docx_comments_from_bytes(docx_bytes)
     assert len(raw_extracted) == 3
     assert raw_extracted[0].is_reply is False and raw_extracted[0].resolved is False
     assert raw_extracted[1].is_reply is True and raw_extracted[1].resolved is False
     assert raw_extracted[2].is_reply is False and raw_extracted[2].resolved is True
 
-    # Roll-forward filters out resolved and reply items so count == 1
     edited_docx = tmp_path / "tutor-feedback.docx"
     edited_docx.write_bytes(docx_bytes)
     rf = roll_forward_sequence(v1_id, target_stage=4, edited_docx_path=edited_docx)
@@ -930,7 +993,6 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
     assert len(rf["tutor_comments"]) == 1
     assert "Top-level comment" in rf["tutor_comments"][0]["comment_text"]
 
-    # essay_ui_sources_state projects scrubbed activity.tutor_comments matching strictly displayed count
     ui_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": v2_id})
     assert ui_res.is_error is False
     assert ui_res.structured_content is not None
@@ -940,11 +1002,9 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
     tc = activity["tutor_comments"][0]
     assert tc["author"] == "Dr. Chan"
     assert "/Users/alice/private.docx" not in tc["comment_text"]
-    # E9: author name excluded from Technical receipt (readiness / decision_checks / events)
     assert "Dr. Chan" not in str(activity.get("readiness"))
     assert "Dr. Chan" not in str(activity.get("decision_checks"))
 
-    # Later roll-forward V2 -> V3 without comments starts at 0 (no copy-forward)
     rf3 = roll_forward_sequence(v2_id, target_stage=4)
     v3_id = rf3["essay_id"]
     assert rf3["tutor_comment_count"] == 0
@@ -953,3 +1013,476 @@ def test_e8_filtered_scrubbed_activity_tutor_comments_parity_and_privacy(
     assert ui_v3.structured_content is not None
     assert ui_v3.structured_content["data"]["activity"]["tutor_comment_count"] == 0
     assert ui_v3.structured_content["data"]["activity"]["tutor_comments"] == []
+
+
+def test_cwe367_inspect_mutate_manual_citation_record_verdict_fails_stale(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import write_standard_pdf
+
+    from essay_writer.domain.ir import ClaimGraph, ClaimNode, EvidenceSpanRef
+    from essay_writer.engine.evidence_verify import verify_and_open_evidence
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+    from essay_writer.workspace.paths import work_dir
+
+    _patch_s2_unsupported(monkeypatch, unsupported_styles=frozenset({"apa7"}))
+    setup_workspace(tmp_path / "mc_cwe367", monkeypatch, isolate_home=True)
+    essay_id = "MC6001-1"
+    folder = work_dir(essay_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_standard_pdf(
+        folder,
+        "sources/jones-2020.pdf",
+        [
+            [
+                "1",
+                "Climate Governance",
+                "Policy evidence shows steady institutional adaptation across cities.",
+            ]
+        ],
+    )
+    write_standard_pdf(
+        folder,
+        "sources/beck-1996.pdf",
+        [
+            [
+                "4",
+                "Beck Depression Inventory",
+                "Assessment scales measure symptom severity reliably across adult populations.",
+            ]
+        ],
+    )
+    store = SequenceStore(essay_id)
+    c_sha = store.save_contract(_make_contract("apa7"))
+    s1_raw, s2_raw = _make_records()
+    verified = verify_and_open_evidence(
+        essay_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(**{**s1_raw.to_dict(), "locator": "sources/jones-2020.pdf"}),
+                EvidenceRecord(**{**s2_raw.to_dict(), "locator": "sources/beck-1996.pdf"}),
+            )
+        ),
+    )
+    orig_catalog_sha = verified.catalog.catalog_sha256
+    store.save_evidence(verified.catalog)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Policy and assessment.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Policy and assessment.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(source_id="S1"),
+                        EvidenceSpanRef(source_id="S2"),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan()
+    store.set_writing_sheet_status("skipped")
+    store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=orig_catalog_sha,
+            title="Stale Verdict Guard",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="s1",
+                                text="Policy evidence shows steady institutional adaptation across cities [@S1].",
+                                origin="assistant",
+                            ),
+                            SentenceUnit(
+                                sentence_id="s2",
+                                text="Assessment scales measure symptom severity reliably across adult populations [@S2].",
+                                origin="assistant",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.set_manual_citation(
+        "S2",
+        "apa7",
+        in_text="(Beck, 1996)",
+        reference_text="Beck, A. T. (1996). Beck Depression Inventory.",
+    )
+
+    inspected = dispatch_reviewer_tool(
+        "essay_review",
+        {"action": "inspect", "essay_id": essay_id},
+    )
+    assert inspected.is_error is False
+    assert inspected.structured_content is not None
+    inspected_ir = inspected.structured_content["data"]["ir_sha256"]
+
+    mutated = dispatch_writer_tool(
+        "essay_ui_source_set_manual_citation",
+        {
+            "essay_id": essay_id,
+            "source_id": "S2",
+            "in_text": "(Uninspected, 2099)",
+            "reference_text": "Uninspected, X. (2099). Altered after inspect.",
+        },
+    )
+    assert mutated.is_error is False
+    ev_after = store.load_evidence()
+    assert ev_after is not None
+    assert ev_after.catalog_sha256 == orig_catalog_sha
+
+    stale_verdict = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": inspected_ir,
+            "passed": True,
+            "examiner_summary": "Attempted stale pass after manual citation mutation.",
+        },
+    )
+    assert stale_verdict.is_error is True
+    assert stale_verdict.structured_content is not None
+    assert stale_verdict.structured_content["error_code"] == "review-stale-draft"
+
+
+def test_cwe200_local_paths_redacted_in_inline_docx_evidence_map_and_reviewer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docx import Document
+    from helpers import write_standard_pdf
+
+    from essay_writer.domain.ir import ClaimGraph, ClaimNode, EvidenceSpanRef
+    from essay_writer.engine.compiler import compile_deliverables
+    from essay_writer.engine.evidence_verify import verify_and_open_evidence
+    from essay_writer.engine.reviewer import build_review_verdict, record_review_verdict
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+    from essay_writer.workspace.paths import work_dir
+
+    _patch_s2_unsupported(monkeypatch, unsupported_styles=frozenset({"apa7"}))
+    setup_workspace(tmp_path / "mc_cwe200", monkeypatch, isolate_home=True)
+    essay_id = "MC6002-1"
+    folder = work_dir(essay_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_standard_pdf(
+        folder,
+        "sources/jones-2020.pdf",
+        [
+            [
+                "1",
+                "Climate Governance",
+                "Policy evidence shows steady institutional adaptation across cities.",
+            ]
+        ],
+    )
+    write_standard_pdf(
+        folder,
+        "sources/beck-1996.pdf",
+        [
+            [
+                "4",
+                "Beck Depression Inventory",
+                "Assessment scales measure symptom severity reliably across adult populations.",
+            ]
+        ],
+    )
+    store = SequenceStore(essay_id)
+    c_sha = store.save_contract(_make_contract("apa7"))
+    s1_raw, s2_raw = _make_records()
+    verified = verify_and_open_evidence(
+        essay_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(**{**s1_raw.to_dict(), "locator": "sources/jones-2020.pdf"}),
+                EvidenceRecord(**{**s2_raw.to_dict(), "locator": "sources/beck-1996.pdf"}),
+            )
+        ),
+    )
+    store.save_evidence(verified.catalog)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Policy and assessment.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Policy and assessment.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(source_id="S1"),
+                        EvidenceSpanRef(source_id="S2"),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan()
+    store.set_writing_sheet_status("skipped")
+    store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=verified.catalog.catalog_sha256,
+            title="Path Redaction Check",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="s1",
+                                text="Policy evidence shows steady institutional adaptation across cities [@S1; @S2].",
+                                origin="assistant",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.set_manual_citation(
+        "S2",
+        "apa7",
+        in_text="(Beck /Users/alice/notes.pdf, 1996)",
+        reference_text=(
+            "Beck, A. T. (1996). Beck Depression Inventory. "
+            "/Users/alice/secret.pdf https://doi.org/10.1037/t00742-000"
+        ),
+    )
+
+    inspected = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": essay_id})
+    assert inspected.is_error is False
+    assert inspected.structured_content is not None
+    rev_manual = inspected.structured_content["data"]["review_context"]["manual_citations"]
+    assert len(rev_manual) == 1
+    assert "/Users/alice/notes.pdf" not in rev_manual[0]["in_text"]
+    assert "/Users/alice/secret.pdf" not in rev_manual[0]["reference_text"]
+    assert "https://doi.org/10.1037/t00742-000" in rev_manual[0]["reference_text"]
+
+    from essay_writer.engine.reviewer import inspect_for_review
+
+    ctx = inspect_for_review(essay_id)
+    record_review_verdict(
+        essay_id,
+        build_review_verdict(ctx, passed=True, examiner_summary="Reviewed."),
+    )
+    store.approve_draft_for_compile(ctx.manuscript.ir_sha256)
+    compiled = compile_deliverables(essay_id, store=store)
+
+    docx_text = "\n".join(p.text for p in Document(compiled.docx_path).paragraphs)
+    assert "/Users/alice/notes.pdf" not in docx_text
+    assert "/Users/alice/secret.pdf" not in docx_text
+    assert "https://doi.org/10.1037/t00742-000" in docx_text
+
+    assert compiled.evidence_map_path is not None
+    ev_map_html = compiled.evidence_map_path.read_text(encoding="utf-8")
+    assert "/Users/alice/secret.pdf" not in ev_map_html
+    assert "https://doi.org/10.1037/t00742-000" in ev_map_html
+
+
+def test_legacy_db_roll_forward_pruning_and_validation_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import contextlib
+    import json
+    import sqlite3
+
+    from helpers import write_standard_pdf
+
+    from essay_writer.domain.ir import ClaimGraph, ClaimNode, EvidenceSpanRef
+    from essay_writer.domain.manual_citation_codec import (
+        DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+        MANUAL_CITATIONS_META_KEY,
+        REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
+    )
+    from essay_writer.engine.compiler import verify_ready_for_compile
+    from essay_writer.engine.evidence_verify import verify_and_open_evidence
+    from essay_writer.engine.reviewer import (
+        build_review_verdict,
+        inspect_for_review,
+        record_review_verdict,
+    )
+    from essay_writer.engine.roll_forward import roll_forward_sequence
+    from essay_writer.workspace.paths import work_dir
+
+    setup_workspace(tmp_path / "mc_legacy", monkeypatch, isolate_home=True)
+    essay_id = "MC7001-1"
+    folder = work_dir(essay_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_standard_pdf(
+        folder,
+        "sources/jones-2020.pdf",
+        [
+            [
+                "1",
+                "Climate Governance",
+                "Policy evidence shows steady institutional adaptation across cities.",
+            ]
+        ],
+    )
+    write_standard_pdf(
+        folder,
+        "sources/beck-1996.pdf",
+        [
+            [
+                "4",
+                "Beck Depression Inventory",
+                "Assessment scales measure symptom severity reliably across adult populations.",
+            ]
+        ],
+    )
+    store = SequenceStore(essay_id)
+    c_sha = store.save_contract(_make_contract("apa7"))
+    s1_raw, s2_raw = _make_records()
+    verified = verify_and_open_evidence(
+        essay_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(**{**s1_raw.to_dict(), "locator": "sources/jones-2020.pdf"}),
+                EvidenceRecord(**{**s2_raw.to_dict(), "locator": "sources/beck-1996.pdf"}),
+            )
+        ),
+    )
+    store.save_evidence(verified.catalog)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Policy evolution.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Policy evolution.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1"),),
+                ),
+            ),
+        )
+    )
+    store.approve_plan()
+    store.set_writing_sheet_status("skipped")
+    ms = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=verified.catalog.catalog_sha256,
+            title="Legacy DB Compatibility",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="s1",
+                                text="Policy evidence shows steady institutional adaptation across cities [@S1].",
+                                origin="assistant",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    ctx = inspect_for_review(essay_id)
+    record_review_verdict(
+        essay_id,
+        build_review_verdict(ctx, passed=True, examiner_summary="Legacy-compatible review."),
+    )
+    store.approve_draft_for_compile(ms.ir_sha256)
+
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+        conn.execute(
+            "DELETE FROM meta WHERE key IN (?, ?, ?)",
+            (
+                MANUAL_CITATIONS_META_KEY,
+                REVIEW_MANUAL_CITATIONS_DIGEST_KEY,
+                DRAFT_APPROVED_MANUAL_DIGEST_KEY,
+            ),
+        )
+        conn.commit()
+
+    readiness = verify_ready_for_compile(store, require_student_approval=True)
+    assert readiness.manuscript.ir_sha256 == ms.ir_sha256
+    assert store.load_passing_verdict_for(ms.ir_sha256) is not None
+    assert store.is_draft_approved_for_compile(ms.ir_sha256) is True
+
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (
+                MANUAL_CITATIONS_META_KEY,
+                json.dumps(
+                    {
+                        "S2": {
+                            "apa7": {
+                                "in_text": "(Beck, 1996)",
+                                "reference_text": "Beck, A. T. (1996). Inventory.",
+                            }
+                        },
+                        "S99": {
+                            "apa7": {
+                                "in_text": "(Orphan, 2001)",
+                                "reference_text": "Orphan (2001). Missing source.",
+                            }
+                        },
+                    }
+                ),
+            ),
+        )
+        conn.commit()
+
+    rf = roll_forward_sequence(essay_id, target_stage=4)
+    child_store = SequenceStore(rf["essay_id"])
+    child_manual = child_store.load_manual_citations()
+    assert "S2" in child_manual
+    assert "S99" not in child_manual
+
+    for bad_args in (
+        {"essay_id": rf["essay_id"], "source_id": "S2", "clear": "yes"},
+        {"essay_id": rf["essay_id"], "source_id": "S2", "in_text": 123, "reference_text": "Ref."},
+        {
+            "essay_id": rf["essay_id"],
+            "source_id": "S2",
+            "in_text": "(A, 2020)",
+            "reference_text": 99,
+        },
+        {"essay_id": rf["essay_id"], "source_id": "bad", "clear": True},
+        {"essay_id": rf["essay_id"], "source_id": "S0", "clear": True},
+    ):
+        res = dispatch_writer_tool("essay_ui_source_set_manual_citation", bad_args)
+        assert res.is_error is True, bad_args
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "invalid-input"
+
+    with pytest.raises(ValueError):
+        child_store.set_manual_citation("S0", "apa7", clear=True)
+    with pytest.raises(ValueError):
+        child_store.set_manual_citation("S2", "apa7", clear="true")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        child_store.set_manual_citation(
+            "S2",
+            "apa7",
+            in_text=123,
+            reference_text="Ref.",  # type: ignore[arg-type]
+        )

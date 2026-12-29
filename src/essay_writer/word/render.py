@@ -35,10 +35,7 @@ from essay_writer.citations.camp_cite_adapter import (
     normalize_essay_style,
     source_mapping_to_card,
 )
-from essay_writer.citations.manual_citations import (
-    PartitionedCitationPlan,
-    render_cluster_with_manual,
-)
+from essay_writer.citations.manual_citations import PartitionedCitationPlan
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
 from essay_writer.research.sources import is_retracted_source
@@ -88,6 +85,9 @@ from essay_writer.word.render_references import (
 )
 from essay_writer.word.render_references import (
     plan_render_citations as _plan_render_citations,
+)
+from essay_writer.word.render_references import (
+    render_cluster_scrubbed as _render_cluster_scrubbed,
 )
 from essay_writer.word.render_references import (
     render_partitioned_bibliography_rows as _render_partitioned_bibliography_rows,
@@ -494,7 +494,7 @@ class _PreparedRender:
             position_index=0,
             id_map=self.id_map,
         )
-        rendered = render_cluster_with_manual(cluster, self.partitioned)
+        rendered = _render_cluster_scrubbed(cluster, self.partitioned)
         raw_visible = rendered.inline_text
         full_org_name = _sole_org_name_for_cluster(cluster, self.plan)
         visible = _strip_redundant_narrative_author(
@@ -627,7 +627,7 @@ def _render_surface_text(
                 position_index=0,
                 id_map=id_map,
             )
-            rendered = render_cluster_with_manual(cluster, partitioned)
+            rendered = _render_cluster_scrubbed(cluster, partitioned)
             full_org_name = _sole_org_name_for_cluster(cluster, plan)
             replacement = _strip_redundant_narrative_author(
                 span, rendered.inline_text, text[: span.start], full_org_name=full_org_name

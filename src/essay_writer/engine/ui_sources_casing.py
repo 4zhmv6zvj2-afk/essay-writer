@@ -259,8 +259,8 @@ def resolve_sources_pdfs(
     return pdf_uris, missing_ids
 
 
-def count_cited_sources(manuscript: ManuscriptIR) -> int:
-    """Count distinct source IDs cited in ``manuscript`` prose or visuals."""
+def cited_source_ids(manuscript: ManuscriptIR) -> set[str]:
+    """Collect distinct source IDs cited in ``manuscript`` prose or visuals."""
     seen: set[str] = set()
     for sec in manuscript.sections:
         for para in sec.paragraphs:
@@ -280,7 +280,24 @@ def count_cited_sources(manuscript: ManuscriptIR) -> int:
                     for anchor in extract_citation_anchors(txt):
                         if anchor.source_id:
                             seen.add(anchor.source_id)
-    return len(seen)
+    return seen
+
+
+def count_cited_sources(manuscript: ManuscriptIR) -> int:
+    """Count distinct source IDs cited in ``manuscript`` prose or visuals."""
+    return len(cited_source_ids(manuscript))
+
+
+def count_cited_manual_sources(
+    manuscript: ManuscriptIR,
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]],
+) -> int:
+    """Count cited sources using an active ``manual_unverified`` citation."""
+    return sum(
+        1
+        for sid in cited_source_ids(manuscript)
+        if citation_meta_by_id.get(sid, {}).get("citation_verdict") == "manual_unverified"
+    )
 
 
 def format_sources_with_advisories(

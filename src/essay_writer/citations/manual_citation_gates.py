@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any
 
 from camp_cite import (
     CitationCluster,
@@ -13,6 +13,9 @@ from camp_cite import (
     StylePlugin,
     get_style,
     mapping_to_source_card,
+)
+from essay_writer.citations.manual_citations import (
+    STYLE_DISPLAY as _STYLE_DISPLAY,
 )
 from essay_writer.citations.manual_citations import (
     PartitionedCitationPlan,
@@ -32,12 +35,6 @@ __all__ = [
     "manual_citation_export_note",
     "render_citation_surface_for_record",
 ]
-
-_STYLE_DISPLAY: Final[dict[str, str]] = {
-    "harvard_ctr": "Harvard (Cite Them Right, UK)",
-    "harvard_au": "Harvard (Australian / UNSW)",
-    "apa7": "APA 7th Edition",
-}
 
 
 def manual_citation_export_note(count: int) -> str:
@@ -175,7 +172,7 @@ def build_reviewer_manual_citations_summary(
                     "source_id": entry.source_id,
                     "style_id": entry.style_id,
                     "label": "Manual / unverified",
-                    "in_text": entry.in_text,
+                    "in_text": scrubber(entry.in_text),
                     "reference_text": scrubber(entry.reference_text),
                     "note": "Entered manually by the student; not checked by Camp Cite.",
                 }

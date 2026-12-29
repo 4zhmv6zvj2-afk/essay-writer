@@ -24,7 +24,6 @@ from essay_ui import (
 from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.decisions import audit_cache
 from essay_writer.decisions import provenance_summary as ps
-from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -32,6 +31,9 @@ from essay_writer.domain.ir import (
     EvidenceCatalog,
     ManuscriptIR,
     ReviewVerdict,
+)
+from essay_writer.engine.compiler_paths import (
+    build_ui_compiled_ai_declaration as _build_ui_compiled_ai_declaration,
 )
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_ui_page_maps,
@@ -51,6 +53,9 @@ from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
     compute_archived_trash_plan,
     desktop_trash_supported,
+)
+from essay_writer.engine.ui_sources_casing import (
+    count_cited_manual_sources as _count_cited_manual_sources,
 )
 from essay_writer.engine.ui_sources_casing import (
     count_cited_sources as _count_cited_sources,
@@ -124,44 +129,25 @@ def _build_compiled_ai_declaration(
     snapshot: _SelectedSnapshot,
     *,
     referencing_style: str,
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    if not snapshot.is_compiled or snapshot.manuscript is None:
-        return None
-    contract = snapshot.contract
-    manuscript = snapshot.manuscript
-    evidence = snapshot.evidence
-    verdict = snapshot.verdict
-    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
-    body_words = count_manuscript_words(
-        manuscript,
-        evidence=evidence,
-        referencing_style=referencing_style,
-        exclude_in_text_citations=exclude_cites,
-    )
-    raw_question = (
-        contract.question
-        if contract is not None and contract.question.strip()
-        else manuscript.title
-    )
-    review_passed = bool(
-        verdict is not None and verdict.passed and verdict.ir_sha256 == manuscript.ir_sha256
-    )
-    decl = build_ai_use_declaration(
-        essay_id=seq_id,
-        question=scrub_ui_text(raw_question),
-        genre=contract.genre if contract is not None else "essay",
-        body_words=body_words,
-        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
-        cited_source_count=_count_cited_sources(manuscript),
-        student_seed_count=len(manuscript.seed_notes),
+    return _build_ui_compiled_ai_declaration(
+        seq_id,
+        is_compiled=snapshot.is_compiled,
+        contract=snapshot.contract,
+        manuscript=snapshot.manuscript,
+        evidence=snapshot.evidence,
+        verdict=snapshot.verdict,
         provenance_events=snapshot.provenance_events,
-        review_passed=review_passed,
-        student_approved=bool(snapshot.draft_approved or snapshot.is_compiled),
+        draft_approved=snapshot.draft_approved,
+        manual_citations=snapshot.manual_citations,
+        referencing_style=referencing_style,
+        citation_meta_by_id=citation_meta_by_id,
+        count_words_fn=count_manuscript_words,
+        count_cited_fn=_count_cited_sources,
+        count_manual_fn=_count_cited_manual_sources,
+        scrub_fn=scrub_ui_text,
     )
-    decl["essay_id"] = scrub_ui_text(str(decl.get("essay_id", "")))
-    decl["question"] = scrub_ui_text(str(decl.get("question", "")))
-    decl["statement"] = scrub_ui_text(str(decl.get("statement", "")), allow_multiline_ws=True)
-    return decl
 
 
 def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
@@ -654,6 +640,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         seq_id,
         snapshot,
         referencing_style=raw_style,
+        citation_meta_by_id=guardrails.citation_meta_by_id,
     )
     try:
         decision_ai_audit = ps.summarize_decision_audit_provenance(selected.db_file.parent)

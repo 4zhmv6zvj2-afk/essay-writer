@@ -10,25 +10,25 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ActivityClaimCheck as ActivityClaimCheck,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ActivityDeliverable as ActivityDeliverable,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ActivityRequestedChange as ActivityRequestedChange,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ActivityTutorComment as ActivityTutorComment,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ChangeSeverity as ChangeSeverity,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     ClaimCheckStatus as ClaimCheckStatus,
 )
-from essay_ui._activity_tutor_comments import (
+from essay_ui._activity_items import (
     coerce_activity_tutor_comments as _coerce_activity_tutor_comments,
 )
 from essay_ui._model_helpers import (

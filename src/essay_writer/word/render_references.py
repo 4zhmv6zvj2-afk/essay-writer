@@ -8,7 +8,14 @@ from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from typing import Any, Protocol
 
-from camp_cite import CitationCluster, DocumentCitationPlan, SourceCard, StylePlugin, TextRun
+from camp_cite import (
+    CitationCluster,
+    DocumentCitationPlan,
+    RenderedCitation,
+    SourceCard,
+    StylePlugin,
+    TextRun,
+)
 from essay_writer.citations.camp_cite_adapter import (
     source_mapping_to_card,
     style_display_name,
@@ -17,6 +24,7 @@ from essay_writer.citations.camp_cite_adapter import (
 from essay_writer.citations.manual_citations import (
     PartitionedCitationPlan,
     plan_document_with_manual_partition,
+    render_cluster_with_manual,
     sort_and_merge_bibliography_rows,
 )
 from essay_writer.student_voice import scrub_local_paths_preserving_urls, strip_word_labels
@@ -199,6 +207,15 @@ def index_render_sources(
             by_lookup[key] = row
 
     return tuple(prepared), by_lookup, dups, dup_canon_error
+
+
+def render_cluster_scrubbed(
+    cluster: CitationCluster,
+    partitioned: PartitionedCitationPlan,
+) -> RenderedCitation:
+    return render_cluster_with_manual(
+        cluster, partitioned, scrub_fn=scrub_local_paths_preserving_urls
+    )
 
 
 def style_explicit_reference_lines(

@@ -1,4 +1,4 @@
-"""Pure, stdlib-only tutor comment view model and coercion for ``ActivityViewPayload``."""
+"""Pure, stdlib-only item models and tutor-comment coercion for ``ActivityViewPayload``."""
 
 from __future__ import annotations
 

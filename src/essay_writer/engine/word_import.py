@@ -56,7 +56,6 @@ from essay_writer.word.docx_primitives import (
     MAX_TUTOR_DATE_CHARS,
     MAX_TUTOR_EXCERPT_CHARS,
     MAX_TUTOR_HEADING_CHARS,
-    TutorComment,
     docx_style_names,
     extract_docx_comments,
     extract_docx_comments_from_bytes,
@@ -64,6 +63,7 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     read_docx_bytes_bounded,
 )
+from essay_writer.word.tutor_comments import TutorComment
 
 __all__ = [
     "MAX_COMMENTS_XML_BYTES",

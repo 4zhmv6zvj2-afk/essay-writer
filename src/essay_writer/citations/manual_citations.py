@@ -33,6 +33,7 @@ from essay_writer.domain.manual_citation_codec import (
 from essay_writer.domain.text_norm import strip_control_and_bidi, transliterate_unicode
 
 __all__ = [
+    "STYLE_DISPLAY",
     "ManualCitationEntry",
     "PartitionedCitationPlan",
     "check_source_unsupported_by_lean",
@@ -45,7 +46,7 @@ __all__ = [
     "sort_and_merge_bibliography_rows",
 ]
 
-_STYLE_DISPLAY: Final[dict[str, str]] = {
+STYLE_DISPLAY: Final[dict[str, str]] = {
     "harvard_ctr": "Harvard (Cite Them Right, UK)",
     "harvard_au": "Harvard (Australian / UNSW)",
     "apa7": "APA 7th Edition",
@@ -319,9 +320,11 @@ def format_manual_inline_item(
     locator: str = "",
     form: str = "parenthetical",
     strip_outer_parens: bool = False,
+    scrub_fn: Callable[[str], str] | None = None,
 ) -> str:
     """Format one manual citation item, appending locator and handling mixed-cluster parens."""
-    base = entry.in_text.strip()
+    raw_in_text = scrub_fn(entry.in_text) if scrub_fn is not None else entry.in_text
+    base = strip_control_and_bidi(raw_in_text).strip()
     loc_text = _format_locator_fragment(locator) if locator else ""
     wrapped = len(base) >= 2 and base.startswith("(") and base.endswith(")")
     inner = base[1:-1].strip() if wrapped else base
@@ -358,11 +361,13 @@ def _strip_outer_paren_runs(runs: Sequence[TextRun], fallback_text: str) -> tupl
 def render_cluster_with_manual(
     cluster: CitationCluster,
     partitioned: PartitionedCitationPlan,
+    *,
+    scrub_fn: Callable[[str], str] | None = None,
 ) -> RenderedCitation:
     """Render a Lean, manual, or mixed citation cluster using ``partitioned``."""
     for item in cluster.items:
         if item.source_id in partitioned.refused_without_manual_ids:
-            style_name = _STYLE_DISPLAY.get(partitioned.style_id, partitioned.style_id)
+            style_name = STYLE_DISPLAY.get(partitioned.style_id, partitioned.style_id)
             raise ValueError(
                 f"{item.source_id}: citation is not supported in {style_name} and has no manual citation."
             )
@@ -381,6 +386,7 @@ def render_cluster_with_manual(
             locator=_locator_text_from_item(only),
             form=cluster.form,
             strip_outer_parens=False,
+            scrub_fn=scrub_fn,
         )
         return RenderedCitation(inline_runs=(TextRun(text),))
 
@@ -395,6 +401,7 @@ def render_cluster_with_manual(
                 locator=_locator_text_from_item(item),
                 form="parenthetical",
                 strip_outer_parens=True,
+                scrub_fn=scrub_fn,
             )
             combined_runs.append(TextRun(piece))
         else:
