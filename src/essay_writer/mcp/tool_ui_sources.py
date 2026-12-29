@@ -81,14 +81,21 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
             essay_id=essay_id,
         )
 
-    def _update() -> types.CallToolResult:
-        preflight_camp_cite_cli_for_essay_id(essay_id)
+    try:
+        updated_id = set_source_title_casing(
+            essay_id=essay_id,
+            source_id=source_id,
+            title_casing=title_casing,
+        )
+    except UiActionError as exc:
+        return ui_action_error_result(tool, action, exc)
+
+    clean_sid = source_id.strip()
+    clean_casing = title_casing.strip()
+
+    def _refresh() -> types.CallToolResult:
+        preflight_camp_cite_cli_for_essay_id(updated_id)
         try:
-            updated_id = set_source_title_casing(
-                essay_id=essay_id,
-                source_id=source_id,
-                title_casing=title_casing,
-            )
             state = load_sources_view_state(essay_id=updated_id)
         except UiActionError as exc:
             return ui_action_error_result(tool, action, exc)
@@ -102,12 +109,39 @@ def handle_ui_source_set_title_casing(args: Mapping[str, Any]) -> types.CallTool
             data=state.payload_dict,
         )
 
-    return run_with_camp_cite_autofetch(
+    refreshed = run_with_camp_cite_autofetch(
         tool,
         action,
-        _update,
-        essay_id=essay_id,
+        _refresh,
+        essay_id=updated_id,
     )
+    sc = refreshed.structured_content
+    if refreshed.is_error and isinstance(sc, Mapping):
+        if sc.get("error_code") == "camp-cite-cli-unavailable":
+            raw_data = sc.get("data")
+            extra_data = dict(raw_data) if isinstance(raw_data, Mapping) else {}
+            extra_data.update(
+                {
+                    "saved": True,
+                    "source_id": clean_sid,
+                    "title_casing": clean_casing,
+                }
+            )
+            raw_next = sc.get("next_step")
+            return error_result(
+                tool,
+                action,
+                "camp-cite-cli-unavailable",
+                (
+                    f"Saved title casing for {clean_sid} as '{clean_casing}', but references "
+                    "could not be re-rendered yet because the verified citation engine "
+                    "(camp-cite-cli) is not available on this computer right now."
+                ),
+                next_step=raw_next if isinstance(raw_next, str) else None,
+                essay_id=updated_id,
+                data=extra_data,
+            )
+    return refreshed
 
 
 def dispatch_ui_sources_tool(

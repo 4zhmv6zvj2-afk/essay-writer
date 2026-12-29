@@ -2260,6 +2260,21 @@ def test_title_casing_pipeline_exports_bridge_scrub_and_legacy_compat(
     scrubbed_ev = scrub_evidence_dict(EvidenceCatalog(records=(rec_sentence,)))
     assert scrubbed_ev is not None
     assert scrubbed_ev["records"][0]["title_casing"] == "sentence"
+
+    class _BadCasingCatalog:
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "records": [
+                    {**rec_raw.to_dict(), "title_casing": "bogus"},
+                    {**rec_raw.to_dict(), "source_id": "S2", "title_casing": 123},
+                ]
+            }
+
+    clamped_ev = scrub_evidence_dict(_BadCasingCatalog())  # type: ignore[arg-type]
+    assert clamped_ev is not None
+    assert clamped_ev["records"][0]["title_casing"] == "raw"
+    assert clamped_ev["records"][1]["title_casing"] == "raw"
+
     scrubbed_advisories = scrub_title_casing_advisories_map(
         {"S1": ("S1: Check \u202e/Users/alice/secret.pdf\x00 'African Union'.", "")}
     )
@@ -2294,7 +2309,19 @@ def test_essay_ui_source_set_title_casing_e2e_and_fail_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cli_path = Path("/private/tmp/camp-cite-cli-v042-macos-arm64")
+    from essay_writer.citations.lean_kernel import (
+        LeanKernelUnavailableError,
+        locate_camp_cite_cli,
+    )
+
+    env_cli = os.environ.get("CAMP_CITE_CLI_PATH", "").strip()
+    if env_cli:
+        cli_path = Path(env_cli)
+    else:
+        try:
+            cli_path = locate_camp_cite_cli()
+        except LeanKernelUnavailableError:
+            pytest.skip("camp-cite-cli binary not available")
     if not cli_path.is_file():
         pytest.skip("camp-cite-cli binary not available")
     monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(cli_path))
@@ -2452,3 +2479,81 @@ def test_essay_ui_source_set_title_casing_e2e_and_fail_closed(
     assert arch_res.is_error is True
     assert isinstance(arch_res.structured_content, dict)
     assert arch_res.structured_content["error_code"] == "version-archived-readonly"
+
+
+def test_essay_ui_source_set_title_casing_seals_noop_and_missing_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = setup_workspace(tmp_path / "tc_seal_ws", monkeypatch, isolate_home=True)
+    essay_id = "TC7020-1"
+    _seq_folder, _pdf_s1, initial_ir_sha = _seed_rich_essay(
+        ws, essay_id, referencing_style="apa7", with_verdict=True
+    )
+    store = SequenceStore(essay_id)
+    store.approve_draft_for_compile(initial_ir_sha, actor="student")
+    assert store.is_draft_approved_for_compile(initial_ir_sha) is True
+
+    before_ms = store.load_latest_manuscript()
+    before_ev = store.load_evidence()
+    assert before_ms is not None and before_ev is not None
+    before_prov = store.list_provenance()
+
+    missing_cli = tmp_path / "nonexistent-camp-cite-cli"
+    monkeypatch.setenv("CAMP_CITE_CLI_PATH", str(missing_cli))
+
+    changed_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert changed_res.is_error is True
+    assert isinstance(changed_res.structured_content, dict)
+    assert changed_res.structured_content["error_code"] == "camp-cite-cli-unavailable"
+    assert "saved" in changed_res.structured_content["summary"].lower()
+    assert changed_res.structured_content["data"]["saved"] is True
+
+    after_ev = store.load_evidence()
+    after_ms = store.load_latest_manuscript()
+    after_prov = store.list_provenance()
+    assert after_ev is not None and after_ms is not None
+    assert after_ev.by_id("S1").title_casing == "sentence"
+    assert after_ev.catalog_sha256 != before_ev.catalog_sha256
+    assert after_ms.revision == before_ms.revision + 1
+    assert after_ms.ir_sha256 != before_ms.ir_sha256
+    assert store.is_draft_approved_for_compile(initial_ir_sha) is False
+    assert store.is_draft_approved_for_compile(after_ms.ir_sha256) is False
+    assert len(after_prov) == len(before_prov) + 1
+    assert after_prov[-1]["event_type"] == "evidence_saved"
+    assert after_prov[-1]["actor"] == "student"
+
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=after_ms.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            examiner_summary="Verified after title casing update.",
+        )
+    )
+    store.approve_draft_for_compile(after_ms.ir_sha256, actor="student")
+    assert store.is_draft_approved_for_compile(after_ms.ir_sha256) is True
+    reapproved_prov = store.list_provenance()
+
+    noop_res = dispatch_writer_tool(
+        "essay_ui_source_set_title_casing",
+        {"essay_id": essay_id, "source_id": "S1", "title_casing": "sentence"},
+    )
+    assert noop_res.is_error is True
+    assert isinstance(noop_res.structured_content, dict)
+    assert noop_res.structured_content["error_code"] == "camp-cite-cli-unavailable"
+
+    noop_ev = store.load_evidence()
+    noop_ms = store.load_latest_manuscript()
+    noop_prov = store.list_provenance()
+    assert noop_ev is not None and noop_ms is not None
+    assert noop_ev.catalog_sha256 == after_ev.catalog_sha256
+    assert noop_ms.revision == after_ms.revision
+    assert noop_ms.ir_sha256 == after_ms.ir_sha256
+    assert store.is_draft_approved_for_compile(after_ms.ir_sha256) is True
+    assert len(noop_prov) == len(reapproved_prov)
