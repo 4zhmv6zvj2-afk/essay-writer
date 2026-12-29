@@ -351,7 +351,7 @@ def test_compile_auto_archives_version_enforces_immutability_and_allows_reads(
         ),
         (
             "essay_project",
-            {"action": "delete", "module": "URB9101", "version": "1", "confirm": True},
+            {"action": "delete", "module": "URB9101", "version": "1"},
         ),
     ]
     for tool_name, args in mutating_writer_calls:
@@ -1014,7 +1014,6 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
             "module": "URB9407",
             "version": "1",
             "essay_id": v2_id,
-            "confirm": True,
         },
     )
     assert res_mismatch_confirm.is_error is True
@@ -1045,7 +1044,6 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
         {
             "action": "delete",
             "module": "URB9407",
-            "confirm": True,
         },
     )
     assert res_mod_del.is_error is True
@@ -1062,7 +1060,6 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
             "action": "delete",
             "module": "URB9407",
             "version": "1",
-            "confirm": True,
         },
     )
     assert res_v1_del.is_error is True
@@ -1138,7 +1135,7 @@ def test_non_canonical_version_numbers_cannot_bypass_archive_guard(
     # 1. version="01" with confirm=True -> refused, versions/1/ intact!
     res_zero_pad = dispatch_writer_tool(
         "essay_project",
-        {"action": "delete", "module": "URB9408", "version": "01", "confirm": True},
+        {"action": "delete", "module": "URB9408", "version": "01"},
     )
     assert res_zero_pad.is_error is True
     assert res_zero_pad.structured_content is not None
@@ -1149,7 +1146,7 @@ def test_non_canonical_version_numbers_cannot_bypass_archive_guard(
     # 2. essay_id="URB9408-01" with confirm=True -> refused, versions/1/ intact!
     res_id_zero_pad = dispatch_writer_tool(
         "essay_project",
-        {"action": "delete", "module": "URB9408", "essay_id": "URB9408-01", "confirm": True},
+        {"action": "delete", "module": "URB9408", "essay_id": "URB9408-01"},
     )
     assert res_id_zero_pad.is_error is True
     assert res_id_zero_pad.structured_content is not None
@@ -1160,7 +1157,7 @@ def test_non_canonical_version_numbers_cannot_bypass_archive_guard(
     # 3. Unicode fullwidth digits version="０１" with confirm=True -> refused, versions/1/ intact!
     res_unicode_digits = dispatch_writer_tool(
         "essay_project",
-        {"action": "delete", "module": "URB9408", "version": "\uff10\uff11", "confirm": True},
+        {"action": "delete", "module": "URB9408", "version": "\uff10\uff11"},
     )
     assert res_unicode_digits.is_error is True
     assert res_unicode_digits.structured_content is not None

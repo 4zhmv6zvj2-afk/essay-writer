@@ -546,13 +546,25 @@ def test_roll_forward_elicitation_and_chat_fallback_parity(
         )
         assert res_ch_stage_s5.structured_content is not None
         tx_ch_s5 = res_ch_stage_s5.structured_content["data"]["tx_id"]
-        res_ch_s5 = dispatch_writer_tool(
+        res_ch_s5_alias = dispatch_writer_tool(
             "essay_draft",
             {
                 "action": "confirm_action",
                 "essay_id": v1_ch,
                 "tx_id": tx_ch_s5,
                 "other_stage": "5",
+            },
+        )
+        assert res_ch_s5_alias.is_error is True
+        assert res_ch_s5_alias.structured_content is not None
+        assert res_ch_s5_alias.structured_content["error_code"] == "invalid-input"
+        res_ch_s5 = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": v1_ch,
+                "tx_id": tx_ch_s5,
+                "start_stage": "5",
             },
         )
         assert res_el_s5.is_error is True and res_ch_s5.is_error is True
@@ -622,7 +634,7 @@ def test_roll_forward_elicitation_and_chat_fallback_parity(
                 "action": "confirm_action",
                 "essay_id": v1_ch,
                 "tx_id": tx_ch_ok,
-                "other_stage": "2",
+                "start_stage": "2",
             },
         )
         assert res_el_ok.is_error is False and res_ch_ok.is_error is False
@@ -981,7 +993,6 @@ def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
     v1_id, _v1_folder, _v1_store, _ = _seed_sequence("PR6040", 1, compile_and_archive=True)
 
     async def _run() -> None:
-        # 1. Smuggled other_stage="1" in initial clone call MUST be ignored when student confirms Stage 4 default!
         res_s1 = await dispatch_writer_tool_async(
             "essay_project",
             {
@@ -995,14 +1006,10 @@ def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
                 response=types.ElicitResult(action="accept", content={"decision": "confirm"})
             ),
         )
-        assert res_s1.is_error is False
+        assert res_s1.is_error is True
         assert res_s1.structured_content is not None
-        assert res_s1.structured_content["essay_id"] == "PR6040-2"
-        assert res_s1.structured_content["phase"] == "VERIFY_AND_REVISE"
-        assert res_s1.structured_content["data"]["roll_forward"]["target_stage"] == 4
-        assert "other_stage" not in res_s1.structured_content["data"]
+        assert res_s1.structured_content["error_code"] == "invalid-input"
 
-        # 2. Smuggled other_stage="5" in initial clone call MUST also be ignored when student confirms Stage 4 default!
         res_s5 = await dispatch_writer_tool_async(
             "essay_project",
             {
@@ -1016,17 +1023,32 @@ def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
                 response=types.ElicitResult(action="accept", content={"decision": "confirm"})
             ),
         )
-        assert res_s5.is_error is False
+        assert res_s5.is_error is True
         assert res_s5.structured_content is not None
-        assert res_s5.structured_content["essay_id"] == "PR6040-3"
-        assert res_s5.structured_content["phase"] == "VERIFY_AND_REVISE"
-        assert res_s5.structured_content["data"]["roll_forward"]["target_stage"] == 4
-        assert "other_stage" not in res_s5.structured_content["data"]
+        assert res_s5.structured_content["error_code"] == "invalid-input"
 
-        # 3. Smuggled unseen `note` in initial writing_sheet_skip call MUST NOT persist when popup note is blank!
+        res_default = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": "PR6040",
+                "parent": v1_id,
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_default.is_error is False
+        assert res_default.structured_content is not None
+        assert res_default.structured_content["essay_id"] == "PR6040-2"
+        assert res_default.structured_content["phase"] == "VERIFY_AND_REVISE"
+        assert res_default.structured_content["data"]["roll_forward"]["target_stage"] == 4
+        assert "other_stage" not in res_default.structured_content["data"]
+
         seq_ws, _ws_folder, ws_store, _ = _seed_sequence("PR6041", 1, compile_and_archive=False)
         ws_store.approve_plan(actor="student")
-        res_skip = await dispatch_writer_tool_async(
+        res_skip_smuggled = await dispatch_writer_tool_async(
             "essay_draft",
             {
                 "action": "writing_sheet_skip",
@@ -1038,10 +1060,10 @@ def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
                 response=types.ElicitResult(action="accept", content={"decision": "confirm"})
             ),
         )
-        assert res_skip.is_error is False
-        assert res_skip.structured_content is not None
-        assert res_skip.structured_content["data"]["writing_sheet_status"] == "skipped"
-        assert "student_note" not in res_skip.structured_content["data"]
+        assert res_skip_smuggled.is_error is True
+        assert res_skip_smuggled.structured_content is not None
+        assert res_skip_smuggled.structured_content["error_code"] == "invalid-input"
+        assert ws_store.get_writing_sheet_status() == "pending"
         assert all(
             "smuggled text" not in str(ev.get("summary") or "") for ev in ws_store.list_provenance()
         )
@@ -1202,9 +1224,21 @@ def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
         el_session_ok = _FakeElicitSession(
             response=types.ElicitResult(action="accept", content={"decision": "confirm"}),
         )
-        res_el_ok = await dispatch_writer_tool_async(
+        res_el_legacy_fp = await dispatch_writer_tool_async(
             "essay_project",
             {"action": "delete", "module": "PR6102", "previewFingerprint": "ignored-legacy"},
+            client_capabilities=caps,
+            session=el_session_ok,
+        )
+        assert res_el_legacy_fp.is_error is True
+        assert res_el_legacy_fp.structured_content is not None
+        assert res_el_legacy_fp.structured_content["error_code"] == "invalid-input"
+        assert essay_dir("PR6102").is_dir()
+        assert len(el_session_ok.calls) == 0
+
+        res_el_ok = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "delete", "module": "PR6102"},
             client_capabilities=caps,
             session=el_session_ok,
         )
@@ -1291,16 +1325,27 @@ def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
         assert not essay_dir("PR6104").exists()
         assert load_module_delete_action(tx_mrtr_ok) is None
 
-        # 4. Chat fallback: stage -> confirm_action / discard_action with essay_id=<module>.
-        # Even passing confirm=True + previewFingerprint MUST still stage first!
+        for bad_delete_args in (
+            {"action": "delete", "module": "PR6105", "confirm": True, "step": "save"},
+            {
+                "action": "delete",
+                "module": "PR6105",
+                "step": "save",
+                "previewFingerprint": "forged-legacy-fp",
+            },
+        ):
+            refused_del = dispatch_writer_tool("essay_project", bad_delete_args)
+            assert refused_del.is_error is True
+            assert refused_del.structured_content is not None
+            assert refused_del.structured_content["error_code"] == "invalid-input"
+            assert essay_dir("PR6105").is_dir()
+
         stage_disc = dispatch_writer_tool(
             "essay_project",
             {
                 "action": "delete",
                 "module": "PR6105",
-                "confirm": True,
                 "step": "save",
-                "previewFingerprint": "forged-legacy-fp",
             },
         )
         assert stage_disc.is_error is False

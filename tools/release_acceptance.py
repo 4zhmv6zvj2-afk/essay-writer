@@ -1217,7 +1217,7 @@ def wheel_smoke_main(*, allow_editable_checkout: bool = False) -> int:
                     created = await _call_stdio_ok(
                         writer,
                         "essay_project",
-                        {"action": "create", "module": "SMK1001", "direct": True, "number": 1},
+                        {"action": "create", "module": "SMK1001", "number": 1},
                     )
                     if created.get("essay_id") != "SMK1001-1":
                         fail(f"unexpected created essay_id: {created}")

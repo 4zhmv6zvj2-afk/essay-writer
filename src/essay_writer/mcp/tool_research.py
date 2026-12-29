@@ -78,8 +78,8 @@ def _normalize_evidence_record_dict(item: Mapping[str, Any]) -> dict[str, Any]:
                     f"Evidence record 'year' must be a valid 4-digit publication year (1000-2100), got {raw_year}."
                 )
             rec["year"] = str(raw_year)
-    if "key_findings" not in rec and "findings" in rec:
-        rec["key_findings"] = rec["findings"]
+    if "findings" in rec:
+        raise ValueError("Evidence record field 'findings' is not supported; use 'key_findings'.")
     for loc_key in ("summary_localized", "translated_title"):
         if loc_key in rec and rec[loc_key] is None:
             rec[loc_key] = ""

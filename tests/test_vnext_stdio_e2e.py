@@ -320,7 +320,7 @@ async def _seed_plan_over_stdio(
     created = await _call_ok(
         writer,
         "essay_project",
-        {"action": "create", "module": module, "direct": True, "number": number},
+        {"action": "create", "module": module, "number": number},
     )
     assert created["essay_id"] == essay_id
     _plant_stdio_pdfs(ws_root, module=module, number=number)
@@ -1679,7 +1679,7 @@ def test_e2e_bucket_student_files(tmp_path: Path) -> None:
             created = await _call_ok(
                 writer,
                 "essay_project",
-                {"action": "create", "module": "STU7010", "direct": True, "number": 1},
+                {"action": "create", "module": "STU7010", "number": 1},
             )
             assert created["essay_id"] == essay_id
 

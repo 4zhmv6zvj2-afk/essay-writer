@@ -59,7 +59,7 @@ def test_vnext_project_delete_staged_discard_and_confirmed_flow(workspace: Path)
 
     restaged = _writer_ok(
         "essay_project",
-        {"action": "delete", "module": mod, "essay_id": seq, "version": seq, "confirm": True},
+        {"action": "delete", "module": mod, "essay_id": seq, "version": seq},
     )
     assert restaged["data"]["staged"] is True
     assert work_dir(seq).exists()

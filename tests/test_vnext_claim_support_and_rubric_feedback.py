@@ -1027,7 +1027,7 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
             "essay_id": seq_id,
             "ir_sha256": ir_sha_v2,
             "passed": True,
-            "claim_support_findings": [
+            "claim_support_notes": [
                 {
                     "section_id": "sec-1",
                     "sentence_id": "sec-1.p1.s2",
@@ -1188,8 +1188,7 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
     assert res_grade.structured_content["error_code"] == "rubric-numeric-score-forbidden"
     assert store.load_latest_review_verdict() is None
 
-    # 3. Numeric score field in rubric_rows -> refused with rubric-numeric-score-forbidden
-    res_score = dispatch_reviewer_tool(
+    res_score_alias = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
@@ -1200,6 +1199,26 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
                 {
                     "criterion": "Use of evidence",
                     "score": "8/10",
+                }
+            ],
+        },
+    )
+    assert res_score_alias.is_error is True
+    assert res_score_alias.structured_content is not None
+    assert res_score_alias.structured_content["error_code"] == "invalid-input"
+    assert store.load_latest_review_verdict() is None
+
+    res_score = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": ir_sha_num,
+            "passed": True,
+            "rubric_rows": [
+                {
+                    "criterion": "Use of evidence",
+                    "band": "74/100",
                 }
             ],
         },

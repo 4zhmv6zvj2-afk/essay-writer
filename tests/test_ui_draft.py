@@ -592,14 +592,14 @@ def test_mcp_draft_tools_visibility_and_dispatch(
     assert data["draft_version"] == saved.ir_sha256
     assert data["selected_section_id"] == "sec-1"
 
-    # Edit via expected_version alias (used by bundled companion UI).
+    # Edit via canonical expected_ir_sha256.
     res_edit = dispatch_writer_tool(
         "essay_ui_draft_edit_sentence",
         {
             "essay_id": "URB7010-1",
             "section_id": "sec-1",
             "sentence_id": "sec1-s1",
-            "expected_version": saved.ir_sha256,
+            "expected_ir_sha256": saved.ir_sha256,
             "text": "City canopy cools urban avenues.",
         },
     )
@@ -609,9 +609,15 @@ def test_mcp_draft_tools_visibility_and_dispatch(
     assert updated_data["draft_version"] != saved.ir_sha256
     assert updated_data["review_state"] == "unreviewed"
 
-    # Conflicting aliases must be rejected without echoing an unvalidated essay_id.
-    res_conflict = dispatch_writer_tool(
-        "essay_ui_draft_edit_sentence",
+    # Deprecated expected_version alias must be rejected alone, conflicting, or empty.
+    for bad_payload in (
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_version": updated_data["draft_version"],
+            "text": "Should fail.",
+        },
         {
             "essay_id": "BAD_ID/..",
             "section_id": "sec-1",
@@ -620,14 +626,6 @@ def test_mcp_draft_tools_visibility_and_dispatch(
             "expected_version": "0" * 64,
             "text": "Should fail.",
         },
-    )
-    assert res_conflict.is_error is True
-    assert res_conflict.structured_content["error_code"] == "invalid-input"
-    assert res_conflict.structured_content["essay_id"] is None
-
-    # Falsy alias must be rejected even when canonical is valid.
-    res_falsy = dispatch_writer_tool(
-        "essay_ui_draft_edit_sentence",
         {
             "essay_id": "URB7010-1",
             "section_id": "sec-1",
@@ -636,10 +634,11 @@ def test_mcp_draft_tools_visibility_and_dispatch(
             "expected_version": "",
             "text": "Should fail.",
         },
-    )
-    assert res_falsy.is_error is True
-    assert res_falsy.structured_content["error_code"] == "invalid-input"
-    assert res_falsy.structured_content["essay_id"] is None
+    ):
+        res_bad = dispatch_writer_tool("essay_ui_draft_edit_sentence", bad_payload)
+        assert res_bad.is_error is True
+        assert res_bad.structured_content["error_code"] == "invalid-input"
+        assert res_bad.structured_content["essay_id"] is None
 
     # Reviewer seat refuses both app-only Draft tools.
     from essay_writer.mcp.server_vnext import dispatch_reviewer_tool

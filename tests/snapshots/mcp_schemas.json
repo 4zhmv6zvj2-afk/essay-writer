@@ -21,9 +21,6 @@
           ],
           "type": "string"
         },
-        "claim_support_findings": {
-          "type": "array"
-        },
         "claim_support_notes": {
           "type": "array"
         },
@@ -47,9 +44,6 @@
         },
         "rubric_rows": {
           "type": "array"
-        },
-        "word_count_acknowledged": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -112,9 +106,6 @@
         "expected_ir_sha256": {
           "type": "string"
         },
-        "expected_version": {
-          "type": "string"
-        },
         "section_id": {
           "type": "string"
         },
@@ -127,6 +118,7 @@
       },
       "required": [
         "essay_id",
+        "expected_ir_sha256",
         "section_id",
         "sentence_id",
         "text"
@@ -366,9 +358,6 @@
         "strict_accessed_date": {
           "type": "boolean"
         },
-        "style": {
-          "type": "string"
-        },
         "style_id": {
           "type": "string"
         },
@@ -438,9 +427,6 @@
             "integer",
             "string"
           ]
-        },
-        "word_count_acknowledged": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -500,12 +486,6 @@
         },
         "note": {
           "type": "string"
-        },
-        "other_stage": {
-          "type": [
-            "integer",
-            "string"
-          ]
         },
         "reason": {
           "type": "string"
@@ -771,12 +751,6 @@
         },
         "archive_path": {
           "type": "string"
-        },
-        "confirm": {
-          "type": "boolean"
-        },
-        "direct": {
-          "type": "boolean"
         },
         "essay_id": {
           "type": "string"
