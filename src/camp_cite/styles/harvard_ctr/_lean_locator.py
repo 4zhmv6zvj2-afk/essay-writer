@@ -128,6 +128,13 @@ def hash_regular_file_nofollow(target: Path) -> str | None:
         os.close(fd)
 
 
+def _explicit_unpinned_override(env: Mapping[str, str]) -> Path | None:
+    explicit = env.get(ENV_CLI_PATH, "").strip()
+    if explicit and env.get(ENV_ALLOW_UNPINNED, "").strip() == "1":
+        return Path(explicit).expanduser()
+    return None
+
+
 def _resolve_candidate(
     manifest: LeanManifest,
     platform_key: str,
@@ -232,10 +239,20 @@ def locate_camp_cite_cli(
     mach = resolve_machine(sys_platform=plat, machine=machine)
     platform_key = detect_platform(sys_platform=plat, machine=mach)
     if platform_key is None:
-        raise LeanKernelUnavailableError(
-            unsupported_platform_message(sys_platform=plat, machine=mach),
-            code="unsupported_platform",
+        override = _explicit_unpinned_override(active_env)
+        if override is None:
+            raise LeanKernelUnavailableError(
+                unsupported_platform_message(sys_platform=plat, machine=mach),
+                code="unsupported_platform",
+            )
+        resolved, _verified = _open_and_verify_binary(
+            override,
+            expected_sha256="",
+            allow_unpinned=True,
+            sys_platform=plat,
+            env=active_env,
         )
+        return resolved
     manifest = load_lean_manifest()
     asset = manifest.platforms[platform_key]
     candidate, _source, allow_unpinned = _resolve_candidate(manifest, platform_key, active_env)
@@ -262,28 +279,34 @@ def describe_lean_kernel_status(
     manifest = load_lean_manifest()
     platform_key = detect_platform(sys_platform=plat, machine=mach)
     if platform_key is None:
-        return {
-            "status": "unsupported",
-            "ok": False,
-            "platform": None,
-            "os_arch": f"{plat}/{mach}",
-            "manifest_version": manifest.version,
-            "manifest_tag": manifest.tag,
-            "expected_sha256": None,
-            "resolved_path": None,
-            "source": None,
-            "unpinned_override": False,
-            "reason": "unsupported_platform",
-            "message": unsupported_platform_message(sys_platform=plat, machine=mach),
-        }
-    asset = manifest.platforms[platform_key]
-    candidate, source, allow_unpinned = _resolve_candidate(manifest, platform_key, active_env)
+        override = _explicit_unpinned_override(active_env)
+        if override is None:
+            return {
+                "status": "unsupported",
+                "ok": False,
+                "platform": None,
+                "os_arch": f"{plat}/{mach}",
+                "manifest_version": manifest.version,
+                "manifest_tag": manifest.tag,
+                "expected_sha256": None,
+                "resolved_path": None,
+                "source": None,
+                "unpinned_override": False,
+                "reason": "unsupported_platform",
+                "message": unsupported_platform_message(sys_platform=plat, machine=mach),
+            }
+        expected_sha256 = ""
+        candidate, source, allow_unpinned = override, "env", True
+    else:
+        asset = manifest.platforms[platform_key]
+        expected_sha256 = asset.sha256
+        candidate, source, allow_unpinned = _resolve_candidate(manifest, platform_key, active_env)
     base_report: dict[str, Any] = {
         "platform": platform_key,
         "os_arch": f"{plat}/{mach}",
         "manifest_version": manifest.version,
         "manifest_tag": manifest.tag,
-        "expected_sha256": asset.sha256,
+        "expected_sha256": expected_sha256 or None,
         "resolved_path": str(candidate),
         "source": source,
         "unpinned_override": allow_unpinned,
@@ -291,7 +314,7 @@ def describe_lean_kernel_status(
     try:
         resolved, hash_verified = _open_and_verify_binary(
             candidate,
-            expected_sha256=asset.sha256,
+            expected_sha256=expected_sha256,
             allow_unpinned=allow_unpinned,
             sys_platform=plat,
             env=active_env,

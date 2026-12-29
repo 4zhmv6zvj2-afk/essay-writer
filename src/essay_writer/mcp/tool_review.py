@@ -24,6 +24,7 @@ from essay_writer.engine.reviewer import (
     inspect_for_review,
     record_review_verdict,
 )
+from essay_writer.mcp.camp_cite_autofetch import run_with_camp_cite_autofetch
 from essay_writer.mcp.common import (
     confine_db_path_for_sequence,
     error_result,
@@ -208,173 +209,193 @@ def _parse_claim_support_notes(
     return tuple(parsed)
 
 
-def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
-    """Handle all ``essay_review`` actions on the isolated reviewer seat (read-only manuscript inspection; verdict-only writes)."""
-    action = require_str(args, "action")
-    seq_id = require_str(args, "essay_id", "an essay ID")
-    db_path = confine_db_path_for_sequence(seq_id, optional_db_path(args))
-
-    if action == "inspect":
-        ctx = inspect_for_review(
-            seq_id,
-            db_path=db_path,
-            word_count_acknowledged=None,
-            include_semantic_audit=True,
+def _action_inspect(seq_id: str, db_path: Any) -> types.CallToolResult:
+    ctx = inspect_for_review(
+        seq_id,
+        db_path=db_path,
+        word_count_acknowledged=None,
+        include_semantic_audit=True,
+    )
+    blockers_n = len(ctx.gate_report.blockers)
+    advisories_n = len(ctx.gate_report.advisories)
+    if blockers_n > 0:
+        summary = (
+            f"Inspected {seq_id} ({ctx.gate_report.word_count} words). "
+            f"{blockers_n} required check(s) still fail, so this draft cannot pass review yet."
         )
-        blockers_n = len(ctx.gate_report.blockers)
-        advisories_n = len(ctx.gate_report.advisories)
-        if blockers_n > 0:
-            summary = (
-                f"Inspected {seq_id} ({ctx.gate_report.word_count} words). "
-                f"{blockers_n} required check(s) still fail, so this draft cannot pass review yet."
-            )
-        else:
-            summary = (
-                f"Inspected {seq_id} ({ctx.gate_report.word_count} words, "
-                f"{len(ctx.claim_audit_items)} cited sentence(s) paired with opened source excerpts). "
-                f"All required checks pass ({advisories_n} style/voice advisory note(s)). "
-                "Verify paraphrased claim support against the opened excerpts and record qualitative "
-                "rubric feedback without numeric marks or predicted grades."
-            )
-        inspect_data: dict[str, Any] = {
-            "review_context": ctx.to_dict(),
-            "ir_sha256": ctx.manuscript.ir_sha256,
-            "can_pass": blockers_n == 0,
-            "untrusted": True,
-            "untrusted_notice": UNTRUSTED_FENCE,
-        }
-        if ctx.decision_fallback is not None:
-            inspect_data["decision_fallback"] = dict(ctx.decision_fallback)
-        return make_result(
-            tool="essay_review",
-            action=action,
-            ok=True,
-            summary=summary,
-            essay_id=ctx.essay_id,
-            data=inspect_data,
+    else:
+        summary = (
+            f"Inspected {seq_id} ({ctx.gate_report.word_count} words, "
+            f"{len(ctx.claim_audit_items)} cited sentence(s) paired with opened source excerpts). "
+            f"All required checks pass ({advisories_n} style/voice advisory note(s)). "
+            "Verify paraphrased claim support against the opened excerpts and record qualitative "
+            "rubric feedback without numeric marks or predicted grades."
         )
+    inspect_data: dict[str, Any] = {
+        "review_context": ctx.to_dict(),
+        "ir_sha256": ctx.manuscript.ir_sha256,
+        "can_pass": blockers_n == 0,
+        "untrusted": True,
+        "untrusted_notice": UNTRUSTED_FENCE,
+    }
+    if ctx.decision_fallback is not None:
+        inspect_data["decision_fallback"] = dict(ctx.decision_fallback)
+    return make_result(
+        tool="essay_review",
+        action="inspect",
+        ok=True,
+        summary=summary,
+        essay_id=ctx.essay_id,
+        data=inspect_data,
+    )
 
-    if action == "record_verdict":
-        archived_refused = version_archived_refusal("essay_review", action, seq_id, args)
-        if archived_refused is not None:
-            return archived_refused
-        if not isinstance(args.get("passed"), bool):
-            raise ValueError(
-                "Please specify passed as true or false when recording a review verdict."
-            )
-        requested_passed = bool(args["passed"])
-        raw_examiner_summary = args.get("examiner_summary", "")
-        if raw_examiner_summary is None:
-            examiner_summary = ""
-        elif isinstance(raw_examiner_summary, str):
-            examiner_summary = raw_examiner_summary
-        else:
-            raise ValueError("examiner_summary must be a plain-English string.")
 
-        ctx = inspect_for_review(
-            seq_id,
-            db_path=db_path,
-            word_count_acknowledged=None,
+def _action_record_verdict(
+    seq_id: str,
+    db_path: Any,
+    args: Mapping[str, Any],
+) -> types.CallToolResult:
+    archived_refused = version_archived_refusal("essay_review", "record_verdict", seq_id, args)
+    if archived_refused is not None:
+        return archived_refused
+    if not isinstance(args.get("passed"), bool):
+        raise ValueError("Please specify passed as true or false when recording a review verdict.")
+    requested_passed = bool(args["passed"])
+    raw_examiner_summary = args.get("examiner_summary", "")
+    if raw_examiner_summary is None:
+        examiner_summary = ""
+    elif isinstance(raw_examiner_summary, str):
+        examiner_summary = raw_examiner_summary
+    else:
+        raise ValueError("examiner_summary must be a plain-English string.")
+
+    ctx = inspect_for_review(
+        seq_id,
+        db_path=db_path,
+        word_count_acknowledged=None,
+    )
+
+    raw_ir = args.get("ir_sha256")
+    provided_ir = raw_ir.strip() if isinstance(raw_ir, str) else ""
+    if not provided_ir or provided_ir != ctx.manuscript.ir_sha256:
+        stale_refused = refuse(
+            "review-stale-draft",
+            (
+                "This review outcome could not be matched to the inspected draft, so nothing was recorded."
+                if not provided_ir
+                else "The saved draft changed after it was inspected, so this review outcome was not recorded."
+            ),
+            next=(
+                "Inspect the latest saved draft first, then record the review outcome."
+                if not provided_ir
+                else "Inspect the latest saved draft again, then record the review outcome."
+            ),
         )
-
-        raw_ir = args.get("ir_sha256")
-        provided_ir = raw_ir.strip() if isinstance(raw_ir, str) else ""
-        if not provided_ir or provided_ir != ctx.manuscript.ir_sha256:
-            stale_refused = refuse(
-                "review-stale-draft",
-                (
-                    "This review outcome could not be matched to the inspected draft, so nothing was recorded."
-                    if not provided_ir
-                    else "The saved draft changed after it was inspected, so this review outcome was not recorded."
-                ),
-                next=(
-                    "Inspect the latest saved draft first, then record the review outcome."
-                    if not provided_ir
-                    else "Inspect the latest saved draft again, then record the review outcome."
-                ),
-            )
-            return error_result(
-                "essay_review",
-                action,
-                "review-stale-draft",
-                str(stale_refused["reason"]),
-                next_step=str(stale_refused["next"]),
-                essay_id=seq_id,
-                data={"stale_draft": True},
-            )
-
-        rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)
-        extra_findings = _parse_review_craft_findings(args.get("craft_findings"))
-        revision_tickets = _parse_review_tickets(args.get("revision_tickets"))
-        claim_support_notes = _parse_claim_support_notes(
-            args.get("claim_support_notes"),
-            args.get("claim_support_findings"),
-        )
-
-        verdict = build_review_verdict(
-            ctx,
-            passed=requested_passed,
-            rubric_rows=rubric_rows,
-            extra_craft_findings=extra_findings,
-            revision_tickets=revision_tickets,
-            claim_support_notes=claim_support_notes,
-            examiner_summary=examiner_summary,
-        )
-        sealed = record_review_verdict(seq_id, verdict, db_path=db_path)
-        two_line_check = format_two_line_verification_note(ctx.gate_report, sealed, ctx.evidence)
-        formatted_claim_notes = format_claim_support_notes_payload(
-            sealed.claim_support_notes,
-            ctx.evidence,
-        )
-        examiner_briefing = build_examiner_briefing(ctx.contract, sealed)
-        blocker_claim_n = sum(1 for n in sealed.claim_support_notes if n.severity == "blocker")
-        blocked_override = requested_passed and not sealed.passed
-        if sealed.passed:
-            summary = (
-                f"Independent review passed for {seq_id}. "
-                "Your essay is sealed and ready to compile into final Word documents."
-            )
-        elif blocked_override:
-            if blocker_claim_n > 0 and len(ctx.gate_report.blockers) == 0:
-                summary = (
-                    f"Independent review recorded as needs revision for {seq_id} because "
-                    f"{blocker_claim_n} cited sentence(s) do not match the opened paper(s)."
-                )
-            elif blocker_claim_n > 0:
-                summary = (
-                    f"Independent review recorded as needs revision for {seq_id} because "
-                    f"{len(ctx.gate_report.blockers)} required check(s) and "
-                    f"{blocker_claim_n} claim-to-source mismatch(es) still need fixing."
-                )
-            else:
-                summary = (
-                    f"Independent review recorded as needs revision for {seq_id} because "
-                    f"{len(ctx.gate_report.blockers)} required check(s) still fail."
-                )
-        else:
-            summary = (
-                f"Independent review recorded as needs revision for {seq_id} "
-                f"({len(sealed.revision_tickets)} revision note(s))."
-            )
-        return make_result(
-            tool="essay_review",
-            action=action,
-            ok=True,
-            summary=summary,
+        return error_result(
+            "essay_review",
+            "record_verdict",
+            "review-stale-draft",
+            str(stale_refused["reason"]),
+            next_step=str(stale_refused["next"]),
             essay_id=seq_id,
-            data={
-                "verdict": sealed.to_dict(),
-                "blocked_by_required_checks": blocked_override,
-                "two_line_check": two_line_check,
-                "claim_support_notes": formatted_claim_notes,
-                "examiner_briefing": examiner_briefing,
-            },
+            data={"stale_draft": True},
         )
 
+    rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)
+    extra_findings = _parse_review_craft_findings(args.get("craft_findings"))
+    revision_tickets = _parse_review_tickets(args.get("revision_tickets"))
+    claim_support_notes = _parse_claim_support_notes(
+        args.get("claim_support_notes"),
+        args.get("claim_support_findings"),
+    )
+
+    verdict = build_review_verdict(
+        ctx,
+        passed=requested_passed,
+        rubric_rows=rubric_rows,
+        extra_craft_findings=extra_findings,
+        revision_tickets=revision_tickets,
+        claim_support_notes=claim_support_notes,
+        examiner_summary=examiner_summary,
+    )
+    sealed = record_review_verdict(seq_id, verdict, db_path=db_path)
+    two_line_check = format_two_line_verification_note(ctx.gate_report, sealed, ctx.evidence)
+    formatted_claim_notes = format_claim_support_notes_payload(
+        sealed.claim_support_notes,
+        ctx.evidence,
+    )
+    examiner_briefing = build_examiner_briefing(ctx.contract, sealed)
+    blocker_claim_n = sum(1 for n in sealed.claim_support_notes if n.severity == "blocker")
+    blocked_override = requested_passed and not sealed.passed
+    if sealed.passed:
+        summary = (
+            f"Independent review passed for {seq_id}. "
+            "Your essay is sealed and ready to compile into final Word documents."
+        )
+    elif blocked_override:
+        if blocker_claim_n > 0 and len(ctx.gate_report.blockers) == 0:
+            summary = (
+                f"Independent review recorded as needs revision for {seq_id} because "
+                f"{blocker_claim_n} cited sentence(s) do not match the opened paper(s)."
+            )
+        elif blocker_claim_n > 0:
+            summary = (
+                f"Independent review recorded as needs revision for {seq_id} because "
+                f"{len(ctx.gate_report.blockers)} required check(s) and "
+                f"{blocker_claim_n} claim-to-source mismatch(es) still need fixing."
+            )
+        else:
+            summary = (
+                f"Independent review recorded as needs revision for {seq_id} because "
+                f"{len(ctx.gate_report.blockers)} required check(s) still fail."
+            )
+    else:
+        summary = (
+            f"Independent review recorded as needs revision for {seq_id} "
+            f"({len(sealed.revision_tickets)} revision note(s))."
+        )
+    return make_result(
+        tool="essay_review",
+        action="record_verdict",
+        ok=True,
+        summary=summary,
+        essay_id=seq_id,
+        data={
+            "verdict": sealed.to_dict(),
+            "blocked_by_required_checks": blocked_override,
+            "two_line_check": two_line_check,
+            "claim_support_notes": formatted_claim_notes,
+            "examiner_briefing": examiner_briefing,
+        },
+    )
+
+
+def _dispatch_review_action(
+    action: str,
+    seq_id: str,
+    args: Mapping[str, Any],
+) -> types.CallToolResult:
+    db_path = confine_db_path_for_sequence(seq_id, optional_db_path(args))
+    if action == "inspect":
+        return _action_inspect(seq_id, db_path)
+    if action == "record_verdict":
+        return _action_record_verdict(seq_id, db_path, args)
     return error_result(
         "essay_review",
         action,
         "unknown-action",
         "Choose a review action: inspect or record_verdict.",
+        essay_id=seq_id,
+    )
+
+
+def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
+    """Handle all ``essay_review`` actions on the isolated reviewer seat (read-only manuscript inspection; verdict-only writes)."""
+    action = require_str(args, "action")
+    seq_id = require_str(args, "essay_id", "an essay ID")
+    return run_with_camp_cite_autofetch(
+        "essay_review",
+        action,
+        lambda: _dispatch_review_action(action, seq_id, args),
         essay_id=seq_id,
     )

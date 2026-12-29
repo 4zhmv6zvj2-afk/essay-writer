@@ -29,6 +29,27 @@ from essay_writer.workspace.paths import (
 _DELETE_PREVIEW_DIRNAME: Final[str] = ".pending-delete"
 _PREVIEW_FP_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{32}$")
 
+PASSTHROUGH_STAGED_KEYS: Final[tuple[str, ...]] = (
+    "source_disagreements",
+    "plan_evidence_warnings",
+    "two_line_check",
+    "claim_support_notes",
+    "examiner_briefing",
+)
+PROMOTED_RESULT_KEYS: Final[tuple[str, ...]] = (
+    "plan_approved",
+    "plan_approved_sha256",
+    "recommended_sheet_points",
+    "writing_sheet_status",
+    "imported_count",
+    "stylometric_profile",
+    "manuscript_revision",
+    "ready",
+    "student_approved",
+    "draft_approved_for_compile",
+    "ir_sha256",
+)
+
 
 def cleanup_delete_preview_ledger(fp: Any) -> bool:
     """Safely remove a workspace ``.pending-delete/<fp>.json`` ledger if confined and not symlinked."""

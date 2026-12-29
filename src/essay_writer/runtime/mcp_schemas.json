@@ -1434,7 +1434,7 @@
     {
       "name": "essay_review",
       "title": "Essay Review (Isolated Reviewer)",
-      "description": "Isolated independent review tool. Inspect a saved draft read-only and record a cryptographically sealed review verdict.",
+      "description": "Isolated independent review tool. Inspect a saved draft read-only and record a review verdict bound to the inspected draft hash.",
       "annotations": {
         "title": "Essay Review (Isolated Reviewer)",
         "read_only_hint": false,

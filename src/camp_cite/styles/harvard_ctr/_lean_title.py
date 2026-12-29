@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from camp_cite._title_casing_rules import is_protected_token, phrase_indices
 from camp_cite.casing import (
     _HYPHEN_SPLIT,
     _KNOWN_ACRONYMS,
@@ -21,7 +22,6 @@ from camp_cite.casing import (
     _transform_segment_sentence,
 )
 from camp_cite.model import TitleCasing
-from camp_cite.proper_nouns import geographic_phrase_word_indices, is_geographic_proper_noun
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
 
 __all__ = ["tokenize_title_for_lean"]
@@ -101,9 +101,9 @@ def _classify_hyphenated_token(
             rebuilt.append(sub)
             has_protected = True
         else:
-            sub_prot = (not all_caps and is_geographic_proper_noun(sub_core)) or (
-                _is_protected_segment(sub_core, prev_core=local_prev, all_caps_input=all_caps)
-            )
+            sub_prot = is_protected_token(
+                sub_core, prev_core=local_prev, all_caps_input=all_caps
+            ) or _is_protected_segment(sub_core, prev_core=local_prev, all_caps_input=all_caps)
             has_protected = has_protected or sub_prot
             rebuilt.append(
                 _transform_segment_sentence(
@@ -154,7 +154,7 @@ def _classify_word_token(
         )
     if (
         phrase_protected
-        or (not all_caps and is_geographic_proper_noun(core))
+        or is_protected_token(core, prev_core=prev_core, all_caps_input=all_caps)
         or _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps)
     ):
         return ("properNoun", core)
@@ -179,11 +179,11 @@ def _tokenize_plain_segment(
     chunks = _WORD_CHUNK.split(segment)
     range_protected = _single_letter_range_word_indices(chunks)
     phrase_protected = (
-        range_protected
+        range_protected | phrase_indices(chunks, _split_affixes, all_caps=True)
         if all_caps
         else (
             _protected_phrase_word_indices(chunks)
-            | geographic_phrase_word_indices(chunks, _split_affixes)
+            | phrase_indices(chunks, _split_affixes)
             | range_protected
         )
     )
@@ -237,10 +237,11 @@ def tokenize_title_for_lean(
     full_chunks = _WORD_CHUNK.split(full)
     full_protected = (
         _single_letter_range_word_indices(full_chunks)
+        | phrase_indices(full_chunks, _split_affixes, all_caps=True)
         if all_caps
         else (
             _protected_phrase_word_indices(full_chunks)
-            | geographic_phrase_word_indices(full_chunks, _split_affixes)
+            | phrase_indices(full_chunks, _split_affixes)
             | _single_letter_range_word_indices(full_chunks)
         )
     )

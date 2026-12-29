@@ -20,6 +20,7 @@ from essay_writer.diagnostics.operator_event import (
 )
 from essay_writer.install import (
     antigravity_plugin,
+    camp_cite_bin,
     dsh_plugin,
     first_run_host,
     first_run_install,
@@ -83,6 +84,7 @@ from essay_writer.workspace.paths import work_dir
 
 __all__ = [
     "main",
+    "ensure_camp_cite_cli",
     "install_uploaded_copy",
     "install_self_check",
     "ensure_grok",
@@ -123,6 +125,11 @@ __all__ = [
     "first_run_prompt",
     "package_root",
 ]
+
+
+def ensure_camp_cite_cli(**kwargs: Any) -> dict[str, Any]:
+    """Download, SHA-256 verify, and atomically cache ``camp-cite-cli``."""
+    return camp_cite_bin.ensure_camp_cite_cli(**kwargs)
 
 
 def _parse_sha256_arg(args: list[str], index: int, flag: str) -> str:
