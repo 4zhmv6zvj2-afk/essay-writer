@@ -8,7 +8,6 @@ from typing import Final
 from camp_cite._title_casing_patterns import (
     all_caps_hyphen_code_sub_indices,
     chemical_prefix_sub_indices,
-    possessive_common_eponym_indices,
     unlisted_roman_name_indices,
 )
 from camp_cite._title_casing_structure import structural_phrase_indices
@@ -101,6 +100,7 @@ _COMMON_DERIVATIONAL_SUFFIXES: Final[tuple[str, ...]] = (
     "ible",
     "ical",
     "ically",
+    "ician",
     "iveness",
     "ativity",
     "ality",
@@ -463,5 +463,4 @@ def phrase_indices(
     protected |= unlisted_roman_name_indices(
         chunks, word_pos, split_affixes, is_common_word=is_common_english_academic_word
     )
-    protected |= possessive_common_eponym_indices(chunks, word_pos, split_affixes)
     return protected

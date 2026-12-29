@@ -236,18 +236,19 @@ def _kmp_prefix_table(pattern: list[str]) -> list[int]:
     return lps
 
 
-def _find_lowercased_span_end(
+def _find_span_match_end(
     span_tokens: list[str],
     rendered_words: list[str],
     rendered_lower: list[str],
     start_idx: int,
-) -> int | None:
+) -> tuple[int, bool]:
     pattern = [tok.casefold() for tok in span_tokens]
     m = len(pattern)
     if m == 0 or start_idx + m > len(rendered_lower):
-        return None
+        return start_idx, False
     lps = _kmp_prefix_table(pattern)
     matched = 0
+    first_match_end: int | None = None
     for idx in range(start_idx, len(rendered_lower)):
         while matched > 0 and rendered_lower[idx] != pattern[matched]:
             matched = lps[matched - 1]
@@ -260,9 +261,32 @@ def _find_lowercased_span_end(
                     orig[0].isupper() and orig.casefold() not in _MINOR_WORDS and rend[0].islower()
                     for orig, rend in zip(span_tokens, window, strict=True)
                 ):
-                    return idx + 1
+                    return idx + 1, True
+                if start_idx > 0:
+                    return idx + 1, False
+                if first_match_end is None:
+                    first_match_end = idx + 1
                 matched = lps[matched - 1]
-    return None
+    return (first_match_end if first_match_end is not None else start_idx), False
+
+
+def _can_match_lowercased_span(
+    span_tokens: list[str],
+    rendered_lower_set: frozenset[str],
+    rendered_lowercase_words: frozenset[str],
+    rendered_bigrams: frozenset[tuple[str, str]],
+) -> bool:
+    if len(span_tokens) < 2:
+        return False
+    if (span_tokens[-2].casefold(), span_tokens[-1].casefold()) not in rendered_bigrams:
+        return False
+    if not all(tok.casefold() in rendered_lower_set for tok in span_tokens):
+        return False
+    return any(
+        tok.lower() in rendered_lowercase_words
+        for tok in span_tokens
+        if tok[0].isupper() and tok.casefold() not in _MINOR_WORDS
+    )
 
 
 def _tokenize_words_with_trail(text: str) -> list[tuple[str, str]]:
@@ -289,6 +313,10 @@ def uncertain_lowercased_title_spans(
     rendered_words = [core for core, _trail in _tokenize_words_with_trail(rendered_title)]
     rendered_lower = [word.casefold() for word in rendered_words]
     rendered_lower_set = frozenset(rendered_lower)
+    rendered_lowercase_words = frozenset(w for w in rendered_words if w and w[0].islower())
+    rendered_bigrams = frozenset(
+        (rendered_lower[i], rendered_lower[i + 1]) for i in range(len(rendered_lower) - 1)
+    )
     spans: list[str] = []
     seen: set[str] = set()
     pos = 0
@@ -309,13 +337,14 @@ def uncertain_lowercased_title_spans(
         )
         if trimmed:
             phrase = " ".join(trimmed)
-            if phrase not in seen and trimmed[-1].casefold() in rendered_lower_set:
+            if phrase not in seen and _can_match_lowercased_span(
+                trimmed, rendered_lower_set, rendered_lowercase_words, rendered_bigrams
+            ):
                 seen.add(phrase)
-                match_end = _find_lowercased_span_end(
+                cursor, lowered = _find_span_match_end(
                     trimmed, rendered_words, rendered_lower, cursor
                 )
-                if match_end is not None:
-                    cursor = match_end
+                if lowered:
                     spans.append(phrase)
         pos = run_end
     return tuple(spans)

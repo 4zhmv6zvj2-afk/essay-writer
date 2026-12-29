@@ -8,9 +8,11 @@ from typing import Final
 _DOTTED_HONORIFIC_CORES: Final[frozenset[str]] = frozenset(
     {"dr", "gen", "gov", "mr", "mrs", "ms", "prof", "rep", "rev", "sen", "st"}
 )
-_UNDOTTED_PERSONAL_HONORIFICS: Final[frozenset[str]] = frozenset({"dame", "sir"})
-_NON_HONORIFIC_LADY_PRECEDERS: Final[frozenset[str]] = frozenset(
-    {"black", "first", "grand", "iron", "leading", "old", "our", "painted", "white", "young"}
+_UNDOTTED_PERSONAL_HONORIFICS: Final[frozenset[str]] = frozenset({"sir"})
+_GUARDED_TITLE_HONORIFICS: Final[frozenset[str]] = frozenset({"dame", "lady"})
+_NON_HONORIFIC_TITLE_PRECEDERS: Final[frozenset[str]] = frozenset(
+    "a an black each every first grand her his iron leading my old our painted that the this "
+    "white young".split()
 )
 _GENERATIONAL_ROMAN: Final[frozenset[str]] = frozenset({"II", "III", "IV", "V"})
 _NON_SURNAME_SUFFIXES: Final[tuple[str, ...]] = (
@@ -71,9 +73,9 @@ def _is_honorific_trigger(
         return False, False
     if low in _UNDOTTED_PERSONAL_HONORIFICS:
         return True, True
-    if low == "lady":
+    if low in _GUARDED_TITLE_HONORIFICS:
         return (
-            prev_core.casefold() not in _NON_HONORIFIC_LADY_PRECEDERS
+            prev_core.casefold() not in _NON_HONORIFIC_TITLE_PRECEDERS
             and not is_common_word(next_core),
             True,
         )

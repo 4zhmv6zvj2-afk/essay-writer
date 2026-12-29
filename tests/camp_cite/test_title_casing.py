@@ -534,6 +534,10 @@ def test_title_lexicon_has_zero_overlap_with_geographic_proper_nouns() -> None:
             "Essays on Dame Joan Cook and Lady Jane Grey in history",
         ),
         (
+            "A Dame School in Rural England and the Dame Nature of the Forest",
+            "A dame school in rural England and the dame nature of the forest",
+        ),
+        (
             "Speeches of John Adams Sr. on Constitutional Law",
             "Speeches of John Adams Sr. on constitutional law",
         ),
@@ -589,8 +593,16 @@ def test_honorifics_common_surnames_generational_suffixes_and_guards(
             "Study of e-learning and n-dimensional spaces",
         ),
         (
-            "Properties of Hooke's Law, Young's Modulus? No, Cook's Distance and White's Test",
-            "Properties of Hooke's law, Young's modulus? No, Cook's distance and White's test",
+            "The Mathematician's Theorem and the Engineer's Method",
+            "The mathematician's theorem and the engineer's method",
+        ),
+        (
+            "The Villain's Disease and the Hero's Journey",
+            "The villain's disease and the hero's journey",
+        ),
+        (
+            "The Soldier's Dilemma and the Sailor's Paradox",
+            "The soldier's dilemma and the sailor's paradox",
         ),
         (
             "The Brain's Function, a Patient's Disease, and the State's Law",
@@ -679,3 +691,20 @@ def test_institutional_advisory_without_the_leading_trim_and_linear_time() -> No
     _ = uncertain_lowercased_title_spans(long_title, rendered_title=long_title.lower())
     _ = uncertain_lowercased_title_words(long_title, rendered_title=long_title.lower())
     assert time.process_time() - t0 < 2.0
+
+    multi_span_title = "Reviewing notes. " + " ".join(f"Alpha Beta{i} Court." for i in range(3000))
+    t1 = time.process_time()
+    assert uncertain_lowercased_title_spans(multi_span_title, rendered_title=multi_span_title) == ()
+    assert time.process_time() - t1 < 2.0
+
+    multi_span_with_lower_head = "Reviewing court notes. " + " ".join(
+        f"Alpha Beta{i} Court." for i in range(3000)
+    )
+    t2 = time.process_time()
+    assert (
+        uncertain_lowercased_title_spans(
+            multi_span_with_lower_head, rendered_title=multi_span_with_lower_head
+        )
+        == ()
+    )
+    assert time.process_time() - t2 < 2.0
