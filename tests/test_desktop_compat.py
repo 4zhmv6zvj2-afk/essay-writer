@@ -32,6 +32,7 @@ EXPECTED_INPUT_KEYS = (
     "security_vectors_sha256",
     "runtime_launcher_sha256",
     "runtime_requirements_sha256",
+    "camp_cite_lean_manifest_sha256",
 )
 
 
@@ -59,6 +60,7 @@ def _make_fake_repo(root: Path, *, version: str = "1.2.3") -> Path:
         "contracts/security-vectors.json": '{"urlGuardVectors":{}}\n',
         "src/essay_writer/install/dsh_plugin/assets/launcher.mjs": "export const ok = true;\n",
         "requirements-runtime.txt": "mcp==2.3.0\n",
+        "src/camp_cite/styles/harvard_ctr/lean_manifest.json": '{"version":"0.4.0"}\n',
         "docs/ui-style.md": sheet["style_guide"],
         "ui/sources/src/styles.css": sheet["stylesheet"],
     }
@@ -406,10 +408,20 @@ def test_cli_rejects_bad_tag_wheel_prerelease_and_symlinks(tmp_path: Path) -> No
 
     outside = tmp_path / "outside.json"
     outside.write_text("{}", encoding="utf-8")
-    target = repo / "contracts" / "openrouter-policy.json"
-    target.unlink()
-    target.symlink_to(outside)
-    assert _run_cli("--root", str(repo), "--wheel", str(good_wheel)).returncode == 1
+    for rel_target in (
+        "contracts/openrouter-policy.json",
+        "src/camp_cite/styles/harvard_ctr/lean_manifest.json",
+    ):
+        target = repo / rel_target
+        saved_bytes = target.read_bytes()
+        target.unlink()
+        target.symlink_to(outside)
+        symlink_res = _run_cli("--root", str(repo), "--wheel", str(good_wheel))
+        assert symlink_res.returncode == 1, rel_target
+        assert "Refused symlink" in symlink_res.stderr, rel_target
+        assert rel_target in symlink_res.stderr, rel_target
+        target.unlink()
+        target.write_bytes(saved_bytes)
 
 
 def test_release_acceptance_downloads_and_verifies_desktop_compat_strictly(
@@ -561,6 +573,7 @@ def test_release_reproduce_and_ci_workflows_wire_desktop_compat() -> None:
     assert "ui/sources/src/styles.css" in changes_job
     assert "tests/snapshots/mcp_schemas.json" in changes_job
     assert "requirements-runtime.txt" in changes_job
+    assert "src/camp_cite/styles/*/*.json" in changes_job
     artifacts_job = _job(ci_text, "artifacts")
     assert "python tools/generate_desktop_compat.py" in artifacts_job
     assert "sha256sum *.whl *.tar.gz desktop-compat.json | tee SHA256SUMS" in artifacts_job
