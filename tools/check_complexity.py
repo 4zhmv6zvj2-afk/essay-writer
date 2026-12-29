@@ -319,7 +319,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/mcp/tool_intake.py", "_build_contract_from_args"): 46,
     ("src/essay_writer/mcp/tool_project.py", "_action_delete"): 35,
     ("src/essay_writer/mcp/tool_review.py", "_parse_review_rubric_rows"): 33,
-    ("src/essay_writer/mcp/tool_review.py", "handle_review"): 22,
     ("src/essay_writer/mcp/tool_system.py", "_action_copy_to_documents"): 26,
     ("src/essay_writer/mcp/tool_system.py", "_action_support_bundle"): 25,
     ("src/essay_writer/mcp/transactions.py", "_resolve_db_pending_tx.<locals>._build_result"): 21,

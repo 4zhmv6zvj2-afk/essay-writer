@@ -25,6 +25,7 @@ from essay_writer.mcp.camp_cite_serialize import (
     serialize_check_report,
     serialize_convert_report,
     serialize_generate_result,
+    serialize_styles_response,
 )
 from essay_writer.mcp.common import (
     coerce_bool,
@@ -341,24 +342,13 @@ def _finalize_auto_convert_output(
 
 def _action_styles(args: Mapping[str, Any]) -> types.CallToolResult:
     del args
-    styles_payload: list[dict[str, Any]] = [
-        {
-            "style_id": meta.style_id,
-            "display_name": meta.display_name,
-            "family": meta.family,
-            "aliases": list(meta.aliases),
-            "default_heading": meta.default_heading,
-            "edition": meta.edition,
-        }
-        for meta in camp_cite.list_styles()
-    ]
-    names = ", ".join(str(item["display_name"]) for item in styles_payload)
+    summary, data = serialize_styles_response()
     return make_result(
         tool="camp_cite",
         action="styles",
         ok=True,
-        summary=f"Camp Cite supports {len(styles_payload)} referencing styles: {names}.",
-        data={"styles": styles_payload},
+        summary=summary,
+        data=data,
     )
 
 

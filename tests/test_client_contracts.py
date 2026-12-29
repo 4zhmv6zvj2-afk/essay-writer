@@ -1256,6 +1256,7 @@ def _collect_camp_cite_convert_refusal_codes() -> set[str]:
 
 
 def _collect_runtime_branch_error_codes() -> set[str]:
+    from essay_writer.citations.lean_kernel import LeanKernelUnavailableError
     from essay_writer.engine.compiler import CompileError
     from essay_writer.engine.fsm import WorkflowGateError
     from essay_writer.engine.reviewer import RubricNumericScoreError
@@ -1279,6 +1280,7 @@ def _collect_runtime_branch_error_codes() -> set[str]:
         ValueError("bad value"),
         OSError(errno.ELOOP, "Too many levels of symbolic links"),
         OSError(errno.EIO, "disk error"),
+        LeanKernelUnavailableError("missing binary", code="missing_binary"),
         RuntimeError("unexpected"),
     )
     codes = {format_student_error(exc)[0] for exc in exceptions}

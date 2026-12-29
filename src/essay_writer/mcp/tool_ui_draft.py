@@ -13,6 +13,10 @@ from essay_writer.engine.ui_draft import (
     load_draft_state,
 )
 from essay_writer.engine.ui_draft_free_edit import save_draft_section_free_edit
+from essay_writer.mcp.camp_cite_autofetch import (
+    preflight_camp_cite_cli_for_essay_id,
+    run_with_camp_cite_autofetch,
+)
 from essay_writer.mcp.common import error_result, make_result
 from essay_writer.mcp.tool_ui_common import (
     invalid_essay_id_result,
@@ -86,19 +90,26 @@ def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
             next_step="Clear the search box and try again.",
         )
 
-    try:
-        state = load_draft_state(
-            essay_id=raw_essay_id,
-            section_id=raw_section_id,
-            flagged_only=raw_flagged,
-            query=raw_query,
-        )
-    except UiActionError as exc:
-        return ui_action_error_result("essay_ui_draft_state", "load", exc)
-    except ValueError:
-        return invalid_essay_id_result("essay_ui_draft_state", "load")
+    def _load() -> types.CallToolResult:
+        try:
+            state = load_draft_state(
+                essay_id=raw_essay_id,
+                section_id=raw_section_id,
+                flagged_only=raw_flagged,
+                query=raw_query,
+            )
+        except UiActionError as exc:
+            return ui_action_error_result("essay_ui_draft_state", "load", exc)
+        except ValueError:
+            return invalid_essay_id_result("essay_ui_draft_state", "load")
+        return _draft_state_result("essay_ui_draft_state", "load", state)
 
-    return _draft_state_result("essay_ui_draft_state", "load", state)
+    return run_with_camp_cite_autofetch(
+        "essay_ui_draft_state",
+        "load",
+        _load,
+        essay_id=raw_essay_id,
+    )
 
 
 def _resolve_expected_sha(args: Mapping[str, Any]) -> tuple[str | None, str | None]:
@@ -156,18 +167,26 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
             next_step="Refresh the Draft tab and try saving again.",
         )
 
-    try:
-        state = edit_draft_sentence(
-            essay_id=essay_id,
-            section_id=section_id,
-            sentence_id=sentence_id,
-            expected_ir_sha256=expected_sha,
-            text=text,
-        )
-    except UiActionError as exc:
-        return ui_action_error_result("essay_ui_draft_edit_sentence", "edit_sentence", exc)
+    def _edit() -> types.CallToolResult:
+        preflight_camp_cite_cli_for_essay_id(essay_id)
+        try:
+            state = edit_draft_sentence(
+                essay_id=essay_id,
+                section_id=section_id,
+                sentence_id=sentence_id,
+                expected_ir_sha256=expected_sha,
+                text=text,
+            )
+        except UiActionError as exc:
+            return ui_action_error_result("essay_ui_draft_edit_sentence", "edit_sentence", exc)
+        return _draft_state_result("essay_ui_draft_edit_sentence", "edit_sentence", state)
 
-    return _draft_state_result("essay_ui_draft_edit_sentence", "edit_sentence", state)
+    return run_with_camp_cite_autofetch(
+        "essay_ui_draft_edit_sentence",
+        "edit_sentence",
+        _edit,
+        essay_id=essay_id,
+    )
 
 
 def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResult:
@@ -204,19 +223,27 @@ def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResul
             next_step="Enter the updated section prose and try saving again.",
         )
 
-    try:
-        state = save_draft_section_free_edit(
-            essay_id=essay_id,
-            section_id=section_id,
-            expected_ir_sha256=expected_ir_sha256.strip().lower(),
-            markdown=markdown,
+    def _save() -> types.CallToolResult:
+        preflight_camp_cite_cli_for_essay_id(essay_id)
+        try:
+            state = save_draft_section_free_edit(
+                essay_id=essay_id,
+                section_id=section_id,
+                expected_ir_sha256=expected_ir_sha256.strip().lower(),
+                markdown=markdown,
+            )
+        except UiActionError as exc:
+            return ui_action_error_result("essay_ui_draft_save_section", "save_section", exc)
+        return _draft_state_result(
+            "essay_ui_draft_save_section",
+            "save_section",
+            state,
+            extra_data={"gate_warnings": list(state.gate_warnings)},
         )
-    except UiActionError as exc:
-        return ui_action_error_result("essay_ui_draft_save_section", "save_section", exc)
 
-    return _draft_state_result(
+    return run_with_camp_cite_autofetch(
         "essay_ui_draft_save_section",
         "save_section",
-        state,
-        extra_data={"gate_warnings": list(state.gate_warnings)},
+        _save,
+        essay_id=essay_id,
     )

@@ -33,10 +33,16 @@ from essay_writer.engine.roll_forward import (
     resolve_roll_forward_parent,
 )
 from essay_writer.mcp.archive_guard import (
+    default_compile_error_message,
     find_archived_version,
     format_roll_forward_outcome_summary,
     is_sqlite_error,
     version_archived_refusal_parts,
+)
+from essay_writer.mcp.camp_cite_errors import (
+    DEFAULT_UNAVAILABLE_NEXT_STEP,
+    extract_lean_kernel_error,
+    format_lean_kernel_student_error,
 )
 from essay_writer.mcp.confirm_mw import stage_roll_forward_action
 from essay_writer.mcp.elicitation import build_confirmation_prompt, supports_elicitation
@@ -171,26 +177,16 @@ def default_next_step_for_code(error_code: str | None) -> str:
         "review-stale-draft": (
             "Inspect the latest saved draft again, then record the review outcome."
         ),
+        "camp-cite-cli-unavailable": DEFAULT_UNAVAILABLE_NEXT_STEP,
     }
     return mapping.get(error_code or "", DEFAULT_ERROR_NEXT_STEP)
 
 
-def default_compile_error_message(code: str) -> str:
-    """Return a plain-English fallback message for compile error codes."""
-    defaults = {
-        "missing-manuscript": "No saved draft exists yet.",
-        "unreviewed-manuscript": "This draft has changed or has not passed independent review yet.",
-        "student-approval-required": (
-            "Independent review passed, but you have not approved this draft for final Word export yet."
-        ),
-        "gate-blockers": "Some required citation, source, or assignment checks still need fixing.",
-        "word-render-failed": "The final Word files could not be generated right now.",
-    }
-    return defaults.get(code, "Could not finish compiling the Word files right now.")
-
-
 def format_student_error(exc: BaseException) -> tuple[str, str, str]:
     """Map internal exceptions to calm plain-English messages, stable codes, and next steps."""
+    lean_exc = extract_lean_kernel_error(exc)
+    if lean_exc is not None:
+        return format_lean_kernel_student_error(lean_exc)
     if isinstance(exc, (RubricNumericScoreError, RollForwardStageError, WorkflowGateError)):
         if isinstance(exc, RubricNumericScoreError):
             diagnostics_incident.note(
