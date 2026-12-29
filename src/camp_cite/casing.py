@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
+import camp_cite._title_casing_rules as _title_rules
 from camp_cite.model import FieldProvenance, TitleCasing
-from camp_cite.proper_nouns import geographic_phrase_word_indices, is_geographic_proper_noun
 
 _WORD_CHUNK = re.compile(r"(\s+)")
 _HYPHEN_SPLIT = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
@@ -233,7 +233,7 @@ def _single_letter_range_word_indices(chunks: list[str]) -> set[int]:
 
 def _dash_letter_range_sub_indices(subparts: list[str]) -> set[int]:
     """Identify hyphen/dash-split subpart indices of single-letter ranges like ``A-Z`` or ``A–Z``."""
-    protected: set[int] = set()
+    protected = _title_rules.letter_hyphen_sub_indices(subparts, _split_affixes)
     for si in range(len(subparts) - 2):
         if subparts[si + 1] not in _RANGE_DASHES:
             continue
@@ -392,9 +392,9 @@ def _transform_segment_sentence(
     lead, core, trail = _split_affixes(seg)
     if not core:
         return seg
-    if (not all_caps_input and is_geographic_proper_noun(core)) or _is_protected_segment(
+    if _title_rules.is_protected_token(
         core, prev_core=prev_core, all_caps_input=all_caps_input
-    ):
+    ) or _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
         return f"{lead}{core}{trail}"
     if capitalize:
         if preserve_internal_caps:
@@ -469,11 +469,11 @@ def to_sentence_case(
     chunks = _WORD_CHUNK.split(title)
     range_protected = _single_letter_range_word_indices(chunks)
     phrase_protected = (
-        range_protected
+        range_protected | _title_rules.phrase_indices(chunks, _split_affixes, all_caps=True)
         if all_caps
         else (
             _protected_phrase_word_indices(chunks)
-            | geographic_phrase_word_indices(chunks, _split_affixes)
+            | _title_rules.phrase_indices(chunks, _split_affixes)
             | range_protected
         )
     )
