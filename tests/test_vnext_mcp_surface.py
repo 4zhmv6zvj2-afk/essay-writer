@@ -2713,7 +2713,6 @@ def test_mcp_tool_door_twelve_documented_options(
     folder = sequence_dir("URB7012", 1)
     _plant_mcp_pdfs(folder)
 
-    # 1. essay_project.localPaths (delete)
     bad_local = tmp_path / "outside.docx"
     bad_local.write_bytes(b"not-allowed")
     res_del_bad = dispatch_writer_tool(
@@ -2729,7 +2728,27 @@ def test_mcp_tool_door_twelve_documented_options(
     assert res_del_bad.structured_content is not None
     assert res_del_bad.structured_content["error_code"] == "delete-preview-failed"
 
-    # 2. essay_intake.brief_text (read_brief)
+    from essay_writer.mcp.confirm_mw import load_module_delete_action
+
+    valid_local = folder / "URB7012-final.docx"
+    valid_local.write_bytes(b"local-docx")
+    res_del_ok = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB7012",
+            "where": "local",
+            "localPaths": [str(valid_local)],
+        },
+    )
+    assert res_del_ok.is_error is False
+    assert res_del_ok.structured_content is not None
+    del_tx_id = res_del_ok.structured_content["data"]["tx_id"]
+    pending_del = load_module_delete_action(del_tx_id)
+    assert pending_del is not None
+    assert pending_del.payload["localPaths"] == (str(valid_local),)
+    assert str(valid_local.resolve()) in pending_del.payload["local_files"]
+
     res_brief = dispatch_writer_tool(
         "essay_intake",
         {
@@ -2743,7 +2762,6 @@ def test_mcp_tool_door_twelve_documented_options(
     detection = res_brief.structured_content["data"]["referencing_style_detection"]
     assert detection["recommended_style"] == "apa7"
 
-    # 3. essay_intake.tolerance + 5. essay_intake.layout_justified default True when omitted
     res_contract_default = dispatch_writer_tool(
         "essay_intake",
         {
@@ -2762,7 +2780,6 @@ def test_mcp_tool_door_twelve_documented_options(
     assert saved_default["word_band"]["max_words"] == 2400
     assert saved_default["cover_spec"]["layout_justified"] is True
 
-    # 5b. essay_intake.layout_justified explicit False
     res_contract_left = dispatch_writer_tool(
         "essay_intake",
         {
@@ -2781,7 +2798,6 @@ def test_mcp_tool_door_twelve_documented_options(
         is False
     )
 
-    # 4. essay_intake.cover_spec (save_contract)
     res_contract_cover = dispatch_writer_tool(
         "essay_intake",
         {
@@ -2803,7 +2819,6 @@ def test_mcp_tool_door_twelve_documented_options(
     assert cover_saved["field_values"] == {"Module Code": "URB7012"}
     assert cover_saved["layout_justified"] is False
 
-    # 6. essay_research.question + 7. essay_research.backfill_abstracts (search)
     search_calls: list[dict[str, Any]] = []
 
     def _fake_dig(**kwargs: Any) -> dict[str, Any]:
@@ -2836,7 +2851,6 @@ def test_mcp_tool_door_twelve_documented_options(
     assert res_search_nobackfill.is_error is False
     assert search_calls[-1]["backfill_abstracts"] is False
 
-    # 8. essay_research.source_id (open_source)
     res_ev = dispatch_writer_tool(
         "essay_research",
         {
@@ -2854,7 +2868,6 @@ def test_mcp_tool_door_twelve_documented_options(
     assert res_open.structured_content is not None
     assert "smith-2023.pdf" in res_open.structured_content["data"]["locator"]
 
-    # 9. essay_draft.note (discard_action / confirm_action)
     res_graph = dispatch_writer_tool(
         "essay_research",
         {
@@ -2891,7 +2904,6 @@ def test_mcp_tool_door_twelve_documented_options(
         res_discard.structured_content["data"]["student_note"] == "I will add my own notes first."
     )
 
-    # 10. essay_system.acknowledge_skipped_searches + 11. essay_system.consensus_plan (setup)
     setup_calls: list[dict[str, Any]] = []
 
     def _fake_setup(**kwargs: Any) -> dict[str, Any]:
@@ -2911,7 +2923,6 @@ def test_mcp_tool_door_twelve_documented_options(
     assert setup_calls[-1]["acknowledge_skipped_searches"] is True
     assert setup_calls[-1]["consensus_plan"] == "pro"
 
-    # 12. essay_system.reason (backups create)
     res_backup = dispatch_writer_tool(
         "essay_system",
         {
@@ -3048,7 +3059,6 @@ def test_approve_draft_optimistic_ir_sha256_check(
     assert res_wrong.structured_content["error_code"] == "unreviewed-manuscript"
     _assert_plain_english(res_wrong)
 
-    # Staged preview still binds manuscript.ir_sha256 in sequence.db
     res_staged = dispatch_writer_tool(
         "essay_compile",
         {
@@ -3065,7 +3075,14 @@ def test_approve_draft_optimistic_ir_sha256_check(
     assert pending is not None
     assert pending.payload["ir_sha256"] == sha_v1
 
-    # Omitted ir_sha256 remains backward-compatible
+    res_none = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "ir_sha256": None},
+    )
+    assert res_none.is_error is False
+    assert res_none.structured_content is not None
+    assert res_none.structured_content["data"]["ir_sha256"] == sha_v1
+
     res_omitted = dispatch_writer_tool(
         "essay_compile", {"action": "approve_draft", "essay_id": seq_id}
     )
@@ -3073,7 +3090,6 @@ def test_approve_draft_optimistic_ir_sha256_check(
     assert res_omitted.structured_content is not None
     assert res_omitted.structured_content["data"]["ir_sha256"] == sha_v1
 
-    # Commit a newer reviewed draft v2 and verify stale sha_v1 is refused
     assert (
         dispatch_writer_tool(
             "essay_draft",
@@ -3139,7 +3155,6 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
         is False
     )
 
-    # Dropped on essay_intake: top-level field_values, brief_sha256, rubric_sha256
     res_intake = dispatch_writer_tool(
         "essay_intake",
         {
@@ -3160,7 +3175,6 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert contract["brief_sha256"] != "b" * 64
     assert contract["rubric_sha256"] is None
 
-    # Declared cover_field_values and nested contract hashes still work
     res_declared = dispatch_writer_tool(
         "essay_intake",
         {
@@ -3211,7 +3225,6 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert nested_contract["rubric_sha256"] == "e" * 64
     assert nested_contract["cover_spec"]["field_values"] == {"Module Code": "URB7014"}
 
-    # Dropped on essay_intake voice_profile_clear: caller-supplied previewFingerprint
     vp_calls: list[dict[str, Any]] = []
 
     def _fake_voice_profile(**kwargs: Any) -> dict[str, Any]:
@@ -3239,7 +3252,6 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert vp_calls[0]["previewFingerprint"] is None
     assert vp_calls[1]["previewFingerprint"] == "server-fp-1"
 
-    # Dropped on essay_system setup: install_grokbuild
     setup_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(
         server_vnext,
@@ -3250,7 +3262,6 @@ def test_dropped_eight_mcp_tool_door_keys_are_ignored(
     assert res_setup.is_error is False
     assert "install_grokbuild" not in setup_calls[-1]
 
-    # Dropped on essay_research summarize & critical_review: sources, claims, reviews
     summary_calls: list[dict[str, Any]] = []
     full_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(

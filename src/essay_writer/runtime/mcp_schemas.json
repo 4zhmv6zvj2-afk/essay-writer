@@ -285,7 +285,7 @@
           },
           "layout_justified": {
             "type": "boolean",
-            "description": "Optional Word body alignment toggle for save_contract; defaults to true (justified) matching CoverSpec. Set false for left-aligned text."
+            "description": "Optional Word body alignment toggle for save_contract. Defaults to true (justified alignment); set false for left-aligned text."
           },
           "anonymous_marking": {
             "type": "boolean"
