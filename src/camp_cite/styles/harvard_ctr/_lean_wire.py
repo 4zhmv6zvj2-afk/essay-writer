@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 
 from camp_cite.coerce import contributors_from_raw, parse_partial_date
 from camp_cite.model import (
     CheckIssue,
     CitationCluster,
     CitationItem,
+    Locator,
     SecondaryRef,
     SourceCard,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._field_common import EN_DASH
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
 from camp_cite.styles.harvard_ctr._author_text import given_initials
 from camp_cite.styles.harvard_ctr._lean_fields import (
@@ -25,7 +28,8 @@ from camp_cite.styles.harvard_ctr._lean_fields import (
     LeanWireBoundsError,
     encode_contributor_for_lean,
     encode_date_status_for_lean,
-    encode_locator_for_lean,
+    encode_page_span,
+    encode_page_string_for_lean,
     is_bce_date,
     normalize_url_for_lean,
     validate_wire_bounds,
@@ -70,6 +74,81 @@ class EncodedWireDocument:
     probe_cluster_map: Mapping[str, tuple[str, str]]
     secondary_counter: int
     record_id_map: Mapping[str, str] = field(default_factory=dict)
+
+
+_ACT_SCENE_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d+)\.(\d+):\s*+(\d+(?:[-\u2013]\d+)?)$"
+)
+_STATUTE_PREFIXED_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)",
+    re.IGNORECASE,
+)
+_VERBATIM_LOCATOR_LABELS: Final[dict[str, tuple[str, str]]] = {
+    "chapter": ("ch.", "chs."),
+    "section": ("s.", "ss."),
+    "figure": ("fig.", "figs."),
+    "table": ("table", "tables"),
+    "line": ("line", "lines"),
+    "statute_section": ("s.", "ss."),
+}
+
+
+def _encode_paragraph_locator(val: str, end: str) -> dict[str, Any]:
+    if val.isascii() and val.isdigit() and (not end or (end.isascii() and end.isdigit())):
+        out: dict[str, Any] = {"kind": "para", "start": int(val)}
+        if end:
+            out["finish"] = int(end)
+        return out
+    body = f"{val}{EN_DASH}{end}" if end else val
+    lbl = "paras." if (end or "," in val) else "para."
+    return {"kind": "statute", "pinpoint": f"{lbl} {body}"}
+
+
+def _encode_other_locator(val: str, raw: str) -> dict[str, Any]:
+    target = raw or val
+    asl = _ACT_SCENE_LINE_RE.fullmatch(target)
+    if asl is not None:
+        return {
+            "kind": "actSceneLine",
+            "act": asl.group(1),
+            "scene": asl.group(2),
+            "line": asl.group(3),
+        }
+    return {"kind": "statute", "pinpoint": target}
+
+
+def _encode_verbatim_locator(kind: str, val: str, end: str, raw: str) -> dict[str, Any]:
+    if kind == "statute_section":
+        if raw and _STATUTE_PREFIXED_RE.match(raw):
+            return {"kind": "statute", "pinpoint": raw}
+        if _STATUTE_PREFIXED_RE.match(val):
+            return {"kind": "statute", "pinpoint": f"{val}{EN_DASH}{end}" if end else val}
+    single_lbl, plural_lbl = _VERBATIM_LOCATOR_LABELS.get(kind, ("", ""))
+    body = f"{val}{EN_DASH}{end}" if end else val
+    lbl = plural_lbl if (end or "," in val) else single_lbl
+    return {"kind": "statute", "pinpoint": f"{lbl} {body}".strip() if lbl else body}
+
+
+def encode_locator_for_lean(locator: Locator | None) -> dict[str, Any] | None:
+    """Encode a Core ``Locator`` (all 11 kinds) into a Lean wire ``Locator`` dict."""
+    if locator is None:
+        return None
+    val = clean_field_text(locator.value)
+    end = clean_field_text(locator.end_value or "")
+    raw = clean_field_text(locator.raw)
+    if not val and not raw:
+        return None
+    if locator.kind == "page":
+        return encode_page_span(val, end) if end else encode_page_string_for_lean(val)
+    if locator.kind == "page_range":
+        return encode_page_span(val, end) if end else encode_page_string_for_lean(val or raw)
+    if locator.kind == "paragraph":
+        return _encode_paragraph_locator(val, end)
+    if locator.kind == "timestamp":
+        return {"kind": "timestamp", "value": f"{val}{EN_DASH}{end}" if end else val}
+    if locator.kind == "other":
+        return _encode_other_locator(val, raw)
+    return _encode_verbatim_locator(locator.kind, val, end, raw)
 
 
 def _build_secondary_primary_record(

@@ -1371,3 +1371,76 @@ def test_strict_lint_precision_and_recall_paired_cases(tmp_path: Path) -> None:
     apa_codes = {i.code for i in check(p_apa, style_id="apa7").issues}
     assert "intext-etal-italic-apa" in apa_codes
     assert "ref-missing-italics" in apa_codes
+
+
+def test_check_and_base_plugin_sanitize_diagnostics() -> None:
+    from typing import Any
+
+    from camp_cite.registry import get_style
+    from camp_cite.styles.base import BaseStylePlugin
+
+    class _DummyBasePlugin(BaseStylePlugin):
+        @property
+        def metadata(self) -> Any:
+            return get_style("harvard_ctr").metadata
+
+    social = SourceCard(
+        source_id="soc\x9b\u034f\u200b1",
+        source_type=SourceType.SOCIAL_MEDIA,
+        authors=(Contributor("Author", "A."),),
+        published_date=PartialDate(year=2024),
+        title="Post",
+    )
+    report = check(
+        TextDraftInput(
+            body="Claim (Orphan\x9b\u034f\U000e0100, 2024).",
+            references="Ghost\x9b\u034f\u200b, A. (2023) 'Title'. Press.",
+        ),
+        style_id="harvard_ctr",
+        sources=(social,),
+    )
+    social_issue = next(i for i in report.issues if i.code == "social-media-ephemeral-no-url")
+    orphan_issue = next(i for i in report.issues if i.code == "orphan-citation")
+    uncited_issue = next(i for i in report.issues if i.code == "uncited-reference")
+    assert social_issue.source_id == "soc1"
+    for text in (
+        social_issue.message,
+        social_issue.source_id,
+        orphan_issue.message,
+        uncited_issue.message,
+    ):
+        for bad in ("\x9b", "\u034f", "\u200b", "\U000e0100"):
+            assert bad not in text
+
+    dummy = _DummyBasePlugin()
+    dirty_card = SourceCard(
+        source_id="id\x9b\u034f1",
+        source_type=SourceType.BOOK,
+        retracted=True,
+        retraction_doi="10.5555/ret\x9b\u034f",
+        original_date=PartialDate(raw="1901\x9b\u034f"),
+    )
+    _, checklist = dummy.check_missing_fields(dirty_card)
+    assert any("10.5555/ret" in note for note in checklist)
+    for note in checklist:
+        for bad in ("\x9b", "\u034f"):
+            assert bad not in note
+    msg = dummy.format_ambiguous_et_al_message(
+        "(Smith\x9b\u034f et al., 2024)",
+        location="Body\x9b 1",
+        target_style=get_style("apa7").metadata,
+    )
+    conv_issues, conv_notes = dummy.check_conversion_warnings(
+        dirty_card,
+        source_style=get_style("harvard_ctr").metadata,
+        has_elided_authors=True,
+    )
+    for text in (
+        msg,
+        *conv_notes,
+        *(i.message for i in conv_issues),
+        *(i.source_id for i in conv_issues),
+        *(i.location for i in conv_issues),
+    ):
+        for bad in ("\x9b", "\u034f"):
+            assert bad not in text

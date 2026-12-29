@@ -1006,3 +1006,77 @@ def test_harvard_au_dirty_source_id_sanitized_in_warnings_errors_and_anchors(
         )
     with pytest.raises(ValueError, match=r"^missing1 is not in the list\.$"):
         plugin.plan_subset(plan, ("missing\u202e1\x00\n",))
+
+
+def test_harvard_au_retraction_doi_orphan_id_and_diagnostics_sanitized() -> None:
+    from camp_cite.model import CheckIssue
+    from camp_cite.styles.harvard_au._lean_decode import (
+        decode_harvard_au_lean_plan,
+        harvard_au_lean_diagnostics_to_missing_fields,
+    )
+    from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
+
+    dirty = SourceCard(
+        "s\x9b1\u034f",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Smith", given="A."),),
+        published_date=PartialDate(year=2024),
+        title="Study",
+        container_title="Review",
+        volume="1",
+        pages="1-5",
+        retracted=True,
+        retraction_doi="10.5555/ret\x9b\u034f\U000e0100\u200b",
+    )
+    diags: list[CheckIssue] = []
+    encode_harvard_au_record_for_lean(dirty, diags)
+    retracted_diag = next(d for d in diags if d.code == "RETRACTED_WORK")
+    _, notes = harvard_au_lean_diagnostics_to_missing_fields(dirty, ())
+    for text in (retracted_diag.message, *notes):
+        assert "10.5555/ret" in text
+        for bad in ("\x9b", "\u034f", "\U000e0100", "\u200b"):
+            assert bad not in text
+
+    plugin = HarvardAuPlugin()
+    report = plugin.check(
+        (dirty,),
+        (CitationCluster("occ\x9b1", "parenthetical", (CitationItem("ghost\x9b\u034f\u200b1"),)),),
+    )
+    orphan = next(i for i in report.issues if i.code == "orphan-citation")
+    assert orphan.source_id == "ghost1"
+    assert "ghost1" in orphan.message
+    for bad in ("\x9b", "\u034f", "\u200b"):
+        assert bad not in orphan.source_id
+        assert bad not in orphan.message
+        assert bad not in orphan.location
+
+    enc = EncodedWireDocument(
+        document={"clusters": []},
+        diagnostics=(),
+        cited_ids=(),
+        cluster_ids=(),
+        probe_cluster_map={},
+        secondary_counter=0,
+        record_id_map={"s1": "s1"},
+    )
+    plan = decode_harvard_au_lean_plan(
+        {
+            "verdict": "needs_input",
+            "renderedClusters": [],
+            "bibliography": [],
+            "diagnostics": [
+                {
+                    "code": "AU\x9b_CODE\u200b",
+                    "severity": "warning",
+                    "message": "Au\u034f msg\U000e0100",
+                    "recordId": "s\x9b1",
+                }
+            ],
+        },
+        enc,
+        {"s1": dirty},
+    )
+    diag = plan.extra["lean_diagnostics"][0]
+    assert diag.code == "AU_CODE"
+    assert diag.message == "Au msg"
+    assert diag.source_id == "s1"

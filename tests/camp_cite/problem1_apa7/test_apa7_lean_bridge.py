@@ -184,8 +184,31 @@ def test_doi_and_url_canonicalization_and_malformed_warnings() -> None:
     assert normalize_apa_doi_for_lean("http://doi.org:80/10.1038/x") == "https://doi.org/10.1038/x"
     assert normalize_apa_doi_for_lean("not-a-doi") is None
     assert normalize_apa_doi_for_lean("https://example.org/not-a-doi") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/a<b>c") is None
+    assert normalize_apa_doi_for_lean("10.1000/a<b>c") is None
+    assert normalize_apa_doi_for_lean('10.1000/a"b') is None
+    assert normalize_apa_doi_for_lean("10.1000/a{b}") is None
+    assert normalize_apa_doi_for_lean("10.1000/a\\b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/not-a-doi") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.12/bad") is None
+    assert normalize_apa_doi_for_lean("doi:10.1000/foo?bar=1") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\nb") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\u202eb") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\x1b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo\x9b") is None
+    assert normalize_apa_doi_for_lean("https://doi.org/10.1000/foo..") is None
     assert normalize_apa_url_for_lean("https://example.org/path.") == "https://example.org/path"
     assert normalize_apa_url_for_lean("https://user:pass@example.org") is None
+    assert normalize_apa_url_for_lean("https://-bad.example.org/path") is None
+    assert normalize_apa_url_for_lean("https://example.org:99999/path") is None
+    assert normalize_apa_url_for_lean("https://example.org/q?a=1<2>3") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\nb") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\u202eb") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\x1b") is None
+    assert normalize_apa_url_for_lean("https://example.org/a\x9b") is None
+    assert normalize_apa_url_for_lean("https://example.org/..") is None
+    assert normalize_apa_url_for_lean("https://example.org/.") is None
     assert normalize_apa_url_for_lean("not-a-url") is None
 
     diags = []
@@ -1069,3 +1092,64 @@ def test_apa_ondemand_anchor_deduplicates_dirty_source_id(
         cl["id"] for cl in requests_seen[1]["clusters"] if str(cl["id"]).startswith("__anchor_")
     ]
     assert anchor_ids == []
+
+
+def test_apa_retraction_doi_and_lean_diagnostics_sanitized() -> None:
+    from camp_cite.model import CheckIssue
+    from camp_cite.styles.apa7._lean_decode import (
+        apa_lean_diagnostics_to_missing_fields,
+        decode_apa_lean_plan,
+    )
+    from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
+
+    dirty = SourceCard(
+        "s\x9b1\u034f",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor(family="Smith", given="A."),),
+        published_date=PartialDate(year=2024),
+        title="Study",
+        container_title="Review",
+        volume="1",
+        pages="1-5",
+        retracted=True,
+        retraction_doi="10.5555/ret\x9b\u034f\U000e0100\u200b",
+    )
+    diags: list[CheckIssue] = []
+    encode_apa_record_for_lean(dirty, diags)
+    retracted_diag = next(d for d in diags if d.code == "RETRACTED_WORK")
+    _, notes = apa_lean_diagnostics_to_missing_fields(dirty, ())
+    for text in (retracted_diag.message, *notes):
+        assert "10.5555/ret" in text
+        for bad in ("\x9b", "\u034f", "\U000e0100", "\u200b"):
+            assert bad not in text
+
+    enc = EncodedWireDocument(
+        document={"clusters": []},
+        diagnostics=(),
+        cited_ids=(),
+        cluster_ids=(),
+        probe_cluster_map={},
+        secondary_counter=0,
+        record_id_map={"s1": "s1"},
+    )
+    plan = decode_apa_lean_plan(
+        {
+            "verdict": "needs_input",
+            "renderedClusters": [],
+            "bibliography": [],
+            "diagnostics": [
+                {
+                    "code": "APA\x9b_CODE\u200b",
+                    "severity": "warning",
+                    "message": "Apa\u034f msg\U000e0100",
+                    "recordId": "s\x9b1",
+                }
+            ],
+        },
+        enc,
+        {"s1": dirty},
+    )
+    diag = plan.extra["lean_diagnostics"][0]
+    assert diag.code == "APA_CODE"
+    assert diag.message == "Apa msg"
+    assert diag.source_id == "s1"

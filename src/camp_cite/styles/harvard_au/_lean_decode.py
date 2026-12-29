@@ -393,7 +393,8 @@ def harvard_au_lean_diagnostics_to_missing_fields(
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:
-        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        retraction_doi = clean_field_text(card.retraction_doi or "")
+        notice = f" (notice DOI: {retraction_doi})" if retraction_doi else ""
         notes.append(
             f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
         )

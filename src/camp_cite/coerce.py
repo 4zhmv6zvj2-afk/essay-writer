@@ -15,10 +15,17 @@ from dataclasses import replace
 from typing import Any, Final
 
 from camp_cite._coerce_ctr import (
+    apply_card_id_output_fields,
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
     split_author_string_parts,
     strip_author_editor_role,
+)
+from camp_cite._coerce_ctr import (
+    collapse_trailing_redundant_dots as _collapse_trailing_redundant_dots,
+)
+from camp_cite._coerce_ctr import (
+    normalize_container_title as normalize_container_title,
 )
 from camp_cite.model import (
     Contributor,
@@ -35,10 +42,18 @@ from camp_cite.names import (
     split_natural_person_parts,
 )
 
-_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]"
+FORBIDDEN_CONTROL_RANGE: Final[str] = (
+    r"\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e-\u200f"
+    r"\u2028-\u202e\u2060-\u206f\ud800-\udfff\ufeff\ufff9-\ufffb\ufffe\uffff"
+    r"\U000e0000-\U000e0fff"
 )
-_WHITESPACE_RUN_RE: Final[re.Pattern[str]] = re.compile(r"[\t\r\n ]++")
+_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
+    rf"[\x00-\x08\x0b\x0c\x0e-\x1f{FORBIDDEN_CONTROL_RANGE}]"
+)
+_WHITESPACE_RUN_RE: Final[re.Pattern[str]] = re.compile(r"[\t\r\n \xa0]++")
+_INITIAL_DOT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![^\s.\-])([^\W\d_])\.(?=[\s.\-]|[^\W\d_]|$)"
+)
 MAX_FREE_TEXT_LEN: Final[int] = 1000
 MAX_DESCRIPTOR_COUNT: Final[int] = 8
 MAX_DESCRIPTOR_LEN: Final[int] = 120
@@ -272,6 +287,13 @@ def clean_scalar(value: object) -> str:
     return ""
 
 
+def _normalize_given_for_dedupe(given: str) -> str:
+    folded = _collapse_trailing_redundant_dots(given).casefold()
+    return (
+        " ".join(_INITIAL_DOT_RE.sub(r"\1 ", folded).split()).replace(" -", "-") if folded else ""
+    )
+
+
 def strip_control_and_bidi(value: str) -> str:
     """Strip ASCII control and Unicode bidi characters while preserving spacing."""
     if not value:
@@ -321,7 +343,8 @@ def _decode_safe_html_entities(value: str) -> str:
         if ent.startswith("&#"):
             body = ent[3:-1] if ent[2] in "xX" else ent[2:-1]
             base = 16 if ent[2] in "xX" else 10
-            if int(body, base) == 0:
+            code = int(body, base)
+            if code == 0 or (0x80 <= code <= 0x9F):
                 return ""
         decoded = html.unescape(ent)
         if decoded in {"<", ">"}:
@@ -708,11 +731,21 @@ def contributor_from_string(text: str, *, is_org: bool, role: str) -> Contributo
     if "," in cleaned:
         family, rest = (p.strip() for p in cleaned.split(",", 1))
         given, suffix = split_given_suffix(rest)
-        return Contributor(family=family, given=given, suffix=suffix, role=role)
+        return Contributor(
+            family=family,
+            given=_collapse_trailing_redundant_dots(given),
+            suffix=suffix,
+            role=role,
+        )
     split = split_natural_person_parts(cleaned)
     if split is not None:
         family, given, suffix = split
-        return Contributor(family=family, given=given, suffix=suffix, role=role)
+        return Contributor(
+            family=family,
+            given=_collapse_trailing_redundant_dots(given),
+            suffix=suffix,
+            role=role,
+        )
     return Contributor(
         family=cleaned,
         literal=cleaned,
@@ -805,7 +838,7 @@ def contributor_from_mapping(
     return (
         Contributor(
             family=family or (literal if is_mononym else ""),
-            given=given,
+            given=_collapse_trailing_redundant_dots(given),
             non_dropping_particle=non_dropping,
             dropping_particle=dropping,
             suffix=suffix,
@@ -873,11 +906,62 @@ def contributors_from_raw(
     return tuple(contributors), has_et_al
 
 
+_CARD_STR_OUTPUT_FIELDS: Final[tuple[tuple[str, str], ...]] = (
+    ("language", "language"),
+    ("original_title", "original_title"),
+    ("short_title", "short_title"),
+    ("container_title", "container"),
+    ("container_title_short", "container_title_short"),
+    ("container_title_short_scheme", "container_title_short_scheme"),
+    ("collection_title", "collection_title"),
+    ("volume_title", "volume_title"),
+    ("volume", "volume"),
+    ("issue", "issue"),
+    ("supplement", "supplement"),
+    ("pages", "pages"),
+    ("article_number", "article_number"),
+    ("edition", "edition"),
+    ("publisher", "publisher"),
+    ("publisher_place", "place"),
+    ("institution", "institution"),
+    ("genre", "genre"),
+    ("report_number", "number"),
+    ("version", "version"),
+    ("archive", "archive"),
+    ("archive_id", "archive_id"),
+    ("conference_name", "conference_name"),
+    ("conference_location", "conference_location"),
+)
+_CARD_ID_OUTPUT_FIELDS: Final[tuple[str, ...]] = (
+    "doi",
+    "url",
+    "isbn",
+    "issn",
+    "pmid",
+    "pmcid",
+    "arxiv_id",
+)
+
+
+def _write_role_group(
+    out: dict[str, Any],
+    card: SourceCard,
+    legacy_key: str,
+    single_key: str,
+    plural_key: str,
+    contributors: tuple[Contributor, ...],
+) -> None:
+    legacy = card.extra.get(legacy_key)
+    if legacy is not None:
+        if legacy:
+            out[single_key] = legacy
+    elif contributors and (dicts := [e for c in contributors if (e := contributor_to_dict(c))]):
+        out[plural_key] = dicts
+
+
 def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     """Project a ``SourceCard`` into a Harvard-compatible, lossless mapping dict."""
     out: dict[str, Any] = {"source_id": card.source_id}
-    if card.language.strip():
-        out["language"] = card.language.strip()
 
     legacy_author = card.extra.get("legacy_author")
     if legacy_author is not None:
@@ -896,27 +980,8 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     if card.extra.get("legacy_organisation") == "true":
         out["organisation"] = True
 
-    legacy_editor = card.extra.get("legacy_editor")
-    if legacy_editor is not None:
-        if legacy_editor:
-            out["editor"] = legacy_editor
-    elif card.editors:
-        editor_dicts = [
-            entry for contrib in card.editors if (entry := contributor_to_dict(contrib))
-        ]
-        if editor_dicts:
-            out["editors"] = editor_dicts
-
-    legacy_translator = card.extra.get("legacy_translator")
-    if legacy_translator is not None:
-        if legacy_translator:
-            out["translator"] = legacy_translator
-    elif card.translators:
-        translator_dicts = [
-            entry for contrib in card.translators if (entry := contributor_to_dict(contrib))
-        ]
-        if translator_dicts:
-            out["translators"] = translator_dicts
+    _write_role_group(out, card, "legacy_editor", "editor", "editors", card.editors)
+    _write_role_group(out, card, "legacy_translator", "translator", "translators", card.translators)
 
     if card.other_contributors:
         other_dicts = [
@@ -967,76 +1032,21 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
             out["title"] = title
         if subtitle:
             out["subtitle"] = subtitle
-    if card.original_title.strip():
-        out["original_title"] = card.original_title.strip()
-    if card.short_title.strip():
-        out["short_title"] = card.short_title.strip()
-    if card.container_title.strip():
-        out["container"] = card.container_title.strip()
-    if card.container_title_short.strip():
-        out["container_title_short"] = card.container_title_short.strip()
-    if card.container_title_short_scheme.strip():
-        out["container_title_short_scheme"] = card.container_title_short_scheme.strip()
-    if card.collection_title.strip():
-        out["collection_title"] = card.collection_title.strip()
-    if card.volume_title.strip():
-        out["volume_title"] = card.volume_title.strip()
+    for attr, key in _CARD_STR_OUTPUT_FIELDS:
+        if val := getattr(card, attr).strip():
+            out[key] = val
     if card.title_casing != "raw":
         out["title_casing"] = card.title_casing
 
-    if card.volume.strip():
-        out["volume"] = card.volume.strip()
-    if card.issue.strip():
-        out["issue"] = card.issue.strip()
-    if card.supplement.strip():
-        out["supplement"] = card.supplement.strip()
-    if card.pages.strip():
-        out["pages"] = card.pages.strip()
-    if card.article_number.strip():
-        out["article_number"] = card.article_number.strip()
-    if card.edition.strip():
-        out["edition"] = card.edition.strip()
-    if card.publisher.strip():
-        out["publisher"] = card.publisher.strip()
-    if card.publisher_place.strip():
-        out["place"] = card.publisher_place.strip()
-    if card.institution.strip():
-        out["institution"] = card.institution.strip()
-    if card.genre.strip():
-        out["genre"] = card.genre.strip()
-    if card.report_number.strip():
-        out["number"] = card.report_number.strip()
-    if card.version.strip():
-        out["version"] = card.version.strip()
-    if card.archive.strip():
-        out["archive"] = card.archive.strip()
-    if card.archive_id.strip():
-        out["archive_id"] = card.archive_id.strip()
-    if card.conference_name.strip():
-        out["conference_name"] = card.conference_name.strip()
-    if card.conference_location.strip():
-        out["conference_location"] = card.conference_location.strip()
-
     apply_extended_and_ctr_fields(card, out)
 
-    if card.doi.strip():
-        out["doi"] = card.doi.strip()
-    if card.url.strip():
-        out["url"] = card.url.strip()
-    if card.isbn.strip():
-        out["isbn"] = card.isbn.strip()
-    if card.issn.strip():
-        out["issn"] = card.issn.strip()
-    if card.pmid.strip():
-        out["pmid"] = card.pmid.strip()
-    if card.pmcid.strip():
-        out["pmcid"] = card.pmcid.strip()
-    if card.arxiv_id.strip():
-        out["arxiv_id"] = card.arxiv_id.strip()
+    apply_card_id_output_fields(card, out, _CARD_ID_OUTPUT_FIELDS, strip_control_and_bidi)
     if card.retracted:
         out["retracted"] = True
-    if card.retraction_doi:
-        out["retraction_doi"] = card.retraction_doi
+    if card.retraction_doi and (
+        cleaned_ret := sanitize_text_field(card.retraction_doi, max_len=240)
+    ):
+        out["retraction_doi"] = cleaned_ret
 
     if card.field_provenance:
         out["field_provenance"] = {str(k): str(v) for k, v in card.field_provenance.items()}
@@ -1069,10 +1079,8 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     if raw_type:
         out["raw_source_type"] = raw_type
         out["type"] = raw_type
-    else:
-        mapped_type = CARD_TYPE_TO_CSL.get(stype, "")
-        if mapped_type:
-            out["type"] = mapped_type
+    elif mapped_type := CARD_TYPE_TO_CSL.get(stype, ""):
+        out["type"] = mapped_type
     return out
 
 
@@ -1100,7 +1108,8 @@ def _apply_org_abbreviation(
     return (updated,)
 
 
-def _dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contributor, ...]:
+def dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contributor, ...]:
+    """Deduplicate contributors across case and initial-punctuation variants, preserving order."""
     if len(contributors) <= 1:
         return contributors
     seen: set[tuple[object, ...]] = set()
@@ -1111,7 +1120,7 @@ def _dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contrib
             c.is_mononym,
             c.static_ordering,
             c.family.strip().casefold(),
-            c.given.strip().casefold(),
+            _normalize_given_for_dedupe(c.given),
             c.non_dropping_particle.strip().casefold(),
             c.dropping_particle.strip().casefold(),
             c.suffix.strip().casefold(),
@@ -1121,7 +1130,15 @@ def _dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contrib
         if key not in seen:
             seen.add(key)
             out.append(c)
-    return tuple(out)
+    return contributors if len(out) == len(contributors) else tuple(out)
+
+
+def _coerce_role_group(
+    raw_list: object, raw_str: object, *, is_org: bool, role: str
+) -> tuple[tuple[Contributor, ...], bool, bool]:
+    parsed, has_et_al = contributors_from_raw(raw_list, raw_str, is_org=is_org, role=role)
+    deduped = dedupe_contributors(parsed)
+    return deduped, has_et_al, len(deduped) < len(parsed)
 
 
 def mapping_to_source_card(
@@ -1141,43 +1158,23 @@ def mapping_to_source_card(
     is_org = source.get("organisation") is True or source.get("organization") is True
     raw_authors = source.get("authors")
     has_structured_authors = isinstance(raw_authors, (list, tuple)) and bool(raw_authors)
-    raw_parsed_authors, has_et_al = contributors_from_raw(
-        raw_authors,
-        source.get("author"),
-        is_org=is_org,
-        role="author",
+    authors, has_et_al, authors_deduped = _coerce_role_group(
+        raw_authors, source.get("author"), is_org=is_org, role="author"
     )
-    authors = _dedupe_contributors(raw_parsed_authors)
-    authors_deduped = len(authors) < len(raw_parsed_authors)
     org_abbr = clean_scalar(source.get("organisation_abbreviation")) or clean_scalar(
         source.get("organization_abbreviation")
     )
     if org_abbr:
         authors = _apply_org_abbreviation(authors, org_abbr)
-
-    raw_parsed_editors, _ = contributors_from_raw(
-        source.get("editors"),
-        source.get("editor"),
-        is_org=False,
-        role="editor",
+    editors, _, editors_deduped = _coerce_role_group(
+        source.get("editors"), source.get("editor"), is_org=False, role="editor"
     )
-    editors = _dedupe_contributors(raw_parsed_editors)
-    editors_deduped = len(editors) < len(raw_parsed_editors)
-    raw_parsed_translators, _ = contributors_from_raw(
-        source.get("translators"),
-        source.get("translator"),
-        is_org=False,
-        role="translator",
+    translators, _, translators_deduped = _coerce_role_group(
+        source.get("translators"), source.get("translator"), is_org=False, role="translator"
     )
-    translators = _dedupe_contributors(raw_parsed_translators)
-    translators_deduped = len(translators) < len(raw_parsed_translators)
-    other_contributors, _ = contributors_from_raw(
-        source.get("other_contributors"),
-        None,
-        is_org=False,
-        role="contributor",
+    other_contributors, _, _ = _coerce_role_group(
+        source.get("other_contributors"), None, is_org=False, role="contributor"
     )
-    other_contributors = _dedupe_contributors(other_contributors)
 
     raw_source_type_explicit = clean_scalar(source.get("raw_source_type"))
     raw_type_field = clean_scalar(source.get("type"))
@@ -1241,8 +1238,8 @@ def mapping_to_source_card(
     conference_date = coerce_partial_date(source.get("conference_date"))
 
     container = ""
-    for alias in ("container", "container_title", "journal"):
-        val = sanitize_text_field(clean_scalar(source.get(alias)))
+    for alias in ("container", "container_title", "journal", "book_title"):
+        val = normalize_container_title(sanitize_text_field(clean_scalar(source.get(alias))))
         if val:
             container = val
             break
@@ -1297,22 +1294,18 @@ def mapping_to_source_card(
         )
     if is_org and not has_structured_authors:
         extra["legacy_organisation"] = "true"
-    if (
-        not editors_deduped
-        and not isinstance(source.get("editors"), (list, tuple))
-        and isinstance(source.get("editor"), str)
+    for plural, single, deduped in (
+        ("editors", "editor", editors_deduped),
+        ("translators", "translator", translators_deduped),
     ):
-        extra["legacy_editor"] = sanitize_text_field(
-            clean_scalar(source.get("editor")), max_len=MAX_FREE_TEXT_LEN
-        )
-    if (
-        not translators_deduped
-        and not isinstance(source.get("translators"), (list, tuple))
-        and isinstance(source.get("translator"), str)
-    ):
-        extra["legacy_translator"] = sanitize_text_field(
-            clean_scalar(source.get("translator")), max_len=MAX_FREE_TEXT_LEN
-        )
+        if (
+            not deduped
+            and not isinstance(source.get(plural), (list, tuple))
+            and isinstance(source.get(single), str)
+        ):
+            extra[f"legacy_{single}"] = sanitize_text_field(
+                clean_scalar(source.get(single)), max_len=MAX_FREE_TEXT_LEN
+            )
     if "published_date_struct" not in source:
         raw_year_str = sanitize_text_field(
             clean_scalar(source.get("year")), max_len=MAX_DATE_FIELD_LEN
@@ -1391,8 +1384,8 @@ def mapping_to_source_card(
             sanitize_fn=sanitize_text_field,
             is_truthy_fn=_is_truthy_flag,
         ),
-        doi=sanitize_text_field(clean_scalar(source.get("doi")), max_len=240),
-        url=sanitize_text_field(clean_scalar(source.get("url")), max_len=500),
+        doi=clean_scalar(source.get("doi")).strip(" ")[:240],
+        url=clean_scalar(source.get("url")).strip(" ")[:500],
         isbn=sanitize_text_field(clean_scalar(source.get("isbn")), max_len=80),
         issn=sanitize_text_field(clean_scalar(source.get("issn")), max_len=80),
         pmid=sanitize_text_field(clean_scalar(source.get("pmid")), max_len=80),

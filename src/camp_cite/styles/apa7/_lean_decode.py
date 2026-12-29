@@ -82,10 +82,10 @@ def _merge_apa_diagnostics(
     for item in raw_diags:
         if not isinstance(item, Mapping):
             continue
-        code = str(item.get("code", "")).strip() or "LEAN_DIAGNOSTIC"
+        code = clean_field_text(str(item.get("code", ""))) or "LEAN_DIAGNOSTIC"
         raw_sev = str(item.get("severity", "warning")).strip().lower()
         sev: IssueSeverity = raw_sev if raw_sev in _VALID_SEVERITIES else "warning"  # type: ignore[assignment]
-        msg = str(item.get("message", "")).strip() or code
+        msg = clean_field_text(str(item.get("message", ""))) or code
         rec_id = item.get("recordId")
         sid = clean_field_text(rec_id) if isinstance(rec_id, str) else ""
         key = (code, sid, msg)
@@ -306,7 +306,8 @@ def apa_lean_diagnostics_to_missing_fields(
     stype = normalize_source_type(card.source_type)
 
     if card.retracted:
-        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        retraction_doi = clean_field_text(card.retraction_doi or "")
+        notice = f" (notice DOI: {retraction_doi})" if retraction_doi else ""
         notes.append(
             f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
         )

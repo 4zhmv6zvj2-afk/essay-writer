@@ -80,6 +80,41 @@ def test_strip_control_and_bidi_removes_unsafe_chars() -> None:
     assert guard._strip_control_and_bidi(dirty) == "ABCDEFGHIJK\t\n L"
 
 
+def test_strip_control_and_bidi_matches_forbidden_control_parity_and_docx_xml(
+    tmp_path: Path,
+) -> None:
+    from camp_cite.model import BibliographyLayout, ReferenceEntry, TextRun
+
+    forbidden = (
+        "\x00\x08\x0b\x0c\x1f\x7f\x85\x9b\u00ad\u034f\u061c\u180e"
+        "\u200b\u200e\u200f\u2028\u2029\u202a\u202e\u2060\u2066\u2069"
+        "\ud800\ufeff\ufff9\ufffa\ufffb\ufffe\uffff\U000e0000\U000e0100\U000e0fff"
+    )
+    preserved = "\t\n\r\u200c\u200d"
+    assert guard._strip_control_and_bidi(f"X{forbidden}{preserved}Y") == f"X{preserved}Y"
+
+    out_path = tmp_path / "sanitized.docx"
+    entry = ReferenceEntry(
+        source_id="S1",
+        text="Smith, A. (2024) Title\x9b[31m\u034f\U000e0100\x85\u200dSafe.",
+        runs=(TextRun("Smith, A. (2024) Title\x9b[31m\u034f\U000e0100\x85\u200dSafe."),),
+    )
+    docx_io.write_references_docx(
+        (entry,),
+        out_path,
+        layout=BibliographyLayout(),
+        style_display_name="Test\x9bStyle",
+        heading="References\u034f",
+        overwrite=True,
+    )
+    with zipfile.ZipFile(out_path, "r") as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    for bad in ("\x9b", "\u034f", "\U000e0100", "\x85"):
+        assert bad not in doc_xml
+    assert "\u200d" in doc_xml
+    assert "Title[31m\u200dSafe." in doc_xml
+
+
 def test_reject_symlink_chain_refuses_file_and_relative_tmp_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

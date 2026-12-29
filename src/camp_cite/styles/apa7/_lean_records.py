@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
+from camp_cite.coerce import (
+    normalize_container_title,
+    normalize_source_type,
+    strip_control_and_bidi,
+)
 from camp_cite.model import CheckIssue, FieldProvenance, SourceCard, SourceType
 from camp_cite.pages import clean_issue_value, page_value_kind
 from camp_cite.styles._field_common import (
@@ -125,7 +129,8 @@ def _build_descriptors(card: SourceCard, section: str) -> list[str]:
 def _append_non_wire_diagnostics(card: SourceCard, diagnostics: list[CheckIssue]) -> None:
     label = clean_field_text(card.source_id)
     if card.retracted:
-        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        retraction_doi = clean_field_text(card.retraction_doi or "")
+        notice = f" (notice DOI: {retraction_doi})" if retraction_doi else ""
         diagnostics.append(
             CheckIssue(
                 code="RETRACTED_WORK",
@@ -193,7 +198,12 @@ def _populate_optional_fields(record: dict[str, Any], card: SourceCard, section:
             genre = "Poster presentation"
     str_fields = (
         ("translatedTitle", clean_field_text(card.translated_title)),
-        ("containerTitle", clean_field_text(strip_control_and_bidi(card.container_title))),
+        (
+            "containerTitle",
+            normalize_container_title(
+                clean_field_text(strip_control_and_bidi(card.container_title))
+            ),
+        ),
         ("volumeTitle", clean_field_text(card.volume_title)),
         ("collectionTitle", _encode_collection_title(card)),
         ("edition", clean_field_text(card.edition)),
