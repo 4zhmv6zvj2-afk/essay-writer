@@ -902,7 +902,7 @@ def test_render_word_redacts_local_paths_preserving_urls_dois_and_words() -> Non
             "title": "How to dig and Confirm /Users/alice/Private/notes.pdf",
             "publisher": (
                 r"Press C:\Users\alice\notes.pdf /home/bob/doc.pdf "
-                r"/Volumes/Drive/x.pdf ~/p.pdf \\server\share\notes.pdf"
+                r"/Volumes/ResearchDrive/x.pdf ~/p.pdf \\example\share\notes.pdf"
             ),
             "source_type": "book",
             "doi": "10.1000/private/dig/Confirm/42",
@@ -951,9 +951,9 @@ def test_render_word_redacts_local_paths_preserving_urls_dois_and_words() -> Non
         "/Users/alice/Private/notes.pdf",
         r"C:\Users\alice\notes.pdf",
         "/home/bob/doc.pdf",
-        "/Volumes/Drive/x.pdf",
+        "/Volumes/ResearchDrive/x.pdf",
         "~/p.pdf",
-        r"\\server\share\notes.pdf",
+        r"\\example\share\notes.pdf",
     ):
         assert leaked not in joined_refs, f"Local path leaked: {leaked!r} in {joined_refs!r}"
     assert "dig" in joined_refs and "Confirm" in joined_refs
