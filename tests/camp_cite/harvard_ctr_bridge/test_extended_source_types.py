@@ -27,8 +27,7 @@ from camp_cite import (
     parse_locator,
     source_card_to_mapping,
 )
-from camp_cite.styles.apa7 import CORE_SUPPORTED_SOURCE_TYPES, RESERVED_SOURCE_TYPES
-from camp_cite.styles.apa7._format import format_locator_apa
+from camp_cite.styles.apa7 import CORE_SUPPORTED_SOURCE_TYPES, RESERVED_SOURCE_TYPES, Apa7Plugin
 from camp_cite.styles.harvard_ctr import runs_for_saved_line, style_reference_line
 from essay_writer.citations.camp_cite_adapter import evidence_record_to_source_card
 from essay_writer.domain.ir import (
@@ -832,7 +831,21 @@ def test_unified_statute_locators(raw: str, expected_apa: str) -> None:
     assert is_non_page_locator(raw) is True
     loc = parse_locator(raw)
     assert loc is not None and loc.kind == "statute_section"
-    assert format_locator_apa(loc) == expected_apa
+    apa = Apa7Plugin()
+    card = SourceCard(
+        source_id="stat1",
+        source_type=SourceType.LEGISLATION,
+        title="Equality Act 2010",
+        legal_citation="c. 15",
+        published_date=PartialDate(year=2010),
+    )
+    cluster = CitationCluster(
+        occurrence_id="c1",
+        form="parenthetical",
+        items=(CitationItem("stat1", locator=loc),),
+    )
+    plan = apa.plan_document((card,), (cluster,))
+    assert apa.render_cluster(cluster, plan).inline_text == f"(Equality Act 2010, {expected_apa})"
 
 
 # ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ from camp_cite.model import (
     TextRun,
     Verdict,
 )
-from camp_cite.styles.apa7._authors import format_initials
+from camp_cite.styles.apa7._author_text import format_initials
 from camp_cite.styles.harvard_ctr._lean_decode import (
     LeanOnDemandCache,
     cluster_signature,

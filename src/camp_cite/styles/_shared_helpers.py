@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Final, Protocol
 
 from camp_cite.coerce import normalize_source_type, sanitize_text_field
@@ -229,42 +229,6 @@ def append_case_law_court_year_paren(
 def is_legal_source(card: SourceCard) -> bool:
     """True when ``card`` is ``legislation`` or ``case_law``."""
     return normalize_source_type(card.source_type) in {SourceType.LEGISLATION, SourceType.CASE_LAW}
-
-
-def collect_bracket_labels(
-    descriptors: Sequence[str],
-    genre: object,
-    *,
-    default_label: str = "",
-    normalize_map: Mapping[str, str] | None = None,
-    clean_fn: Callable[[object], str] = clean_str,
-    descriptors_cleaned: bool = False,
-) -> list[str]:
-    """Return deduplicated, capitalized bracket labels from ``descriptors`` and ``genre``."""
-    labels: list[str] = []
-    seen: set[str] = set()
-    for desc in descriptors:
-        cleaned = (
-            desc
-            if descriptors_cleaned
-            else sanitize_text_field(clean_fn(desc), max_len=120).strip("[]").strip()
-        )
-        if normalize_map and cleaned:
-            cleaned = normalize_map.get(cleaned.casefold(), cleaned)
-        if cleaned and cleaned.casefold() not in seen:
-            seen.add(cleaned.casefold())
-            labels.append(cleaned)
-    genre_cleaned = sanitize_text_field(clean_fn(genre), max_len=120).strip("[]").strip()
-    if normalize_map and genre_cleaned:
-        genre_cleaned = normalize_map.get(genre_cleaned.casefold(), genre_cleaned)
-    if genre_cleaned and genre_cleaned.casefold() not in seen:
-        seen.add(genre_cleaned.casefold())
-        labels.append(genre_cleaned)
-    if not labels and default_label:
-        fallback = default_label.strip("[]").strip()
-        if fallback:
-            labels.append(fallback)
-    return [lbl[0].upper() + lbl[1:] if lbl[0].islower() else lbl for lbl in labels if lbl]
 
 
 def resolve_legislation_year(

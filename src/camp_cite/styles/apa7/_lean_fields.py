@@ -21,7 +21,7 @@ from camp_cite.styles._style_common import (
     display_doi,
     expand_numeric_page_range,
 )
-from camp_cite.styles.apa7._authors import clean_str, format_initials
+from camp_cite.styles.apa7._author_text import clean_str, format_initials
 from camp_cite.styles.harvard_ctr._lean_fields import is_bce_date
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
 
@@ -52,7 +52,7 @@ _APA_CUSTOM_LOCATOR_LABELS: Final[dict[str, tuple[str, str]]] = {
     "line": ("line", "lines"),
 }
 _STATUTE_PREFIXED_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)",
+    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)\s)\s*+(.+)$",
     re.IGNORECASE,
 )
 _DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
@@ -438,11 +438,15 @@ def _encode_apa_paragraph_locator(val: str, end: str) -> dict[str, Any]:
 
 
 def _encode_apa_statute_locator(val: str, end: str, raw: str) -> dict[str, Any]:
-    if raw and _STATUTE_PREFIXED_RE.match(raw):
-        return {"kind": "statute", "pinpoint": raw}
+    for source_text in (raw, val):
+        match = _STATUTE_PREFIXED_RE.match(source_text) if source_text else None
+        if match is not None:
+            prefix_lbl = match.group(1).strip()
+            body = normalize_page_ranges(match.group(2).strip(), dash=EN_DASH, expand=False)
+            if end and EN_DASH not in body:
+                body = f"{body}{EN_DASH}{end}"
+            return {"kind": "statute", "pinpoint": f"{prefix_lbl} {body}"}
     body = f"{val}{EN_DASH}{end}" if end else normalize_page_ranges(val, dash=EN_DASH, expand=False)
-    if _STATUTE_PREFIXED_RE.match(val):
-        return {"kind": "statute", "pinpoint": body}
     lbl = "\u00a7\u00a7" if _is_plural_locator(val, end) else "\u00a7"
     return {"kind": "statute", "pinpoint": f"{lbl} {body}"}
 

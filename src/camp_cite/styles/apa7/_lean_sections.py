@@ -8,13 +8,13 @@ from camp_cite.coerce import normalize_source_type
 from camp_cite.identifiers import canonical_url
 from camp_cite.model import SourceCard, SourceType
 from camp_cite.styles._style_common import display_doi
-from camp_cite.styles.apa7._common import (
+from camp_cite.styles.apa7._classify import (
     is_ai_chat_software,
+    is_av_episode,
     is_blog_post,
     is_general_ai_tool,
     is_manuscript,
 )
-from camp_cite.styles.apa7._extended import is_av_episode
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 
 __all__ = ["resolve_apa_section"]
