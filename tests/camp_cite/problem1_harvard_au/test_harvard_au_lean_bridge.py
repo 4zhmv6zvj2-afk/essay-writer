@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from typing import Any
 
@@ -45,16 +44,13 @@ from camp_cite.styles.harvard_ctr._lean_locator import (
 
 
 def _cli_supports_harvard_au() -> bool:
-    cli_path = os.environ.get("CAMP_CITE_CLI_PATH", "").strip()
-    if not cli_path:
-        return False
     try:
-        locate_camp_cite_cli()
+        cli_path = locate_camp_cite_cli()
     except LeanKernelUnavailableError:
         return False
     try:
         completed = subprocess.run(
-            [cli_path],
+            [str(cli_path)],
             input=(
                 b'{"schemaVersion":1,"style":"harvard_au","records":['
                 b'{"id":"p","section":"unsw_book","secondaryOnly":true}'
