@@ -194,7 +194,7 @@ def paragraph_style_name(
     return style_names[sid] if style_names is not None and sid in style_names else sid
 
 
-def extract_docx_text(path: Path) -> str:
+def extract_docx_text(path: Path | bytes | bytearray) -> str:
     """Read a Word document in body order, emitting each table row as a pipe-delimited line."""
     document = open_docx_safe(path)
     chunks: list[str] = []

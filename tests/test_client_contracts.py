@@ -699,6 +699,8 @@ def test_live_core_handlers_match_client_responses_contract(
         "essay_project:create",
         handle_project({"action": "create", "module": "MOD1010"}),
     )
+    assert created["data"]["module"] == "MOD1010"
+    assert created["data"]["module_source"] == "explicit"
     seq_id = str(created["essay_id"])
 
     _assert_matches("essay_project:list", handle_project({"action": "list"}))

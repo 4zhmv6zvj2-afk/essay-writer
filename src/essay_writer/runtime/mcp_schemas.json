@@ -35,7 +35,7 @@
           },
           "module": {
             "type": "string",
-            "description": "Module code (for example 'URB7010')."
+            "description": "Module code (for example 'URB7010'). Optional on create when file_path, source_path, or brief_text is provided."
           },
           "view": {
             "type": "string",
@@ -66,11 +66,15 @@
           },
           "file_path": {
             "type": "string",
-            "description": "Optional path to an edited Word (.docx) file to import when cloning into a new version."
+            "description": "Optional path to an assignment brief (on create when module is omitted) or an edited Word (.docx) file to import when cloning into a new version."
           },
           "source_path": {
             "type": "string",
-            "description": "Alias for file_path when cloning from an edited Word (.docx) file."
+            "description": "Alias for file_path on create or when cloning from an edited Word (.docx) file."
+          },
+          "brief_text": {
+            "type": "string",
+            "description": "Optional assignment brief text used on create to detect or mint a module code when module is omitted."
           },
           "reopen_archived_module": {
             "type": "boolean",

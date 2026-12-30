@@ -384,13 +384,15 @@ _JUSTIFY = re.compile(
 )
 
 
-def mint_module_id(title: str) -> str:
-    """A short id from the module title. It is not forced to end in HK."""
-    words = [
+def mintable_module_words(title: str) -> list[str]:
+    return [
         word for word in re.findall(r"[A-Za-z]+", title or "") if word.casefold() not in _MINT_STOP
     ]
-    if not words:
-        words = ["Module"]
+
+
+def mint_module_id(title: str) -> str:
+    """A short id from the module title. It is not forced to end in HK."""
+    words = mintable_module_words(title) or ["Module"]
     raw = "".join(word[:4] for word in words[:3]).upper()
     raw = re.sub(r"[^A-Z]", "", raw)
     if len(raw) < 4:
@@ -437,8 +439,7 @@ def module_title_from_brief(text: str) -> str:
     return title
 
 
-def module_id_from_brief(text: str) -> str | None:
-    """The code the brief prints, or a short id from the module title."""
+def printed_module_code_from_brief(text: str) -> str | None:
     if not isinstance(text, str) or not text.strip():
         return None
     plain = _plain_brief(text)
@@ -447,13 +448,16 @@ def module_id_from_brief(text: str) -> str | None:
         found = [code for code in _INLINE_MODULE_CODE.findall(plain) if _is_valid_module_code(code)]
     if found:
         return max(found, key=len)
-    header_code, _header_title = _header_code_and_title(plain)
-    if header_code:
-        return header_code
+    return _header_code_and_title(plain)[0]
+
+
+def module_id_from_brief(text: str) -> str | None:
+    """The code the brief prints, or a short id from the module title."""
+    printed = printed_module_code_from_brief(text)
+    if printed:
+        return printed
     title = module_title_from_brief(text)
-    if title:
-        return mint_module_id(title)
-    return None
+    return mint_module_id(title) if title else None
 
 
 def _registration_asked(labels: str, *, cover_ask: str = "") -> bool:
@@ -959,16 +963,14 @@ def assignment_on_cover(
     found = cover_stored_title(report.get("title"))
     if found:
         return found
-    raw_brief: object = brief
-    if not isinstance(raw_brief, str):
+    return brief_title_line(brief)
+
+
+def brief_title_line(brief: object) -> str:
+    if not isinstance(brief, str):
         return ""
-    match = _ASSIGNMENT_LINE.search(brief)
-    if match is not None:
-        return match.group(1).strip()
-    match = _BRIEF_TITLE_LINE.search(brief)
-    if match is None:
-        return ""
-    return match.group(1).strip()
+    match = _ASSIGNMENT_LINE.search(brief) or _BRIEF_TITLE_LINE.search(brief)
+    return match.group(1).strip() if match is not None else ""
 
 
 def cover_residue_line(line: str, cover_lines: list[str] | None = None) -> bool:

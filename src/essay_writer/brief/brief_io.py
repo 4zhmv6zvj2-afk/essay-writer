@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from essay_writer.citations.textutil import unmarked_labels
+from essay_writer.citations.textutil import decode_stored_text, unmarked_labels
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     essay_dir,
@@ -100,6 +100,12 @@ PLAIN_SECTION_STOP = re.compile(
 )
 PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 _MAX_BRIEF_TEXT_BYTES = 10 * 1024 * 1024
+_UTF_WIDE_BOMS: tuple[bytes, ...] = (
+    b"\xff\xfe\x00\x00",
+    b"\x00\x00\xfe\xff",
+    b"\xff\xfe",
+    b"\xfe\xff",
+)
 
 
 def clean_label_text(text: str) -> str:
@@ -129,6 +135,24 @@ def safe_folder_and_file(folder: Path, path: Path) -> bool:
     return folder_resolved.is_relative_to(ws_root) and path_resolved.is_relative_to(folder_resolved)
 
 
+def decode_brief_bytes(raw: bytes) -> str:
+    """Decode brief text bytes (UTF-8/16/32 BOM, UTF-8, cp1252, latin-1), skipping NUL binaries."""
+    if not raw:
+        return ""
+    has_wide_bom = raw.startswith(_UTF_WIDE_BOMS)
+    if not has_wide_bom and b"\x00" in raw:
+        return ""
+    try:
+        return decode_stored_text(raw)
+    except UnicodeDecodeError:
+        if has_wide_bom:
+            return ""
+    try:
+        return raw.decode("cp1252")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
 def _decode_brief_fallback(path: Path) -> str:
     if path.suffix.lower() not in {".md", ".txt"}:
         return ""
@@ -140,14 +164,7 @@ def _decode_brief_fallback(path: Path) -> str:
         raw = path.read_bytes()
     except OSError:
         return ""
-    if b"\x00" in raw:
-        return ""
-    for encoding in ("cp1252", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return ""
+    return decode_brief_bytes(raw)
 
 
 def module_brief_text(essay_id: str) -> str:

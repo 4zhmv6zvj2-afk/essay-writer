@@ -791,6 +791,9 @@
         "archive_path": {
           "type": "string"
         },
+        "brief_text": {
+          "type": "string"
+        },
         "essay_id": {
           "type": "string"
         },
