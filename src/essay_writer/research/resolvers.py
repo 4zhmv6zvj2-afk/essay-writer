@@ -10,29 +10,19 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from essay_writer.research import registry_parse, safe_url
-from essay_writer.research.doi_lookup import (
-    DOI_LOOKUP_TIMEOUT as DOI_LOOKUP_TIMEOUT,
-)
-from essay_writer.research.doi_lookup import (
-    FIXTURE_SAMPLE as FIXTURE_SAMPLE,
-)
-from essay_writer.research.doi_lookup import (
-    crossref_doi_lookup as crossref_doi_lookup,
-)
-from essay_writer.research.doi_lookup import (
-    doi_org_lookup as doi_org_lookup,
-)
-from essay_writer.research.doi_lookup import (
-    lookup_url_secrets as _lookup_url_secrets,
-)
+from essay_writer.research.doi_lookup import DOI_LOOKUP_TIMEOUT as DOI_LOOKUP_TIMEOUT
+from essay_writer.research.doi_lookup import FIXTURE_SAMPLE as FIXTURE_SAMPLE
+from essay_writer.research.doi_lookup import arxiv_lookup as arxiv_lookup
+from essay_writer.research.doi_lookup import crossref_doi_lookup as crossref_doi_lookup
+from essay_writer.research.doi_lookup import datacite_doi_lookup as datacite_doi_lookup
+from essay_writer.research.doi_lookup import doi_org_lookup as doi_org_lookup
+from essay_writer.research.doi_lookup import lookup_url_secrets as _lookup_url_secrets
+from essay_writer.research.doi_lookup import openlibrary_isbn_lookup as openlibrary_isbn_lookup
+from essay_writer.research.doi_lookup import pubmed_lookup as pubmed_lookup
 from essay_writer.research.oa_links import extract_unpaywall_oa_urls
 from essay_writer.research.openalex_parse import record_from_openalex_work, valid_lookup_url
-from essay_writer.research.registry_check import (
-    MAX_LOOKUP_BYTES as MAX_LOOKUP_BYTES,
-)
-from essay_writer.research.registry_check import (
-    USER_AGENT as USER_AGENT,
-)
+from essay_writer.research.registry_check import MAX_LOOKUP_BYTES as MAX_LOOKUP_BYTES
+from essay_writer.research.registry_check import USER_AGENT as USER_AGENT
 from essay_writer.research.registry_check import (
     check_two_registry_existence as check_two_registry_existence,
 )
@@ -399,7 +389,8 @@ def _lookup_chain(
     if doi_key := (doi_in_file or merged.get("doi")):
         looked_up = canonical_doi(doi_key) or doi_key.strip()
         if mode != "fixture" and canonical_doi(looked_up) != crossref_matched_doi:
-            _record_step("crossref", looked_up, crossref_doi_lookup(looked_up))
+            if _record_step("crossref", looked_up, crossref_doi_lookup(looked_up)) is None:
+                _record_step("datacite", looked_up, datacite_doi_lookup(looked_up))
         _record_step("doi.org", looked_up, doi_org_lookup(looked_up))
         if email := unpaywall_email():
             _record_step("unpaywall", looked_up, unpaywall_lookup(looked_up, email))

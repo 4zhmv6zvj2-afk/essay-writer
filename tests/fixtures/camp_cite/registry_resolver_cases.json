@@ -1,0 +1,374 @@
+{
+  "valid_cases": [
+    {
+      "id": "datacite_dataset",
+      "input": "10.5281/zenodo.1234567",
+      "dict_input": {
+        "doi": "10.5281/zenodo.1234567"
+      },
+      "kind": "doi",
+      "normalized_id": "10.5281/zenodo.1234567",
+      "expected_provenance": "datacite",
+      "expected_source_type": "dataset",
+      "expected_host": "api.datacite.org",
+      "expected_url": "https://api.datacite.org/dois/10.5281%2Fzenodo.1234567",
+      "expected_authors_substr": ["Smith"],
+      "expected_year": "2023",
+      "expected_title_substr": "maritime trade dataset",
+      "payload": {
+        "data": {
+          "id": "10.5281/zenodo.1234567",
+          "type": "dois",
+          "attributes": {
+            "doi": "10.5281/zenodo.1234567",
+            "creators": [
+              {
+                "name": "Smith, Jane",
+                "nameType": "Personal",
+                "givenName": "Jane",
+                "familyName": "Smith"
+              }
+            ],
+            "titles": [
+              {
+                "title": "Global Maritime Trade Dataset"
+              }
+            ],
+            "publisher": {
+              "name": "Zenodo"
+            },
+            "publicationYear": 2023,
+            "dates": [
+              {
+                "date": "2023-05-14",
+                "dateType": "Issued"
+              }
+            ],
+            "types": {
+              "resourceTypeGeneral": "Dataset",
+              "citeproc": "dataset"
+            },
+            "version": "1.2.0",
+            "url": "https://zenodo.org/records/1234567"
+          }
+        }
+      }
+    },
+    {
+      "id": "datacite_software",
+      "input": "https://doi.org/10.5281/zenodo.7654321",
+      "dict_input": {
+        "doi": "10.5281/zenodo.7654321"
+      },
+      "kind": "doi",
+      "normalized_id": "10.5281/zenodo.7654321",
+      "expected_provenance": "datacite",
+      "expected_source_type": "software",
+      "expected_host": "api.datacite.org",
+      "expected_url": "https://api.datacite.org/dois/10.5281%2Fzenodo.7654321",
+      "expected_authors_substr": ["Patel"],
+      "expected_year": "2024",
+      "expected_title_substr": "routeopt",
+      "payload": {
+        "data": {
+          "id": "10.5281/zenodo.7654321",
+          "type": "dois",
+          "attributes": {
+            "doi": "10.5281/zenodo.7654321",
+            "creators": [
+              {
+                "name": "Patel, Maya",
+                "nameType": "Personal",
+                "givenName": "Maya",
+                "familyName": "Patel"
+              }
+            ],
+            "titles": [
+              {
+                "title": "RouteOpt"
+              }
+            ],
+            "publisher": "Zenodo",
+            "publicationYear": 2024,
+            "types": {
+              "resourceTypeGeneral": "Software",
+              "citeproc": "software"
+            },
+            "version": "2.1.0",
+            "url": "https://zenodo.org/records/7654321"
+          }
+        }
+      }
+    },
+    {
+      "id": "datacite_report",
+      "input": "doi:10.5281/zenodo.9999999",
+      "dict_input": {
+        "doi": "10.5281/zenodo.9999999"
+      },
+      "kind": "doi",
+      "normalized_id": "10.5281/zenodo.9999999",
+      "expected_provenance": "datacite",
+      "expected_source_type": "report",
+      "expected_host": "api.datacite.org",
+      "expected_url": "https://api.datacite.org/dois/10.5281%2Fzenodo.9999999",
+      "expected_authors_substr": ["World Health Organization"],
+      "expected_year": "2023",
+      "expected_title_substr": "global health",
+      "payload": {
+        "data": {
+          "id": "10.5281/zenodo.9999999",
+          "type": "dois",
+          "attributes": {
+            "doi": "10.5281/zenodo.9999999",
+            "creators": [
+              {
+                "name": "World Health Organization",
+                "nameType": "Organizational"
+              }
+            ],
+            "titles": [
+              {
+                "title": "Global Health Systems Report"
+              }
+            ],
+            "publisher": "World Health Organization",
+            "publicationYear": 2023,
+            "types": {
+              "resourceTypeGeneral": "Report",
+              "citeproc": "report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "openlibrary_isbn_book",
+      "input": "ISBN 978-0-14-032872-1",
+      "dict_input": {
+        "isbn": "978-0-14-032872-1"
+      },
+      "kind": "isbn",
+      "normalized_id": "9780140328721",
+      "expected_provenance": "openlibrary",
+      "expected_source_type": "book",
+      "expected_host": "openlibrary.org",
+      "expected_url": "https://openlibrary.org/api/books?bibkeys=ISBN:9780140328721&format=json&jscmd=data",
+      "expected_authors_substr": ["Dahl"],
+      "expected_year": "1988",
+      "expected_title_substr": "fantastic mr. fox",
+      "payload": {
+        "ISBN:9780140328721": {
+          "title": "Fantastic Mr. Fox",
+          "authors": [
+            {
+              "url": "https://openlibrary.org/authors/OL34184A/Roald_Dahl",
+              "name": "Roald Dahl"
+            }
+          ],
+          "publishers": [
+            {
+              "name": "Puffin"
+            }
+          ],
+          "publish_places": [
+            {
+              "name": "London"
+            }
+          ],
+          "publish_date": "May 1988",
+          "identifiers": {
+            "isbn_13": ["9780140328721"],
+            "isbn_10": ["0140328726"]
+          }
+        }
+      }
+    },
+    {
+      "id": "arxiv_preprint",
+      "input": "arXiv:2301.12345",
+      "dict_input": {
+        "arxiv_id": "2301.12345"
+      },
+      "kind": "arxiv",
+      "normalized_id": "2301.12345",
+      "expected_provenance": "arxiv",
+      "expected_source_type": "preprint",
+      "expected_host": "export.arxiv.org",
+      "expected_url": "https://export.arxiv.org/api/query?id_list=2301.12345",
+      "expected_authors_substr": ["Lovelace", "Turing"],
+      "expected_year": "2023",
+      "expected_title_substr": "attention mechanisms revisited",
+      "xml_payload": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:arxiv=\"http://arxiv.org/schemas/atom\">\n  <title type=\"html\">ArXiv Query</title>\n  <id>http://arxiv.org/api/query</id>\n  <entry>\n    <id>http://arxiv.org/abs/2301.12345v2</id>\n    <updated>2023-02-10T18:00:00Z</updated>\n    <published>2023-01-28T12:34:56Z</published>\n    <title>Attention Mechanisms\n      Revisited</title>\n    <author><name>Ada Lovelace</name></author>\n    <author><name>Alan Turing</name></author>\n    <link href=\"http://arxiv.org/abs/2301.12345v2\" rel=\"alternate\" type=\"text/html\"/>\n  </entry>\n</feed>"
+    },
+    {
+      "id": "pubmed_journal_article",
+      "input": "PMID: 31452104",
+      "dict_input": {
+        "pmid": "31452104"
+      },
+      "kind": "pmid",
+      "normalized_id": "31452104",
+      "expected_provenance": "pubmed",
+      "expected_source_type": "journal_article",
+      "expected_host": "eutils.ncbi.nlm.nih.gov",
+      "expected_url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=31452104&retmode=json",
+      "expected_authors_substr": ["Smith", "Doe"],
+      "expected_year": "2019",
+      "expected_title_substr": "biomedical breakthroughs in genomics",
+      "payload": {
+        "header": {
+          "type": "esummary",
+          "version": "0.3"
+        },
+        "result": {
+          "uids": ["31452104"],
+          "31452104": {
+            "uid": "31452104",
+            "pubdate": "2019 Aug 27",
+            "epubdate": "2019 Aug 27",
+            "source": "Nature",
+            "fulljournalname": "Nature",
+            "authors": [
+              {
+                "name": "Smith JA",
+                "authtype": "Author"
+              },
+              {
+                "name": "Doe AB",
+                "authtype": "Author"
+              }
+            ],
+            "title": "<i>In vitro</i> biomedical breakthroughs in genomics.",
+            "volume": "573",
+            "issue": "7772",
+            "pages": "100-105",
+            "issn": "0028-0836",
+            "articleids": [
+              {
+                "idtype": "pubmed",
+                "value": "31452104"
+              },
+              {
+                "idtype": "doi",
+                "value": "10.1038/s41586-019-1234-5"
+              },
+              {
+                "idtype": "pmc",
+                "value": "PMC6789012"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "adversarial_cases": {
+    "datacite_wrong_doi": {
+      "query": "10.5281/zenodo.1234567",
+      "payload": {
+        "data": {
+          "id": "10.5281/zenodo.9999998",
+          "attributes": {
+            "doi": "10.5281/zenodo.9999998",
+            "titles": [{"title": "Wrong Dataset"}]
+          }
+        }
+      }
+    },
+    "datacite_mismatched_id_vs_attr": {
+      "query": "10.5281/zenodo.1234567",
+      "payload": {
+        "data": {
+          "id": "10.5281/zenodo.1234567",
+          "attributes": {
+            "doi": "10.5281/zenodo.0000000",
+            "titles": [{"title": "Conflicting DOI"}]
+          }
+        }
+      }
+    },
+    "openlibrary_wrong_key": {
+      "query": "9780140328721",
+      "payload": {
+        "ISBN:9780306406157": {
+          "title": "Different Book"
+        }
+      }
+    },
+    "openlibrary_empty_title": {
+      "query": "9780140328721",
+      "payload": {
+        "ISBN:9780140328721": {
+          "title": "   ",
+          "authors": [{"name": "Roald Dahl"}]
+        }
+      }
+    },
+    "arxiv_doctype_xxe": {
+      "query": "2301.12345",
+      "xml_payload": "<?xml version=\"1.0\"?>\n<!DOCTYPE feed [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.12345v1</id><title>&xxe;</title></entry></feed>"
+    },
+    "arxiv_entity_billion_laughs": {
+      "query": "2301.12345",
+      "xml_payload": "<?xml version=\"1.0\"?>\n<!entity lol \"lol\">\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.12345v1</id><title>Test</title></entry></feed>"
+    },
+    "arxiv_malformed_xml": {
+      "query": "2301.12345",
+      "xml_payload": "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.12345v1</id><title>Unclosed"
+    },
+    "arxiv_wrong_id": {
+      "query": "2301.12345",
+      "xml_payload": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.99999v1</id><title>Other Paper</title></entry></feed>"
+    },
+    "arxiv_wrong_version": {
+      "query": "2301.12345v1",
+      "xml_payload": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.12345v2</id><title>Wrong Version</title></entry></feed>"
+    },
+    "arxiv_multiple_entries": {
+      "query": "2301.12345",
+      "xml_payload": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>http://arxiv.org/abs/2301.12345v1</id><title>One</title></entry><entry><id>http://arxiv.org/abs/2301.12345v2</id><title>Two</title></entry></feed>"
+    },
+    "pubmed_wrong_uid": {
+      "query": "31452104",
+      "payload": {
+        "result": {
+          "31452104": {
+            "uid": "99999999",
+            "title": "Wrong UID Paper."
+          }
+        }
+      }
+    },
+    "pubmed_missing_key": {
+      "query": "31452104",
+      "payload": {
+        "result": {
+          "uids": []
+        }
+      }
+    },
+    "pubmed_error_entry": {
+      "query": "31452104",
+      "payload": {
+        "result": {
+          "31452104": {
+            "uid": "31452104",
+            "error": "cannot get document summary"
+          }
+        }
+      }
+    },
+    "pubmed_empty_title": {
+      "query": "31452104",
+      "payload": {
+        "result": {
+          "31452104": {
+            "uid": "31452104",
+            "title": "   "
+          }
+        }
+      }
+    }
+  }
+}

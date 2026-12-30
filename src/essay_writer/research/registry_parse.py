@@ -27,10 +27,14 @@ _RETRACTION_KINDS: Final[frozenset[str]] = frozenset({"retraction", "withdrawal"
 PINNED_LOOKUP_HOSTS: Final[frozenset[str]] = frozenset(
     {
         "api.crossref.org",
+        "api.datacite.org",
         "api.openalex.org",
         "doi.org",
         "api.unpaywall.org",
         "api.semanticscholar.org",
+        "openlibrary.org",
+        "export.arxiv.org",
+        "eutils.ncbi.nlm.nih.gov",
     }
 )
 PINNED_SEARCH_HOSTS: Final[frozenset[str]] = frozenset(
