@@ -240,7 +240,7 @@ def test_unsupported_section_returns_refused_payload_and_blocks_docx_write(
                 "year": "2024",
                 "title": "Unsupported Handbook Rule",
                 "publisher": "Northbridge Press",
-                "ctr_section": "G19.18",
+                "ctr_section": "G99.99",
             }
         ],
         style_id="harvard_ctr",
@@ -255,6 +255,6 @@ def test_unsupported_section_returns_refused_payload_and_blocks_docx_write(
     cit = res.citations[0]
     assert cit.source_id == "U1"
     assert cit.style_id == "harvard_ctr"
-    assert cit.section_rule_id == "G19.18"
+    assert cit.section_rule_id == "G99.99"
     assert cit.verdict == "refused"
     assert any(d.code == "UNSUPPORTED_SECTION" for d in cit.diagnostics)

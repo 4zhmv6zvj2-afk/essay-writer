@@ -889,7 +889,11 @@ def test_live_cli_end_to_end_books_chapters_journals_disambiguation_secondary_an
     )
     assert "in G. Evans (ed.), Marine Methods." in bib_by_id["CH1"].text
 
-    unsup = _book_card("U1", ctr_section="G19.18")
+    g19_18_card = _book_card("R1", ctr_section="G19.18")
+    g19_18_plan = plugin.plan_document((g19_18_card,), ())
+    assert g19_18_plan.extra["lean_verdict"] == "ready"
+
+    unsup = _book_card("U1", ctr_section="G99.99")
     refused_plan = plugin.plan_document((unsup,), ())
     assert refused_plan.extra["lean_verdict"] == "refused"
     assert any(d.code == "UNSUPPORTED_SECTION" for d in refused_plan.extra["lean_diagnostics"])
