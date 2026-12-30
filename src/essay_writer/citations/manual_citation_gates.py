@@ -1,4 +1,4 @@
-"""Gate 1 auditing, export notes, and reviewer summaries for double-locked manual citations."""
+"""Gate 1 auditing and reviewer summaries for double-locked manual citations."""
 
 from __future__ import annotations
 
@@ -208,7 +208,6 @@ def collect_surface_lists_for_record(
     *,
     is_legislation: bool,
     year_suffix: str,
-    fallback_nd: str,
     base_year_raw: str,
     base_year_norm: str,
     plugin: StylePlugin,
