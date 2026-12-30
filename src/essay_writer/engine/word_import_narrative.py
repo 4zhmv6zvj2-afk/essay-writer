@@ -394,11 +394,14 @@ def _relink_narrative_group_first_mentions(
     return out, len(filtered)
 
 
+_INLINE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"[\r\n]+")
+
+
 def relink_paragraph_citations(
     text: str,
     lookup: CitationLookup,
 ) -> tuple[str, int, list[str]]:
-    clean_text = strip_zero_width(text)
+    clean_text = _INLINE_BREAK_RE.sub(" ", strip_zero_width(text))
     step0, relinked_narr_sec, unrec_sec = _relink_narrative_secondary_citations(clean_text, lookup)
     step0b, relinked_group_first = _relink_narrative_group_first_mentions(step0, lookup)
     step1, relinked_paren, unrecognized = relink_parenthetical_citations(step0b, lookup)

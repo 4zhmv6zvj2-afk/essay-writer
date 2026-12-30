@@ -1031,10 +1031,11 @@ def test_auto_detect_apa_narrative_and_with_parenthetical_amp_and_prose_guards()
 def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     tmp_path: Path,
 ) -> None:
+    from camp_cite._docx_runs import flatten_third_party_fields_in_paragraph
     from camp_cite.docx_io import (
         DocxSpanReplacement,
         _apply_span_replacements_to_paragraph,
-        _flatten_third_party_fields_in_paragraph,
+        _is_third_party_field_instr,
     )
     from camp_cite.model import TextRun
     from camp_cite.styles._parse_common import (
@@ -1082,7 +1083,7 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     assert body_para.text.startswith(rep_str)
     assert cit not in body_para.text
 
-    # 4. O(N) _flatten_third_party_fields_in_paragraph on 5,000 unclosed begin runs
+    # 4. O(N) flatten_third_party_fields_in_paragraph on 5,000 unclosed begin runs
     doc_f = Document()
     fp = doc_f.add_paragraph()
     for _ in range(5000):
@@ -1092,7 +1093,7 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
         r.append(fc)
         fp._p.append(r)
     t3 = time.process_time()
-    _flatten_third_party_fields_in_paragraph(fp._p)
+    flatten_third_party_fields_in_paragraph(fp._p, is_third_party_instr=_is_third_party_field_instr)
     elapsed_flat = time.process_time() - t3
     assert elapsed_flat < 2.0, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
 

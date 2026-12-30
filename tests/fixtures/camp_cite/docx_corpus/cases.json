@@ -1,0 +1,1737 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "s_smith": {
+      "source_id": "s_smith",
+      "type": "journal_article",
+      "authors": [
+        {"family": "Smith", "given": "Alice"},
+        {"family": "Jones", "given": "Brian"}
+      ],
+      "year": "2023",
+      "title": "Urban congestion pricing and bus reliability",
+      "container": "Transport Policy",
+      "volume": "128",
+      "issue": "2",
+      "pages": "12-28",
+      "doi": "10.5555/corpus.smith2023"
+    },
+    "s_patel": {
+      "source_id": "s_patel",
+      "type": "book",
+      "authors": [
+        {"family": "Patel", "given": "Rohan"}
+      ],
+      "year": "2022",
+      "title": "Flood adaptation finance",
+      "publisher": "Academic Press",
+      "place": "London"
+    },
+    "s_brown3": {
+      "source_id": "s_brown3",
+      "type": "journal_article",
+      "authors": [
+        {"family": "Brown", "given": "Karen"},
+        {"family": "Lee", "given": "Ming"},
+        {"family": "Garcia", "given": "Sofia"}
+      ],
+      "year": "2021",
+      "title": "Bus lane expansion in mid-sized cities",
+      "container": "Transport Studies",
+      "volume": "18",
+      "issue": "4",
+      "pages": "40-55",
+      "doi": "10.5555/corpus.brown2021"
+    },
+    "s_taylor4": {
+      "source_id": "s_taylor4",
+      "type": "journal_article",
+      "authors": [
+        {"family": "Taylor", "given": "Rachel"},
+        {"family": "Khan", "given": "Tariq"},
+        {"family": "Evans", "given": "Thomas"},
+        {"family": "Wu", "given": "Lin"}
+      ],
+      "year": "2022",
+      "title": "Rail access and commuter equity",
+      "container": "Journal of Mobility",
+      "volume": "9",
+      "issue": "1",
+      "pages": "1-14",
+      "doi": "10.5555/corpus.taylor2022"
+    },
+    "s_who": {
+      "source_id": "s_who",
+      "type": "report",
+      "authors": [
+        {
+          "literal": "World Health Organization",
+          "is_organisation": true,
+          "organisation_abbreviation": "WHO"
+        }
+      ],
+      "year": "2023",
+      "title": "Global urban air quality benchmarks",
+      "publisher": "World Health Organization",
+      "place": "Geneva"
+    },
+    "s_adams_nd": {
+      "source_id": "s_adams_nd",
+      "type": "book",
+      "authors": [
+        {"family": "Adams", "given": "Claire"}
+      ],
+      "no_date": true,
+      "title": "Municipal drainage maintenance manual",
+      "publisher": "Civic Press",
+      "place": "Manchester"
+    },
+    "s_delgado_a": {
+      "source_id": "s_delgado_a",
+      "type": "journal_article",
+      "authors": [
+        {"family": "Delgado", "given": "Sofia"}
+      ],
+      "year": "2023",
+      "title": "Coastal barrier maintenance schedules",
+      "container": "Marine Policy Review",
+      "volume": "14",
+      "issue": "1",
+      "pages": "22-39",
+      "doi": "10.5555/corpus.delgado2023a"
+    },
+    "s_delgado_b": {
+      "source_id": "s_delgado_b",
+      "type": "journal_article",
+      "authors": [
+        {"family": "Delgado", "given": "Sofia"}
+      ],
+      "year": "2023",
+      "title": "Tidal gate resilience in port districts",
+      "container": "Marine Policy Review",
+      "volume": "14",
+      "issue": "3",
+      "pages": "88-104",
+      "doi": "10.5555/corpus.delgado2023b"
+    },
+    "s_oconnor": {
+      "source_id": "s_oconnor",
+      "type": "journal_article",
+      "authors": [
+        {"family": "O'Connor", "given": "Siobhan"}
+      ],
+      "year": "2021",
+      "title": "Suburban cycling networks and commuter safety",
+      "container": "Active Travel Quarterly",
+      "volume": "7",
+      "issue": "2",
+      "pages": "51-68",
+      "doi": "10.5555/corpus.oconnor2021"
+    },
+    "s_chen_hyphen": {
+      "source_id": "s_chen_hyphen",
+      "type": "book",
+      "authors": [
+        {"family": "Chen-Wei", "given": "Lin"}
+      ],
+      "year": "2024",
+      "title": "Metro timetable optimisation",
+      "publisher": "Pacific Press",
+      "place": "Sydney"
+    }
+  },
+  "cases": [
+    {
+      "id": "zotero_complex_single",
+      "category": "zotero_complex_fields",
+      "description": "Zotero ADDIN ZOTERO_ITEM CSL_CITATION complex field split across 3 instrText runs",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Congestion pricing improves bus reliability across central corridors "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "zotero_complex", "instr_chunks": 3}
+            },
+            {"type": "text", "text": ". Dedicated capital reserves sustain infrastructure maintenance "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "zotero_complex_split_result",
+      "category": "zotero_complex_fields",
+      "description": "Zotero complex field with both instrText and visible result split across multiple runs",
+      "source_ids": ["s_taylor4", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Equity evaluations demonstrate commuter time savings "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_taylor4"}],
+              "mutation": {"kind": "zotero_complex", "instr_chunks": 4, "split_result": true}
+            },
+            {"type": "text", "text": ". Financing frameworks remain decisive "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "zotero_complex_cluster",
+      "category": "zotero_complex_fields",
+      "description": "Zotero complex field wrapping a multi-citation cluster",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Combined transit and flood resilience programmes reinforce one another "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}, {"source_id": "s_patel"}],
+              "mutation": {"kind": "zotero_complex", "instr_chunks": 4, "split_result": true}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 1,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true,
+        "relink_citation_items": 2
+      }
+    },
+    {
+      "id": "zotero_complex_in_table",
+      "category": "zotero_complex_fields",
+      "description": "Zotero complex field inside a Word table cell alongside body citations",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Municipal planners compare funding pathways "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        },
+        {
+          "kind": "table",
+          "rows": [
+            [
+              [{"type": "text", "text": "Policy"}],
+              [{"type": "text", "text": "Evidence"}]
+            ],
+            [
+              [{"type": "text", "text": "Congestion charge"}],
+              [
+                {"type": "text", "text": "Reduces central delays "},
+                {
+                  "type": "cite",
+                  "form": "parenthetical",
+                  "items": [{"source_id": "s_smith"}],
+                  "mutation": {"kind": "zotero_complex", "instr_chunks": 3}
+                }
+              ]
+            ]
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "preserve_table": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "mendeley_csl_split",
+      "category": "mendeley_fields",
+      "description": "Mendeley ADDIN CSL_CITATION with MENDELEY marker split across 4 instrText runs",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Field data confirm steady corridor throughput "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "mendeley_csl", "instr_chunks": 4}
+            },
+            {"type": "text", "text": ". Long-term capital bonds support expansion "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Mendeley", "Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "mendeley_narrative_split",
+      "category": "mendeley_fields",
+      "description": "Mendeley ADDIN MENDELEY complex field on a narrative citation with page locator",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {
+              "type": "cite",
+              "form": "narrative",
+              "items": [{"source_id": "s_patel", "locator": "p. 14"}],
+              "mutation": {"kind": "mendeley_csl", "instr_chunks": 3, "mendeley_only": true}
+            },
+            {"type": "text", "text": " outlines municipal adaptation bonds, echoing pricing analyses "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Mendeley"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "mendeley_pure_csl_citation",
+      "category": "mendeley_fields",
+      "description": "Pure ADDIN CSL_CITATION JSON field without explicit ZOTERO or MENDELEY prefix",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Empirical evidence aligns across urban districts "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel", "locator": "p. 22"}],
+              "mutation": {"kind": "mendeley_csl", "instr_chunks": 3, "pure_csl": true}
+            },
+            {"type": "text", "text": " and pricing corridors "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "endnote_complex_split",
+      "category": "endnote_and_fldsimple_fields",
+      "description": "EndNote ADDIN EN.CITE XML complex field split across 4 instrText runs",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Road pricing studies document measurable delay reductions "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "endnote_complex", "instr_chunks": 4}
+            },
+            {"type": "text", "text": ". Capital resilience requires matched grants "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["EndNote"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "endnote_fld_simple",
+      "category": "endnote_and_fldsimple_fields",
+      "description": "Third-party EndNote field encoded as w:fldSimple wrapping visible citation runs",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Adaptation funding guidelines emphasize multi-year horizons "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel"}],
+              "mutation": {"kind": "fld_simple_third_party", "manager": "EndNote"}
+            },
+            {"type": "text", "text": " alongside congestion management "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["EndNote"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "zotero_fld_simple",
+      "category": "endnote_and_fldsimple_fields",
+      "description": "Third-party Zotero field encoded as w:fldSimple wrapping split visible runs",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Urban transit audits confirm passenger growth "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "fld_simple_third_party", "manager": "Zotero", "split_result": true}
+            },
+            {"type": "text", "text": " and fiscal resilience "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "endnote_cluster_locator",
+      "category": "endnote_and_fldsimple_fields",
+      "description": "EndNote ADDIN EN.CITE complex field with multi-citation cluster and page pinpoint",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Cross-city comparisons highlight clear benefits "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [
+                {"source_id": "s_smith", "locator": "p. 15"},
+                {"source_id": "s_patel"}
+              ],
+              "mutation": {"kind": "endnote_complex", "instr_chunks": 3, "split_result": true}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 1,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["EndNote"],
+        "relink_eligible": true,
+        "relink_citation_items": 2
+      }
+    },
+    {
+      "id": "word_native_complex_matching",
+      "category": "word_native_citation_fields",
+      "description": "Word native CITATION Tag2023 complex field with matching visible text",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Native Word citation fields preserve linked references "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "word_native_complex", "tag": "Smi2023"}
+            },
+            {"type": "text", "text": " and budget analyses "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "native_fields": 1,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "word_native_fld_simple_matching",
+      "category": "word_native_citation_fields",
+      "description": "Word native CITATION w:fldSimple field with matching visible text",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Simple native fields store the citation tag inline "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel"}],
+              "mutation": {"kind": "word_native_fld_simple", "tag": "Pat2022"}
+            },
+            {"type": "text", "text": " while corroborating pricing studies "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "native_fields": 1,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "word_native_complex_mismatched",
+      "category": "word_native_citation_fields",
+      "description": "Word native CITATION complex field with mismatched tag year vs visible text",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Edited visible text conflicts with the hidden field year "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "word_native_complex", "tag": "Smi2019"}
+            },
+            {"type": "text", "text": ". Other findings remain consistent "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "native_fields": 1,
+        "field_mismatch": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "word_native_fld_simple_error",
+      "category": "word_native_citation_fields",
+      "description": "Broken Word native CITATION w:fldSimple displaying Error! Reference source not found.",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "A broken Word field appears here "},
+            {
+              "type": "raw_field",
+              "mutation": {
+                "kind": "word_native_fld_simple",
+                "tag": "Broken2023",
+                "override_visible": "Error! Reference source not found."
+              }
+            },
+            {"type": "text", "text": " next to valid references "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "native_fields": 1,
+        "field_mismatch": true,
+        "relink_eligible": false
+      }
+    },
+    {
+      "id": "bookmark_mid_surname",
+      "category": "bookmarks_splitting_citations",
+      "description": "w:bookmarkStart and w:bookmarkEnd splitting author surname mid-citation",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Cross-reference bookmarks often split runs mid-surname "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "bookmark_split", "mode": "mid_surname"}
+            },
+            {"type": "text", "text": " and affect subsequent citations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "bookmark_around_year",
+      "category": "bookmarks_splitting_citations",
+      "description": "w:bookmarkStart and w:bookmarkEnd wrapping only the year inside a citation",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Bookmarks around the publication year occur after Word edits "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel", "locator": "p. 18"}],
+              "mutation": {"kind": "bookmark_split", "mode": "around_year"}
+            },
+            {"type": "text", "text": " alongside pricing evidence "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "bookmark_across_cluster",
+      "category": "bookmarks_splitting_citations",
+      "description": "w:bookmarkStart and w:bookmarkEnd crossing a multi-citation cluster",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Multiple policy instruments operate jointly "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}, {"source_id": "s_patel"}],
+              "mutation": {"kind": "bookmark_split", "mode": "across_cluster"}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 1,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true,
+        "relink_citation_items": 2
+      }
+    },
+    {
+      "id": "smarttag_wrapping_citation",
+      "category": "smarttags_and_hyperlinks",
+      "description": "Legacy w:smartTag wrapping an entire citation run",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Legacy Word files sometimes wrap citations in smart tags "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "smarttag_wrap"}
+            },
+            {"type": "text", "text": " next to regular citations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "ooxml_strict_input": false,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "smarttag_splitting_citation",
+      "category": "smarttags_and_hyperlinks",
+      "description": "Legacy w:smartTag wrapping only the author fragment while year remains in w:p",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "A smart tag around only the author surname splits parents "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "smarttag_split"}
+            },
+            {"type": "text", "text": " while other citations remain plain "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "ooxml_strict_input": false,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "hyperlink_wrapping_citation",
+      "category": "smarttags_and_hyperlinks",
+      "description": "Internal w:hyperlink anchor wrapping a citation and linked to a bookmarked reference",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Cross-linked manuscripts wrap citations in internal hyperlinks "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "hyperlink_wrap", "anchor": "ref_anchor_1"}
+            },
+            {"type": "text", "text": " alongside unlinked citations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {"kind": "bookmark_refs"},
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "hyperlink_splitting_citation_and_ref_urls",
+      "category": "smarttags_and_hyperlinks",
+      "description": "w:hyperlink splitting a citation run plus external w:hyperlink wrapping reference DOIs",
+      "source_ids": ["s_smith", "s_brown3"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Partial hyperlinks sometimes wrap only the year token "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "hyperlink_wrap", "anchor": "ref_anchor_1", "mode": "split"}
+            },
+            {"type": "text", "text": " while bus studies remain linked "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_brown3"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {"kind": "hyperlink_doi_url"},
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "nbsp_and_nnbsp_in_citations",
+      "category": "unicode_spaces_quotes_dashes",
+      "description": "Non-breaking space (U+00A0) and narrow no-break space (U+202F) inside citations and locators",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "French and Word-formatted drafts insert non-breaking spaces "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith", "locator": "p. 14"}],
+              "mutation": {"kind": "nbsp_nnbsp"}
+            },
+            {"type": "text", "text": " and narrow spaces in page pinpoints "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel", "locator": "pp. 12-18"}],
+              "mutation": {"kind": "nbsp_nnbsp"}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "curly_quotes_apostrophes_and_dashes",
+      "category": "unicode_spaces_quotes_dashes",
+      "description": "Curly apostrophes (O’Connor), en/em dashes in page ranges and prose, and curly quotes in references",
+      "source_ids": ["s_oconnor", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Cycling corridors—especially protected lanes—reduce injury rates "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_oconnor", "locator": "pp. 52-58"}],
+              "mutation": {"kind": "curly_typography"}
+            },
+            {"type": "text", "text": ". Pricing evidence confirms similar gains "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith", "locator": "pp. 14-19"}],
+              "mutation": {"kind": "curly_typography"}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {"kind": "nbsp_and_curly_quotes"},
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "direct_quote_curly_ignored",
+      "category": "unicode_spaces_quotes_dashes",
+      "description": "Direct quotation in curly double quotes containing a citation that must remain verbatim",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "As reviewers noted, "},
+            {
+              "type": "quoted_cite",
+              "quote_style": "curly",
+              "prefix": "quoted text keeps ",
+              "items": [{"source_id": "s_smith"}],
+              "suffix": " verbatim"
+            },
+            {"type": "text", "text": ", whereas active citations outside quotes convert "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "preserve_quoted_verbatim": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "nobreak_hyphen_element",
+      "category": "unicode_spaces_quotes_dashes",
+      "description": "OOXML w:noBreakHyphen elements inside hyphenated author surname and page range",
+      "source_ids": ["s_chen_hyphen", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Timetable optimisation reduces rail bunching "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_chen_hyphen", "locator": "pp. 14-18"}],
+              "mutation": {"kind": "nobreak_hyphen"}
+            },
+            {"type": "text", "text": ". Funding discipline reinforces delivery "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "soft_break_body_paragraph",
+      "category": "soft_line_breaks",
+      "description": "Shift+Enter w:br soft line breaks inside a body paragraph between and adjacent to citations",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "First line cites pricing outcomes "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."},
+            {"type": "soft_break"},
+            {"type": "text", "text": "Second line after soft break cites finance models "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "soft_break_multiline_refs",
+      "category": "soft_line_breaks",
+      "description": "All reference entries packed into a single w:p separated by w:br soft line breaks",
+      "source_ids": ["s_patel", "s_smith", "s_brown3"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Evidence spans pricing "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": ", finance "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": ", and bus lanes "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_brown3"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {"kind": "soft_break_multiline"},
+      "expected": {
+        "citations": 3,
+        "references": 3,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "soft_break_ref_with_appendix",
+      "category": "soft_line_breaks",
+      "description": "Soft line breaks separating references and an inline Appendix A tail in the same paragraph",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Empirical results align across regions "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and financing studies "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {
+        "kind": "soft_break_with_appendix",
+        "appendix_heading": "Appendix A: Coding Sheet",
+        "appendix_body": "Indicator 1: Peak headway variance measured in minutes."
+      },
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "preserve_appendix_text": "Indicator 1: Peak headway variance measured in minutes.",
+        "relink_eligible": false
+      }
+    },
+    {
+      "id": "split_runs_rsid_and_prooferr",
+      "category": "split_styled_runs",
+      "description": "Citation split across 5 runs with distinct w:rsidR attributes and w:proofErr spell markers",
+      "source_ids": ["s_oconnor", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Word spell-check splits surnames across multiple revision runs "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_oconnor"}],
+              "mutation": {"kind": "split_styled_runs", "chunks": 5, "proof_err": true}
+            },
+            {"type": "text", "text": " alongside congestion studies "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "split_styled_runs", "chunks": 4, "proof_err": true}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "split_runs_rpr_font_size_lang",
+      "category": "split_styled_runs",
+      "description": "Citation split across 4 runs with varying w:rPr (language, size, font) and italic et al.",
+      "source_ids": ["s_taylor4", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Copy-pasted drafts accumulate mixed language and font rPr tags "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_taylor4"}],
+              "mutation": {"kind": "split_styled_runs", "chunks": 4, "vary_rpr": true}
+            },
+            {"type": "text", "text": " and budget projections "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel"}],
+              "mutation": {"kind": "split_styled_runs", "chunks": 3, "vary_rpr": true}
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "split_runs_narrative_possessive",
+      "category": "split_styled_runs",
+      "description": "Narrative possessive citation split across 4 runs with proofErr around apostrophe",
+      "source_ids": ["s_patel", "s_smith"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {
+              "type": "cite",
+              "form": "narrative",
+              "items": [{"source_id": "s_patel"}],
+              "possessive": true,
+              "mutation": {"kind": "split_styled_runs", "chunks": 4, "proof_err": true}
+            },
+            {"type": "text", "text": " analysis of resilience bonds complements pricing evaluations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "split_runs_with_last_rendered_pb",
+      "category": "split_styled_runs",
+      "description": "Citation split across runs with w:lastRenderedPageBreak inside a run",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Word inserts lastRenderedPageBreak hints across page boundaries "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "split_styled_runs", "chunks": 3, "last_rendered_pb": true}
+            },
+            {"type": "text", "text": " without altering paragraph flow "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "table_and_body_mixed_cites",
+      "category": "tables_with_citations",
+      "description": "Multi-row Word table with parenthetical, narrative, and locator citations alongside body prose",
+      "source_ids": ["s_smith", "s_patel", "s_brown3"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Table 1 summarises policy evidence across metropolitan pilots "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        },
+        {
+          "kind": "table",
+          "rows": [
+            [
+              [{"type": "text", "text": "Intervention"}],
+              [{"type": "text", "text": "Primary Finding"}]
+            ],
+            [
+              [{"type": "text", "text": "Adaptation bonds"}],
+              [
+                {"type": "cite", "form": "narrative", "items": [{"source_id": "s_patel"}]},
+                {"type": "text", "text": " reports durable municipal uptake."}
+              ]
+            ],
+            [
+              [{"type": "text", "text": "Bus priority"}],
+              [
+                {"type": "text", "text": "Peak delays drop markedly "},
+                {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_brown3", "locator": "p. 44"}]},
+                {"type": "text", "text": "."}
+              ]
+            ]
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 3,
+        "references": 3,
+        "convert_eligible": true,
+        "preserve_table": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "table_split_runs_and_nbsp",
+      "category": "tables_with_citations",
+      "description": "Table cells with split styled runs, NBSP, and curly apostrophe citations",
+      "source_ids": ["s_oconnor", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Active travel indicators appear in the summary matrix "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        },
+        {
+          "kind": "table",
+          "rows": [
+            [
+              [{"type": "text", "text": "Mode"}],
+              [{"type": "text", "text": "Study"}]
+            ],
+            [
+              [{"type": "text", "text": "Cycling"}],
+              [
+                {"type": "text", "text": "Protected lanes lower collision risk "},
+                {
+                  "type": "cite",
+                  "form": "parenthetical",
+                  "items": [{"source_id": "s_oconnor", "locator": "p. 55"}],
+                  "mutation": {"kind": "split_styled_runs", "chunks": 4, "nbsp": true, "curly": true}
+                }
+              ]
+            ]
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "preserve_table": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "table_post_references_untouched",
+      "category": "tables_with_citations",
+      "description": "Body table with citations plus an Appendix table after References that must never be altered",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Core findings draw on congestion pricing reviews "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": "."}
+          ]
+        },
+        {
+          "kind": "table",
+          "rows": [
+            [
+              [{"type": "text", "text": "Metric"}],
+              [{"type": "text", "text": "Source"}]
+            ],
+            [
+              [{"type": "text", "text": "Capital reserve"}],
+              [
+                {"type": "text", "text": "Baseline estimate "},
+                {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]}
+              ]
+            ]
+          ]
+        }
+      ],
+      "appendix": {
+        "heading": "Appendix A: Raw Dataset Summary",
+        "heading_styled": false,
+        "paragraphs": ["Raw codebook preserved verbatim after References."],
+        "table_rows": [
+          ["Column", "Description"],
+          ["station_id", "Unique sensor identifier (unchanged)"]
+        ]
+      },
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "preserve_table": true,
+        "preserve_appendix_text": "Raw codebook preserved verbatim after References.",
+        "relink_eligible": false
+      }
+    },
+    {
+      "id": "mixed_styles_parenthetical_conflict",
+      "category": "mixed_citation_styles",
+      "description": "Primary style citations mixed with conflicting citations from another registered style",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "One sentence follows the primary style "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": ", while the next mixes another style "},
+            {"type": "other_style_cite", "alt_style_offset": 1, "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "other_style_cite", "alt_style_offset": 2, "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 3,
+        "references": 2,
+        "convert_eligible": false,
+        "expected_convert_refusal": "mixed-source-style",
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "mixed_styles_conjunction_and_undated",
+      "category": "mixed_citation_styles",
+      "description": "Mixed ampersand vs and conjunctions and mixed n.d. vs no date markers in one draft",
+      "source_ids": ["s_smith", "s_adams_nd"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Two-author and undated citations clash across styles "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_adams_nd"}]},
+            {"type": "text", "text": " versus "},
+            {"type": "other_style_cite", "alt_style_offset": 1, "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "other_style_cite", "alt_style_offset": 2, "form": "parenthetical", "items": [{"source_id": "s_adams_nd"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 4,
+        "references": 2,
+        "convert_eligible": false,
+        "expected_convert_refusal": "mixed-source-style",
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "supervisor_comment_wrapping_cite",
+      "category": "supervisor_comments",
+      "description": "Supervisor comment anchored directly around a citation in word/comments.xml",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Congestion charge trials cut bus delays "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {
+                "kind": "comment_wrap",
+                "comment_id": "1",
+                "author": "Dr. Supervisor",
+                "text": "Good source — add page number for the peak headway figure."
+              }
+            },
+            {"type": "text", "text": ". Capital reserves remain important "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": false,
+        "expected_convert_refusal": "comments-refused",
+        "comments": 1,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "supervisor_comment_splitting_cite",
+      "category": "supervisor_comments",
+      "description": "Supervisor commentRangeStart placed mid-citation with commentRangeEnd after the sentence",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Corridor evaluations highlight persistent bottlenecks "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {
+                "kind": "comment_split",
+                "comment_id": "2",
+                "author": "Prof. Reviewer",
+                "text": "Clarify whether this covers weekday peaks only."
+              }
+            },
+            {"type": "text", "text": " despite targeted grants "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": false,
+        "expected_convert_refusal": "comments-refused",
+        "comments": 1,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "supervisor_multiple_comments_body_and_table",
+      "category": "supervisor_comments",
+      "description": "Multiple supervisor comments anchored across body and table citations",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Policy integration improves fiscal stability "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {
+                "kind": "comment_wrap",
+                "comment_id": "10",
+                "author": "Dr. Supervisor",
+                "text": "Strong opening claim."
+              }
+            },
+            {"type": "text", "text": "."}
+          ]
+        },
+        {
+          "kind": "table",
+          "rows": [
+            [
+              [{"type": "text", "text": "Topic"}],
+              [{"type": "text", "text": "Reference"}]
+            ],
+            [
+              [{"type": "text", "text": "Finance"}],
+              [
+                {"type": "text", "text": "Municipal bonds "},
+                {
+                  "type": "cite",
+                  "form": "parenthetical",
+                  "items": [{"source_id": "s_patel"}],
+                  "mutation": {
+                    "kind": "comment_wrap",
+                    "comment_id": "11",
+                    "author": "Dr. Supervisor",
+                    "text": "Compare against regional grant schemes."
+                  }
+                }
+              ]
+            ]
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": false,
+        "expected_convert_refusal": "comments-refused",
+        "comments": 2,
+        "preserve_table": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "rich_clusters_and_locators",
+      "category": "rich_citation_forms",
+      "description": "Multi-citation clusters plus page, page-range, paragraph, and chapter pinpoints",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Clustered references support the main thesis "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}, {"source_id": "s_patel"}]
+            },
+            {"type": "text", "text": ". Specific details appear on a single page "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith", "locator": "p. 14"}]
+            },
+            {"type": "text", "text": ", a page range "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel", "locator": "pp. 12-18"}]
+            },
+            {"type": "text", "text": ", a paragraph locator "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith", "locator": "para. 4"}]
+            },
+            {"type": "text", "text": ", and a chapter locator "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_patel", "locator": "ch. 3"}]
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 5,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true,
+        "relink_citation_items": 6
+      }
+    },
+    {
+      "id": "rich_narrative_and_et_al",
+      "category": "rich_citation_forms",
+      "description": "Narrative citations with 1, 2, 3, and 4 authors testing et al. expansion/contraction across styles",
+      "source_ids": ["s_patel", "s_smith", "s_brown3", "s_taylor4"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "cite", "form": "narrative", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": " outlines adaptation bonds, while "},
+            {"type": "cite", "form": "narrative", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " measure road pricing gains. Further studies examine bus priority "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_brown3"}]},
+            {"type": "text", "text": " and rail equity "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_taylor4"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 4,
+        "references": 4,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "rich_corporate_nd_disambig",
+      "category": "rich_citation_forms",
+      "description": "Corporate author with abbreviation, undated (n.d./no date), and same-author-year 2023a/2023b disambiguation",
+      "source_ids": ["s_who", "s_adams_nd", "s_delgado_a", "s_delgado_b"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Global health guidance establishes baseline thresholds "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_who"}]},
+            {"type": "text", "text": ", reinforced in subsequent monitoring "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_who"}]},
+            {"type": "text", "text": ". Undated manuals describe maintenance schedules "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_adams_nd"}]},
+            {"type": "text", "text": ". Coastal studies distinguish barrier schedules "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_delgado_a"}]},
+            {"type": "text", "text": " from port tidal gates "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_delgado_b"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 5,
+        "references": 4,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "rich_trailing_appendix_and_prose_guards",
+      "category": "rich_citation_forms",
+      "description": "Trailing unstyled Appendix after References plus negative-context non-citation parentheticals",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "In (2020), Figure 1 (2020) and Section 3 (2022) displayed baseline counts without author citations. Empirical work supports pricing "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith", "locator": "p. 15"}]},
+            {"type": "text", "text": " and capital reserves "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": ". Direct quote "},
+            {
+              "type": "quoted_cite",
+              "quote_style": "straight",
+              "prefix": "stays verbatim ",
+              "items": [{"source_id": "s_smith"}],
+              "suffix": " inside quotes"
+            },
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "appendix": {
+        "heading": "Appendix A: Survey Instrument",
+        "heading_styled": false,
+        "paragraphs": [
+          "Question 1: How frequently do you use municipal rail services?",
+          "Question 2: Rate your satisfaction from 1 to 5."
+        ]
+      },
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "preserve_quoted_verbatim": true,
+        "preserve_appendix_text": "Question 1: How frequently do you use municipal rail services?",
+        "relink_eligible": false
+      }
+    },
+    {
+      "id": "sdt_content_control_references",
+      "category": "word_native_citation_fields",
+      "description": "Word built-in Bibliography content control (body-level w:sdt/w:sdtContent) wrapping References",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Word built-in bibliographies wrap references inside an SDT content control "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_smith"}]},
+            {"type": "text", "text": " and "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "ref_mutation": {"kind": "sdt_wrap_references"},
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "sdt_inline_zotero_field",
+      "category": "zotero_complex_fields",
+      "description": "Zotero ADDIN ZOTERO_ITEM CSL_CITATION complex field wrapped inside an inline w:sdt content control",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Modern Word builds often wrap citation fields inside inline content controls "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "zotero_complex", "instr_chunks": 3, "wrap_sdt": true}
+            },
+            {"type": "text", "text": " alongside plain citations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "requires_flatten_fields": true,
+        "third_party_managers": ["Zotero"],
+        "relink_eligible": true
+      }
+    },
+    {
+      "id": "soft_break_inside_citation",
+      "category": "soft_line_breaks",
+      "description": "Soft line break w:br inserted directly inside a parenthetical citation between author and year",
+      "source_ids": ["s_smith", "s_patel"],
+      "body": [
+        {
+          "kind": "paragraph",
+          "segments": [
+            {"type": "text", "text": "Line-wrapped drafts sometimes place a soft break inside a citation "},
+            {
+              "type": "cite",
+              "form": "parenthetical",
+              "items": [{"source_id": "s_smith"}],
+              "mutation": {"kind": "soft_break_inside"}
+            },
+            {"type": "text", "text": " next to normal citations "},
+            {"type": "cite", "form": "parenthetical", "items": [{"source_id": "s_patel"}]},
+            {"type": "text", "text": "."}
+          ]
+        }
+      ],
+      "expected": {
+        "citations": 2,
+        "references": 2,
+        "convert_eligible": true,
+        "relink_eligible": true
+      }
+    }
+  ]
+}

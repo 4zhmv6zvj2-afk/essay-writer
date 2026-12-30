@@ -39,6 +39,7 @@ REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
 BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
 UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(r",\s*+vol\.\s*+\d{1,5}\b", re.IGNORECASE)
 ET_AL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
+_CASE_V_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
 
 
 def issue(
@@ -191,3 +192,29 @@ def has_forbidden_ref_author_conj(ref: ParsedReferenceInfo, pattern: re.Pattern[
         and "," in ref.author_slot
         and not is_organisation_name(ref.author_slot)
     )
+
+
+def check_missing_author_year_comma(
+    cit: ExtractedCitationInfo,
+    *,
+    safe_raw: str,
+    code: str,
+    style_name: str,
+) -> list[CheckIssue]:
+    """Flag parenthetical author-year citations omitting the required comma (non-legal only)."""
+    if (
+        cit.form != "parenthetical"
+        or not cit.year_raw
+        or cit.has_author_year_comma
+        or looks_like_legal_in_text_title(cit.author_text)
+        or _CASE_V_RE.search(cit.author_text) is not None
+    ):
+        return []
+    return [
+        issue(
+            code,
+            f"Citation {safe_raw} omits the comma between author and year.",
+            cit.location,
+            f"Place a comma between author and year in {style_name}, e.g. '(Smith, 2020)'.",
+        )
+    ]
