@@ -35,8 +35,50 @@ from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
 __all__ = ["encode_apa_record_for_lean"]
 
 _VERBATIM_TITLE_SECTIONS: Final[frozenset[str]] = frozenset(
-    {"10.10_software", "10.10_app", "10.10_ai_tool", "10.15", "11.4", "11.5"}
+    {"10.10_software", "10.10_app", "10.10_ai_tool", "10.15", "11.4", "11.5", "11.6", "11.7"}
 )
+_APA_LEGAL_ROUTING_GENRES: Final[dict[str, frozenset[str]]] = {
+    "11.6": frozenset(
+        {
+            "constitution",
+            "federal constitution",
+            "state constitution",
+            "constitutional provision",
+            "us constitution",
+        }
+    ),
+    "11.7": frozenset(
+        {
+            "regulation",
+            "administrative regulation",
+            "federal regulation",
+            "state regulation",
+            "statutory regulation",
+            "executive order",
+            "federal register",
+            "cfr",
+            "code of federal regulations",
+        }
+    ),
+    "11.8": frozenset(
+        {
+            "bill",
+            "unenacted bill",
+            "legislative bill",
+            "congressional bill",
+            "resolution",
+            "congressional resolution",
+            "hearing",
+            "congressional hearing",
+            "legislative hearing",
+            "senate hearing",
+            "house hearing",
+            "committee hearing",
+            "legislative history",
+            "legislative material",
+        }
+    ),
+}
 _SUPPL_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^suppl(?:ement)?\.?\s*+", re.IGNORECASE)
 _LEAD_PUNCT: Final[frozenset[str]] = frozenset({"(", "["})
 _TRAIL_PUNCT: Final[frozenset[str]] = frozenset({":", ",", ";", ".", "?", "!", ")", "]"})
@@ -78,7 +120,7 @@ def _build_title_tokens(
     if section == "10.15":
         raw_post = sanitize_clean_text(clean_str(card.title)).strip()
         return _tokenize_verbatim_title(raw_post)
-    if section in {"11.4", "11.5"}:
+    if section in {"11.4", "11.5", "11.6", "11.7"}:
         return _tokenize_verbatim_title(clean_str(card.title))
     full_title = combined_title(card, clean_fn=clean_str)
     if not full_title:
@@ -190,6 +232,9 @@ def _populate_optional_fields(record: dict[str, Any], card: SourceCard, section:
         pages = ""
 
     genre = clean_field_text(card.genre)
+    routing_genres = _APA_LEGAL_ROUTING_GENRES.get(section)
+    if routing_genres is not None and genre.strip("()[]").strip().casefold() in routing_genres:
+        genre = ""
     raw_low = card.raw_source_type.strip().casefold()
     if not genre and not card.descriptors:
         if section == "10.14_video" and raw_low == "webinar":

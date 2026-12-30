@@ -5,6 +5,7 @@
 ## 0.25.1 - 2026-12-30
 
 - **Pinned `camp-cite-cli` to `v0.6.1`** (`945e9915`, completing 200/200 *Cite Them Right* Harvard G leaves, 50/50 APA 7th entries, and 33/33 Australian Harvard entries) and updated `THIRD_PARTY.md` and reference docs.
+- **Full Core-to-Lean section auto-routing for `camp-cite-lean v0.6.1`**: automatically routes unambiguous source metadata to every verified Lean section across APA 7th (37/37), Australian Harvard (25/25), and *Cite Them Right* Harvard (200/200) and surfaces the exact rule ID through MCP (`camp_cite`) and Desktop provenance lines (`essay_ui_sources_state`) with zero UI dropdown changes.
 - **Companion UI cleanup (`ui/sources/`)**: removed all 73 legacy `U+00B7` middle-dot separators across `ui/sources/src/` with a contract test guard (`test_ui_sources_have_no_middle_dots`), bumped row and metadata text from `12px` to `13px`, and disabled Refresh while local manual citation saves are in flight.
 
 ## 0.25.0 - 2026-12-30

@@ -33,6 +33,25 @@ _TV_GENRE_TOKENS: Final[tuple[str, ...]] = (
     "tv programme",
     "tv series",
 )
+_OFFICIAL_PUB_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "government_publication",
+        "government_report",
+        "official_publication",
+        "parliamentary_paper",
+        "parliamentary_report",
+        "command_paper",
+        "white_paper",
+        "green_paper",
+    }
+)
+_OFFICIAL_PUB_GENRE_TOKENS: Final[tuple[str, ...]] = (
+    "government publication",
+    "government report",
+    "official publication",
+    "parliamentary paper",
+    "parliamentary report",
+)
 _SIMPLE_HARVARD_AU_SECTIONS: Final[dict[SourceType, str]] = {
     SourceType.JOURNAL_ARTICLE: "unsw_journal",
     SourceType.BOOK: "unsw_book",
@@ -150,7 +169,9 @@ def _route_audiovisual_section(card: SourceCard) -> str:
 
 def resolve_harvard_au_section(card: SourceCard) -> str:
     """Resolve a ``SourceCard`` to its ``HarvardAUSection`` wire code."""
-    explicit = clean_field_text(str(card.extra.get("harvard_au_section", "") or ""))
+    explicit = clean_field_text(
+        str(card.extra.get("harvard_au_section", "") or card.extra.get("unsw_section", "") or "")
+    )
     if explicit:
         return explicit
     stype = normalize_source_type(card.source_type)
@@ -160,4 +181,11 @@ def resolve_harvard_au_section(card: SourceCard) -> str:
         return _route_software_section(card)
     if stype == SourceType.AUDIOVISUAL:
         return _route_audiovisual_section(card)
+    if stype == SourceType.OTHER:
+        raw = _norm_raw(card)
+        genre = _norm_genre(card)
+        if raw in _OFFICIAL_PUB_RAW_TYPES or any(
+            tok in genre for tok in _OFFICIAL_PUB_GENRE_TOKENS
+        ):
+            return "unsw_report"
     return _SIMPLE_HARVARD_AU_SECTIONS.get(stype, "agps6_other")

@@ -33,10 +33,24 @@ from camp_cite.styles.harvard_ctr._lean_fields import (
     resolve_record_creators_and_editors,
 )
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, resolve_ctr_section
+from camp_cite.styles.harvard_ctr._lean_sections_specialist import resolve_specialist_ctr_section
 from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
 
 __all__ = ["encode_record_for_lean"]
 
+_VENUE_PLACE_PREFIXES: Final[tuple[str, ...]] = (
+    "G1.11",
+    "G1.15",
+    "G1.16",
+    "G5.",
+    "G19.",
+    "G20.",
+    "G25.5",
+    "G27",
+    "G28.",
+    "G31",
+)
+_AI_GENERATED_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^ai-generated\s++", re.IGNORECASE)
 _G33_PROMPT_WRAPPER_RE: Final[re.Pattern[str]] = re.compile(
     r"^AI-generated\s++text(?:\s++by\s++[^'\u2018]{1,80})?\s++with\s++prompt\s++['\u2018](.+)['\u2019]\s*+$",
     re.IGNORECASE,
@@ -137,11 +151,11 @@ def _populate_record_locator_and_event(record: dict[str, Any], card: SourceCard)
 
 def _resolve_record_identifier(card: SourceCard, stype: SourceType) -> str:
     if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
-        raw_identifier = card.legal_citation
+        raw_identifier = card.legal_citation or card.report_number or card.archive_id
     elif stype == SourceType.STANDARD:
         raw_identifier = card.report_number or card.part_label or card.archive_id
     else:
-        raw_identifier = card.report_number or card.archive_id
+        raw_identifier = card.report_number or card.archive_id or card.legal_citation
     identifier = clean_field_text(raw_identifier)
     if (
         stype == SourceType.STANDARD
@@ -160,6 +174,24 @@ def _resolve_record_edition(card: SourceCard, section: str) -> str:
     return ""
 
 
+def _resolve_record_description_and_venue(
+    card: SourceCard,
+    section: str,
+    stype: SourceType,
+) -> tuple[str, str]:
+    description = clean_field_text(card.description) or (
+        clean_field_text(card.genre) if stype == SourceType.THESIS else ""
+    )
+    if not description and section in {"G5.1", "G5.2", "G5.3", "G5.4"}:
+        description = clean_field_text(str(card.extra.get("reviewed_title", "") or ""))
+    venue = clean_field_text(card.conference_location)
+    if not venue and section == "G15":
+        venue = clean_field_text(card.court)
+    if not venue and section.startswith(_VENUE_PLACE_PREFIXES):
+        venue = clean_field_text(card.publisher_place)
+    return description, venue
+
+
 def _populate_record_metadata(
     record: dict[str, Any],
     card: SourceCard,
@@ -167,6 +199,8 @@ def _populate_record_metadata(
     stype: SourceType,
 ) -> None:
     container, format_tag, medium = _resolve_container_and_media(card, stype, section)
+    if section.startswith("G33.3") and medium:
+        medium = _AI_GENERATED_PREFIX_RE.sub("", medium).strip()
     translator_text, narrator_text, illustrator_text = _resolve_role_texts(card)
     edition = _resolve_record_edition(card, section)
     publisher = clean_field_text(
@@ -178,9 +212,7 @@ def _populate_record_metadata(
     jurisdiction = clean_field_text(card.jurisdiction)
     if section == "G10.5" and jurisdiction.upper() == "UK":
         jurisdiction = ""
-    description = clean_field_text(card.description) or (
-        clean_field_text(card.genre) if stype == SourceType.THESIS else ""
-    )
+    description, venue = _resolve_record_description_and_venue(card, section, stype)
     series = clean_field_text(card.collection_title)
     if not series and section.startswith(("G22.1", "G22.2")):
         series = clean_field_text(card.part_label)
@@ -204,7 +236,7 @@ def _populate_record_metadata(
         ("recipient", clean_field_text(card.recipient)),
         ("jurisdiction", jurisdiction),
         ("description", description),
-        ("venue", clean_field_text(card.conference_location)),
+        ("venue", venue),
         ("collectionName", clean_field_text(card.archive)),
     )
     for key, val in optional_str_fields:
@@ -327,6 +359,7 @@ def encode_record_for_lean(
         stype == SourceType.OTHER
         and not clean_field_text(card.ctr_section)
         and not clean_field_text(str(card.extra.get("ctr_section", "") or ""))
+        and resolve_specialist_ctr_section(card, stype) is None
     ):
         diagnostics.append(
             CheckIssue(
