@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from camp_cite import normalize_source_type, strip_placeholder_text
+from camp_cite import normalize_source_type
 from essay_writer.citations.pdf_extract import extract_pdf_pages
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.citations.pdf_io import PdfReadError, read_regular_pdf
@@ -18,6 +17,22 @@ from essay_writer.citations.pdf_metadata import (
     is_publisher_cover_sheet,
     publication_year,
 )
+from essay_writer.citations.pdf_preview_sanitize import (
+    MAX_AUTHOR_CHARS,
+    MAX_META_CHARS,
+    MAX_SHORT_CHARS,
+    MAX_TITLE_CHARS,
+    MAX_YEAR_CHARS,
+    PREVIEW_MAX_PAGES,
+    extract_byline_candidate,
+    is_verso_header_or_chapter_line,
+    looks_like_org_byline,
+    sanitize_preview_text,
+)
+from essay_writer.citations.pdf_verso_extract import (
+    apply_verso_metadata,
+    extract_verso_metadata,
+)
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers, safe_url
 from essay_writer.research.sources import canonical_doi, parse_calendar_year, valid_doi
@@ -26,12 +41,6 @@ from essay_writer.workspace.paths import (
     validate_upload_source_path,
 )
 
-PREVIEW_MAX_PAGES: Final[int] = 3
-MAX_TITLE_CHARS: Final[int] = 300
-MAX_AUTHOR_CHARS: Final[int] = 150
-MAX_META_CHARS: Final[int] = 200
-MAX_SHORT_CHARS: Final[int] = 64
-MAX_YEAR_CHARS: Final[int] = 32
 _MAX_SCAN_CHARS: Final[int] = 12_000
 _MAX_SCAN_LINES: Final[int] = 60
 
@@ -61,9 +70,6 @@ _TO_CITE_RE: Final[re.Pattern[str]] = re.compile(
 _CITATION_AUTHORS_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Z][A-Za-z'’\-]+,\s*[A-Z][A-Za-z.\s]{0,30}(?:(?:,|;|and|&)\s+[A-Z][A-Za-z'’\-]+,\s*[A-Z][A-Za-z.\s]{0,30}){0,8})\s*\("
 )
-_BYLINE_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3}$"
-)
 _JOURNAL_VOL_ISSUE_PAGES_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?P<journal>[A-Z][^,\n;]{2,120}?),\s*"
     r"(?:vol(?:ume)?\.?\s*)?(?P<vol>\d{1,4})"
@@ -71,45 +77,6 @@ _JOURNAL_VOL_ISSUE_PAGES_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:\s*,\s*(?:pp?\.\s*)?(?P<pages>\d{1,5}\s*[-–]\s*\d{1,5}))?",
     re.IGNORECASE,
 )
-_REPORT_CUE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:working\s+paper|technical\s+report|research\s+report|policy\s+brief|report\s+(?:no\.?|#))\b",
-    re.IGNORECASE,
-)
-_NON_NAME_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "abstract",
-        "introduction",
-        "summary",
-        "conclusion",
-        "references",
-        "keywords",
-        "copyright",
-        "journal",
-        "proceedings",
-        "university",
-        "department",
-        "institute",
-        "review",
-        "policy",
-        "press",
-        "studies",
-        "science",
-        "research",
-        "article",
-        "report",
-        "paper",
-        "transit",
-        "urban",
-        "coastal",
-        "editorial",
-        "commentary",
-        "elsevier",
-        "springer",
-        "wiley",
-        "routledge",
-    }
-)
-_LINE_SEPARATORS: Final[frozenset[str]] = frozenset({"\t", "\n", "\r", "\u2028", "\u2029"})
 _STR_FIELD_LIMITS: Final[dict[str, int]] = {
     "title": MAX_TITLE_CHARS,
     "subtitle": MAX_TITLE_CHARS,
@@ -121,6 +88,9 @@ _STR_FIELD_LIMITS: Final[dict[str, int]] = {
     "pages": MAX_SHORT_CHARS,
     "article_number": MAX_SHORT_CHARS,
     "edition": MAX_SHORT_CHARS,
+    "isbn": MAX_SHORT_CHARS,
+    "arxiv_id": MAX_SHORT_CHARS,
+    "pmid": MAX_SHORT_CHARS,
     "published_date": MAX_YEAR_CHARS,
     "url": MAX_TITLE_CHARS,
     "source_type": MAX_SHORT_CHARS,
@@ -139,25 +109,6 @@ _CROSSREF_FIELD_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("published_date", "published_date"),
     ("url", "url"),
 )
-
-
-def sanitize_preview_text(value: str, *, max_chars: int = MAX_META_CHARS) -> str:
-    """NFC-normalize text, strip C0/C1/DEL/Cf/BiDi/line-separators, collapse spaces, and cap length."""
-    normalized = unicodedata.normalize("NFC", value)
-    cleaned: list[str] = []
-    for ch in normalized:
-        if ch in _LINE_SEPARATORS:
-            cleaned.append(" ")
-            continue
-        code = ord(ch)
-        if code <= 0x1F or 0x7F <= code <= 0x9F:
-            continue
-        if unicodedata.category(ch) in ("Cc", "Cf"):
-            continue
-        cleaned.append(ch)
-    collapsed = " ".join("".join(cleaned).split()).strip()
-    bounded = collapsed[:max_chars].rstrip() if len(collapsed) > max_chars else collapsed
-    return strip_placeholder_text(bounded)
 
 
 def _validate_preview_pdf_path(raw_path: object) -> Path:
@@ -230,6 +181,7 @@ def extract_title_from_text(
     skip_header_cues: bool = True,
 ) -> str:
     """Return the first plausible title line from extracted PDF text."""
+    deferred_org = ""
     for raw_line in page_text.splitlines()[:max_lines]:
         line = sanitize_preview_text(raw_line, max_chars=max_chars)
         if len(line) < 4 or PAGE_NUMBER_LINE_RE.fullmatch(line):
@@ -237,19 +189,18 @@ def extract_title_from_text(
         if BOILERPLATE_LINE_RE.match(line):
             continue
         if skip_header_cues and (
-            _PREVIEW_EXTRA_BOILERPLATE_RE.match(line) or _HEADER_META_CUE_RE.search(line)
+            _PREVIEW_EXTRA_BOILERPLATE_RE.match(line)
+            or _HEADER_META_CUE_RE.search(line)
+            or is_verso_header_or_chapter_line(line)
         ):
             continue
         if sum(1 for ch in line if ch.isalpha()) < 4:
             continue
+        if skip_header_cues and not deferred_org and looks_like_org_byline(line):
+            deferred_org = line
+            continue
         return line
-    return ""
-
-
-def _looks_like_person_line(line: str) -> bool:
-    if not _BYLINE_LINE_RE.fullmatch(line):
-        return False
-    return not any(tok.casefold() in _NON_NAME_WORDS for tok in line.split())
+    return deferred_org
 
 
 def _extract_authors(joined_text: str, article_page: str, title: str) -> list[str]:
@@ -270,19 +221,23 @@ def _extract_authors(joined_text: str, article_page: str, title: str) -> list[st
             if found:
                 return found[:20]
     seen_title = not title
+    pre_title_org = ""
     for raw_line in article_page.splitlines()[:25]:
         line = sanitize_preview_text(raw_line, max_chars=MAX_AUTHOR_CHARS)
         if not line:
             continue
         if not seen_title:
-            seen_title = line == title
+            if line == title:
+                seen_title = True
+            elif not pre_title_org and looks_like_org_byline(line):
+                pre_title_org = line
             continue
         if _is_preview_boilerplate(line) or _HEADER_META_CUE_RE.search(line):
             continue
-        if _looks_like_person_line(line):
-            return [line]
+        if candidate := extract_byline_candidate(line):
+            return [candidate]
         break
-    return []
+    return [pre_title_org] if pre_title_org else []
 
 
 def _extract_container_fields(text: str) -> dict[str, str]:
@@ -309,15 +264,6 @@ def _extract_container_fields(text: str) -> dict[str, str]:
     return {}
 
 
-def _guess_source_type(meta: Mapping[str, Any], article_page: str) -> str:
-    if meta["doi"] or meta["container_title"] or meta["volume"] or meta["article_number"]:
-        return "journal_article"
-    head_lines = article_page.splitlines()[:10]
-    if any(_REPORT_CUE_RE.match(line.strip()) for line in head_lines):
-        return "report"
-    return "other"
-
-
 def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
     """Extract sanitized bibliographic preview fields from at most 3 page strings."""
     bounded = list(pages[:PREVIEW_MAX_PAGES])
@@ -333,6 +279,9 @@ def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
         "authors": [],
         "year": "",
         "doi": "",
+        "isbn": "",
+        "arxiv_id": "",
+        "pmid": "",
         "container_title": "",
         "volume": "",
         "issue": "",
@@ -362,10 +311,15 @@ def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
         ]
         return meta
 
+    verso = extract_verso_metadata(bounded)
     title = extract_title_from_text(article_page) or (
         extract_title_from_text(first_page) if cover_sheet else ""
     )
-    year = publication_year(first_page) or (publication_year(article_page) if cover_sheet else "")
+    year = (
+        publication_year(first_page)
+        or (publication_year(article_page) if cover_sheet else "")
+        or verso["year"]
+    )
     doi = _extract_doi(joined_text)
     art_num = article_number_in(joined_text[:_MAX_SCAN_CHARS]) or ""
     authors = _extract_authors(joined_text, article_page, title)
@@ -380,26 +334,7 @@ def extract_metadata_from_pages(pages: Sequence[str]) -> dict[str, Any]:
     meta["doi"] = doi
     meta["article_number"] = sanitize_preview_text(art_num, max_chars=MAX_SHORT_CHARS)
     meta.update(container)
-    meta["source_type"] = _guess_source_type(meta, article_page)
-
-    provenance: dict[str, str] = {}
-    for key in (
-        "title",
-        "authors",
-        "year",
-        "doi",
-        "container_title",
-        "volume",
-        "issue",
-        "pages",
-        "article_number",
-    ):
-        if meta[key]:
-            provenance[key] = "pdf"
-    if meta["source_type"] != "other":
-        provenance["source_type"] = "pdf"
-    meta["field_provenance"] = provenance
-    meta["needs_metadata"] = not (meta["title"] and meta["authors"] and meta["year"])
+    apply_verso_metadata(meta, verso, article_page)
     return meta
 
 

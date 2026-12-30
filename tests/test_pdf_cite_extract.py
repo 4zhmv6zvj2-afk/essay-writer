@@ -321,3 +321,135 @@ def test_camp_cite_extract_pdf_mcp_stateless_offline_default_and_linear_time(
     t0 = time.process_time()
     _ = pdf_cite_extract.extract_metadata_from_pages([adversarial])
     assert time.process_time() - t0 < 2.0
+
+
+_VERSO_FIXTURE_PATH = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "camp_cite"
+    / "pdf_verso_and_corporate_authors.json"
+)
+_VERSO_FIXTURE: dict[str, Any] = json.loads(_VERSO_FIXTURE_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _VERSO_FIXTURE["pdf_verso_cases"], ids=lambda c: c["id"])
+def test_extract_metadata_from_pages_verso_and_corporate_cases(case: dict[str, Any]) -> None:
+    meta = pdf_cite_extract.extract_metadata_from_pages(case["pages"])
+    for key, expected_val in case["expected"].items():
+        assert meta[key] == expected_val, (case["id"], key, meta[key], expected_val)
+    for prov_key in case["expected_provenance_keys"]:
+        assert meta["field_provenance"].get(prov_key) == "pdf", (
+            case["id"],
+            prov_key,
+            meta["field_provenance"],
+        )
+    assert meta["untrusted"] is True
+    assert meta["untrusted_notice"] == UNTRUSTED_FENCE
+
+
+@pytest.mark.parametrize("trap", _VERSO_FIXTURE["pdf_negative_prose_traps"], ids=lambda c: c["id"])
+def test_extract_metadata_from_pages_negative_prose_guards(trap: dict[str, Any]) -> None:
+    meta = pdf_cite_extract.extract_metadata_from_pages(trap["pages"])
+    for key in trap["must_be_empty"]:
+        assert not meta[key], (trap["id"], key, meta[key])
+        assert key not in meta["field_provenance"], (trap["id"], key, meta["field_provenance"])
+    for forbidden_type in trap["must_not_be_source_type"]:
+        assert meta["source_type"] != forbidden_type, (trap["id"], meta["source_type"])
+
+
+def test_extract_metadata_from_pages_sanitizes_verso_bidi_and_stays_linear_time() -> None:
+    dirty_pages = [
+        "In J.\u202e Smith & R. Patel (Eds.), Hand\x00book of Coastal Policy (pp. 45–68)\n"
+        "Surge\u200b Barriers\nElena Clark\n",
+        "Cam\x07bridge: Cam\u202ebridge University Press\n"
+        "2nd\u200b ed.\n"
+        "ISBN 978-0-19-884049-7\n"
+        "Copyright © 2023 by Cambridge University Press\n",
+    ]
+    meta = pdf_cite_extract.extract_metadata_from_pages(dirty_pages)
+    assert meta["isbn"] == "9780198840497"
+    assert meta["publisher"] == "Cambridge University Press"
+    assert meta["publisher_place"] == "Cambridge"
+    assert meta["edition"] == "2nd ed."
+    assert meta["container_title"] == "Handbook of Coastal Policy"
+    assert meta["editors"] == ["J. Smith", "R. Patel"]
+    for val in (
+        meta["title"],
+        meta["publisher"],
+        meta["publisher_place"],
+        meta["edition"],
+        meta["container_title"],
+        *meta["editors"],
+    ):
+        for forbidden in ("\x00", "\x07", "\u202e", "\u200b"):
+            assert forbidden not in val
+
+    adversarial_verso = "\n".join(
+        [
+            "In " + ("A. " * 2000) + "Smith (2020), " + ("the council reviewed " * 1000),
+            "Published in " + ("the summer " * 2000) + "of 2022 as part of a trial",
+            "ISBN " + ("9-" * 5000) + "0",
+            "Cambridge" + (": " * 2000) + "Press",
+            "arXiv:" + ("1" * 50000),
+            "PMID: " + ("9" * 50000),
+        ]
+    )
+    t0 = time.process_time()
+    adv_meta = pdf_cite_extract.extract_metadata_from_pages([adversarial_verso])
+    assert time.process_time() - t0 < 2.0
+    assert adv_meta["isbn"] == ""
+    assert adv_meta["arxiv_id"] == ""
+    assert adv_meta["pmid"] == ""
+    assert adv_meta["editors"] == []
+
+    no_heading_prose = (
+        "Summary of Pilot Study\n"
+        "Thomas Bank\n"
+        "During (second edition of the experiment), In Smith (2020), the council reviewed findings.\n"
+        "Published in the summer of 2022 as part of a trial.\n"
+        "ISBN 978-0-00-000000-0\n"
+    )
+    prose_meta = pdf_cite_extract.extract_metadata_from_pages([no_heading_prose])
+    assert prose_meta["edition"] == ""
+    assert prose_meta["isbn"] == ""
+    assert prose_meta["publisher"] == ""
+    assert prose_meta["publisher_place"] == ""
+    assert prose_meta["editors"] == []
+    assert prose_meta["container_title"] == ""
+
+
+def test_extract_pdf_preview_end_to_end_book_verso_ignores_page_4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    book_pdf = write_standard_pdf(
+        tmp_path,
+        "verso-book.pdf",
+        [
+            ["Coastal Infrastructure Governance", "World Health Organization", "2nd ed."],
+            [
+                "Geneva: World Health Organization, 2023.",
+                "Published by World Health Organization",
+                "ISBN 978-92-4-003422-8",
+            ],
+            ["Contents", "Chapter 1 Overview"],
+            ["ISBN 978-0-19-884049-7", "PMID: 34567890", "arXiv:2301.12345v2"],
+        ],
+    )
+    preview = pdf_cite_extract.extract_pdf_citation_preview(str(book_pdf))
+    assert preview["preview_pages_read"] == 3
+    assert preview["title"] == "Coastal Infrastructure Governance"
+    assert preview["authors"] == ["World Health Organization"]
+    assert preview["year"] == "2023"
+    assert preview["isbn"] == "9789240034228"
+    assert preview["publisher"] == "World Health Organization"
+    assert preview["publisher_place"] == "Geneva"
+    assert preview["edition"] == "2nd ed."
+    assert preview["source_type"] == "book"
+    assert preview["pmid"] == ""
+    assert preview["arxiv_id"] == ""
+    assert preview["needs_metadata"] is False
+    assert preview["field_provenance"]["isbn"] == "pdf"
+    assert preview["field_provenance"]["publisher"] == "pdf"
+    assert preview["field_provenance"]["publisher_place"] == "pdf"
+    assert preview["field_provenance"]["edition"] == "pdf"

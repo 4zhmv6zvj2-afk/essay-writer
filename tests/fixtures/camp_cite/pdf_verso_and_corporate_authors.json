@@ -1,0 +1,486 @@
+{
+  "pdf_verso_cases": [
+    {
+      "id": "book_verso_published_by_and_isbn13",
+      "pages": [
+        "Coastal Infrastructure Governance\nElena Clark\n2nd ed.\n",
+        "Published by Oxford University Press\nOxford: Oxford University Press\nCopyright © 2023 by Oxford University Press\nISBN 978-0-19-884049-7 (hardback)\nAll rights reserved.\n",
+        "Chapter 1\nIntroduction\nCoastal cities face compounding storm surge hazards.\n"
+      ],
+      "expected": {
+        "title": "Coastal Infrastructure Governance",
+        "authors": ["Elena Clark"],
+        "year": "2023",
+        "isbn": "9780198840497",
+        "publisher": "Oxford University Press",
+        "publisher_place": "Oxford",
+        "edition": "2nd ed.",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "isbn",
+        "publisher",
+        "publisher_place",
+        "edition",
+        "source_type"
+      ]
+    },
+    {
+      "id": "book_cip_imprint_third_edition_isbn10",
+      "pages": [
+        "Urban Water Policy\nDavid Council\nThird Edition\n",
+        "Cambridge: Cambridge University Press, 2022.\nISBN-10: 0-306-40615-2\n"
+      ],
+      "expected": {
+        "title": "Urban Water Policy",
+        "authors": ["David Council"],
+        "year": "2022",
+        "isbn": "0306406152",
+        "publisher": "Cambridge University Press",
+        "publisher_place": "Cambridge",
+        "edition": "Third Edition",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "isbn",
+        "publisher",
+        "publisher_place",
+        "edition",
+        "source_type"
+      ]
+    },
+    {
+      "id": "book_multicity_imprint_rev_ed",
+      "pages": [
+        "Estuary Resilience Planning\nGrace Health\nRev. ed.\n",
+        "London ; New York : Routledge\nCopyright © 2024 by Routledge, an imprint of Taylor & Francis Group\nISBN-13: 978-1-108-47123-7\n"
+      ],
+      "expected": {
+        "title": "Estuary Resilience Planning",
+        "authors": ["Grace Health"],
+        "year": "2024",
+        "isbn": "9781108471237",
+        "publisher": "Routledge",
+        "publisher_place": "London; New York",
+        "edition": "Rev. ed.",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "isbn",
+        "publisher",
+        "publisher_place",
+        "edition",
+        "source_type"
+      ]
+    },
+    {
+      "id": "book_copyright_mit_press_2nd_edition",
+      "pages": [
+        "Algorithmic Freight Routing\nMaya Patel\n2nd edition\n",
+        "Copyright © 2023 by MIT Press\nISBN 978-0-262-04682-4\n"
+      ],
+      "expected": {
+        "title": "Algorithmic Freight Routing",
+        "authors": ["Maya Patel"],
+        "year": "2023",
+        "isbn": "9780262046824",
+        "publisher": "MIT Press",
+        "edition": "2nd edition",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "isbn",
+        "publisher",
+        "edition",
+        "source_type"
+      ]
+    },
+    {
+      "id": "edited_book_editors_and_isbn",
+      "pages": [
+        "Handbook of Maritime Adaptation\nEdited by Jane Smith and Raj Patel\n",
+        "Cambridge: Cambridge University Press, 2023.\nISBN 978-1-108-47123-7\n"
+      ],
+      "expected": {
+        "title": "Handbook of Maritime Adaptation",
+        "editors": ["Jane Smith", "Raj Patel"],
+        "year": "2023",
+        "isbn": "9781108471237",
+        "publisher": "Cambridge University Press",
+        "publisher_place": "Cambridge",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "editors",
+        "year",
+        "isbn",
+        "publisher",
+        "publisher_place",
+        "source_type"
+      ]
+    },
+    {
+      "id": "book_chapter_in_eds_cue",
+      "pages": [
+        "In J. Smith & R. Patel (Eds.), Handbook of Coastal Policy (pp. 45–68)\nTidal Surge Barriers in North Sea Ports\nElena Clark\n",
+        "London ; New York : Routledge\nCopyright © 2023 by Routledge\nISBN 978-0-19-884049-7\nDOI: 10.1000/coastal.ch4\n"
+      ],
+      "expected": {
+        "title": "Tidal Surge Barriers in North Sea Ports",
+        "authors": ["Elena Clark"],
+        "editors": ["J. Smith", "R. Patel"],
+        "container_title": "Handbook of Coastal Policy",
+        "pages": "45–68",
+        "year": "2023",
+        "isbn": "9780198840497",
+        "doi": "10.1000/coastal.ch4",
+        "publisher": "Routledge",
+        "publisher_place": "London; New York",
+        "source_type": "book_chapter",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "editors",
+        "container_title",
+        "pages",
+        "year",
+        "isbn",
+        "doi",
+        "publisher",
+        "publisher_place",
+        "source_type"
+      ]
+    },
+    {
+      "id": "corporate_book_who_byline",
+      "pages": [
+        "Global Air Quality Guidelines\nWorld Health Organization\n",
+        "Geneva: World Health Organization, 2021.\nISBN 978-92-4-003422-8\n© World Health Organization 2021\n"
+      ],
+      "expected": {
+        "title": "Global Air Quality Guidelines",
+        "authors": ["World Health Organization"],
+        "year": "2021",
+        "isbn": "9789240034228",
+        "publisher": "World Health Organization",
+        "publisher_place": "Geneva",
+        "source_type": "book",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "isbn",
+        "publisher",
+        "publisher_place",
+        "source_type"
+      ]
+    },
+    {
+      "id": "corporate_report_banner_above_title",
+      "pages": [
+        "Ministry of Transport\nNational Freight Decarbonisation Strategy\nPolicy Brief\n2023\n"
+      ],
+      "expected": {
+        "title": "National Freight Decarbonisation Strategy",
+        "authors": ["Ministry of Transport"],
+        "year": "2023",
+        "source_type": "report",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "source_type"
+      ]
+    },
+    {
+      "id": "corporate_report_oecd_and_abs",
+      "pages": [
+        "Regional Transport Investment Trends\nOECD\nResearch Report\n2024\n"
+      ],
+      "expected": {
+        "title": "Regional Transport Investment Trends",
+        "authors": ["OECD"],
+        "year": "2024",
+        "source_type": "report",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "source_type"
+      ]
+    },
+    {
+      "id": "corporate_report_abs_byline",
+      "pages": [
+        "Population Projections for Coastal Regions\nAustralian Bureau of Statistics\nTechnical Report\n2023\n"
+      ],
+      "expected": {
+        "title": "Population Projections for Coastal Regions",
+        "authors": ["Australian Bureau of Statistics"],
+        "year": "2023",
+        "source_type": "report",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "year",
+        "source_type"
+      ]
+    },
+    {
+      "id": "arxiv_preprint",
+      "pages": [
+        "arXiv:2301.12345v2 [cs.CL] 15 Jan 2023\nGraph Neural Routing for Transit Networks\nElena Clark\nAbstract\nWe evaluate graph neural models for timetable recovery.\n"
+      ],
+      "expected": {
+        "title": "Graph Neural Routing for Transit Networks",
+        "authors": ["Elena Clark"],
+        "arxiv_id": "2301.12345v2",
+        "source_type": "preprint"
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "arxiv_id",
+        "source_type"
+      ]
+    },
+    {
+      "id": "biomedical_article_with_pmid",
+      "pages": [
+        "Clinical Outcomes in Flood Emergency Triage\nSarah Church\nJournal of Emergency Medicine, 18(4), pp. 210-225\nPMID: 34567890\nCopyright (c) 2023 Elsevier\n"
+      ],
+      "expected": {
+        "title": "Clinical Outcomes in Flood Emergency Triage",
+        "authors": ["Sarah Church"],
+        "container_title": "Journal of Emergency Medicine",
+        "volume": "18",
+        "issue": "4",
+        "pages": "210-225",
+        "pmid": "34567890",
+        "publisher": "Elsevier",
+        "year": "2023",
+        "source_type": "journal_article",
+        "needs_metadata": false
+      },
+      "expected_provenance_keys": [
+        "title",
+        "authors",
+        "container_title",
+        "volume",
+        "issue",
+        "pages",
+        "pmid",
+        "publisher",
+        "year",
+        "source_type"
+      ]
+    }
+  ],
+  "pdf_negative_prose_traps": [
+    {
+      "id": "prose_second_edition_of_experiment",
+      "pages": [
+        "Field Trial Methodology\nThomas Bank\nIntroduction\nDuring the second edition of the experiment, participants repeated the survey.\n"
+      ],
+      "must_be_empty": ["edition", "isbn", "publisher", "publisher_place", "editors", "arxiv_id", "pmid"],
+      "must_not_be_source_type": ["book", "book_chapter", "preprint"]
+    },
+    {
+      "id": "bad_isbn_checksum_and_unlabeled_isbn",
+      "pages": [
+        "Catalog Audit Notes\nMary Trust\nISBN 978-0-00-000000-0\nInternal record 978-0-19-884049-7 was archived.\n"
+      ],
+      "must_be_empty": ["isbn", "edition", "publisher", "publisher_place", "editors", "arxiv_id", "pmid"],
+      "must_not_be_source_type": ["book", "book_chapter", "preprint"]
+    },
+    {
+      "id": "prose_in_smith_2020_council_reviewed",
+      "pages": [
+        "Municipal Audit Summary\nHelen Court\nIntroduction\nIn Smith (2020), the council reviewed transit funding across three districts.\n"
+      ],
+      "must_be_empty": ["editors", "container_title", "pages", "isbn", "edition", "publisher", "publisher_place"],
+      "must_not_be_source_type": ["book_chapter", "book"]
+    },
+    {
+      "id": "prose_published_in_summer_trial",
+      "pages": [
+        "Seasonal Transit Observations\nPeter Union\nPublished in the summer of 2022 as part of a trial.\nCopyright © 2022 The Author(s). All rights reserved.\n"
+      ],
+      "must_be_empty": ["publisher", "publisher_place", "isbn", "edition", "editors", "arxiv_id", "pmid"],
+      "must_not_be_source_type": ["book", "book_chapter", "preprint"]
+    },
+    {
+      "id": "prose_edited_by_hand_and_unlabeled_ids",
+      "pages": [
+        "Survey Transcript Protocol\nClaire Service\nIntroduction\nThe team edited by hand all field logs.\nNote: Participant ID 34567890 achieved score 2301.12345 on run 2.\n"
+      ],
+      "must_be_empty": ["editors", "pmid", "arxiv_id", "isbn", "publisher", "publisher_place", "edition"],
+      "must_not_be_source_type": ["book", "book_chapter", "preprint"]
+    }
+  ],
+  "corporate_authors": [
+    {
+      "name": "World Health Organization",
+      "forbidden_inverted": ["Organization, W.", "Organization, WH"]
+    },
+    {
+      "name": "Ministry of Transport",
+      "forbidden_inverted": ["Transport, M."]
+    },
+    {
+      "name": "OECD",
+      "forbidden_inverted": ["OECD, O"]
+    },
+    {
+      "name": "Australian Bureau of Statistics",
+      "forbidden_inverted": ["Statistics, A."]
+    },
+    {
+      "name": "United Nations",
+      "forbidden_inverted": ["Nations, U."]
+    },
+    {
+      "name": "United Nations Development Programme",
+      "forbidden_inverted": ["Programme, U."]
+    },
+    {
+      "name": "UNHCR",
+      "forbidden_inverted": ["UNHCR, U"]
+    },
+    {
+      "name": "UNESCO",
+      "forbidden_inverted": ["UNESCO, U"]
+    },
+    {
+      "name": "UNICEF",
+      "forbidden_inverted": ["UNICEF, U"]
+    },
+    {
+      "name": "UN Women",
+      "forbidden_inverted": ["Women, U."]
+    },
+    {
+      "name": "Department of Education, Skills and Employment",
+      "forbidden_inverted": ["Employment, D."]
+    },
+    {
+      "name": "National Institute for Health and Care Excellence",
+      "forbidden_inverted": ["Excellence, N."]
+    },
+    {
+      "name": "Medical Research Council",
+      "forbidden_inverted": ["Council, M."]
+    },
+    {
+      "name": "Council on Foreign Relations",
+      "forbidden_inverted": ["Relations, C."]
+    },
+    {
+      "name": "American Psychological Association",
+      "forbidden_inverted": ["Association, A."]
+    },
+    {
+      "name": "Productivity Commission",
+      "forbidden_inverted": ["Commission, P."]
+    },
+    {
+      "name": "Royal College of Nursing",
+      "forbidden_inverted": ["Nursing, R."]
+    },
+    {
+      "name": "Imperial College London",
+      "forbidden_inverted": ["London, I."]
+    },
+    {
+      "name": "Statistics Canada",
+      "forbidden_inverted": ["Canada, S."]
+    },
+    {
+      "name": "Health Canada",
+      "forbidden_inverted": ["Canada, H."]
+    },
+    {
+      "name": "World Wildlife Fund",
+      "forbidden_inverted": ["Fund, W."]
+    },
+    {
+      "name": "Commonwealth of Australia",
+      "forbidden_inverted": ["Australia, C."]
+    },
+    {
+      "name": "Public Health Scotland",
+      "forbidden_inverted": ["Scotland, P."]
+    },
+    {
+      "name": "International Monetary Fund",
+      "forbidden_inverted": ["Fund, I."]
+    },
+    {
+      "name": "European Commission",
+      "forbidden_inverted": ["Commission, E."]
+    },
+    {
+      "name": "Intergovernmental Panel on Climate Change",
+      "forbidden_inverted": ["Change, I."]
+    },
+    {
+      "name": "World Bank",
+      "forbidden_inverted": ["Bank, W."]
+    },
+    {
+      "name": "Reserve Bank of Australia",
+      "forbidden_inverted": ["Australia, R."]
+    },
+    {
+      "name": "Standards Australia",
+      "forbidden_inverted": ["Australia, S."]
+    },
+    {
+      "name": "International Atomic Energy Agency",
+      "forbidden_inverted": ["Agency, I."]
+    }
+  ],
+  "personal_names_with_tricky_surnames": [
+    {"name": "Thomas Bank", "expected_family": "Bank", "expected_given": "Thomas"},
+    {"name": "Sarah Church", "expected_family": "Church", "expected_given": "Sarah"},
+    {"name": "David Council", "expected_family": "Council", "expected_given": "David"},
+    {"name": "Mary Trust", "expected_family": "Trust", "expected_given": "Mary"},
+    {"name": "John House", "expected_family": "House", "expected_given": "John"},
+    {"name": "Helen Court", "expected_family": "Court", "expected_given": "Helen"},
+    {"name": "Peter Union", "expected_family": "Union", "expected_given": "Peter"},
+    {"name": "Emma Fund", "expected_family": "Fund", "expected_given": "Emma"},
+    {"name": "James Board", "expected_family": "Board", "expected_given": "James"},
+    {"name": "Claire Service", "expected_family": "Service", "expected_given": "Claire"},
+    {"name": "Grace Health", "expected_family": "Health", "expected_given": "Grace"},
+    {"name": "Oliver College", "expected_family": "College", "expected_given": "Oliver"},
+    {"name": "Hannah Survey", "expected_family": "Survey", "expected_given": "Hannah"}
+  ]
+}
