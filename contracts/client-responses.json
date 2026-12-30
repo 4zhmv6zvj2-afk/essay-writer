@@ -1193,6 +1193,11 @@
       "type": "object",
       "properties": {
         "essay_id": { "type": "string" },
+        "module": { "type": "string" },
+        "module_source": {
+          "type": "string",
+          "enum": ["explicit", "detected", "minted"]
+        },
         "folder": { "type": "string", "x-sensitive-path": true },
         "format": { "type": "string" },
         "read_only": { "type": "boolean" }

@@ -437,8 +437,7 @@ def module_title_from_brief(text: str) -> str:
     return title
 
 
-def module_id_from_brief(text: str) -> str | None:
-    """The code the brief prints, or a short id from the module title."""
+def printed_module_code_from_brief(text: str) -> str | None:
     if not isinstance(text, str) or not text.strip():
         return None
     plain = _plain_brief(text)
@@ -447,13 +446,16 @@ def module_id_from_brief(text: str) -> str | None:
         found = [code for code in _INLINE_MODULE_CODE.findall(plain) if _is_valid_module_code(code)]
     if found:
         return max(found, key=len)
-    header_code, _header_title = _header_code_and_title(plain)
-    if header_code:
-        return header_code
+    return _header_code_and_title(plain)[0]
+
+
+def module_id_from_brief(text: str) -> str | None:
+    """The code the brief prints, or a short id from the module title."""
+    printed = printed_module_code_from_brief(text)
+    if printed:
+        return printed
     title = module_title_from_brief(text)
-    if title:
-        return mint_module_id(title)
-    return None
+    return mint_module_id(title) if title else None
 
 
 def _registration_asked(labels: str, *, cover_ask: str = "") -> bool:

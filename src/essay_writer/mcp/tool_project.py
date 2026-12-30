@@ -29,6 +29,7 @@ from essay_writer.mcp.confirm_mw import (
     stage_module_delete_action,
     stage_pending_action,
 )
+from essay_writer.mcp.project_create import resolve_create_module
 from essay_writer.mcp.project_discovery import (
     discover_projects as _discover_projects,
 )
@@ -40,8 +41,6 @@ from essay_writer.workspace.durable import is_link, refuse_repo_write
 from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
 from essay_writer.workspace.paths import (
     essay_dir,
-    essay_id_error,
-    is_archived,
     sequence_dir,
     sequence_numbers,
 )
@@ -95,12 +94,17 @@ def _action_list(ctx: _ProjectContext) -> types.CallToolResult:
 
 
 def _action_create(ctx: _ProjectContext) -> types.CallToolResult:
-    module_arg = require_str(ctx.args, "module", "a module code (for example URB7010)")
-    mod_err = essay_id_error(module_arg)
-    if mod_err:
-        raise ValueError(mod_err)
-    if is_archived(module_arg):
-        raise ValueError(f"{module_arg} is archived. Unarchive it before creating a new essay.")
+    resolved = resolve_create_module(ctx.args)
+    if resolved.archived_detected:
+        return error_result(
+            "essay_project",
+            ctx.action,
+            "module-archived",
+            f"{resolved.module} is archived. Unarchive it before creating a new essay.",
+            essay_id=resolved.module,
+            data={"module": resolved.module, "module_source": resolved.source},
+        )
+    module_arg = resolved.module
     number = ctx.args.get("number")
     if isinstance(number, int) and not isinstance(number, bool) and number >= 1:
         seq_num = number
@@ -129,6 +133,8 @@ def _action_create(ctx: _ProjectContext) -> types.CallToolResult:
         phase=phase,
         data={
             "essay_id": seq_id,
+            "module": module_arg,
+            "module_source": resolved.source,
             "folder": str(folder),
             "format": "current",
             "read_only": False,

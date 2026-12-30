@@ -25,7 +25,9 @@ INTERNAL_DEFERRED_KEYS: Final[frozenset[str]] = frozenset({"db_path"})
 
 _ESSAY_PROJECT_KEYS: dict[tuple[str, str], frozenset[str]] = {
     ("essay_project", "list"): frozenset({"action", "essay_id", "module", "view"}),
-    ("essay_project", "create"): frozenset({"action", "module", "number"}),
+    ("essay_project", "create"): frozenset(
+        {"action", "module", "number", "file_path", "source_path", "brief_text"}
+    ),
     ("essay_project", "resume"): frozenset({"action", "essay_id"}),
     ("essay_project", "clone"): frozenset(
         {
