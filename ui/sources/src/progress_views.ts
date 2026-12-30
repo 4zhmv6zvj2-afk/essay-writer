@@ -156,11 +156,15 @@ export function formatTimelineClock(rawTs: string, lang: UiLang): string {
     parsed.getFullYear() === now.getFullYear() &&
     parsed.getMonth() === now.getMonth() &&
     parsed.getDate() === now.getDate();
-  if (isToday) return `${t(lang, "progress.todayLabel")} · ${clock}`;
-  if (lang === "zh-HK" || lang === "zh-CN") {
-    return `${parsed.getMonth() + 1}月${parsed.getDate()}日 · ${clock}`;
+  if (isToday) {
+    return lang === "en"
+      ? `${t(lang, "progress.todayLabel")}, ${clock}`
+      : `${t(lang, "progress.todayLabel")} ${clock}`;
   }
-  return `${String(parsed.getDate()).padStart(2, "0")} ${MONTHS_EN[parsed.getMonth()] ?? ""} · ${clock}`;
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `${parsed.getMonth() + 1}月${parsed.getDate()}日 ${clock}`;
+  }
+  return `${String(parsed.getDate()).padStart(2, "0")} ${MONTHS_EN[parsed.getMonth()] ?? ""}, ${clock}`;
 }
 
 export function buildProgressViewBar(options: {
@@ -244,7 +248,7 @@ function buildRevisionLoopElements(
   const loopBtn = el(
     "button",
     loopSelected ? "flow-loop-btn flow-loop-btn-selected" : "flow-loop-btn",
-    `↩ ${t(lang, "stepper.sentBackToWriter")} · ${loopLabelText}`,
+    `↩ ${t(lang, "stepper.sentBackToWriter")} — ${loopLabelText}`,
   );
   loopBtn.type = "button";
   loopBtn.dataset.edgeId = "reviewer_to_writer";

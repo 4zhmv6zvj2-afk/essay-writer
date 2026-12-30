@@ -252,7 +252,7 @@ export function applyStatusText(
   if (state === "failed") {
     statusEl.hidden = false;
     statusEl.classList.add("ws-status-danger");
-    statusEl.appendChild(document.createTextNode(`${t(lang, "ws.statusCouldntSave")} · `));
+    statusEl.appendChild(document.createTextNode(`${t(lang, "ws.statusCouldntSave")} — `));
     const retryBtn = wsEl("button", "btn-text ws-retry-btn", t(lang, "ws.retry"));
     retryBtn.type = "button";
     retryBtn.addEventListener("click", () => onRetry());
@@ -422,7 +422,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
       srcRow.appendChild(wsEl("span", "ws-source-prefix", t(lang, "ws.sourcesPrefix")));
       pt.sources.forEach((src, idx) => {
         if (idx > 0) {
-          srcRow.appendChild(wsEl("span", "ws-source-sep", " · "));
+          srcRow.appendChild(wsEl("span", "ws-source-sep", "; "));
         }
         const safeCite = sanitizeUiText(src.short_citation);
         const link = wsEl("button", "ws-source-link", safeCite);
