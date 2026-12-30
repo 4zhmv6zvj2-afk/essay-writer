@@ -19,14 +19,12 @@ from essay_writer.citations.pdf_preview_sanitize import (
     PREVIEW_MAX_PAGES,
     PROSE_VERBS,
     apply_verso_metadata,
-    guess_source_type,
     sanitize_preview_text,
 )
 
 __all__ = [
     "apply_verso_metadata",
     "extract_verso_metadata",
-    "guess_source_type",
 ]
 
 _MAX_VERSO_CHARS: Final[int] = 12_000
