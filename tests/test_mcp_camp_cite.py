@@ -1507,7 +1507,7 @@ def test_camp_cite_generate_exposes_guardrails_provenance_and_refuses_unsupporte
         "year": "2024",
         "title": "Unsupported Rule",
         "publisher": "Northbridge Press",
-        "ctr_section": "G19.18",
+        "ctr_section": "G99.99",
     }
     ref_res = dispatch_writer_tool(
         "camp_cite",
@@ -1519,7 +1519,7 @@ def test_camp_cite_generate_exposes_guardrails_provenance_and_refuses_unsupporte
     assert any(d["code"] == "UNSUPPORTED_SECTION" for d in ref_sc["data"]["diagnostics"])
     ref_cit = ref_sc["data"]["citations"][0]
     assert ref_cit["verdict"] == "refused"
-    assert ref_cit["section_rule_id"] == "G19.18"
+    assert ref_cit["section_rule_id"] == "G99.99"
     assert any(d["code"] == "UNSUPPORTED_SECTION" for d in ref_cit["diagnostics"])
 
     ref_docx_res = dispatch_writer_tool(

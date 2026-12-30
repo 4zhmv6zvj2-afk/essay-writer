@@ -570,18 +570,18 @@
       ]
     },
     {
-      "case_id": "edge_unsupported_section_g19_18",
-      "description": "Explicitly unsupported Cite Them Right section G19.18.",
+      "case_id": "edge_unsupported_section_g99_99",
+      "description": "Explicitly unsupported Cite Them Right section G99.99.",
       "expected_refusal": true,
       "sources": [
         {
-          "source_id": "unsupported_g19_18",
+          "source_id": "unsupported_g99_99",
           "source_type": "other",
           "authors": [{"family": "Pendelton", "given": "Arthur"}],
           "published_date": {"year": 2021},
           "title": "Archival Cartographic Foil Plate",
           "publisher": "County Record Office",
-          "extra": {"ctr_section": "G19.18"}
+          "extra": {"ctr_section": "G99.99"}
         }
       ],
       "clusters": [
@@ -589,7 +589,7 @@
           "occurrence_id": "occ_unsupported",
           "form": "parenthetical",
           "position_index": 0,
-          "items": [{"source_id": "unsupported_g19_18"}]
+          "items": [{"source_id": "unsupported_g99_99"}]
         }
       ]
     }

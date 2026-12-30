@@ -227,7 +227,7 @@ def test_fixture_schema_coverage_and_ip_hygiene() -> None:
             assert cleaned.startswith("10.5555/example."), f"{card.source_id}: bad DOI {card.doi}"
 
     assert any(card.has_et_al and len(card.authors) < 4 for card in all_cards)
-    assert any(card.extra.get("ctr_section") == "G19.18" for card in all_cards)
+    assert any(card.extra.get("ctr_section") == "G99.99" for card in all_cards)
     assert any(
         card.published_date and card.published_date.status == "no_date" for card in all_cards
     )
@@ -274,7 +274,7 @@ def test_messy_essay_edge_cases_lean_verdicts() -> None:
     assert partial_plan.extra.get("lean_verdict") in {"needs_input", "refused"}
     assert "PARTIAL_AUTHOR_LIST_ET_AL" in partial_codes
 
-    unsup_cards, unsup_clusters = by_id["edge_unsupported_section_g19_18"]
+    unsup_cards, unsup_clusters = by_id["edge_unsupported_section_g99_99"]
     unsup_plan = plugin.plan_document(unsup_cards, unsup_clusters)
     unsup_codes = {d.code for d in unsup_plan.extra.get("lean_diagnostics", ())}
     assert unsup_plan.extra.get("lean_verdict") == "refused"
