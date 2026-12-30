@@ -14,13 +14,17 @@ from mcp import types
 import camp_cite
 from camp_cite import (
     DocxRefusalError,
-    FieldProvenance,
     SourceCard,
     TextDraftInput,
 )
 from essay_writer.citations.pdf_cite_extract import extract_pdf_citation_preview
 from essay_writer.mcp.action_helpers import dispatch_tool_action
-from essay_writer.mcp.camp_cite_resolver import record_to_resolved_card, resolve_doi_card
+from essay_writer.mcp.camp_cite_resolver import (
+    MAX_ONLINE_LOOKUPS as MAX_ONLINE_LOOKUPS,
+)
+from essay_writer.mcp.camp_cite_resolver import (
+    EssayWriterMetadataResolver,
+)
 from essay_writer.mcp.camp_cite_serialize import (
     enrich_generate_payload,
     safe_output_stem,
@@ -38,7 +42,6 @@ from essay_writer.mcp.common import (
     optional_str,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research import resolvers, safe_url
 from essay_writer.workspace.durable import link_or_copy_exclusive, refuse_repo_write
 from essay_writer.workspace.paths import (
     confine,
@@ -50,73 +53,7 @@ from essay_writer.workspace.paths import (
 )
 
 MAX_CAMP_CITE_SOURCES: Final[int] = 100
-MAX_ONLINE_LOOKUPS: Final[int] = 30
 CAMP_CITE_OUTPUT_DIRNAME: Final[str] = "camp-cite"
-_MAX_QUERY_TITLE_CHARS: Final[int] = 300
-_MAX_QUERY_AUTHOR_CHARS: Final[int] = 120
-
-
-class _EssayWriterMetadataResolver:
-    """Opt-in MetadataResolver backed by Essay Writer's free public registries.
-
-    Sends ONLY bibliographic identifiers or short title/author/year metadata —
-    never student prose — and enforces a strict per-call outbound lookup cap.
-    """
-
-    def __init__(self, *, max_lookups: int = MAX_ONLINE_LOOKUPS) -> None:
-        self._max_lookups = max(0, int(max_lookups))
-        self.lookups_used = 0
-        self.budget_exhausted = False
-
-    def _consume_budget(self) -> bool:
-        if self.lookups_used >= self._max_lookups:
-            self.budget_exhausted = True
-            return False
-        self.lookups_used += 1
-        return True
-
-    def resolve_doi(self, doi: str) -> SourceCard | None:
-        cleaned = doi.strip()
-        if not cleaned or safe_url.resolver_mode() not in {"live", "fixture"}:
-            return None
-        return resolve_doi_card(
-            cleaned,
-            consume_budget=self._consume_budget,
-            crossref_lookup=resolvers.crossref_doi_lookup,
-            doi_org_lookup=resolvers.doi_org_lookup,
-        )
-
-    def resolve_query(
-        self,
-        *,
-        title: str = "",
-        author: str = "",
-        year: int | None = None,
-    ) -> tuple[SourceCard, ...]:
-        clean_title = " ".join(title.strip().split())[:_MAX_QUERY_TITLE_CHARS]
-        clean_author = " ".join(author.strip().split())[:_MAX_QUERY_AUTHOR_CHARS]
-        if not clean_title or safe_url.resolver_mode() not in {"live", "fixture"}:
-            return ()
-        if not self._consume_budget():
-            return ()
-        record = resolvers.crossref_lookup(
-            clean_title,
-            year=year,
-            author=clean_author or None,
-        )
-        source_tag = FieldProvenance.CROSSREF
-        if record is None:
-            if not self._consume_budget():
-                return ()
-            record = resolvers.openalex_lookup(
-                clean_title,
-                year=year,
-                author=clean_author or None,
-            )
-            source_tag = FieldProvenance.OPENALEX
-        if not isinstance(record, Mapping) or not record:
-            return ()
-        return (record_to_resolved_card(record, source_tag),)
 
 
 def _validate_sources_arg(
@@ -294,7 +231,7 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
     validated_out: Path | None = (
         _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
     )
-    resolver = _EssayWriterMetadataResolver() if allow_online else None
+    resolver = EssayWriterMetadataResolver() if allow_online else None
     try:
         gen_result = camp_cite.generate(
             raw_sources,
@@ -390,7 +327,7 @@ def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
         stage_name = f"staging-{safe_output_stem(conv_target.stem)}-{secrets.token_hex(6)}.docx"
         auto_stage = _validate_camp_cite_output_path(stage_name)
 
-    resolver = _EssayWriterMetadataResolver() if allow_online else None
+    resolver = EssayWriterMetadataResolver() if allow_online else None
     out_arg = explicit_out if explicit_out is not None else auto_stage
     try:
         conv_report = camp_cite.convert(

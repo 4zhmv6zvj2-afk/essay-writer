@@ -24,7 +24,14 @@ from camp_cite.coerce import (
     normalize_source_type,
 )
 from camp_cite.docx_io import write_references_docx
-from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
+from camp_cite.identifiers import (
+    canonical_doi,
+    canonical_url,
+    is_doi_url,
+    normalize_arxiv_id,
+    normalize_isbn,
+    normalize_pmid,
+)
 from camp_cite.model import (
     BibliographyLayout,
     CheckIssue,
@@ -43,6 +50,10 @@ from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text
 
 _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
+_PMID_STRING_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:pmid(?::|\s+)|https?://(?:www\.)?pubmed\.ncbi\.nlm\.nih\.gov/)",
+    re.IGNORECASE,
+)
 
 _NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
     {
@@ -80,7 +91,7 @@ _MERGE_STR_FIELDS: Final[tuple[str, ...]] = tuple(
         "title subtitle container_title container_title_short "
         "volume issue pages article_number edition "
         "publisher publisher_place institution genre "
-        "report_number version archive arxiv_id doi url"
+        "report_number version archive isbn issn pmid pmcid arxiv_id doi url"
     ).split()
 )
 
@@ -163,6 +174,51 @@ def _tag_user_provenance(card: SourceCard) -> SourceCard:
     return replace(card, field_provenance=prov)
 
 
+def _card_from_bare_string(text: str, default_id: str) -> SourceCard:
+    if _looks_like_doi_string(text) and (doi := canonical_doi(text)):
+        return SourceCard(
+            source_id=default_id,
+            source_type=SourceType.JOURNAL_ARTICLE,
+            doi=doi,
+            field_provenance={"doi": FieldProvenance.USER_SUPPLIED},
+        )
+    if arxiv_id := normalize_arxiv_id(text):
+        return SourceCard(
+            source_id=default_id,
+            source_type=SourceType.PREPRINT,
+            arxiv_id=arxiv_id,
+            field_provenance={"arxiv_id": FieldProvenance.USER_SUPPLIED},
+        )
+    if _PMID_STRING_RE.match(text) and (pmid := normalize_pmid(text)):
+        return SourceCard(
+            source_id=default_id,
+            source_type=SourceType.JOURNAL_ARTICLE,
+            pmid=pmid,
+            field_provenance={"pmid": FieldProvenance.USER_SUPPLIED},
+        )
+    if isbn := normalize_isbn(text):
+        return SourceCard(
+            source_id=default_id,
+            source_type=SourceType.BOOK,
+            isbn=isbn,
+            field_provenance={"isbn": FieldProvenance.USER_SUPPLIED},
+        )
+    if text.casefold().startswith(("http://", "https://")):
+        url = canonical_url(text) or text
+        return SourceCard(
+            source_id=default_id,
+            source_type=SourceType.WEBPAGE,
+            url=url,
+            field_provenance={"url": FieldProvenance.USER_SUPPLIED},
+        )
+    return SourceCard(
+        source_id=default_id,
+        source_type=SourceType.OTHER,
+        title=text,
+        field_provenance={"title": FieldProvenance.USER_SUPPLIED},
+    )
+
+
 def _card_from_input(
     raw: SourceCard | Mapping[str, Any] | str, index: int
 ) -> tuple[SourceCard, bool]:
@@ -199,38 +255,7 @@ def _card_from_input(
         text = raw.strip()
         if not text:
             raise ValueError(f"Source entry #{index + 1} cannot be empty.")
-        if _looks_like_doi_string(text):
-            doi = canonical_doi(text)
-            if doi:
-                return (
-                    SourceCard(
-                        source_id=default_id,
-                        source_type=SourceType.JOURNAL_ARTICLE,
-                        doi=doi,
-                        field_provenance={"doi": FieldProvenance.USER_SUPPLIED},
-                    ),
-                    True,
-                )
-        if text.casefold().startswith(("http://", "https://")):
-            url = canonical_url(text) or text
-            return (
-                SourceCard(
-                    source_id=default_id,
-                    source_type=SourceType.WEBPAGE,
-                    url=url,
-                    field_provenance={"url": FieldProvenance.USER_SUPPLIED},
-                ),
-                True,
-            )
-        return (
-            SourceCard(
-                source_id=default_id,
-                source_type=SourceType.OTHER,
-                title=text,
-                field_provenance={"title": FieldProvenance.USER_SUPPLIED},
-            ),
-            True,
-        )
+        return _card_from_bare_string(text, default_id), True
 
     if not isinstance(raw, Mapping):
         raise TypeError(f"Unsupported source entry type at index {index}: {type(raw).__name__}")
@@ -277,12 +302,37 @@ def _needs_resolution(card: SourceCard) -> bool:
     stype = normalize_source_type(card.source_type)
     # Never send non-registry source titles (legal/social/software/AV/standards) to Crossref/OpenAlex.
     if stype in _NON_REGISTRY_TITLE_TYPES:
-        return bool(card.doi.strip()) and not (
+        has_id = any(getattr(card, field).strip() for field in ("doi", "isbn", "arxiv_id", "pmid"))
+        return has_id and not (
             card.authors and card.published_date is not None and card.title.strip()
         )
     return not (card.authors and card.published_date is not None and card.title.strip()) or (
         stype == SourceType.JOURNAL_ARTICLE and not card.container_title.strip()
     )
+
+
+def _resolve_card_online(card: SourceCard, resolver: MetadataResolver) -> SourceCard | None:
+    if card.doi.strip():
+        return resolver.resolve_doi(card.doi.strip())
+    resolve_ident = getattr(resolver, "resolve_identifier", None)
+    if callable(resolve_ident):
+        for kind, raw_val, norm_fn in (
+            ("isbn", card.isbn, normalize_isbn),
+            ("arxiv", card.arxiv_id, normalize_arxiv_id),
+            ("pmid", card.pmid, normalize_pmid),
+        ):
+            if raw_val.strip() and (cleaned := norm_fn(raw_val)):
+                resolved = resolve_ident(kind, cleaned)
+                if isinstance(resolved, SourceCard):
+                    return resolved
+    stype_card = normalize_source_type(card.source_type)
+    if card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
+        lead_author = card.authors[0].family if card.authors else ""
+        yr = card.published_date.year if card.published_date else None
+        matches = resolver.resolve_query(title=card.title.strip(), author=lead_author, year=yr)
+        if matches:
+            return matches[0]
+    return None
 
 
 def _resolve_generate_plugin(
@@ -348,18 +398,7 @@ def generate(
 
         if resolver is not None and _needs_resolution(card):
             used_online = True
-            resolved_card: SourceCard | None = None
-            stype_card = normalize_source_type(card.source_type)
-            if card.doi.strip():
-                resolved_card = resolver.resolve_doi(card.doi.strip())
-            elif card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
-                lead_author = card.authors[0].family if card.authors else ""
-                yr = card.published_date.year if card.published_date else None
-                matches = resolver.resolve_query(
-                    title=card.title.strip(), author=lead_author, year=yr
-                )
-                if matches:
-                    resolved_card = matches[0]
+            resolved_card = _resolve_card_online(card, resolver)
             if resolved_card is not None:
                 card = _merge_resolved_card(
                     card, resolved_card, allow_source_type_override=was_bare

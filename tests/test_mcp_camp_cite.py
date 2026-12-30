@@ -268,6 +268,7 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
         }
 
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _counting_doi)
+    monkeypatch.setattr(resolvers_mod, "datacite_doi_lookup", lambda _d: None)
     monkeypatch.setattr(resolvers_mod, "doi_org_lookup", lambda _d: None)
 
     doi_batch = [f"10.1000/item-{i}" for i in range(MAX_ONLINE_LOOKUPS + 10)]
@@ -287,11 +288,21 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
     assert sc_cap["data"]["untrusted"] is True
     assert sc_cap["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
-    # On Crossref misses, TOTAL individual provider calls across Crossref + doi.org + OpenAlex <= MAX_ONLINE_LOOKUPS
-    provider_calls = {"crossref_doi": 0, "doi_org": 0, "crossref_query": 0, "openalex": 0}
+    # On Crossref misses, TOTAL individual provider calls across Crossref + DataCite + doi.org + OpenAlex <= MAX_ONLINE_LOOKUPS
+    provider_calls = {
+        "crossref_doi": 0,
+        "datacite_doi": 0,
+        "doi_org": 0,
+        "crossref_query": 0,
+        "openalex": 0,
+    }
 
     def _miss_crossref_doi(_doi: str) -> None:
         provider_calls["crossref_doi"] += 1
+        return None
+
+    def _miss_datacite_doi(_doi: str) -> None:
+        provider_calls["datacite_doi"] += 1
         return None
 
     def _miss_doi_org(_doi: str) -> None:
@@ -307,6 +318,7 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
         return None
 
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _miss_crossref_doi)
+    monkeypatch.setattr(resolvers_mod, "datacite_doi_lookup", _miss_datacite_doi)
     monkeypatch.setattr(resolvers_mod, "doi_org_lookup", _miss_doi_org)
     monkeypatch.setattr(resolvers_mod, "crossref_lookup", _miss_crossref_query)
     monkeypatch.setattr(resolvers_mod, "openalex_lookup", _miss_openalex)
@@ -729,6 +741,7 @@ def test_camp_cite_convert_confinement_symlinks_and_online_budget(
     monkeypatch.setattr(resolvers_mod, "crossref_lookup", _miss_cr)
     monkeypatch.setattr(resolvers_mod, "openalex_lookup", _miss_oa)
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", lambda _d: None)
+    monkeypatch.setattr(resolvers_mod, "datacite_doi_lookup", lambda _d: None)
     monkeypatch.setattr(resolvers_mod, "doi_org_lookup", lambda _d: None)
 
     many_books = "\n".join(
@@ -803,7 +816,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
 ) -> None:
     import camp_cite
     from camp_cite import SourceType
-    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+    from essay_writer.mcp.camp_cite_resolver import EssayWriterMetadataResolver
 
     setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -861,7 +874,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
     monkeypatch.setattr(safe_url_mod, "open_url", _fake_open_url)
 
     # 1. Direct resolver produces a complete SourceCard including authors, title, publisher, place, edition, retraction
-    direct_card = _EssayWriterMetadataResolver().resolve_doi("10.1000/book1")
+    direct_card = EssayWriterMetadataResolver().resolve_doi("10.1000/book1")
     assert direct_card is not None
     assert direct_card.source_type == SourceType.BOOK
     assert direct_card.title == "Urban Economics"
@@ -878,7 +891,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
     bare_res = camp_cite.generate(
         ["10.1000/book1"],
         style_id="apa7",
-        resolver=_EssayWriterMetadataResolver(),
+        resolver=EssayWriterMetadataResolver(),
     )
     assert bare_res.used_online_lookup is True
     bare_text = bare_res.entries[0].text
@@ -896,7 +909,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
     dict_res = camp_cite.generate(
         [{"doi": "10.1000/book1"}],
         style_id="apa7",
-        resolver=_EssayWriterMetadataResolver(),
+        resolver=EssayWriterMetadataResolver(),
     )
     dict_text = dict_res.entries[0].text
     assert "Clark, E." in dict_text
@@ -1051,7 +1064,7 @@ def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and
     import camp_cite
     from camp_cite import CheckIssue, SourceCard, TextDraftInput
     from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
-    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+    from essay_writer.mcp.camp_cite_resolver import EssayWriterMetadataResolver
 
     setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -1076,7 +1089,7 @@ def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and
         )
         assert card.retracted is False, repr(falsy)
 
-    # 2. Through _EssayWriterMetadataResolver -> generate() and check() for both bool True and str "true"
+    # 2. Through EssayWriterMetadataResolver -> generate() and check() for both bool True and str "true"
     for flag_val in (True, "true"):
         monkeypatch.setattr(
             resolvers_mod,
@@ -1094,12 +1107,12 @@ def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and
                 "retraction_doi": "10.1000/ret-notice",
             },
         )
-        resolver = _EssayWriterMetadataResolver()
+        resolver = EssayWriterMetadataResolver()
         gen = camp_cite.generate(["10.1000/ret-trial"], style_id="apa7", resolver=resolver)
         assert any("retracted" in w.casefold() for w in gen.warnings), repr(flag_val)
         assert any("10.1000/ret-notice" in item for item in gen.before_you_submit), repr(flag_val)
 
-        resolved_card = _EssayWriterMetadataResolver().resolve_doi("10.1000/ret-trial")
+        resolved_card = EssayWriterMetadataResolver().resolve_doi("10.1000/ret-trial")
         assert resolved_card is not None
         assert resolved_card.retracted is True
 
@@ -1298,7 +1311,7 @@ def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
 def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
     monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+    from essay_writer.mcp.camp_cite_resolver import EssayWriterMetadataResolver
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
 
@@ -1306,11 +1319,18 @@ def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
         raise AssertionError(f"resolver must not be called when mode={mode!r}")
 
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "datacite_doi_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "openlibrary_isbn_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "arxiv_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "pubmed_lookup", _forbid)
     monkeypatch.setattr(resolvers_mod, "doi_org_lookup", _forbid)
     monkeypatch.setattr(resolvers_mod, "crossref_lookup", _forbid)
     monkeypatch.setattr(resolvers_mod, "openalex_lookup", _forbid)
-    resolver = _EssayWriterMetadataResolver()
+    resolver = EssayWriterMetadataResolver()
     assert resolver.resolve_doi("10.1000/meta-only") is None
+    assert resolver.resolve_identifier("isbn", "9780140328721") is None
+    assert resolver.resolve_identifier("arxiv", "2301.12345") is None
+    assert resolver.resolve_identifier("pmid", "31452104") is None
     assert resolver.resolve_query(title="Some Paper", author="Smith", year=2024) == ()
     assert resolver.lookups_used == 0
     assert resolver.budget_exhausted is False
@@ -1319,16 +1339,17 @@ def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
 def test_camp_cite_resolver_tags_doi_org_fallback_honestly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+    from essay_writer.mcp.camp_cite_resolver import EssayWriterMetadataResolver
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", lambda _d: None)
+    monkeypatch.setattr(resolvers_mod, "datacite_doi_lookup", lambda _d: None)
     monkeypatch.setattr(
         resolvers_mod,
         "doi_org_lookup",
         lambda d: {"doi": d, "url": "https://example.org/resolved-paper"},
     )
-    card = _EssayWriterMetadataResolver().resolve_doi("10.1000/fallback-only")
+    card = EssayWriterMetadataResolver().resolve_doi("10.1000/fallback-only")
     assert card is not None
     assert card.url == "https://example.org/resolved-paper"
     assert card.field_provenance.get("url") == "doi_org"
