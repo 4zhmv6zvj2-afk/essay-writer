@@ -6,11 +6,14 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Final, TypedDict
 
-from camp_cite.model import SourceCard
+from camp_cite.model import Contributor, SourceCard
 from camp_cite.names import (
     is_generational_suffix,
     is_initials_only,
+    is_organisation_name,
     is_personal_given_token,
+    is_static_order_person_string,
+    split_given_dropping_particle,
     split_given_suffix,
     split_natural_person_parts,
     split_trailing_editor_paren,
@@ -303,6 +306,45 @@ def strip_non_dropping_particle(particle: str, family: str) -> str:
     if family.casefold().startswith(particle.casefold() + " "):
         return family[len(particle) + 1 :].strip()
     return family
+
+
+def parse_contributor_string(
+    cleaned: str,
+    *,
+    is_org: bool,
+    role: str,
+) -> Contributor:
+    """Parse a sanitized plain-text contributor string into a ``Contributor``."""
+    if is_org or is_organisation_name(cleaned):
+        return Contributor(family=cleaned, literal=cleaned, is_organisation=True, role=role)
+    if "," in cleaned:
+        family, rest = (p.strip() for p in cleaned.split(",", 1))
+        given, suffix = split_given_suffix(rest)
+        given, dropping_particle = split_given_dropping_particle(given)
+        return Contributor(
+            family=family,
+            given=collapse_trailing_redundant_dots(given),
+            dropping_particle=dropping_particle,
+            suffix=suffix,
+            role=role,
+        )
+    if is_static_order_person_string(cleaned):
+        return Contributor(family=cleaned, literal=cleaned, static_ordering=True, role=role)
+    split = split_natural_person_parts(cleaned)
+    if split is not None:
+        family, given, suffix = split
+        return Contributor(
+            family=family,
+            given=collapse_trailing_redundant_dots(given),
+            suffix=suffix,
+            role=role,
+        )
+    return Contributor(
+        family=cleaned,
+        literal=cleaned,
+        is_mononym=(len(cleaned.split()) == 1),
+        role=role,
+    )
 
 
 def apply_card_id_output_fields(

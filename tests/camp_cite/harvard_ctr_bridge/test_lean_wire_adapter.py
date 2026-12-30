@@ -283,6 +283,7 @@ def test_contributor_encoding_initials_particles_mononym_org_and_other_roles() -
         "surname": "Aristotle",
         "initials": "",
         "role": "author",
+        "isMononym": True,
     }
     assert creators[4] == {
         "kind": "organisation",
@@ -414,7 +415,13 @@ def test_secondary_ref_inversion_locators_suppress_author_and_affix_spacing() ->
     prim = sec_records[0]
     assert prim["inTextOnly"] is True
     assert prim["creators"] == [
-        {"kind": "person", "surname": "Darwin", "initials": "", "role": "author"}
+        {
+            "kind": "person",
+            "surname": "Darwin",
+            "initials": "",
+            "role": "author",
+            "isMononym": True,
+        }
     ]
     assert prim["date"] == {"status": "published", "date": {"year": 1859}}
 
@@ -680,6 +687,7 @@ def test_static_ordering_with_given_name_preserves_order(style_id: str) -> None:
         "surname": "Zhang Wei",
         "initials": "",
         "role": "author",
+        "isStaticOrder": True,
     }
     assert join_initials_first_names((static_author,)) == "Zhang Wei"
 
@@ -1837,6 +1845,7 @@ def test_contributor_suffix_wire_encoding_and_initials_first_formatting() -> Non
         "surname": "Plato",
         "initials": "",
         "role": "author",
+        "isMononym": True,
     }
 
     mononym_suffixed = encode_contributor_for_lean(
@@ -1847,6 +1856,7 @@ def test_contributor_suffix_wire_encoding_and_initials_first_formatting() -> Non
         "surname": "Pliny",
         "initials": "",
         "role": "author",
+        "isMononym": True,
         "suffix": "II",
     }
 

@@ -14,9 +14,11 @@ from camp_cite._title_casing_rules import (
 from camp_cite._title_casing_structure import KNOWN_ACRONYMS as _KNOWN_ACRONYMS
 from camp_cite._title_casing_structure import ROMAN_UPPER as _ROMAN_UPPER
 from camp_cite._title_casing_structure import (
+    binomial_species_indices,
     protected_roman_phrase_word_indices,
     single_letter_range_word_indices,
 )
+from camp_cite._title_lexicon import MIXED_CASE_ACRONYMS as _MIXED_CASE_ACRONYMS
 from camp_cite.casing import (
     _HYPHEN_SPLIT,
     _WORD_CHUNK,
@@ -190,6 +192,8 @@ def _classify_word_token(
 ) -> tuple[str, str]:
     if preserve_legal_casing and not all_caps:
         return _classify_legal_word_token(core, is_first=is_first)
+    if all_caps and core in _MIXED_CASE_ACRONYMS:
+        return ("acronym", _MIXED_CASE_ACRONYMS[core])
     if _is_pure_acronym(core, all_caps=all_caps):
         return ("acronym", core)
     if phrase_protected or is_protected_token(core, prev_core=prev_core, all_caps_input=all_caps):
@@ -233,14 +237,13 @@ def _tokenize_plain_segment(
 ) -> None:
     chunks = _WORD_CHUNK.split(segment)
     range_protected = single_letter_range_word_indices(chunks, _split_affixes)
+    genus_indices, epithet_indices = binomial_species_indices(chunks, _split_affixes)
+    roman_phrase_indices = protected_roman_phrase_word_indices(chunks, _split_affixes)
+    title_case_overrides = genus_indices | (roman_phrase_indices if all_caps else set())
     phrase_protected = (
         range_protected | phrase_indices(chunks, _split_affixes, all_caps=True)
         if all_caps
-        else (
-            protected_roman_phrase_word_indices(chunks, _split_affixes)
-            | phrase_indices(chunks, _split_affixes)
-            | range_protected
-        )
+        else (roman_phrase_indices | phrase_indices(chunks, _split_affixes) | range_protected)
     )
     prev_core = ""
     for idx, chunk in enumerate(chunks):
@@ -250,18 +253,23 @@ def _tokenize_plain_segment(
         for ch in lead:
             out.append({"kind": "punct", "text": ch})
         if core:
-            kind, text = _classify_word_token(
-                core,
-                is_first=is_first_ref[0],
-                after_sentence_end=after_sentence_ref[0],
-                after_colon=after_colon_ref[0] and seen_prose_ref[0],
-                phrase_protected=idx in phrase_protected,
-                prev_core=prev_core,
-                all_caps=all_caps,
-                already_sentence=already_sentence or title_casing == "sentence",
-                explicit_sentence=title_casing == "sentence",
-                preserve_legal_casing=preserve_legal_casing,
-            )
+            if idx in title_case_overrides:
+                kind, text = ("properNoun", _capitalize_segment(core))
+            elif idx in epithet_indices:
+                kind, text = ("plainWord", core.lower())
+            else:
+                kind, text = _classify_word_token(
+                    core,
+                    is_first=is_first_ref[0],
+                    after_sentence_end=after_sentence_ref[0],
+                    after_colon=after_colon_ref[0] and seen_prose_ref[0],
+                    phrase_protected=idx in phrase_protected,
+                    prev_core=prev_core,
+                    all_caps=all_caps,
+                    already_sentence=already_sentence or title_casing == "sentence",
+                    explicit_sentence=title_casing == "sentence",
+                    preserve_legal_casing=preserve_legal_casing,
+                )
             out.append({"kind": kind, "text": text})
             is_first_ref[0] = False
             if any(ch.islower() for ch in core):
@@ -297,6 +305,7 @@ def tokenize_title_for_lean(
     all_caps = _is_all_caps_title(full)
     full_chunks = _WORD_CHUNK.split(full)
     full_range_protected = single_letter_range_word_indices(full_chunks, _split_affixes)
+    full_genus, full_epithets = binomial_species_indices(full_chunks, _split_affixes)
     full_protected = (
         full_range_protected | phrase_indices(full_chunks, _split_affixes, all_caps=True)
         if all_caps
@@ -311,7 +320,7 @@ def tokenize_title_for_lean(
         and _is_already_sentence_case(
             full_chunks,
             all_caps=all_caps,
-            protected_indices=full_protected,
+            protected_indices=full_protected | full_genus | full_epithets,
             capitalize_after_colon=False,
         )
     )

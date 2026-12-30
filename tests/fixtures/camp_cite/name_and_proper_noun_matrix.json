@@ -1,0 +1,1444 @@
+{
+  "author_cases": [
+    {
+      "id": "vdb_struct_ndp",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_struct_ndp",
+        "type": "book",
+        "authors": [{"family": "Berg", "given": "Jan", "non_dropping_particle": "van der"}],
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "van der Berg",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(van der Berg, 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(van der Berg, 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(van der Berg 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J 2024,"
+        }
+      }
+    },
+    {
+      "id": "vdb_struct_dp",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_struct_dp",
+        "type": "book",
+        "authors": [{"family": "Berg", "given": "Jan", "dropping_particle": "van der"}],
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Berg",
+        "particle": "van der",
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Berg 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J van der 2024,"
+        }
+      }
+    },
+    {
+      "id": "vdb_natural",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_natural",
+        "type": "book",
+        "author": "Jan van der Berg",
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "van der Berg",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(van der Berg, 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(van der Berg, 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(van der Berg 2024)",
+          "narrative": "van der Berg (2024)",
+          "bib_prefix": "van der Berg, J 2024,"
+        }
+      }
+    },
+    {
+      "id": "vdb_inverted",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_inverted",
+        "type": "book",
+        "author": "Berg, Jan van der",
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Berg",
+        "particle": "van der",
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Berg 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J van der 2024,"
+        }
+      }
+    },
+    {
+      "id": "vdb_inverted_suffix",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_inverted_suffix",
+        "type": "book",
+        "author": "Berg, Jan van der, Jr.",
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Berg",
+        "particle": "van der",
+        "suffix": "Jr.",
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der, Jr. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der, Jr. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Berg 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J van der, Jr. 2024,"
+        }
+      }
+    },
+    {
+      "id": "vdb_inverted_initials",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vdb_inverted_initials",
+        "type": "book",
+        "author": "Berg, J. van der",
+        "year": "2024",
+        "title": "Coastal flood governance",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Berg",
+        "particle": "van der",
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Berg, 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J. van der (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Berg 2024)",
+          "narrative": "Berg (2024)",
+          "bib_prefix": "Berg, J van der 2024,"
+        }
+      }
+    },
+    {
+      "id": "dlc_natural",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "dlc_natural",
+        "type": "book",
+        "author": "Maria de la Cruz",
+        "year": "2024",
+        "title": "Andean river basins",
+        "publisher": "Northbridge Press",
+        "place": "Madrid"
+      },
+      "expected_wire": {
+        "surname": "de la Cruz",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(de la Cruz, 2024)",
+          "narrative": "de la Cruz (2024)",
+          "bib_prefix": "de la Cruz, M. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(de la Cruz, 2024)",
+          "narrative": "de la Cruz (2024)",
+          "bib_prefix": "de la Cruz, M. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(de la Cruz 2024)",
+          "narrative": "de la Cruz (2024)",
+          "bib_prefix": "de la Cruz, M 2024,"
+        }
+      }
+    },
+    {
+      "id": "dlc_inverted",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "dlc_inverted",
+        "type": "book",
+        "author": "Cruz, Maria de la",
+        "year": "2024",
+        "title": "Andean river basins",
+        "publisher": "Northbridge Press",
+        "place": "Madrid"
+      },
+      "expected_wire": {
+        "surname": "Cruz",
+        "particle": "de la",
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Cruz, 2024)",
+          "narrative": "Cruz (2024)",
+          "bib_prefix": "Cruz, M. de la. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Cruz, 2024)",
+          "narrative": "Cruz (2024)",
+          "bib_prefix": "Cruz, M. de la (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Cruz 2024)",
+          "narrative": "Cruz (2024)",
+          "bib_prefix": "Cruz, M de la 2024,"
+        }
+      }
+    },
+    {
+      "id": "vda_inverted",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "vda_inverted",
+        "type": "book",
+        "author": "Akker, Pieter van den",
+        "year": "2024",
+        "title": "Estuary sediment transport",
+        "publisher": "Northbridge Press",
+        "place": "Utrecht"
+      },
+      "expected_wire": {
+        "surname": "Akker",
+        "particle": "van den",
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Akker, 2024)",
+          "narrative": "Akker (2024)",
+          "bib_prefix": "Akker, P. van den. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Akker, 2024)",
+          "narrative": "Akker (2024)",
+          "bib_prefix": "Akker, P. van den (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Akker 2024)",
+          "narrative": "Akker (2024)",
+          "bib_prefix": "Akker, P van den 2024,"
+        }
+      }
+    },
+    {
+      "id": "al_mansoor_natural",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "al_mansoor_natural",
+        "type": "book",
+        "author": "Tariq al-Mansoor",
+        "year": "2024",
+        "title": "Arid basin hydrology",
+        "publisher": "Northbridge Press",
+        "place": "Amman"
+      },
+      "expected_wire": {
+        "surname": "al-Mansoor",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(al-Mansoor, 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(al-Mansoor, 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(al-Mansoor 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T 2024,"
+        }
+      }
+    },
+    {
+      "id": "al_mansoor_struct",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "al_mansoor_struct",
+        "type": "book",
+        "authors": [{"family": "Mansoor", "given": "Tariq", "non_dropping_particle": "al-"}],
+        "year": "2024",
+        "title": "Arid basin hydrology",
+        "publisher": "Northbridge Press",
+        "place": "Amman"
+      },
+      "expected_wire": {
+        "surname": "al-Mansoor",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(al-Mansoor, 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(al-Mansoor, 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(al-Mansoor 2024)",
+          "narrative": "al-Mansoor (2024)",
+          "bib_prefix": "al-Mansoor, T 2024,"
+        }
+      }
+    },
+    {
+      "id": "ibn_khaldun_full",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "ibn_khaldun_full",
+        "type": "book",
+        "author": "Abdurrahman ibn Khaldun",
+        "year": "2024",
+        "title": "Historical methodology",
+        "publisher": "Northbridge Press",
+        "place": "Cairo"
+      },
+      "expected_wire": {
+        "surname": "ibn Khaldun",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(ibn Khaldun, 2024)",
+          "narrative": "ibn Khaldun (2024)",
+          "bib_prefix": "ibn Khaldun, A. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(ibn Khaldun, 2024)",
+          "narrative": "ibn Khaldun (2024)",
+          "bib_prefix": "ibn Khaldun, A. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(ibn Khaldun 2024)",
+          "narrative": "ibn Khaldun (2024)",
+          "bib_prefix": "ibn Khaldun, A 2024,"
+        }
+      }
+    },
+    {
+      "id": "ibn_khaldun_short",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "ibn_khaldun_short",
+        "type": "book",
+        "author": "Ibn Khaldun",
+        "year": "2024",
+        "title": "Historical methodology",
+        "publisher": "Northbridge Press",
+        "place": "Cairo"
+      },
+      "expected_wire": {
+        "surname": "Ibn Khaldun",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Ibn Khaldun, 2024)",
+          "narrative": "Ibn Khaldun (2024)",
+          "bib_prefix": "Ibn Khaldun. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Ibn Khaldun, 2024)",
+          "narrative": "Ibn Khaldun (2024)",
+          "bib_prefix": "Ibn Khaldun (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Ibn Khaldun 2024)",
+          "narrative": "Ibn Khaldun (2024)",
+          "bib_prefix": "Ibn Khaldun 2024,"
+        }
+      }
+    },
+    {
+      "id": "d_angelo_struct",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "d_angelo_struct",
+        "type": "book",
+        "authors": [{"family": "Angelo", "given": "Luca", "non_dropping_particle": "d'"}],
+        "year": "2024",
+        "title": "Venetian lagoon engineering",
+        "publisher": "Northbridge Press",
+        "place": "Milan"
+      },
+      "expected_wire": {
+        "surname": "d'Angelo",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(d'Angelo, 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(d'Angelo, 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(d'Angelo 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L 2024,"
+        }
+      }
+    },
+    {
+      "id": "d_angelo_inverted",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "d_angelo_inverted",
+        "type": "book",
+        "author": "d'Angelo, Luca",
+        "year": "2024",
+        "title": "Venetian lagoon engineering",
+        "publisher": "Northbridge Press",
+        "place": "Milan"
+      },
+      "expected_wire": {
+        "surname": "d'Angelo",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(d'Angelo, 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(d'Angelo, 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(d'Angelo 2024)",
+          "narrative": "d'Angelo (2024)",
+          "bib_prefix": "d'Angelo, L 2024,"
+        }
+      }
+    },
+    {
+      "id": "garcia_marquez_natural",
+      "group": "compound_hyphenated",
+      "card": {
+        "source_id": "garcia_marquez_natural",
+        "type": "book",
+        "author": "Gabriel García-Márquez",
+        "year": "2024",
+        "title": "Narrative structure",
+        "publisher": "Northbridge Press",
+        "place": "Bogota"
+      },
+      "expected_wire": {
+        "surname": "García-Márquez",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(García-Márquez, 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(García-Márquez, 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(García-Márquez 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G 2024,"
+        }
+      }
+    },
+    {
+      "id": "garcia_marquez_inverted",
+      "group": "compound_hyphenated",
+      "card": {
+        "source_id": "garcia_marquez_inverted",
+        "type": "book",
+        "author": "García-Márquez, Gabriel",
+        "year": "2024",
+        "title": "Narrative structure",
+        "publisher": "Northbridge Press",
+        "place": "Bogota"
+      },
+      "expected_wire": {
+        "surname": "García-Márquez",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(García-Márquez, 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(García-Márquez, 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(García-Márquez 2024)",
+          "narrative": "García-Márquez (2024)",
+          "bib_prefix": "García-Márquez, G 2024,"
+        }
+      }
+    },
+    {
+      "id": "smith_jones_natural",
+      "group": "compound_hyphenated",
+      "card": {
+        "source_id": "smith_jones_natural",
+        "type": "book",
+        "author": "Anne Smith-Jones",
+        "year": "2024",
+        "title": "Municipal transport",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Smith-Jones",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Smith-Jones, 2024)",
+          "narrative": "Smith-Jones (2024)",
+          "bib_prefix": "Smith-Jones, A. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Smith-Jones, 2024)",
+          "narrative": "Smith-Jones (2024)",
+          "bib_prefix": "Smith-Jones, A. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Smith-Jones 2024)",
+          "narrative": "Smith-Jones (2024)",
+          "bib_prefix": "Smith-Jones, A 2024,"
+        }
+      }
+    },
+    {
+      "id": "picard_dupont_natural",
+      "group": "compound_hyphenated",
+      "card": {
+        "source_id": "picard_dupont_natural",
+        "type": "book",
+        "author": "Jean-Luc Picard-Dupont",
+        "year": "2024",
+        "title": "Orbital navigation",
+        "publisher": "Northbridge Press",
+        "place": "Paris"
+      },
+      "expected_wire": {
+        "surname": "Picard-Dupont",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Picard-Dupont, 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J.-L. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Picard-Dupont, 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J.-L. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Picard-Dupont 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J-L 2024,"
+        }
+      }
+    },
+    {
+      "id": "picard_dupont_middle",
+      "group": "compound_hyphenated",
+      "card": {
+        "source_id": "picard_dupont_middle",
+        "type": "book",
+        "author": "Jean-Luc André Picard-Dupont",
+        "year": "2024",
+        "title": "Orbital navigation",
+        "publisher": "Northbridge Press",
+        "place": "Paris"
+      },
+      "expected_wire": {
+        "surname": "Picard-Dupont",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Picard-Dupont, 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J.-L. A. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Picard-Dupont, 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J.-L.A. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Picard-Dupont 2024)",
+          "narrative": "Picard-Dupont (2024)",
+          "bib_prefix": "Picard-Dupont, J-LA 2024,"
+        }
+      }
+    },
+    {
+      "id": "chen_struct",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "chen_struct",
+        "type": "book",
+        "authors": [{"family": "Chen", "given": "Wei-Lin", "static_ordering": true}],
+        "year": "2024",
+        "title": "High-speed rail scheduling",
+        "publisher": "Northbridge Press",
+        "place": "Taipei"
+      },
+      "expected_wire": {
+        "surname": "Chen Wei-Lin",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Chen Wei-Lin, 2024)",
+          "narrative": "Chen Wei-Lin (2024)",
+          "bib_prefix": "Chen Wei-Lin. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Chen Wei-Lin, 2024)",
+          "narrative": "Chen Wei-Lin (2024)",
+          "bib_prefix": "Chen Wei-Lin (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Chen Wei-Lin 2024)",
+          "narrative": "Chen Wei-Lin (2024)",
+          "bib_prefix": "Chen Wei-Lin 2024,"
+        }
+      }
+    },
+    {
+      "id": "kim_struct",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "kim_struct",
+        "type": "book",
+        "authors": [{"family": "Kim", "given": "Min-Jae", "static_ordering": true}],
+        "year": "2024",
+        "title": "Semiconductor lithography",
+        "publisher": "Northbridge Press",
+        "place": "Seoul"
+      },
+      "expected_wire": {
+        "surname": "Kim Min-Jae",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Kim Min-Jae, 2024)",
+          "narrative": "Kim Min-Jae (2024)",
+          "bib_prefix": "Kim Min-Jae. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Kim Min-Jae, 2024)",
+          "narrative": "Kim Min-Jae (2024)",
+          "bib_prefix": "Kim Min-Jae (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Kim Min-Jae 2024)",
+          "narrative": "Kim Min-Jae (2024)",
+          "bib_prefix": "Kim Min-Jae 2024,"
+        }
+      }
+    },
+    {
+      "id": "tanaka_struct",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "tanaka_struct",
+        "type": "book",
+        "authors": [{"family": "Tanaka", "given": "Kenji", "static_ordering": true}],
+        "year": "2024",
+        "title": "Seismic bridge design",
+        "publisher": "Northbridge Press",
+        "place": "Tokyo"
+      },
+      "expected_wire": {
+        "surname": "Tanaka Kenji",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Tanaka Kenji, 2024)",
+          "narrative": "Tanaka Kenji (2024)",
+          "bib_prefix": "Tanaka Kenji. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Tanaka Kenji, 2024)",
+          "narrative": "Tanaka Kenji (2024)",
+          "bib_prefix": "Tanaka Kenji (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Tanaka Kenji 2024)",
+          "narrative": "Tanaka Kenji (2024)",
+          "bib_prefix": "Tanaka Kenji 2024,"
+        }
+      }
+    },
+    {
+      "id": "nguyen_struct",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "nguyen_struct",
+        "type": "book",
+        "authors": [{"literal": "Nguyen Van An", "static_ordering": true}],
+        "year": "2024",
+        "title": "Delta salinity barriers",
+        "publisher": "Northbridge Press",
+        "place": "Hanoi"
+      },
+      "expected_wire": {
+        "surname": "Nguyen Van An",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Nguyen Van An, 2024)",
+          "narrative": "Nguyen Van An (2024)",
+          "bib_prefix": "Nguyen Van An. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Nguyen Van An, 2024)",
+          "narrative": "Nguyen Van An (2024)",
+          "bib_prefix": "Nguyen Van An (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Nguyen Van An 2024)",
+          "narrative": "Nguyen Van An (2024)",
+          "bib_prefix": "Nguyen Van An 2024,"
+        }
+      }
+    },
+    {
+      "id": "bartok_struct",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "bartok_struct",
+        "type": "book",
+        "authors": [{"family": "Bartók", "given": "Béla", "static_ordering": true}],
+        "year": "2024",
+        "title": "Ethnomusicological field studies",
+        "publisher": "Northbridge Press",
+        "place": "Budapest"
+      },
+      "expected_wire": {
+        "surname": "Bartók Béla",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Bartók Béla, 2024)",
+          "narrative": "Bartók Béla (2024)",
+          "bib_prefix": "Bartók Béla. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Bartók Béla, 2024)",
+          "narrative": "Bartók Béla (2024)",
+          "bib_prefix": "Bartók Béla (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Bartók Béla 2024)",
+          "narrative": "Bartók Béla (2024)",
+          "bib_prefix": "Bartók Béla 2024,"
+        }
+      }
+    },
+    {
+      "id": "malay_natural",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "malay_natural",
+        "type": "book",
+        "author": "Faridah binti Osman",
+        "year": "2024",
+        "title": "Mangrove conservation",
+        "publisher": "Northbridge Press",
+        "place": "Kuala Lumpur"
+      },
+      "expected_wire": {
+        "surname": "Faridah binti Osman",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": true,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Faridah binti Osman, 2024)",
+          "narrative": "Faridah binti Osman (2024)",
+          "bib_prefix": "Faridah binti Osman. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Faridah binti Osman, 2024)",
+          "narrative": "Faridah binti Osman (2024)",
+          "bib_prefix": "Faridah binti Osman (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Faridah binti Osman 2024)",
+          "narrative": "Faridah binti Osman (2024)",
+          "bib_prefix": "Faridah binti Osman 2024,"
+        }
+      }
+    },
+    {
+      "id": "aristotle_mononym",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "aristotle_mononym",
+        "type": "book",
+        "author": "Aristotle",
+        "year": "2024",
+        "title": "Nicomachean ethics",
+        "publisher": "Northbridge Press",
+        "place": "Oxford"
+      },
+      "expected_wire": {
+        "surname": "Aristotle",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": true
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Aristotle, 2024)",
+          "narrative": "Aristotle (2024)",
+          "bib_prefix": "Aristotle. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Aristotle, 2024)",
+          "narrative": "Aristotle (2024)",
+          "bib_prefix": "Aristotle (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Aristotle 2024)",
+          "narrative": "Aristotle (2024)",
+          "bib_prefix": "Aristotle 2024,"
+        }
+      }
+    },
+    {
+      "id": "u_kyaw_zin_mononym",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "u_kyaw_zin_mononym",
+        "type": "book",
+        "authors": [{"literal": "U Kyaw Zin", "is_mononym": true}],
+        "year": "2024",
+        "title": "River delta logistics",
+        "publisher": "Northbridge Press",
+        "place": "Yangon"
+      },
+      "expected_wire": {
+        "surname": "U Kyaw Zin",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": true
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(U Kyaw Zin, 2024)",
+          "narrative": "U Kyaw Zin (2024)",
+          "bib_prefix": "U Kyaw Zin. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(U Kyaw Zin, 2024)",
+          "narrative": "U Kyaw Zin (2024)",
+          "bib_prefix": "U Kyaw Zin (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(U Kyaw Zin 2024)",
+          "narrative": "U Kyaw Zin (2024)",
+          "bib_prefix": "U Kyaw Zin 2024,"
+        }
+      }
+    },
+    {
+      "id": "suharto_mononym",
+      "group": "static_order_and_mononyms",
+      "card": {
+        "source_id": "suharto_mononym",
+        "type": "book",
+        "author": "Suharto",
+        "year": "2024",
+        "title": "Archipelago infrastructure",
+        "publisher": "Northbridge Press",
+        "place": "Jakarta"
+      },
+      "expected_wire": {
+        "surname": "Suharto",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": true
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Suharto, 2024)",
+          "narrative": "Suharto (2024)",
+          "bib_prefix": "Suharto. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Suharto, 2024)",
+          "narrative": "Suharto (2024)",
+          "bib_prefix": "Suharto (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Suharto 2024)",
+          "narrative": "Suharto (2024)",
+          "bib_prefix": "Suharto 2024,"
+        }
+      }
+    },
+    {
+      "id": "smith_van_given_guard",
+      "group": "multiword_particles",
+      "card": {
+        "source_id": "smith_van_given_guard",
+        "type": "book",
+        "author": "Smith, Van",
+        "year": "2024",
+        "title": "Urban transit",
+        "publisher": "Northbridge Press",
+        "place": "London"
+      },
+      "expected_wire": {
+        "surname": "Smith",
+        "particle": null,
+        "suffix": null,
+        "isStaticOrder": false,
+        "isMononym": false
+      },
+      "expected_by_style": {
+        "apa7": {
+          "parenthetical": "(Smith, 2024)",
+          "narrative": "Smith (2024)",
+          "bib_prefix": "Smith, V. (2024)."
+        },
+        "harvard_ctr": {
+          "parenthetical": "(Smith, 2024)",
+          "narrative": "Smith (2024)",
+          "bib_prefix": "Smith, V. (2024)"
+        },
+        "harvard_au": {
+          "parenthetical": "(Smith 2024)",
+          "narrative": "Smith (2024)",
+          "bib_prefix": "Smith, V 2024,"
+        }
+      }
+    }
+  ],
+  "sort_order_suite": {
+    "cards": [
+      {
+        "source_id": "s_van_der_berg",
+        "type": "book",
+        "authors": [{"family": "Berg", "given": "Jan", "non_dropping_particle": "van der"}],
+        "year": "2024",
+        "title": "Work v",
+        "publisher": "Press",
+        "place": "London"
+      },
+      {
+        "source_id": "s_suharto",
+        "type": "book",
+        "author": "Suharto",
+        "year": "2024",
+        "title": "Work s",
+        "publisher": "Press",
+        "place": "Jakarta"
+      },
+      {
+        "source_id": "s_ostergaard",
+        "type": "book",
+        "authors": [{"family": "Østergaard", "given": "Soren"}],
+        "year": "2024",
+        "title": "Work o",
+        "publisher": "Press",
+        "place": "Copenhagen"
+      },
+      {
+        "source_id": "s_garcia",
+        "type": "book",
+        "author": "Gabriel García-Márquez",
+        "year": "2024",
+        "title": "Work g",
+        "publisher": "Press",
+        "place": "Bogota"
+      },
+      {
+        "source_id": "s_de_la_cruz",
+        "type": "book",
+        "authors": [{"family": "Cruz", "given": "Maria", "non_dropping_particle": "de la"}],
+        "year": "2024",
+        "title": "Work d",
+        "publisher": "Press",
+        "place": "Madrid"
+      },
+      {
+        "source_id": "s_chen_weilin",
+        "type": "book",
+        "authors": [{"family": "Chen", "given": "Wei-Lin", "static_ordering": true}],
+        "year": "2024",
+        "title": "Alpha timetable study",
+        "publisher": "Press",
+        "place": "Taipei"
+      },
+      {
+        "source_id": "s_chen_baojun",
+        "type": "book",
+        "authors": [{"family": "Chen", "given": "Bao-Jun", "static_ordering": true}],
+        "year": "2024",
+        "title": "Zebra timetable study",
+        "publisher": "Press",
+        "place": "Taipei"
+      },
+      {
+        "source_id": "s_berg_dp",
+        "type": "book",
+        "author": "Berg, Jan van der",
+        "year": "2024",
+        "title": "Work b",
+        "publisher": "Press",
+        "place": "London"
+      },
+      {
+        "source_id": "s_aristotle",
+        "type": "book",
+        "author": "Aristotle",
+        "year": "2024",
+        "title": "Work ar",
+        "publisher": "Press",
+        "place": "Oxford"
+      },
+      {
+        "source_id": "s_angstrom",
+        "type": "book",
+        "authors": [{"family": "Ångström", "given": "Anders"}],
+        "year": "2024",
+        "title": "Work a",
+        "publisher": "Press",
+        "place": "Uppsala"
+      },
+      {
+        "source_id": "s_al_mansoor",
+        "type": "book",
+        "authors": [{"family": "Mansoor", "given": "Tariq", "non_dropping_particle": "al-"}],
+        "year": "2024",
+        "title": "Work al",
+        "publisher": "Press",
+        "place": "Amman"
+      }
+    ],
+    "expected_order_by_style": {
+      "apa7": [
+        "s_al_mansoor",
+        "s_angstrom",
+        "s_aristotle",
+        "s_berg_dp",
+        "s_chen_baojun",
+        "s_chen_weilin",
+        "s_de_la_cruz",
+        "s_garcia",
+        "s_ostergaard",
+        "s_suharto",
+        "s_van_der_berg"
+      ],
+      "harvard_ctr": [
+        "s_al_mansoor",
+        "s_angstrom",
+        "s_aristotle",
+        "s_berg_dp",
+        "s_chen_baojun",
+        "s_chen_weilin",
+        "s_de_la_cruz",
+        "s_garcia",
+        "s_ostergaard",
+        "s_suharto",
+        "s_van_der_berg"
+      ],
+      "harvard_au": [
+        "s_al_mansoor",
+        "s_angstrom",
+        "s_aristotle",
+        "s_berg_dp",
+        "s_chen_baojun",
+        "s_chen_weilin",
+        "s_de_la_cruz",
+        "s_garcia",
+        "s_ostergaard",
+        "s_suharto",
+        "s_van_der_berg"
+      ]
+    }
+  },
+  "title_casing_cases": [
+    {
+      "id": "acronyms_allcaps_biomed_tech",
+      "group": "acronyms",
+      "raw_title": "EFFECTS OF DNA, RNA, MRNA, CRISPR, COVID-19, HIV, AIDS, GDP, AND CO2 ON PUBLIC HEALTH",
+      "expected_sentence_apa": "Effects of DNA, RNA, mRNA, CRISPR, COVID-19, HIV, AIDS, GDP, and CO2 on public health",
+      "expected_sentence_ctr": "Effects of DNA, RNA, mRNA, CRISPR, COVID-19, HIV, AIDS, GDP, and CO2 on public health",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "acronyms_allcaps_imaging_computing",
+      "group": "acronyms",
+      "raw_title": "DIAGNOSTIC EEG, FMRI, MRI, AND CT PIPELINES USING LLM, NLP, API, URL, HTTP, AND SQL TOOLS",
+      "expected_sentence_apa": "Diagnostic EEG, fMRI, MRI, and CT pipelines using LLM, NLP, API, URL, HTTP, and SQL tools",
+      "expected_sentence_ctr": "Diagnostic EEG, fMRI, MRI, and CT pipelines using LLM, NLP, API, URL, HTTP, and SQL tools",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "acronyms_allcaps_orgs_geo",
+      "group": "acronyms",
+      "raw_title": "GUIDELINES FROM UNESCO, WHO, NATO, OECD, IMF, IPCC, UN, EU, UK, US, AND USA ON CLIMATE",
+      "expected_sentence_apa": "Guidelines from UNESCO, WHO, NATO, OECD, IMF, IPCC, UN, EU, UK, US, and USA on climate",
+      "expected_sentence_ctr": "Guidelines from UNESCO, WHO, NATO, OECD, IMF, IPCC, UN, EU, UK, US, and USA on climate",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "acronyms_titlecase_mixed",
+      "group": "acronyms",
+      "raw_title": "Effects of mRNA, CRISPR, COVID-19, fMRI, EEG, CT, LLM, NLP, API, URL, HTTP, and SQL on Care",
+      "expected_sentence_apa": "Effects of mRNA, CRISPR, COVID-19, fMRI, EEG, CT, LLM, NLP, API, URL, HTTP, and SQL on care",
+      "expected_sentence_ctr": "Effects of mRNA, CRISPR, COVID-19, fMRI, EEG, CT, LLM, NLP, API, URL, HTTP, and SQL on care",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "acronyms_allcaps_hyphenated_mixed",
+      "group": "acronyms",
+      "raw_title": "MRNA-BASED AND FMRI-GUIDED THERAPIES IN CLINICAL NEUROLOGY",
+      "expected_sentence_apa": "mRNA-based and fMRI-guided therapies in clinical neurology",
+      "expected_sentence_ctr": "mRNA-based and fMRI-guided therapies in clinical neurology",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "acronyms_negative_allcaps_ordinary_words",
+      "group": "acronyms_negative",
+      "raw_title": "THE ROLE OF CAT, DOG, RUN, TOP, BIG, LOW, WAR, LAW, ART, MAP, GAS, AND TAX IN DAILY LIFE",
+      "expected_sentence_apa": "The role of cat, dog, run, top, big, low, war, law, art, map, gas, and tax in daily life",
+      "expected_sentence_ctr": "The role of cat, dog, run, top, big, low, war, law, art, map, gas, and tax in daily life",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "roman_titlecase_historical_scientific",
+      "group": "roman_numerals",
+      "raw_title": "History of World War II, Phase III Trials, and Type II Diabetes",
+      "expected_sentence_apa": "History of World War II, phase III trials, and type II diabetes",
+      "expected_sentence_ctr": "History of World War II, phase III trials, and type II diabetes",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "roman_titlecase_rulers_chapters",
+      "group": "roman_numerals",
+      "raw_title": "Notes on Chapter IV, Elizabeth II, Henry VIII, and Louis XIV in Europe",
+      "expected_sentence_apa": "Notes on Chapter IV, Elizabeth II, Henry VIII, and Louis XIV in Europe",
+      "expected_sentence_ctr": "Notes on Chapter IV, Elizabeth II, Henry VIII, and Louis XIV in Europe",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "roman_allcaps_historical_scientific",
+      "group": "roman_numerals",
+      "raw_title": "HISTORY OF WORLD WAR II, PHASE III TRIALS, ELIZABETH II, AND LOUIS XIV",
+      "expected_sentence_apa": "History of World War II, phase III trials, Elizabeth II, and Louis XIV",
+      "expected_sentence_ctr": "History of World War II, phase III trials, Elizabeth II, and Louis XIV",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "roman_negative_titlecase_ordinary_words",
+      "group": "roman_numerals_negative",
+      "raw_title": "In an Id Mix That Did Civil Work With Mild Vivid Color",
+      "expected_sentence_apa": "In an id mix that did civil work with mild vivid color",
+      "expected_sentence_ctr": "In an id mix that did civil work with mild vivid color",
+      "expect_zero_advisories": false
+    },
+    {
+      "id": "roman_negative_allcaps_lead_word_mix",
+      "group": "roman_numerals_negative",
+      "raw_title": "PHASE MIX AND TYPE MIX STUDIES THAT DID CIVIL WORK WITH MILD VIVID COLOR IN AN ID MODEL",
+      "expected_sentence_apa": "Phase mix and type mix studies that did civil work with mild vivid color in an id model",
+      "expected_sentence_ctr": "Phase mix and type mix studies that did civil work with mild vivid color in an id model",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_batch_1_titlecase",
+      "group": "binomial_species",
+      "raw_title": "Metabolism of Escherichia Coli, Homo Sapiens, and Staphylococcus Aureus in Comparative Studies",
+      "expected_sentence_apa": "Metabolism of Escherichia coli, Homo sapiens, and Staphylococcus aureus in comparative studies",
+      "expected_sentence_ctr": "Metabolism of Escherichia coli, Homo sapiens, and Staphylococcus aureus in comparative studies",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_batch_2_titlecase",
+      "group": "binomial_species",
+      "raw_title": "Genetics of Drosophila Melanogaster, Arabidopsis Thaliana, and Saccharomyces Cerevisiae",
+      "expected_sentence_apa": "Genetics of Drosophila melanogaster, Arabidopsis thaliana, and Saccharomyces cerevisiae",
+      "expected_sentence_ctr": "Genetics of Drosophila melanogaster, Arabidopsis thaliana, and Saccharomyces cerevisiae",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_batch_3_titlecase",
+      "group": "binomial_species",
+      "raw_title": "Pathogenesis of Plasmodium Falciparum, Mycobacterium Tuberculosis, and Caenorhabditis Elegans",
+      "expected_sentence_apa": "Pathogenesis of Plasmodium falciparum, Mycobacterium tuberculosis, and Caenorhabditis elegans",
+      "expected_sentence_ctr": "Pathogenesis of Plasmodium falciparum, Mycobacterium tuberculosis, and Caenorhabditis elegans",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_batch_4_titlecase",
+      "group": "binomial_species",
+      "raw_title": "Development of Danio Rerio, Mus Musculus, Zea Mays, and Oryza Sativa",
+      "expected_sentence_apa": "Development of Danio rerio, Mus musculus, Zea mays, and Oryza sativa",
+      "expected_sentence_ctr": "Development of Danio rerio, Mus musculus, Zea mays, and Oryza sativa",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_batch_5_titlecase",
+      "group": "binomial_species",
+      "raw_title": "Biofilms of Pseudomonas Aeruginosa and Bacillus Subtilis Under Oxidative Stress",
+      "expected_sentence_apa": "Biofilms of Pseudomonas aeruginosa and Bacillus subtilis under oxidative stress",
+      "expected_sentence_ctr": "Biofilms of Pseudomonas aeruginosa and Bacillus subtilis under oxidative stress",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_allcaps",
+      "group": "binomial_species",
+      "raw_title": "METABOLISM OF ESCHERICHIA COLI AND HOMO SAPIENS IN LABORATORY ASSAYS",
+      "expected_sentence_apa": "Metabolism of Escherichia coli and Homo sapiens in laboratory assays",
+      "expected_sentence_ctr": "Metabolism of Escherichia coli and Homo sapiens in laboratory assays",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_titlecase_with_lower_epithet",
+      "group": "binomial_species",
+      "raw_title": "Regulation of Gene Expression in Escherichia coli Under Thermal Stress",
+      "expected_sentence_apa": "Regulation of gene expression in Escherichia coli under thermal stress",
+      "expected_sentence_ctr": "Regulation of gene expression in Escherichia coli under thermal stress",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "binomial_negative_ordinary_phrases",
+      "group": "binomial_negative",
+      "raw_title": "Regular English Phrases, Status Quo Bias, Bona Fide Claims, and Modern Biology",
+      "expected_sentence_apa": "Regular English phrases, status quo bias, bona fide claims, and modern biology",
+      "expected_sentence_ctr": "Regular English phrases, status quo bias, bona fide claims, and modern biology",
+      "expect_zero_advisories": false
+    },
+    {
+      "id": "post_colon_common_subtitle",
+      "group": "post_colon",
+      "raw_title": "Climate Governance: A Comparative Review of Urban Adaptation",
+      "expected_sentence_apa": "Climate governance: A comparative review of urban adaptation",
+      "expected_sentence_ctr": "Climate governance: a comparative review of urban adaptation",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "post_colon_proper_noun_and_acronym",
+      "group": "post_colon",
+      "raw_title": "Climate Governance: UNESCO and WHO Strategies in Germany",
+      "expected_sentence_apa": "Climate governance: UNESCO and WHO strategies in Germany",
+      "expected_sentence_ctr": "Climate governance: UNESCO and WHO strategies in Germany",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "post_question_and_exclamation",
+      "group": "post_colon",
+      "raw_title": "Why Cities Adapt? Coastal Resilience! Evidence From European Capitals",
+      "expected_sentence_apa": "Why cities adapt? Coastal resilience! Evidence from European capitals",
+      "expected_sentence_ctr": "Why cities adapt? Coastal resilience! Evidence from European capitals",
+      "expect_zero_advisories": true
+    },
+    {
+      "id": "post_em_dash_capital",
+      "group": "post_colon",
+      "raw_title": "Urban Resilience — New Paradigms in Coastal Design",
+      "expected_sentence_apa": "Urban resilience — New paradigms in coastal design",
+      "expected_sentence_ctr": "Urban resilience — New paradigms in coastal design",
+      "expect_zero_advisories": true
+    }
+  ]
+}
