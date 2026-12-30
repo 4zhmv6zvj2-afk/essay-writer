@@ -26,9 +26,128 @@ _SIMPLE_APA_SECTIONS: Final[dict[SourceType, str]] = {
     SourceType.STANDARD: "10.4_standard",
     SourceType.SOCIAL_MEDIA: "10.15",
     SourceType.CASE_LAW: "11.4",
-    SourceType.LEGISLATION: "11.5",
     SourceType.OTHER: "other",
 }
+_TEST_SCALE_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "test",
+        "psychological_test",
+        "psychometric_test",
+        "scale",
+        "psychological_scale",
+        "psychometric_scale",
+        "inventory",
+        "psychological_inventory",
+        "assessment_instrument",
+        "measurement_instrument",
+        "personality_inventory",
+        "clinical_scale",
+        "rating_scale",
+        "questionnaire",
+    }
+)
+_TEST_SCALE_EXACT_GENRES: Final[frozenset[str]] = frozenset(
+    {
+        "test",
+        "scale",
+        "inventory",
+        "questionnaire",
+        "psychological test",
+        "psychometric test",
+        "psychometric scale",
+        "psychological scale",
+        "psychological inventory",
+        "measurement instrument",
+        "assessment instrument",
+    }
+)
+_TEST_SCALE_PHRASE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:psychological\s++(?:test|scale|inventory|assessment)"
+    r"|psychometric\s++(?:test|scale|inventory|instrument)"
+    r"|measurement\s++instrument|assessment\s++instrument"
+    r"|diagnostic\s++instrument|personality\s++inventory"
+    r"|clinical\s++scale|rating\s++scale|intelligence\s++test"
+    r"|aptitude\s++test|screening\s++instrument)\b",
+    re.IGNORECASE,
+)
+_NON_PSYCH_TEST_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:clinical\s++trial|blood\s++test|lab(?:oratory)?\s++test"
+    r"|software\s++test(?:ing)?|unit\s++test|integration\s++test"
+    r"|a/b\s++test|stress\s++test|load\s++test|benchmark\s++test"
+    r"|usability\s++test|covid\s++test|pcr\s++test|drug\s++test"
+    r"|economy\s++of\s++scale|large\s++scale|small\s++scale|full\s++scale"
+    r"|warehouse\s++inventory|supply\s++inventory|carbon\s++inventory"
+    r"|emissions?\s++inventory)\b",
+    re.IGNORECASE,
+)
+_CONSTITUTION_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {"constitution", "constitutional_provision", "us_constitution", "state_constitution"}
+)
+_ADMIN_REG_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "regulation",
+        "administrative_regulation",
+        "federal_regulation",
+        "state_regulation",
+        "executive_order",
+        "cfr",
+        "federal_register",
+    }
+)
+_LEG_HISTORY_RAW_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "bill",
+        "unenacted_bill",
+        "resolution",
+        "legislative_hearing",
+        "congressional_hearing",
+        "hearing",
+        "testimony",
+        "legislative_history",
+        "legislative_material",
+    }
+)
+_CONSTITUTION_TITLE_RE: Final[re.Pattern[str]] = re.compile(r"\bconst\.", re.IGNORECASE)
+_CONSTITUTION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\bconstitutions?\b", re.IGNORECASE)
+_STATUTE_TITLE_GUARD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:act|bill|statute|ordinance)\b", re.IGNORECASE
+)
+_CONSTITUTION_CIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:art\.|amend\.|cl\.)|§", re.IGNORECASE
+)
+_ADMIN_REG_GENRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:administrative\s++regulation|federal\s++regulation|state\s++regulation"
+    r"|statutory\s++regulation|executive\s++order|federal\s++register"
+    r"|code\s++of\s++federal\s++regulations|c\.f\.r\.|cfr\b)",
+    re.IGNORECASE,
+)
+_ADMIN_REG_CIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:c\.f\.r\.|fed\.\s++reg\.)", re.IGNORECASE
+)
+_EXEC_ORDER_TITLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^exec(?:utive)?\.?\s++order\b", re.IGNORECASE
+)
+_LEG_HISTORY_GENRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:unenacted\s++bill|legislative\s++bill|congressional\s++bill|bill"
+    r"|resolution|congressional\s++hearing|legislative\s++hearing"
+    r"|senate\s++hearing|house\s++hearing|committee\s++hearing"
+    r"|hearing|testimony|legislative\s++history|legislative\s++material)\b",
+    re.IGNORECASE,
+)
+_LEG_HISTORY_CIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:h\.r\.|s\.\s*+res\.|h\.r\.\s*+res\.|h\.j\.\s*+res\.|s\.j\.\s*+res\."
+    r"|\d+(?:st|nd|rd|th)\s++cong\.)",
+    re.IGNORECASE,
+)
+_TEST_SCALE_ELIGIBLE_TYPES: Final[frozenset[SourceType]] = frozenset(
+    {
+        SourceType.OTHER,
+        SourceType.DATASET,
+        SourceType.REPORT,
+        SourceType.BOOK,
+        SourceType.WEBPAGE,
+    }
+)
 _REFERENCE_WORK_RAW_TYPES: Final[frozenset[str]] = frozenset(
     {
         "encyclopedia",
@@ -206,6 +325,62 @@ def _route_audiovisual_section(card: SourceCard) -> str:
     return "10.14_video"
 
 
+def _is_test_scale(card: SourceCard, stype: SourceType) -> bool:
+    if stype not in _TEST_SCALE_ELIGIBLE_TYPES:
+        return False
+    genre = card.genre.strip("[]").strip().casefold()
+    descs = [d.strip("[]").strip().casefold() for d in card.descriptors if d.strip()]
+    combined = " ".join((genre, *descs))
+    if _NON_PSYCH_TEST_RE.search(combined) is not None:
+        return False
+    if _norm_raw_type(card) in _TEST_SCALE_RAW_TYPES:
+        return True
+    if _TEST_SCALE_PHRASE_RE.search(combined) is not None:
+        return True
+    if stype in {SourceType.OTHER, SourceType.DATASET}:
+        if genre in _TEST_SCALE_EXACT_GENRES:
+            return True
+        if any(d in _TEST_SCALE_EXACT_GENRES for d in descs):
+            return True
+    return False
+
+
+def _route_legislation_section(card: SourceCard) -> str:
+    raw = _norm_raw_type(card)
+    genre = card.genre.strip("[]").strip().casefold()
+    descs = " ".join(d.strip("[]").strip().casefold() for d in card.descriptors)
+    meta = f"{genre} {descs}".strip()
+    title = card.title.strip()
+    legal_cit = card.legal_citation.strip()
+
+    if (
+        raw in _CONSTITUTION_RAW_TYPES
+        or _CONSTITUTION_WORD_RE.search(meta) is not None
+        or _CONSTITUTION_TITLE_RE.search(title) is not None
+        or (
+            _CONSTITUTION_WORD_RE.search(title) is not None
+            and _STATUTE_TITLE_GUARD_RE.search(title) is None
+            and _CONSTITUTION_CIT_RE.search(legal_cit) is not None
+        )
+    ):
+        return "11.6"
+    if (
+        raw in _ADMIN_REG_RAW_TYPES
+        or genre == "regulation"
+        or _ADMIN_REG_GENRE_RE.search(meta) is not None
+        or _ADMIN_REG_CIT_RE.search(legal_cit) is not None
+        or _EXEC_ORDER_TITLE_RE.search(title) is not None
+    ):
+        return "11.7"
+    if (
+        raw in _LEG_HISTORY_RAW_TYPES
+        or _LEG_HISTORY_GENRE_RE.search(meta) is not None
+        or _LEG_HISTORY_CIT_RE.search(legal_cit) is not None
+    ):
+        return "11.8"
+    return "11.5"
+
+
 def resolve_apa_section(card: SourceCard) -> str:
     """Resolve a ``SourceCard`` to its ``CampCite.APA7.APASection`` wire code."""
     explicit = clean_field_text(str(card.extra.get("apa_section", "") or ""))
@@ -214,6 +389,8 @@ def resolve_apa_section(card: SourceCard) -> str:
     if is_blog_post(card):
         return "10.1_blog"
     stype = normalize_source_type(card.source_type)
+    if _is_test_scale(card, stype):
+        return "10.11_test"
     routers = {
         SourceType.JOURNAL_ARTICLE: _route_journal_section,
         SourceType.BOOK: _route_book_section,
@@ -225,6 +402,7 @@ def resolve_apa_section(card: SourceCard) -> str:
         SourceType.PREPRINT: _route_preprint_section,
         SourceType.SOFTWARE: _route_software_section,
         SourceType.AUDIOVISUAL: _route_audiovisual_section,
+        SourceType.LEGISLATION: _route_legislation_section,
     }
     router = routers.get(stype)
     if router is not None:

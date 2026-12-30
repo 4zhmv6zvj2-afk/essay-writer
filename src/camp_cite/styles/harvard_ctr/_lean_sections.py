@@ -9,6 +9,13 @@ from typing import Final
 from camp_cite.coerce import FORBIDDEN_CONTROL_RANGE, normalize_source_type, strip_control_and_bidi
 from camp_cite.model import SourceCard, SourceType
 from camp_cite.styles.harvard_ctr._common import has_journal_cue
+from camp_cite.styles.harvard_ctr._lean_sections_specialist import (
+    resolve_specialist_av,
+    resolve_specialist_case_law,
+    resolve_specialist_ctr_section,
+    resolve_specialist_legislation,
+    resolve_specialist_software,
+)
 
 _FORBIDDEN_CLEAN_TEXT_RE: Final[re.Pattern[str]] = re.compile(
     rf"[\x00-\x1f{FORBIDDEN_CONTROL_RANGE}]"
@@ -149,6 +156,8 @@ def _route_legislation_section(card: SourceCard) -> str:
         if any(tok in combined for tok in ("directive", "regulation", "decision")):
             return "G11.2"
         return "G11.1"
+    if (specialist := resolve_specialist_legislation(card)) is not None:
+        return specialist
     if (
         raw == "regulation"
         or "statutory instrument" in genre
@@ -164,6 +173,8 @@ def _route_case_law_section(card: SourceCard) -> str:
     court_low = card.court.strip().casefold()
     if "icj" in court_low or "international court of justice" in court_low:
         return "G14"
+    if (specialist := resolve_specialist_case_law(card)) is not None:
+        return specialist
     if card.container_title.strip() and not card.legal_citation.strip():
         return "G10.13a"
     if (
@@ -197,6 +208,8 @@ def _route_audiovisual_section(card: SourceCard) -> str:
         return "G21.2"
     if "radio" in f"{genre} {medium}":
         return "G21.1"
+    if (specialist := resolve_specialist_av(card)) is not None:
+        return specialist
     if "webinar" in combined or "online presentation" in genre:
         return "G22.5"
     if "dvd" in combined or "blu-ray" in combined:
@@ -213,6 +226,8 @@ def _route_audiovisual_section(card: SourceCard) -> str:
 
 
 def _route_software_section(card: SourceCard) -> str:
+    if (specialist := resolve_specialist_software(card)) is not None:
+        return specialist
     genre = card.genre.strip().casefold()
     raw = card.raw_source_type.strip().casefold().replace("-", "_")
     medium = card.medium.strip().casefold()
@@ -295,6 +310,8 @@ def resolve_ctr_section(card: SourceCard) -> str:
     if explicit:
         return explicit
     stype = normalize_source_type(card.source_type)
+    if (specialist := resolve_specialist_ctr_section(card, stype)) is not None:
+        return specialist
     simple = _SIMPLE_TYPE_SECTIONS.get(stype)
     if simple is not None:
         return simple
