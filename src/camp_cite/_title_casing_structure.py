@@ -10,6 +10,7 @@ from camp_cite._title_casing_honorifics import (
     generational_suffix_indices,
     honorific_and_saint_indices,
 )
+from camp_cite._title_lexicon import BINOMIAL_SPECIES_PAIRS, MIXED_CASE_ACRONYMS
 
 MINOR_WORDS: Final[frozenset[str]] = frozenset(
     {
@@ -75,10 +76,14 @@ ROMAN_UPPER: Final[re.Pattern[str]] = re.compile(
     r"|(?:IX|IV|VI{0,3}|I{1,3}))$"
 )
 
+ROMAN_LEAD_UPPER: Final[re.Pattern[str]] = re.compile(
+    r"^(?:X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|V?I{1,3}|V)$"
+)
+
 KNOWN_ACRONYMS: Final[frozenset[str]] = frozenset(
-    "ACM ACS AI APA APS BBC BMJ CDC DNA EMBO EU FASEB FDA FEBS GDP HIV ICT IEEE IMF IPCC IT "
-    "JAMA JMLR MLA MRI NASA NATO NEJM NHS NICE NIH OECD ONS PLOS PNAS RNA SIAM SPIE SSRN UK UN "
-    "UNESCO UNICEF US USA WHO WTO".split()
+    "ACM ACS AI AIDS APA API APS BBC BMJ CDC COVID CRISPR CT DNA ECG EEG EKG EMBO EU FASEB FDA "
+    "FEBS GDP HIV HTTP HTTPS ICT IEEE IMF IPCC IT JAMA JMLR LLM MLA MRI NASA NATO NEJM NHS NICE "
+    "NIH NLP OECD ONS PLOS PNAS RNA SIAM SPIE SQL SSRN UK UN UNESCO UNICEF URL US USA WHO WTO".split()
 )
 
 ROMAN_PROPER_NAMES: Final[frozenset[str]] = frozenset(
@@ -355,7 +360,7 @@ def protected_roman_phrase_word_indices(
     protected: set[int] = set()
     for pos_i, chunk_idx in enumerate(word_pos):
         _lc, cur_core, _tc = split_affixes(chunks[chunk_idx])
-        if not cur_core or ROMAN_UPPER.fullmatch(cur_core) is None or pos_i < 1:
+        if not cur_core or ROMAN_LEAD_UPPER.fullmatch(cur_core) is None or pos_i < 1:
             continue
         prev_idx = word_pos[pos_i - 1]
         _l, prev_core, _t = split_affixes(chunks[prev_idx])
@@ -375,6 +380,65 @@ def protected_roman_phrase_word_indices(
                 protected.add(prev2_idx)
                 protected.add(prev_idx)
     return protected
+
+
+def binomial_species_indices(
+    chunks: list[str],
+    split_affixes: Callable[[str], tuple[str, str, str]],
+) -> tuple[set[int], set[int]]:
+    """Return ``(genus_indices, epithet_indices)`` for known binomial species pairs."""
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    genus_indices: set[int] = set()
+    epithet_indices: set[int] = set()
+    for pos_i in range(len(word_pos) - 1):
+        g_idx, e_idx = word_pos[pos_i], word_pos[pos_i + 1]
+        _lg, g_core, g_trail = split_affixes(chunks[g_idx])
+        if g_trail or not g_core or not g_core[0].isupper():
+            continue
+        _le, e_core, _te = split_affixes(chunks[e_idx])
+        if not e_core:
+            continue
+        e_stem = e_core[:-2] if len(e_core) > 2 and e_core[-2:] in ("'s", "\u2019s") else e_core
+        if (g_core.casefold(), e_stem.casefold()) in BINOMIAL_SPECIES_PAIRS:
+            genus_indices.add(g_idx)
+            epithet_indices.add(e_idx)
+    return genus_indices, epithet_indices
+
+
+def resolve_sentence_word_overrides(
+    chunks: list[str],
+    split_affixes: Callable[[str], tuple[str, str, str]],
+    *,
+    all_caps: bool,
+    rule_phrase_protected: set[int],
+) -> tuple[set[int], set[int], dict[int, tuple[str, str]]]:
+    """Compute protected sets and per-chunk ``(token_kind, text)`` overrides for sentence casing."""
+    range_protected = single_letter_range_word_indices(chunks, split_affixes)
+    genus_indices, epithet_indices = binomial_species_indices(chunks, split_affixes)
+    roman_phrase_indices = protected_roman_phrase_word_indices(chunks, split_affixes)
+    phrase_protected = (
+        range_protected | rule_phrase_protected
+        if all_caps
+        else roman_phrase_indices | rule_phrase_protected | range_protected
+    )
+    guard_protected = phrase_protected | genus_indices | epithet_indices
+    overrides: dict[int, tuple[str, str]] = {}
+    for idx in genus_indices | (roman_phrase_indices if all_caps else set()):
+        _lead, core, _trail = split_affixes(chunks[idx])
+        if core:
+            overrides[idx] = ("properNoun", core[0].upper() + core[1:].lower())
+    for idx in epithet_indices:
+        _lead, core, _trail = split_affixes(chunks[idx])
+        if core:
+            overrides[idx] = ("plainWord", core.lower())
+    if all_caps:
+        for idx, chunk in enumerate(chunks):
+            if not chunk or chunk.isspace() or idx in overrides:
+                continue
+            _lead, core, _trail = split_affixes(chunk)
+            if core in MIXED_CASE_ACRONYMS:
+                overrides[idx] = ("acronym", MIXED_CASE_ACRONYMS[core])
+    return phrase_protected, guard_protected, overrides
 
 
 def structural_phrase_indices(

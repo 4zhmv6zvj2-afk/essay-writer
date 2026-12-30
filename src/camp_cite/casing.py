@@ -17,14 +17,15 @@ from camp_cite._title_casing_patterns import (
 from camp_cite._title_casing_structure import KNOWN_ACRONYMS as _KNOWN_ACRONYMS
 from camp_cite._title_casing_structure import MINOR_WORDS as _MINOR_WORDS
 from camp_cite._title_casing_structure import NON_SENTENCE_ABBREV_CORES as _SENTENCE_ABBREV_CORES
+from camp_cite._title_casing_structure import ROMAN_LEAD_UPPER as _ROMAN_LEAD_UPPER
 from camp_cite._title_casing_structure import ROMAN_LEAD_WORDS as _ROMAN_LEAD_WORDS
-from camp_cite._title_casing_structure import ROMAN_UPPER as _ROMAN_UPPER
 from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
 from camp_cite._title_casing_structure import (
     is_lowercase_non_content_token,
-    protected_roman_phrase_word_indices,
+    resolve_sentence_word_overrides,
     single_letter_range_word_indices,
 )
+from camp_cite._title_lexicon import MIXED_CASE_ACRONYMS as _MIXED_CASE_ACRONYMS
 from camp_cite.model import FieldProvenance, TitleCasing
 
 _WORD_CHUNK = re.compile(r"(\s+)")
@@ -133,11 +134,10 @@ def _is_protected_segment(
         return True
     if core == "I":
         return True
-    if _ROMAN_UPPER.fullmatch(core) is not None:
-        if core in _MULTI_CHAR_ROMAN:
-            return True
-        if prev_core.casefold() in _ROMAN_LEAD_WORDS:
-            return True
+    if core in _MULTI_CHAR_ROMAN:
+        return True
+    if _ROMAN_LEAD_UPPER.fullmatch(core) is not None and prev_core.casefold() in _ROMAN_LEAD_WORDS:
+        return True
     if _is_dotted_initialism(core, all_caps_input=all_caps_input):
         return True
     letters = [ch for ch in core if ch.isalpha()]
@@ -183,6 +183,8 @@ def _transform_segment_sentence(
     lead, core, trail = _split_affixes(seg)
     if not core:
         return seg
+    if all_caps_input and core in _MIXED_CASE_ACRONYMS:
+        return f"{lead}{_MIXED_CASE_ACRONYMS[core]}{trail}"
     if _title_rules.is_protected_token(
         core, prev_core=prev_core, all_caps_input=all_caps_input
     ) or _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
@@ -312,20 +314,18 @@ def to_sentence_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
-    range_protected = single_letter_range_word_indices(chunks, _split_affixes)
-    phrase_protected = (
-        range_protected | _title_rules.phrase_indices(chunks, _split_affixes, all_caps=True)
-        if all_caps
-        else (
-            protected_roman_phrase_word_indices(chunks, _split_affixes)
-            | _title_rules.phrase_indices(chunks, _split_affixes)
-            | range_protected
-        )
+    phrase_protected, sentence_guard_protected, word_overrides = resolve_sentence_word_overrides(
+        chunks,
+        _split_affixes,
+        all_caps=all_caps,
+        rule_phrase_protected=_title_rules.phrase_indices(
+            chunks, _split_affixes, all_caps=all_caps
+        ),
     )
     already_sentence = _is_already_sentence_case(
         chunks,
         all_caps=all_caps,
-        protected_indices=phrase_protected,
+        protected_indices=sentence_guard_protected,
         capitalize_after_colon=capitalize_after_colon,
     )
     out: list[str] = []
@@ -338,7 +338,10 @@ def to_sentence_case(
         if not chunk or chunk.isspace():
             out.append(chunk)
             continue
-        if idx in phrase_protected:
+        lead, word_core, trail = _split_affixes(chunk)
+        if (override := word_overrides.get(idx)) is not None:
+            out.append(f"{lead}{override[1]}{trail}")
+        elif idx in phrase_protected:
             out.append(chunk)
         else:
             out.append(
@@ -352,7 +355,6 @@ def to_sentence_case(
                     capitalize_after_colon=capitalize_after_colon,
                 )
             )
-        _l, word_core, trail = _split_affixes(chunk)
         if word_core:
             prev_core = word_core
             if any(ch.islower() for ch in word_core):
