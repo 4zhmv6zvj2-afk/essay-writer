@@ -640,8 +640,8 @@ def test_third_party_and_licenses_packaging_metadata() -> None:
     tp_text = third_party.read_text(encoding="utf-8")
     for required in (
         "camp-cite-lean",
-        "v0.5.0",
-        "8fbe94e134c50c95e469c3eaf29e31049afec8a9",
+        "v0.6.1",
+        "945e99150b6839b51409c06b419f816840e47d25",
         "leanprover/lean4:v4.37.1",
         "libuv",
         "mimalloc",
