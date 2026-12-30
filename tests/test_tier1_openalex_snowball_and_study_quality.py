@@ -774,11 +774,15 @@ def test_record_from_openalex_work_scrubs_secrets_before_truncation() -> None:
         },
     }
     rec = openalex_parse.record_from_openalex_work(work, extra_secrets=(secret,))
+    assert rec
     partial = secret[:10]
+    checked_fields = 0
     for field, value in rec.items():
         if isinstance(value, str):
+            checked_fields += 1
             assert secret not in value, f"{field} leaked full secret"
             assert partial not in value, f"{field} leaked truncated secret prefix"
+    assert checked_fields > 0
 
     # Also cover display_name and type fallbacks plus issn element scrubbing before selection.
     fallback_work = {
@@ -792,7 +796,11 @@ def test_record_from_openalex_work_scrubs_secrets_before_truncation() -> None:
         },
     }
     rec2 = openalex_parse.record_from_openalex_work(fallback_work, extra_secrets=(secret,))
+    assert rec2
+    checked_fallback = 0
     for field, value in rec2.items():
         if isinstance(value, str):
+            checked_fallback += 1
             assert secret not in value, f"fallback {field} leaked full secret"
             assert partial not in value, f"fallback {field} leaked truncated secret prefix"
+    assert checked_fallback > 0

@@ -191,6 +191,7 @@ def test_corpus_check_all_styles(
     built_corpus: dict[tuple[str, str], BuiltCorpusDocx],
     style_id: str,
 ) -> None:
+    assert _CASE_IDS
     for case_id in _CASE_IDS:
         built = built_corpus[(style_id, case_id)]
         expected = built.expected
@@ -240,6 +241,7 @@ def test_corpus_pairwise_convert_all_directions(
     source_style: str,
     target_style: str,
 ) -> None:
+    assert _CONVERT_ELIGIBLE_IDS
     for case_id in _CONVERT_ELIGIBLE_IDS:
         built = built_corpus[(source_style, case_id)]
         expected = built.expected
@@ -338,6 +340,7 @@ def test_corpus_convert_refusals_all_directions(
     source_style: str,
     target_style: str,
 ) -> None:
+    assert _CONVERT_REFUSAL_IDS
     for case_id in _CONVERT_REFUSAL_IDS:
         built = built_corpus[(source_style, case_id)]
         out_path = tmp_path / f"{source_style}_to_{target_style}__{case_id}.docx"

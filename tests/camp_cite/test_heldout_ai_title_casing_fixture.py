@@ -86,6 +86,7 @@ def test_fixture_structure_and_balanced_categories() -> None:
 
 def test_fixture_entries_preserve_fields_flags_and_case_only_equivalence() -> None:
     titles = _load_fixture()["titles"]
+    assert titles
     for entry in titles:
         entry_id = entry["id"]
         for field in REQUIRED_STRING_FIELDS:

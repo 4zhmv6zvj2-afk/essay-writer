@@ -1,6 +1,7 @@
 """Hybrid friend setup. Stable ids: AC1, AC2, AC3."""
 
 import json
+import sys
 
 from essay_writer.install.first_run import (
     _parse,
@@ -74,7 +75,7 @@ def test_first_run_documents_mac_four_way_ask():
     for phrase in ("confirm", "another path", "later", "decline"):
         assert phrase in text.casefold()
     assert "ESSAY_WRITER_MAC_DIR" in text
-    assert "chat-only" in text.casefold() or "chat-only" in text
+    assert "chat-only" in text.casefold()
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
 
 
@@ -98,9 +99,12 @@ def test_remember_mac_handoff_dir_uses_setup_secrets(tmp_path, monkeypatch):
     folder = tmp_path / "Documents" / "Essay Bot"
     remembered = remember_mac_handoff_dir(folder)
     assert remembered["ok"] is True
-    assert (
-        recommended_mac_handoff_dir() is None or recommended_mac_handoff_dir().name == "Essay Bot"
-    )
+    recommended = recommended_mac_handoff_dir()
+    if sys.platform == "darwin":
+        assert recommended is not None
+        assert recommended.name == "Essay Bot"
+    else:
+        assert recommended is None or recommended.name == "Essay Bot"
     secret = cloud / "Essay-writer" / "setup.secrets.json"
     assert secret.is_file()
     data = json.loads(secret.read_text(encoding="utf-8"))

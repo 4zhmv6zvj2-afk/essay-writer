@@ -56,6 +56,7 @@ def test_an_existing_record_is_tightened_to_0600(workspace) -> None:
     path.write_text("", encoding="utf-8")
     path.chmod(0o644)
     _plant("word-title-spare")
+    assert path.is_file()
     if sys.platform != "win32":
         assert path.stat().st_mode & 0o777 == 0o600
 
@@ -436,6 +437,8 @@ def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) 
 def test_incident_cache_isolation_plants_sentinel() -> None:
     incident._CACHE["build"] = "leaked-build-sentinel"
     incident._CACHE["prompt"] = "leaked-prompt-sentinel"
+    assert incident._build() == "leaked-build-sentinel"
+    assert incident._prompt() == "leaked-prompt-sentinel"
 
 
 def test_incident_cache_does_not_leak_across_tests() -> None:

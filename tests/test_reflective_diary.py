@@ -227,7 +227,7 @@ def test_ac4_total_and_section_words_and_a_silent_plan(workspace):
     assert clash["clash"]
     assert clash["total"]["limit"] == 2000
     assert clash["sections"][0]["limit"] == 800
-    assert "do not add up" in clash["clash"].casefold() or "do not add up" in clash["clash"]
+    assert "do not add up" in clash["clash"].casefold()
 
     silent = (
         "Assignment title: Individual reflective diary\n"

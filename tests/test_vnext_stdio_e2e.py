@@ -1022,6 +1022,7 @@ def test_e2e_bucket_ui_app(tmp_path: Path) -> None:
             d_init = draft_initial["data"]
             assert d_init["selected_section_id"] == "sec-1"
             assert len(d_init["sections"]) == 2
+            assert d_init["paragraphs"]
             assert all(p["section_id"] == "sec-1" for p in d_init["paragraphs"])
             target_sentence = d_init["paragraphs"][0]["sentences"][0]
             draft_ver = str(d_init["draft_version"])
@@ -1032,6 +1033,7 @@ def test_e2e_bucket_ui_app(tmp_path: Path) -> None:
                 {"essay_id": active_id, "section_id": "sec-2"},
             )
             assert draft_sec2["data"]["selected_section_id"] == "sec-2"
+            assert draft_sec2["data"]["paragraphs"]
             assert all(p["section_id"] == "sec-2" for p in draft_sec2["data"]["paragraphs"])
 
             draft_flagged = await _call_ok(

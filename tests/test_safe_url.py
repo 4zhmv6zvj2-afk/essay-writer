@@ -541,8 +541,9 @@ def test_the_https_opener_uses_that_context(monkeypatch):
 
 def test_a_discovered_ca_bundle_is_a_readable_file():
     bundle = safe_url._ca_bundle()
-    if bundle is not None:
-        assert Path(bundle).is_file()
+    if bundle is None:
+        pytest.skip("no system or certifi CA bundle discovered on this host")
+    assert Path(bundle).is_file()
 
 
 def test_downloads_map_a_blocked_url_to_an_empty_download():

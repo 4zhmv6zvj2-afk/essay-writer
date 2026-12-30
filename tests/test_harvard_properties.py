@@ -519,7 +519,9 @@ def _author_string_strategy(draw: st.DrawFn) -> str:
 @given(sources=_catalog_sources_strategy())
 def test_renderer_to_verifier_round_trip(sources: list[dict[str, Any]]) -> None:
     """Every catalog rendered by HarvardCtrPlugin produces consistent entries, citations, and styled runs."""
+    assert sources
     entries = harvard_reference_entries(sources)
+    assert entries
     assert len(entries) == len(sources)
     for src in sources:
         cited = harvard_cite(sources, {"source_id": src["source_id"]})
@@ -693,7 +695,9 @@ def test_style_saved_line_round_trips_formatted_references(sources: list[dict[st
     """style_reference_line recovers exact italic runs for every formatted reference."""
     from camp_cite.styles.harvard_ctr import StyledLine
 
+    assert sources
     entries = harvard_reference_entries(sources)
+    assert entries
     exact_lookup = {entry.text: StyledLine(text=entry.text, runs=entry.runs) for entry in entries}
     for entry in entries:
         restyled = style_reference_line(entry.text, sources, exact_lookup=exact_lookup)

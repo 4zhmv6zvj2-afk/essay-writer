@@ -127,13 +127,10 @@ def test_bego_2024_ijstem_header_footer_cross_page_seam() -> None:
     assert idx.contains_quote_on_page("S1", "4", cross_quote) is True
     assert idx.contains_quote_on_page("S1", "4-5", cross_quote) is True
 
-    # Unrelated page and wrong-page citations MUST FAIL.
+    # Unindexed page returns None; indexed wrong-page citations MUST return False.
     page5_only = "Follow-up surveys measured perceived cognitive load."
     page6_only = "Final examination scores remained stable in control sections."
-    assert (
-        idx.contains_quote_on_page("S1", "2", page5_only) is False
-        or idx.contains_quote_on_page("S1", "3", page5_only) is False
-    )
+    assert idx.contains_quote_on_page("S1", "2", page5_only) is None
     assert idx.contains_quote_on_page("S1", "3", page5_only) is False
     assert idx.contains_quote_on_page("S1", "4", page5_only) is False
     assert idx.contains_quote_on_page("S1", "4", page6_only) is False
