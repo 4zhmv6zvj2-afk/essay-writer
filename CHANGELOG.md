@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.25.1 - 2026-12-30
+
+- **Pinned `camp-cite-cli` to `v0.6.1`** (`945e9915`, completing 200/200 *Cite Them Right* Harvard G leaves, 50/50 APA 7th entries, and 33/33 Australian Harvard entries) and updated `THIRD_PARTY.md` and reference docs.
+- **Companion UI cleanup (`ui/sources/`)**: removed all 73 legacy `U+00B7` middle-dot separators across `ui/sources/src/` with a contract test guard (`test_ui_sources_have_no_middle_dots`), bumped row and metadata text from `12px` to `13px`, and disabled Refresh while local manual citation saves are in flight.
+
 ## 0.25.0 - 2026-12-30
 
 - **No silent metadata guessing and record-level `source_origin` provenance**: normalized explicit bibliographic placeholder strings (`unknown`, `n/a`, `na`, `tbd`, `none`, `not available`, `not specified`, `[unknown]`, `[missing ...]`, `?`) to absent in `camp_cite` coercion and PDF preview extraction while preserving legitimate author labels such as `Anonymous` and `Anon.`; added lightweight record-level `source_origin` (`crossref`, `openalex`, `pdf`, `user_entered`, `unverified`) across `SourceCard`, `EvidenceRecord` (backward-compatible default `""`), `contracts/camp-cite-schema.json`, and MCP schemas; downgraded standalone `camp_cite(action="generate")` citations carrying `source_origin="unverified"` (or unconfirmed inferred core fields) to `verdict="needs_input"` with an `UNVERIFIED_METADATA` warning and `before_you_submit` note; and enforced hard refusal (`unverified-source-metadata`) on `essay_research(action="save_evidence")` and `essay_research(action="add_pdf")` so unverified guesses cannot enter saved essay sources.

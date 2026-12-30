@@ -432,7 +432,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   unused: "Unused",
 };
 
-const app = new App({ name: "Essay Writer Sources", version: "0.25.0" }, {});
+const app = new App({ name: "Essay Writer Sources", version: "0.25.1" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
 let currentLang: UiLang = "en";
@@ -533,6 +533,15 @@ function clearManualUiState(): void {
 function isManualCitationInteractionActive(): boolean {
   for (const state of manualUiByKey.values()) {
     if (state.open || state.editing || state.clearConfirm || state.saving) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isManualCitationSaving(): boolean {
+  for (const state of manualUiByKey.values()) {
+    if (state.saving) {
       return true;
     }
   }
@@ -2071,7 +2080,7 @@ function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
     );
   }
   if (kickerParts.length > 0) {
-    pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+    pair.appendChild(el("div", "usage-kicker", kickerParts.join(currentLang === "en" ? ", " : "，")));
   }
   pair.appendChild(el("p", "usage-essay-text", claim.claim_text));
   if (claim.quote_or_fact.trim()) {
@@ -2510,7 +2519,7 @@ function renderVersionPopover(
             const opt = document.createElement("option");
             opt.value = ver.essay_id;
             const st = classifyVersionState(ver);
-            opt.textContent = `${formatVersionCode(ver.essay_id)} · ${st.label}`;
+            opt.textContent = `${formatVersionCode(ver.essay_id)} — ${st.label}`;
             opt.selected = ver.essay_id === selectedId;
             sel.appendChild(opt);
           }
@@ -2733,7 +2742,7 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
     versionPickerBtn.appendChild(buildStatusDot("current"));
   }
   versionPickerBtn.appendChild(
-    el("span", "version-picker-label", `${activeCode} · ${activeState.label}`),
+    el("span", "version-picker-label", `${activeCode} ${activeState.label}`),
   );
   versionPickerBtn.appendChild(createChevron("version-picker-chevron", 12, 1.6));
   versionPickerBtn.setAttribute(
@@ -3223,15 +3232,12 @@ function renderSourceRow(
   const venue = card.journal || (!card.formatted_reference ? card.locator : "");
   if (venue) {
     metaLine.appendChild(el("span", undefined, venue));
-    metaLine.appendChild(el("span", undefined, " · "));
   }
   metaLine.appendChild(el("span", "cite-key-mono", `@${card.source_id}`));
   if (card.missing_pdf && !card.retracted) {
-    metaLine.appendChild(el("span", undefined, " · "));
     metaLine.appendChild(el("span", "source-row-missing-pdf", t(currentLang, "badge.pdfMissing")));
   }
   if (isManualSaved(card)) {
-    metaLine.appendChild(document.createTextNode(" "));
     metaLine.appendChild(el("span", "source-row-manual", t(currentLang, "manual.badge")));
   }
   mainCol.appendChild(metaLine);
@@ -3339,10 +3345,10 @@ function renderSourceRow(
         if (sec.pages.length > 0) {
           const pageText =
             currentLang === "en"
-              ? ` · p. ${sec.pages.join(", ")}`
+              ? `, p. ${sec.pages.join(", ")}`
               : currentLang === "zh-HK"
-                ? ` · 第 ${sec.pages.join(", ")} 頁`
-                : ` · 第 ${sec.pages.join(", ")} 页`;
+                ? `，第 ${sec.pages.join(", ")} 頁`
+                : `，第 ${sec.pages.join(", ")} 页`;
           li.appendChild(el("span", "bullet-meta", pageText));
         }
         list.appendChild(li);
@@ -4691,7 +4697,13 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
 }
 
 function syncRefreshBtnDisabled(): void {
-  const busy = isLoading || wsLoading || draftLoading || draftSaving || trashInFlight;
+  const busy =
+    isLoading ||
+    wsLoading ||
+    draftLoading ||
+    draftSaving ||
+    trashInFlight ||
+    isManualCitationSaving();
   const locked = draftSaving || trashInFlight;
   const hasProjects = (currentPayload?.projects.length ?? 0) > 0;
   refreshBtn.disabled = busy;

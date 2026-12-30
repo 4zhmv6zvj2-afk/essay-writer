@@ -2891,7 +2891,7 @@ const waitFor = async (pred, label) => {
 
   content.querySelector('.draft-sent-inline[data-sentence-id="s2"]').click();
   await waitFor(() => content.querySelector(".draft-annotation-panel") !== null, "annotation panel open");
-  assert.ok(content.textContent.includes("Reviewer · Fact check agree"));
+  assert.ok(content.textContent.includes("Reviewer and Fact check agree"));
   assert.equal(content.querySelectorAll(".draft-note-item").length, 1, "duplicate notes merged into 1");
   assert.equal(content.textContent.includes("Citation kept"), false, "Citation kept removed from panel");
 

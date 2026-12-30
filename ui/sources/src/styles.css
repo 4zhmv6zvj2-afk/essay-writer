@@ -1433,7 +1433,7 @@ body {
 }
 
 .timeline-time {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ui-text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1445,7 +1445,7 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.35;
   color: var(--ui-text-tertiary);
 }
@@ -1747,7 +1747,7 @@ body {
 }
 
 .activity-item-meta {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ui-text-tertiary);
   overflow-wrap: anywhere;
 }
@@ -1833,7 +1833,7 @@ body {
 }
 
 .check-row-meta {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ui-text-tertiary);
 }
 
@@ -1978,7 +1978,7 @@ body {
 }
 
 .source-row-title-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ui-text-tertiary);
   overflow-wrap: anywhere;
 }
@@ -1987,10 +1987,14 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  font-size: 12px;
+  gap: 2px 10px;
+  font-size: 13px;
   color: var(--ui-text-tertiary);
   overflow-wrap: anywhere;
+}
+
+.source-row-meta .cite-key-mono {
+  font-size: 13px;
 }
 
 .source-row-missing-pdf {
@@ -2444,7 +2448,7 @@ body {
 }
 
 .usage-kicker {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ui-text-tertiary);
 }
@@ -2502,7 +2506,7 @@ body {
 
 .bullet-meta {
   color: var(--ui-text-tertiary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .review-callout {

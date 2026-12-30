@@ -1470,8 +1470,8 @@ assert.equal(i18n.fmtWsWordCount("zh-HK", 42), "42 字詞");
 assert.equal(i18n.fmtWsWordCount("zh-CN", 42), "42 字词");
 assert.equal(i18n.fmtWsTargetWords("zh-HK", 2000), "約 2,000 字詞");
 assert.equal(i18n.fmtWsTargetWords("zh-CN", 2000), "约 2,000 字词");
-assert.equal(i18n.fmtWsMetaSummary("zh-HK", 3, 2000), "3 個要點 · 約 2,000 字詞");
-assert.equal(i18n.fmtWsMetaSummary("zh-CN", 3, 2000), "3 个要点 · 约 2,000 字词");
+assert.equal(i18n.fmtWsMetaSummary("zh-HK", 3, 2000), "3 個要點，約 2,000 字詞");
+assert.equal(i18n.fmtWsMetaSummary("zh-CN", 3, 2000), "3 个要点，约 2,000 字词");
 
 const payload = {{
   schema_version: 1,
