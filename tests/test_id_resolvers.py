@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import socket
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -518,13 +520,63 @@ def test_pinned_url_guard_and_resolver_budget_and_pubmed_datacite_edge_fields(
         allowed_hosts=id_resolvers.ARXIV_ALLOWED_HOSTS,
         path_prefix="/api/query",
     )
-    with pytest.raises(safe_url_mod.BlockedURL):
-        safe_url_mod._check_allowed_host(
-            "https://evil.example/redirect",
-            id_resolvers.DATACITE_ALLOWED_HOSTS,
-        )
-
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    dns_hosts: list[str] = []
+    connect_targets: list[tuple[str, int]] = []
+
+    def _fake_getaddrinfo(host: str, port: int, *_args: Any, **_kwargs: Any) -> list[Any]:
+        dns_hosts.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port)))]
+
+    class _RedirectSocket:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = io.BytesIO(payload)
+
+        def setsockopt(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def settimeout(self, _value: float) -> None:
+            return None
+
+        def sendall(self, _data: bytes, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def makefile(self, *_args: object, **_kwargs: object) -> io.BytesIO:
+            return self._payload
+
+        def close(self) -> None:
+            return None
+
+    redirect_payload = (
+        b"HTTP/1.1 302 Found\r\n"
+        b"Location: https://evil.example/dois/10.5281/zenodo.1234567\r\n"
+        b"Content-Length: 0\r\n"
+        b"Connection: close\r\n\r\n"
+    )
+
+    def _redirect_tcp_connect(
+        address: tuple[str, int],
+        _timeout: Any,
+        _source_address: Any = None,
+    ) -> Any:
+        connect_targets.append(address)
+        return _RedirectSocket(redirect_payload)
+
+    monkeypatch.setattr(safe_url_mod.socket, "getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr(safe_url_mod, "_tcp_connect", _redirect_tcp_connect)
+    monkeypatch.setattr(safe_url_mod, "_wrap_tls", lambda _ctx, sock, _host: sock)
+
+    assert id_resolvers.datacite_doi_lookup("10.5281/zenodo.1234567") is None
+    assert connect_targets == [("93.184.216.34", 443)]
+    assert dns_hosts == ["api.datacite.org"]
+    with pytest.raises(safe_url_mod.BlockedURL):
+        safe_url_mod.open_url(
+            "https://api.datacite.org/dois/10.5281%2Fzenodo.1234567",
+            max_bytes=MAX_LOOKUP_BYTES,
+            max_attempts=1,
+            allowed_hosts=id_resolvers.DATACITE_ALLOWED_HOSTS,
+        )
+    assert "evil.example" not in dns_hosts
     pm_payload = {
         "result": {
             "987654": {

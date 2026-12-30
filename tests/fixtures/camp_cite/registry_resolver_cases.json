@@ -280,9 +280,9 @@
       "query": "10.5281/zenodo.1234567",
       "payload": {
         "data": {
-          "id": "10.5281/zenodo.1234567",
+          "id": "10.5281/zenodo.0000000",
           "attributes": {
-            "doi": "10.5281/zenodo.0000000",
+            "doi": "10.5281/zenodo.1234567",
             "titles": [{"title": "Conflicting DOI"}]
           }
         }
@@ -354,6 +354,7 @@
         "result": {
           "31452104": {
             "uid": "31452104",
+            "title": "Should Be Rejected Despite Title.",
             "error": "cannot get document summary"
           }
         }

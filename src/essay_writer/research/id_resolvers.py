@@ -29,7 +29,6 @@ from essay_writer.research.registry_check import (
     registry_fetch_json,
     unpaywall_email,
 )
-from essay_writer.research.registry_parse import scrub_registry_text
 from essay_writer.research.sources import valid_doi
 
 DOI_LOOKUP_TIMEOUT: Final[float] = 5.0
@@ -103,7 +102,7 @@ def openlibrary_isbn_lookup(isbn: str) -> dict[str, Any] | None:
     return record_from_openlibrary(payload, expected_isbn=cleaned_isbn, extra_secrets=secrets)
 
 
-def _fetch_arxiv_xml(url: str, *, extra_secrets: tuple[str, ...]) -> str | None:
+def _fetch_arxiv_xml(url: str) -> str | None:
     try:
         with safe_url.open_url(
             url,
@@ -121,8 +120,7 @@ def _fetch_arxiv_xml(url: str, *, extra_secrets: tuple[str, ...]) -> str | None:
             if not isinstance(raw_bytes, bytes) or len(raw_bytes) > MAX_LOOKUP_BYTES:
                 return None
             return raw_bytes.decode("utf-8")
-    except _XML_FETCH_ERRORS as exc:
-        _ = scrub_registry_text(str(exc), extra_secrets=extra_secrets)
+    except _XML_FETCH_ERRORS:
         return None
 
 
@@ -137,7 +135,7 @@ def arxiv_lookup(arxiv_id: str) -> dict[str, Any] | None:
     if not is_pinned_registry_url(url, allowed_hosts=ARXIV_ALLOWED_HOSTS, path_prefix="/api/query"):
         return None
     secrets = lookup_url_secrets()
-    xml_text = _fetch_arxiv_xml(url, extra_secrets=secrets)
+    xml_text = _fetch_arxiv_xml(url)
     if not xml_text:
         return None
     return parse_arxiv_atom_xml(xml_text, expected_id=cleaned_id, extra_secrets=secrets)

@@ -288,7 +288,7 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
     assert sc_cap["data"]["untrusted"] is True
     assert sc_cap["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
-    # On Crossref misses, TOTAL individual provider calls across Crossref + doi.org + OpenAlex <= MAX_ONLINE_LOOKUPS
+    # On Crossref misses, TOTAL individual provider calls across Crossref + DataCite + doi.org + OpenAlex <= MAX_ONLINE_LOOKUPS
     provider_calls = {
         "crossref_doi": 0,
         "datacite_doi": 0,
