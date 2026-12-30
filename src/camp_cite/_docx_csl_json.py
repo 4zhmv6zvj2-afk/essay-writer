@@ -239,6 +239,16 @@ def _dedupe_key(card: SourceCard) -> tuple[str, ...]:
     return ("ayt", lead_keys[0] if lead_keys else "", year, title_key)
 
 
+def _coerce_item_fail_closed(item: object, *, fallback_id: str) -> SourceCard | None:
+    item_data = item.get("itemData") if isinstance(item, Mapping) else None
+    if not isinstance(item_data, Mapping):
+        return None
+    try:
+        return csl_item_data_to_card(item_data, fallback_id=fallback_id)
+    except ValueError:
+        return None
+
+
 def extract_csl_json_cards(instructions: Sequence[str]) -> tuple[SourceCard, ...]:
     """Parse untrusted Zotero/Mendeley ``ADDIN CSL_CITATION`` field instructions into ``SourceCard``s."""
     cards: list[SourceCard] = []
@@ -263,10 +273,7 @@ def extract_csl_json_cards(instructions: Sequence[str]) -> tuple[SourceCard, ...
         for item in citation_items:
             if len(cards) >= MAX_CSL_ITEMS_PER_DOC:
                 break
-            item_data = item.get("itemData") if isinstance(item, Mapping) else None
-            if not isinstance(item_data, Mapping):
-                continue
-            card = csl_item_data_to_card(item_data, fallback_id=f"CSL{len(cards) + 1}")
+            card = _coerce_item_fail_closed(item, fallback_id=f"CSL{len(cards) + 1}")
             if card is None:
                 continue
             key = _dedupe_key(card)
@@ -321,10 +328,13 @@ def _csl_card_matches(parsed: SourceCard, embedded: SourceCard) -> bool:
         return False
     if not _years_match(parsed, embedded):
         return False
-    return _titles_strongly_match(
-        f"{parsed.title} {parsed.subtitle}".strip(),
-        f"{embedded.title} {embedded.subtitle}".strip(),
-    )
+    parsed_title = f"{parsed.title} {parsed.subtitle}".strip()
+    embedded_title = f"{embedded.title} {embedded.subtitle}".strip()
+    if not parsed_creators:
+        norm_p = fold_sort_text(parsed_title).strip()
+        norm_e = fold_sort_text(embedded_title).strip()
+        return bool(norm_p and norm_p == norm_e)
+    return _titles_strongly_match(parsed_title, embedded_title)
 
 
 def enrich_card_from_csl_json(card: SourceCard, embedded_cards: Sequence[SourceCard]) -> SourceCard:
@@ -345,10 +355,21 @@ def _csl_card_year_norm(card: SourceCard) -> str:
     return {"no_date": "nd", "in_press": "inpress"}.get(card.published_date.status, "")
 
 
+def _extract_canonical_doi_tokens(text: str) -> set[str]:
+    dois: set[str] = set()
+    for raw_tok in text.split():
+        cleaned = raw_tok.strip(".,;<>()[]\"'")
+        if not cleaned:
+            continue
+        if doi := clean_csl_doi(cleaned):
+            dois.add(doi)
+    return dois
+
+
 def _unparsed_ref_matches_card(
-    ref_text: str, ref_folded: str, ref_words: set[str], card: SourceCard
+    ref_dois: set[str], ref_folded: str, ref_words: set[str], card: SourceCard
 ) -> bool:
-    if card.doi and card.doi in ref_text.casefold():
+    if card.doi and card.doi in ref_dois:
         return True
     if not card.title.strip() or card.published_date is None or card.published_date.year is None:
         return False
@@ -367,12 +388,13 @@ def resolve_unparsed_reference_from_csl_json(
     """Resolve an unparsed reference paragraph from a uniquely matching embedded CSL-JSON card."""
     if not ref_text.strip() or not embedded_cards:
         return None
+    ref_dois = _extract_canonical_doi_tokens(ref_text)
     ref_folded = " ".join(_WORD_RE.findall(fold_sort_text(ref_text)))
     ref_words = set(ref_folded.split())
     matches = [
         emb
         for emb in embedded_cards
-        if _unparsed_ref_matches_card(ref_text, ref_folded, ref_words, emb)
+        if _unparsed_ref_matches_card(ref_dois, ref_folded, ref_words, emb)
     ]
     if len(matches) != 1:
         return None

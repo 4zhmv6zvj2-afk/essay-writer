@@ -35,6 +35,7 @@ from camp_cite._docx_csl_json import (
     MAX_CSL_JSON_DEPTH,
     MAX_CSL_JSON_DOC_BYTES,
     MAX_CSL_JSON_NODES,
+    _safe_decode_csl_object,
     enrich_card_from_csl_json,
     extract_csl_json_cards,
     resolve_unparsed_reference_from_csl_json,
@@ -406,6 +407,63 @@ def test_resolve_unparsed_reference_from_csl_json_matches_strong_and_rejects_wea
     )
     assert weak is None
 
+    doi_embedded = (
+        SourceCard(
+            source_id="csl-doi",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="Alice"),),
+            published_date=PartialDate(year=2023),
+            title="Short DOI Paper",
+            doi="10.1000/abc",
+        ),
+    )
+    assert (
+        resolve_unparsed_reference_from_csl_json(
+            "Unformatted reference with longer DOI https://doi.org/10.1000/abcdef",
+            doi_embedded,
+            source_id="R11",
+        )
+        is None
+    )
+    exact_doi = resolve_unparsed_reference_from_csl_json(
+        "Unformatted reference with exact DOI <https://doi.org/10.1000/abc>.",
+        doi_embedded,
+        source_id="R12",
+    )
+    assert exact_doi is not None
+    assert exact_doi[0].doi == "10.1000/abc"
+
+
+def test_enrich_card_authorless_requires_exact_normalized_title() -> None:
+    embedded = (
+        SourceCard(
+            source_id="csl-anon",
+            source_type=SourceType.BOOK,
+            published_date=PartialDate(year=2020),
+            title="Urban economics revised",
+            edition="2nd",
+            publisher="Routledge",
+            publisher_place="London",
+        ),
+    )
+    partial_parsed = SourceCard(
+        source_id="R1",
+        source_type=SourceType.BOOK,
+        published_date=PartialDate(year=2020),
+        title="Urban economics",
+    )
+    assert enrich_card_from_csl_json(partial_parsed, embedded) == partial_parsed
+
+    exact_parsed = SourceCard(
+        source_id="R2",
+        source_type=SourceType.BOOK,
+        published_date=PartialDate(year=2020),
+        title="Urban Economics Revised",
+    )
+    enriched = enrich_card_from_csl_json(exact_parsed, embedded)
+    assert enriched.edition == "2nd"
+    assert enriched.publisher_place == "London"
+
 
 def test_security_malformed_prototype_pollution_types_urls_ids_and_bidi() -> None:
     vectors = FIXTURE_DATA["security_vectors"]
@@ -434,9 +492,20 @@ def test_security_malformed_prototype_pollution_types_urls_ids_and_bidi() -> Non
             }
         ],
     }
-    proto_cards = extract_csl_json_cards(
-        [f"ADDIN CSL_CITATION {json.dumps(proto_payload, separators=(',', ':'))}"]
+    proto_json = json.dumps(proto_payload, separators=(",", ":"))
+    decoded_proto = _safe_decode_csl_object(proto_json)
+    assert decoded_proto is not None
+    for banned in ("__proto__", "constructor", "prototype"):
+        assert banned not in decoded_proto
+        assert banned not in decoded_proto["citationItems"][0]
+        assert banned not in decoded_proto["citationItems"][0]["itemData"]
+
+    dunder_decoded = _safe_decode_csl_object(
+        '{"__dunder__":1,"nested":{"__secret__":2,"ok":3},"ok":4}'
     )
+    assert dunder_decoded == {"nested": {"ok": 3}, "ok": 4}
+
+    proto_cards = extract_csl_json_cards([f"ADDIN CSL_CITATION {proto_json}"])
     assert len(proto_cards) == 1
     assert proto_cards[0].title == "CleanTitle"
     assert proto_cards[0].publisher == "CleanPress"
@@ -504,23 +573,106 @@ def test_security_malformed_prototype_pollution_types_urls_ids_and_bidi() -> Non
             assert card.pmcid == ""
             assert card.arxiv_id == ""
 
+    for non_finite in ("NaN", "Infinity", "-Infinity"):
+        non_finite_instr = (
+            'ADDIN CSL_CITATION {"citationItems":[{"id":"nf","itemData":'
+            '{"id":"nf","type":"article-journal",'
+            '"author":[{"family":"Smith","given":"Alice"}],'
+            '"issued":{"date-parts":[[2023]]},'
+            '"title":"Valid Title","DOI":"10.1000/valid.1",'
+            f'"score":{non_finite}'
+            "}}]}"
+        )
+        assert extract_csl_json_cards([non_finite_instr]) == (), non_finite
+
+    for cf_char in ("\u00ad", "\u034f", "\u180e", "\u2061", "\u206a"):
+        item = {
+            "id": "cf-doi",
+            "type": "article-journal",
+            "author": [{"family": "Tester", "given": "A."}],
+            "issued": {"date-parts": [[2023]]},
+            "title": "Format char DOI check",
+            "DOI": f"10.1000/abc{cf_char}def",
+        }
+        cards = extract_csl_json_cards([f"ADDIN CSL_CITATION {_csl_payload_json([item])}"])
+        assert len(cards) == 1
+        assert cards[0].doi == "", repr(cf_char)
+
+
+def test_security_unicode_superscript_digits_and_huge_int_strings_fail_closed() -> None:
+    unicode_digit_items = [
+        {
+            "id": "ud-1",
+            "type": "book",
+            "author": [{"family": "Tester", "given": "A."}],
+            "issued": {"date-parts": [["\u00b2"]]},
+            "title": "Superscript year",
+        },
+        {
+            "id": "ud-2",
+            "type": "book",
+            "author": [{"family": "Tester", "given": "A."}],
+            "issued": {"date-parts": [["9" * 4301]]},
+            "title": "Huge year string",
+        },
+        {
+            "id": "ud-3",
+            "type": "article-journal",
+            "author": [{"family": "Tester", "given": "A."}],
+            "issued": {"date-parts": [[2023]]},
+            "title": "Superscript IDs",
+            "PMID": "\u00b2",
+            "ISSN": "\u00b2" * 8,
+            "ISBN": "\u00b2" * 10,
+        },
+        {
+            "id": "ud-4",
+            "type": "book",
+            "author": [{"family": "Tester", "given": "A."}],
+            "issued": {"date-parts": [[2023]]},
+            "title": "Superscript ISBN13",
+            "ISBN": "978" + ("\u00b2" * 10),
+        },
+    ]
+    ud_cards = extract_csl_json_cards(
+        [f"ADDIN CSL_CITATION {_csl_payload_json(unicode_digit_items)}"]
+    )
+    assert len(ud_cards) == 4
+    assert ud_cards[0].published_date is None
+    assert ud_cards[1].published_date is None
+    assert ud_cards[2].pmid == ""
+    assert ud_cards[2].issn == ""
+    assert ud_cards[2].isbn == ""
+    assert ud_cards[3].isbn == ""
+
 
 def test_security_resource_caps_and_linear_cpu_bounds() -> None:
-    oversized_title = "A" * (MAX_CSL_JSON_BYTES + 1024)
-    oversized_instr = (
-        f"ADDIN CSL_CITATION "
-        f"{_csl_payload_json([{'id': 'big', 'type': 'book', 'title': oversized_title}])}"
-    )
+    valid_item_data = {
+        "id": "valid-guard",
+        "type": "article-journal",
+        "author": [{"family": "Smith", "given": "Alice"}],
+        "issued": {"date-parts": [[2023]]},
+        "title": "Valid Guarded Paper",
+        "DOI": "10.1000/guard.1",
+    }
+
+    multibyte_note = "\u00e9" * (MAX_CSL_JSON_BYTES // 2 + 1024)
+    multibyte_payload = {
+        "citationItems": [{"id": "mb-1", "itemData": valid_item_data}],
+        "note": multibyte_note,
+    }
+    multibyte_json = json.dumps(multibyte_payload, ensure_ascii=False, separators=(",", ":"))
+    assert len(multibyte_json) < MAX_CSL_JSON_BYTES
+    assert len(multibyte_json.encode("utf-8")) > MAX_CSL_JSON_BYTES
     t0 = time.process_time()
-    assert extract_csl_json_cards([oversized_instr]) == ()
+    assert extract_csl_json_cards([f"ADDIN CSL_CITATION {multibyte_json}"]) == ()
     assert time.process_time() - t0 < 2.0
 
-    over_deep = (
-        "ADDIN CSL_CITATION "
-        + ('{"a":' * (MAX_CSL_JSON_DEPTH + 1))
-        + "1"
-        + ("}" * (MAX_CSL_JSON_DEPTH + 1))
+    deep_branch = '{"a":' * (MAX_CSL_JSON_DEPTH + 2) + "1" + "}" * (MAX_CSL_JSON_DEPTH + 2)
+    valid_items_json = json.dumps(
+        [{"id": "d1", "itemData": valid_item_data}], separators=(",", ":")
     )
+    over_deep = f'ADDIN CSL_CITATION {{"citationItems":{valid_items_json},"deep":{deep_branch}}}'
     extreme_deep = "ADDIN CSL_CITATION " + ("[" * 5000) + "1" + ("]" * 5000)
     t1 = time.process_time()
     assert extract_csl_json_cards([over_deep]) == ()
@@ -528,7 +680,7 @@ def test_security_resource_caps_and_linear_cpu_bounds() -> None:
     assert time.process_time() - t1 < 2.0
 
     many_nodes = (
-        'ADDIN CSL_CITATION {"citationItems":['
+        f'ADDIN CSL_CITATION {{"citationItems":{valid_items_json},"pad":['
         + ",".join("1" for _ in range(MAX_CSL_JSON_NODES + 500))
         + "]}"
     )

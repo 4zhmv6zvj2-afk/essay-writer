@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any, Final
@@ -77,12 +78,20 @@ def _csl_num_or_str(value: object, *, max_len: int = 80) -> str:
     return ""
 
 
+def _has_control_or_format_char(text: str) -> bool:
+    if strip_control_and_bidi(text) != text:
+        return True
+    return any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in text)
+
+
 def clean_csl_doi(value: object) -> str:
     """Validate and canonicalize a strict ``10.<registrant>/<suffix>`` DOI from untrusted CSL-JSON."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or _has_control_or_format_char(value):
         return ""
     cand = canonical_doi(value)
-    return cand if cand and _DOI_STRICT_RE.fullmatch(cand) is not None else ""
+    if not cand or _has_control_or_format_char(cand) or _DOI_STRICT_RE.fullmatch(cand) is None:
+        return ""
+    return cand
 
 
 def _clean_csl_url(value: object) -> str:
@@ -92,7 +101,7 @@ def _clean_csl_url(value: object) -> str:
     if (
         not stripped
         or len(stripped) > _MAX_CSL_URL_LEN
-        or strip_control_and_bidi(stripped) != stripped
+        or _has_control_or_format_char(stripped)
         or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in stripped)
     ):
         return ""
@@ -167,9 +176,11 @@ def _parse_int_part(val: object, low: int, high: int) -> int | None:
         return None
     if isinstance(val, int):
         return val if low <= val <= high else None
-    if isinstance(val, str) and val.strip().isdigit():
-        num = int(val.strip())
-        return num if low <= num <= high else None
+    if isinstance(val, str):
+        stripped = val.strip()
+        if stripped.isascii() and stripped.isdigit() and len(stripped) <= 4:
+            num = int(stripped)
+            return num if low <= num <= high else None
     return None
 
 
