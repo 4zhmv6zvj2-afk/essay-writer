@@ -7,10 +7,21 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
+from camp_cite._docx_csl_json import (
+    enrich_card_from_csl_json,
+    resolve_unparsed_reference_from_csl_json,
+)
 from camp_cite.coerce import normalize_source_type
 from camp_cite.docx_io import DocxSpanReplacement
 from camp_cite.identifiers import canonical_doi
-from camp_cite.model import MetadataResolver, ReferenceEntry, SourceCard, SourceType, TextRun
+from camp_cite.model import (
+    MetadataResolver,
+    ParseCandidate,
+    ReferenceEntry,
+    SourceCard,
+    SourceType,
+    TextRun,
+)
 from camp_cite.names import fold_sort_text, is_organisation_name
 from camp_cite.styles._parse_common import lead_author_key, org_acronym
 from camp_cite.styles.base import StylePlugin
@@ -286,6 +297,61 @@ def enrich_missing_target_fields(
         if not getattr(card, fld) and getattr(merged, fld):
             filled += 1
     return (merged, filled)
+
+
+def resolve_convert_reference_candidate(
+    orig_text: str,
+    cand: ParseCandidate,
+    *,
+    idx: int,
+    embedded_csl_cards: Sequence[SourceCard],
+    target_plugin: StylePlugin,
+    resolver: MetadataResolver | None,
+    merge_resolved_card: Callable[[SourceCard, SourceCard], SourceCard],
+    non_registry_title_types: frozenset[SourceType],
+    extended_parsed_types: frozenset[SourceType],
+    is_unparsed_extended: Callable[[str], bool],
+) -> tuple[SourceCard, str, str, bool, int, bool] | None:
+    """Resolve and enrich one parsed reference candidate; returns ``None`` when unparseable."""
+    year_norm = str(cand.extra.get("year_norm", ""))
+    year_suffix = str(cand.extra.get("year_suffix", ""))
+    is_elided = False
+    if cand.card is None or cand.confidence == "low":
+        recovered = resolve_unparsed_reference_from_csl_json(
+            orig_text, embedded_csl_cards, source_id=f"R{idx + 1}"
+        )
+        if recovered is None:
+            return None
+        card, year_norm = recovered
+        year_suffix = ""
+    else:
+        if normalize_source_type(
+            cand.card.source_type
+        ) not in extended_parsed_types and is_unparsed_extended(orig_text):
+            return None
+        card = cand.card
+        is_elided = "elided-author-list" in cand.warnings
+
+    if embedded_csl_cards:
+        card = enrich_card_from_csl_json(card, embedded_csl_cards)
+    filled_now = 0
+    used_online = False
+    if resolver is not None:
+        missing_before, _ = target_plugin.check_missing_fields(
+            card,
+            was_bare_offline=False,
+            ignore_explicit_no_date=True,
+        )
+        if missing_before:
+            used_online = True
+            card, filled_now = enrich_missing_target_fields(
+                card,
+                target_plugin=target_plugin,
+                resolver=resolver,
+                merge_resolved_card=merge_resolved_card,
+                non_registry_title_types=non_registry_title_types,
+            )
+    return (card, year_norm, year_suffix, is_elided, filled_now, used_online)
 
 
 def apply_text_replacements(

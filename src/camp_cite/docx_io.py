@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 import camp_cite._docx_security as _sec
+from camp_cite._docx_csl_json import CslInstructionCollector
 from camp_cite._docx_runs import (
     DocxRunToolkit,
     _append_replacement_runs,
@@ -23,6 +24,7 @@ from camp_cite._docx_runs import (
     _bool_prop,
     _clone_run_with_text,
     _is_superscript,
+    build_read_docx_coverage,
     flatten_third_party_fields_in_paragraph,
     is_soft_line_break,
     iter_body_block_elements,
@@ -44,7 +46,7 @@ from camp_cite._docx_zip_guard import (
 )
 from camp_cite._docx_zip_guard import _write_bytes_atomic as _write_bytes_atomic
 from camp_cite._docx_zip_guard import reject_symlink_chain as reject_symlink_chain
-from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, TextRun
+from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, SourceCard, TextRun
 
 MAX_TABLE_CELLS: Final[int] = 20_000
 _MAX_XML_WALK_DEPTH: Final[int] = 64
@@ -256,6 +258,7 @@ class DocxDocumentSnapshot:
     third_party_citation_fields: tuple[str, ...] = ()
     native_word_citation_fields: int = 0
     field_visible_mismatches: tuple[DocxFieldMismatch, ...] = ()
+    embedded_csl_cards: tuple[SourceCard, ...] = ()
     coverage: CheckCoverage = field(default_factory=CheckCoverage)
 
 
@@ -276,7 +279,6 @@ def is_appendix_stop_line(text: str, *, is_heading: bool = False) -> bool:
         return True
     if len(cleaned) > 100:
         return False
-    # Never stop on a line that looks like a bibliography entry containing "(2020)" or UNSW "2020,"
     if _has_reference_entry_date(cleaned):
         return False
     return _APPENDIX_STOP_RE.fullmatch(cleaned) is not None
@@ -428,8 +430,11 @@ def _classify_field_instruction(
     location: str,
     third_party_out: set[str],
     mismatches_out: list[DocxFieldMismatch],
+    csl_collector: CslInstructionCollector | None = None,
 ) -> int:
     """Inspect one Word field instruction; returns 1 if native Word citation field else 0."""
+    if csl_collector is not None:
+        csl_collector.collect(instr)
     upper = instr.upper()
     native_inc = 0
     matched_manager = False
@@ -477,6 +482,7 @@ def _extract_paragraph(
     third_party_out: set[str],
     mismatches_out: list[DocxFieldMismatch],
     soft_break_as_space: bool = False,
+    csl_collector: CslInstructionCollector | None = None,
 ) -> tuple[DocxParagraph, bool, int, int]:
     """Return ``(DocxParagraph, has_tracked_changes, text_box_count, native_fields)``."""
     ppr = p_el.find(_W_PPR)
@@ -521,7 +527,7 @@ def _extract_paragraph(
                 _walk(child, depth + 1)
             vis = "".join(r.text for r in runs[before_len:])
             native_fields += _classify_field_instruction(
-                instr, vis, location, third_party_out, mismatches_out
+                instr, vis, location, third_party_out, mismatches_out, csl_collector
             )
             return
 
@@ -548,6 +554,7 @@ def _extract_paragraph(
                             location,
                             third_party_out,
                             mismatches_out,
+                            csl_collector,
                         )
                         instr_parts.clear()
                         result_parts.clear()
@@ -781,8 +788,8 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     third_party_set: set[str] = set()
     native_fields_total = 0
     mismatches: list[DocxFieldMismatch] = []
+    csl_collector = CslInstructionCollector()
 
-    # Also scan word/header*.xml and word/footer*.xml for Track Changes
     for member_name, hf_root in parsed_roots.items():
         if _is_header_or_footer_member(member_name) and _has_tracked_changes_in_xml(hf_root):
             has_tracked_changes = True
@@ -790,7 +797,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     p_idx = 0
     body_table_para_idx = 0
     tbl_cells_seen = 0
-    state = "body"  # "body" -> "references" -> "post_references"
+    state = "body"
 
     for child in iter_body_block_elements(body_el):
         if child.tag == _W_P:
@@ -803,6 +810,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                 third_party_out=third_party_set,
                 mismatches_out=mismatches,
                 soft_break_as_space=(state == "body"),
+                csl_collector=csl_collector,
             )
             p_idx += 1
             has_tracked_changes = has_tracked_changes or tracked
@@ -850,6 +858,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                     third_party_out=third_party_set,
                     mismatches_out=mismatches,
                     soft_break_as_space=True,
+                    csl_collector=csl_collector,
                 )
                 has_tracked_changes = has_tracked_changes or tracked
                 text_box_count += txbx
@@ -864,39 +873,20 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     footnote_count = _count_nonempty_notes(members.get("word/footnotes.xml"), _W_FOOTNOTE)
     endnote_count = _count_nonempty_notes(members.get("word/endnotes.xml"), _W_ENDNOTE)
     comment_count = _count_nonempty_notes(members.get("word/comments.xml"), _W_COMMENT)
-
     third_party_sorted = tuple(sorted(third_party_set))
-    notes: list[str] = []
-    if footnote_count:
-        notes.append(f"Footnotes detected ({footnote_count}) — not scanned.")
-    if endnote_count:
-        notes.append(f"Endnotes detected ({endnote_count}) — not scanned.")
-    if comment_count:
-        notes.append(f"Word comments detected ({comment_count}) — not scanned.")
-    if has_tracked_changes:
-        notes.append("Track Changes detected — checked accepted text only.")
-    if text_box_count:
-        notes.append(f"Text boxes detected ({text_box_count}) — skipped.")
-    if third_party_sorted:
-        notes.append(f"Citation manager fields detected ({', '.join(third_party_sorted)}).")
-    if native_fields_total:
-        notes.append(f"Native Word citation fields detected ({native_fields_total}).")
-    if appendix_stop_label:
-        notes.append(
-            f"Stopped References scan at '{appendix_stop_label}' "
-            f"({appendix_skipped} post-reference paragraph(s) skipped)."
-        )
-    notes.append("PDF page/quote checks not verified (no PDFs attached).")
-
-    coverage = CheckCoverage(
-        body_paragraphs_scanned=len(body_out),
-        tables_scanned=table_count,
-        references_scanned=len(ref_out),
-        footnotes_scanned=0,
-        text_boxes_skipped=text_box_count,
-        citation_manager_fields_detected=len(third_party_sorted) + native_fields_total,
-        pdf_page_checks_run=False,
-        notes=tuple(notes),
+    coverage = build_read_docx_coverage(
+        body_count=len(body_out),
+        table_count=table_count,
+        ref_count=len(ref_out),
+        footnote_count=footnote_count,
+        endnote_count=endnote_count,
+        comment_count=comment_count,
+        has_tracked_changes=has_tracked_changes,
+        text_box_count=text_box_count,
+        third_party_sorted=third_party_sorted,
+        native_fields_total=native_fields_total,
+        appendix_stop_label=appendix_stop_label,
+        appendix_skipped=appendix_skipped,
     )
 
     return DocxDocumentSnapshot(
@@ -918,6 +908,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
         third_party_citation_fields=third_party_sorted,
         native_word_citation_fields=native_fields_total,
         field_visible_mismatches=tuple(mismatches),
+        embedded_csl_cards=csl_collector.extract_cards(),
         coverage=coverage,
     )
 
@@ -1149,7 +1140,6 @@ def _apply_span_replacements_to_paragraph(
         if skipped_out is not None:
             skipped_out.append(rep)
 
-    # Filter to valid, strictly non-overlapping replacements sorted ascending by start
     valid_reps: list[DocxSpanReplacement] = []
     last_end = 0
     for rep in sorted(replacements, key=lambda r: r.start):
@@ -1164,7 +1154,6 @@ def _apply_span_replacements_to_paragraph(
     if not valid_reps:
         return 0
 
-    # Pre-index each <w:r> element's full text span in O(S)
     run_spans: dict[int, tuple[int, int, Any]] = {}
     for seg_start, seg_end, _seg_text, r_el, _t_el in segments:
         rid = id(r_el)
@@ -1174,7 +1163,6 @@ def _apply_span_replacements_to_paragraph(
         else:
             run_spans[rid] = (prev[0], seg_end, r_el)
 
-    # Single advancing cursor over segments to resolve each replacement's touched runs in O(S + M)
     resolved: list[tuple[DocxSpanReplacement, list[Any], Any]] = []
     seg_cursor = 0
     for rep in valid_reps:
@@ -1191,13 +1179,11 @@ def _apply_span_replacements_to_paragraph(
             continue
         touched_runs, parent = checked
         resolved.append((rep, touched_runs, parent))
-        # Keep seg_cursor at the last overlapping segment so a next replacement in the same run sees it
         seg_cursor = max(seg_cursor, scan - 1)
 
     if not resolved:
         return 0
 
-    # Merge adjacent replacements that share a boundary <w:r> into contiguous run-groups
     groups: list[tuple[list[Any], list[tuple[DocxSpanReplacement, Any]], Any]] = []
     for rep, touched_runs, parent in resolved:
         base_rpr = touched_runs[0].find(_W_RPR)
@@ -1224,13 +1210,11 @@ def _apply_span_replacements_to_paragraph(
 
         new_nodes: list[Any] = []
         rel_cursor = 0
-        # Walk replacement slices left-to-right across grp_text; O(group_len)
         run_cursor_idx = 0
         for rep, base_rpr in grp_reps:
             rep_rel_start = rep.start - grp_start
             rep_rel_end = rep.end - grp_start
             if rep_rel_start > rel_cursor:
-                # Preserve untouched text between previous replacement and this one using its owning run
                 slice_abs_start = grp_start + rel_cursor
                 while (
                     run_cursor_idx + 1 < len(grp_runs)
@@ -1266,7 +1250,6 @@ def _apply_span_replacements_to_paragraph(
             insert_pos = 1 if first_new.find(_W_RPR) is not None else 0
             first_new.insert(insert_pos, toolkit.oxml_element("w:lastRenderedPageBreak"))
 
-        # O(1) linked-list sibling insertions via addprevious + O(1) removals
         for node in new_nodes:
             first_r.addprevious(node)
         for old_r in grp_runs:
@@ -1473,7 +1456,6 @@ def convert_docx_copy(
                     else:
                         ref_para_els.append(child)
             else:
-                # Post-references (Appendix, etc.) — NEVER touch!
                 continue
 
         elif child.tag == _W_TBL:
@@ -1481,7 +1463,6 @@ def convert_docx_copy(
                 first_post_ref_el = child
                 state = "post_references"
             if state != "body":
-                # Post-references / Appendix tables — NEVER touch or flatten!
                 continue
             tbl_cells_seen, cell_p_els = _iter_table_cell_paragraphs(child, tbl_cells_seen)
             for p_el in cell_p_els:
@@ -1527,7 +1508,6 @@ def convert_docx_copy(
                 loc = f"Table cell {t_idx + 1}"
                 skipped_out.extend((loc, r) for r in reps)
 
-    # Update References section entries in target order while keeping Appendix untouched
     if converted_references and (ref_heading_el is not None or ref_para_els):
         template_rpr = _extract_template_rpr(ref_para_els)
         if template_rpr is None:

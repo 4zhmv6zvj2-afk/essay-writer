@@ -412,7 +412,7 @@ def _valid_isbn10(digits: str) -> bool:
     for idx, ch in enumerate(digits):
         if idx == 9 and ch == "X":
             val = 10
-        elif ch.isdigit():
+        elif ch.isascii() and ch.isdigit():
             val = int(ch)
         else:
             return False
@@ -421,7 +421,7 @@ def _valid_isbn10(digits: str) -> bool:
 
 
 def _valid_isbn13(digits: str) -> bool:
-    if len(digits) != 13 or not digits.isdigit():
+    if len(digits) != 13 or not (digits.isascii() and digits.isdigit()):
         return False
     if not digits.startswith(("978", "979")):
         return False
@@ -454,7 +454,7 @@ def normalize_issn(value: object) -> str:
     for idx, ch in enumerate(compact):
         if idx == 7 and ch == "X":
             val = 10
-        elif ch.isdigit():
+        elif ch.isascii() and ch.isdigit():
             val = int(ch)
         else:
             return ""
@@ -470,7 +470,7 @@ def normalize_pmid(value: object) -> str:
     if not raw:
         return ""
     cleaned = _PMID_PREFIX.sub("", raw).strip().rstrip("/")
-    if cleaned.isdigit() and 1 <= len(cleaned) <= 10 and cleaned != "0":
+    if cleaned.isascii() and cleaned.isdigit() and 1 <= len(cleaned) <= 10 and cleaned != "0":
         return str(int(cleaned))
     return ""
 
