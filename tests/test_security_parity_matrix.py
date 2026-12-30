@@ -515,19 +515,24 @@ def test_non_string_action_returns_structured_error(
     bad_action: Any,
 ) -> None:
     setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    checked = 0
     for spec in _all_specs():
         if "action" not in spec.input_schema.get("properties", {}):
             continue
+        checked += 1
         try:
             result = _dispatch(spec.name, {"action": bad_action, "essay_id": "MOD7701-1"})
         except MCPError:
             continue
         sc = result.structured_content or {}
         assert sc.get("ok") is False, f"{spec.name} accepted non-string action={bad_action!r}: {sc}"
+    assert checked > 0
 
 
 @pytest.mark.contract
 def test_strict_seat_isolation() -> None:
+    assert ALL_WRITER_TOOL_NAMES
+    assert REVIEWER_TOOL_NAMES
     for tool_name in ALL_WRITER_TOOL_NAMES:
         res = dispatch_reviewer_tool(tool_name, {"action": "list", "essay_id": "MOD7701-1"})
         sc = res.structured_content or {}

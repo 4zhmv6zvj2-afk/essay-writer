@@ -161,20 +161,30 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     archive_path = workspace / saved_exp["path"]
     assert archive_path.is_file()
     with zipfile.ZipFile(archive_path) as zf:
-        assert all(".decision-audit-cache" not in name for name in zf.namelist())
-        assert all(".decision-audit-provenance" not in name for name in zf.namelist())
+        export_names = zf.namelist()
+        assert export_names
+        assert all(".decision-audit-cache" not in name for name in export_names)
+        assert all(".decision-audit-provenance" not in name for name in export_names)
 
     snap_res = create_sequence_backup("URB9100-1", reason="plan")
-    assert snap_res.get("ok") is True or snap_res.get("snapshot_id")
+    assert snap_res["ok"] is True
+    assert snap_res["snapshot_id"]
     backup_files = [p.name for p in (workspace / "Essay-writer" / "URB9100" / "backups").rglob("*")]
+    assert backup_files
     assert audit_cache.AUDIT_CACHE_FILENAME not in backup_files
     assert provenance_store.PROVENANCE_RUNS_FILENAME not in backup_files
 
+    from essay_writer.diagnostics.incident import incident_path
+
     bundle_res = support_bundle()
-    if bundle_res.get("ok") is True and bundle_res.get("path"):
-        with zipfile.ZipFile(bundle_res["path"]) as zf:
-            assert all(".decision-audit-cache" not in name for name in zf.namelist())
-            assert all(".decision-audit-provenance" not in name for name in zf.namelist())
+    assert bundle_res["ok"] is True
+    bundle_path = incident_path().parent / bundle_res["name"]
+    assert bundle_path.is_file()
+    with zipfile.ZipFile(bundle_path) as zf:
+        bundle_names = zf.namelist()
+        assert bundle_names
+        assert all(".decision-audit-cache" not in name for name in bundle_names)
+        assert all(".decision-audit-provenance" not in name for name in bundle_names)
 
     for idx in range(audit_cache.MAX_PLAN_CACHE_ENTRIES + 4):
         audit_cache._cache_store(

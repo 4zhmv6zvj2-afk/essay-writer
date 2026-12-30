@@ -121,6 +121,8 @@ jobs:
             echo "### Pin audit"
             tail -n 1 "$RUNNER_TEMP/pin-audit.txt"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Tautological test audit
+        run: python tools/check_tautological_tests.py
 
   test:
     name: Test (Python ${{ matrix.python-version }})

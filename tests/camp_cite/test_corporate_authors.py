@@ -81,7 +81,9 @@ def test_personal_names_with_org_like_surnames_remain_persons(case: dict[str, An
 
 @pytest.mark.parametrize("style_id", _STYLE_IDS)
 def test_corporate_authors_never_invert_across_all_registered_styles(style_id: str) -> None:
-    for case in _FIXTURE_DATA["corporate_authors"]:
+    cases = _FIXTURE_DATA["corporate_authors"]
+    assert cases
+    for case in cases:
         name = case["name"]
         res = generate(
             [
@@ -109,7 +111,9 @@ def test_corporate_authors_never_invert_across_all_registered_styles(style_id: s
 def test_tricky_surname_persons_invert_normally_across_all_registered_styles(
     style_id: str,
 ) -> None:
-    for case in _FIXTURE_DATA["personal_names_with_tricky_surnames"]:
+    cases = _FIXTURE_DATA["personal_names_with_tricky_surnames"]
+    assert cases
+    for case in cases:
         name = case["name"]
         family = case["expected_family"]
         initial = case["expected_given"][0]

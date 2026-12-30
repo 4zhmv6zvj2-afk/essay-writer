@@ -998,6 +998,7 @@ def test_study_type_other_or_unclear_decoupled_from_relevance_and_old_label_gone
         ctx,
         skip_off_topic=False,
     )
+    assert len(outcomes) == len(cands)
     assert all(out.verdict.band == "strong" for _c, out in outcomes)
     assert all(out.study_type == "other_or_unclear_type" for _c, out in outcomes)
     assert all(out.demoted is False and out.check_needed is False for _c, out in outcomes)

@@ -14,9 +14,9 @@ When broadening a parser, matcher, or regex for a new phrasing (cover-page field
 
 When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/camp_cite_adapter.py`, or `research/sources.py`), or moves, replaces, or removes the last caller of a symbol (including moved helpers, temporary re-export aliases, `_REEXPORTED_*` silencers, constants, or test helpers in `tests/helpers.py`), delete the old definition in the same change and grep across `src/`, `tests/`, and `tools/` for any shadow copies or remaining references before finishing.
 
-## 4. Observable-artifact assertions
+## 4. Observable-artifact assertions and non-tautological tests
 
-Prefer asserting on tool replies, persisted JSON/Markdown files, or `.docx` XML over inspecting private helper names or source strings (see `docs/testing.md#contract-pins`).
+Prefer asserting on tool replies, persisted JSON/Markdown files, or `.docx` XML over inspecting private helper names or source strings (see `docs/testing.md#contract-pins`). Every test must be able to fail: never write vacuous loops/conditionals, dead `if` guards, or redundant `or` branches that let a broken implementation pass silently (static checks enforced by `tools/check_tautological_tests.py`).
 
 ## 5. Minimal comments (fix code first; comment only as a last resort)
 

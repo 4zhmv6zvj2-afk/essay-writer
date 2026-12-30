@@ -485,6 +485,7 @@ def test_applescripts_are_static_standardadditions_without_jargon(isolated_home:
     )
     set_keys_via_mac_dialog(runner=runner, platform="darwin")
 
+    assert runner.calls
     for call in runner.calls:
         script = call["input"]
         assert "tell application" not in script.casefold()

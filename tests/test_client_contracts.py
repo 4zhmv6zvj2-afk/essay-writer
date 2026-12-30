@@ -198,8 +198,12 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
     fields = contract["fields"]
     source_type_key = contract["sourceTypeKey"]
 
+    source_types = contract["sourceTypes"]
+    styles = contract["styles"]
+    assert source_types
+    assert styles
     sample_payloads: list[dict[str, Any]] = []
-    for st in contract["sourceTypes"]:
+    for st in source_types:
         st_fields = contract["sourceTypeFields"][st]
         payload: dict[str, Any] = {source_type_key: st}
         for key in st_fields:
@@ -247,7 +251,7 @@ def test_camp_cite_schema_coercion_and_generation_end_to_end() -> None:
         no_year_payload = {k: v for k, v in payload.items() if k != "year"}
         assert dict(mapping_to_source_card(no_year_payload).extra) == {}, st
 
-    for style_id in contract["styles"]:
+    for style_id in styles:
         result = camp_cite.generate(sample_payloads, style_id=style_id)
         assert result.style_id == style_id
         assert len(result.entries) == len(contract["sourceTypes"])

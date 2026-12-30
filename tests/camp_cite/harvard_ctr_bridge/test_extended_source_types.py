@@ -1198,6 +1198,8 @@ def test_direct_source_card_control_bidi_stripped_at_render_boundary() -> None:
     )
     for style_id in ("apa7", "harvard_ctr"):
         res = generate((av_dirty, sm_dirty), style_id=style_id)
+        assert len(res.entries) == 2
+        assert len(res.citations) == 2
         for entry in res.entries:
             for bad in ("\x00", "\x07", "\u202e", "\u2066"):
                 assert bad not in entry.text

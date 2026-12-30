@@ -55,6 +55,7 @@ FAST_STEPS = (
     "complexity",
     "hygiene",
     "pin_audit",
+    "tautological_tests",
     "pytest",
 )
 FULL_STEPS = FAST_STEPS + ("dsh_node", "js_typecheck", "ui_browser", "sdist")
@@ -511,6 +512,7 @@ def _run_step(
         "complexity": ["tools/check_complexity.py"],
         "hygiene": hygiene_args,
         "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
+        "tautological_tests": ["tools/check_tautological_tests.py"],
         "pytest": pytest_args,
     }
     return command(

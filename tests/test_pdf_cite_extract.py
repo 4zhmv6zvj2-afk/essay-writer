@@ -349,6 +349,7 @@ def test_extract_metadata_from_pages_verso_and_corporate_cases(case: dict[str, A
 
 @pytest.mark.parametrize("trap", _VERSO_FIXTURE["pdf_negative_prose_traps"], ids=lambda c: c["id"])
 def test_extract_metadata_from_pages_negative_prose_guards(trap: dict[str, Any]) -> None:
+    assert trap["must_be_empty"] or trap["must_not_be_source_type"], trap["id"]
     meta = pdf_cite_extract.extract_metadata_from_pages(trap["pages"])
     for key in trap["must_be_empty"]:
         assert not meta[key], (trap["id"], key, meta[key])

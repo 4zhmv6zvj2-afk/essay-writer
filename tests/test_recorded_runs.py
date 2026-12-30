@@ -217,7 +217,9 @@ def _identity_values(node: object, found: list[str]) -> None:
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_identity_check_passes(brief: str) -> None:
     folder = recording(brief)
-    for path in folder.rglob("*.json"):
+    json_files = sorted(folder.rglob("*.json"))
+    assert json_files
+    for path in json_files:
         data = _read_json(path)
         found: list[str] = []
         _identity_values(data, found)

@@ -1173,6 +1173,7 @@ def test_quarantine_darwin_ctypes_xattr_copy_clear_and_fail_closed(
     assert zip_reply["copied"] is True
     copied_zip = mac / "papers.zip"
     assert store.get((os.fsencode(copied_zip), b"com.apple.quarantine")) == b"0083;00000000;Safari"
+    assert seen_options
     assert all(opt == quarantine.XATTR_NOFOLLOW for _op, opt in seen_options)
 
     # clear_mac_quarantine clears via ctypes removexattr with XATTR_NOFOLLOW.

@@ -589,7 +589,7 @@ def test_m04_m11_m12_saved_source_fields_and_ids_cannot_be_spoofed(workspace) ->
         {**canon_row, "short_id": "S9"},
         0,
     )
-    assert bad_short is not None or short_issues
+    assert bad_short is None
     assert any("short_id" in issue["reason"] for issue in short_issues)
 
     # M12: hijacking another source's id on a different locator is refused

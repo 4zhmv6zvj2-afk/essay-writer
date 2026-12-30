@@ -76,6 +76,7 @@ def test_lint_job_runs_static_checks_in_parallel_on_3_12() -> None:
         "python tools/check_dead_code.py",
         "python tools/check_complexity.py",
         "python tools/pin_audit.py --max-pins 18",
+        "python tools/check_tautological_tests.py",
     ):
         assert expected in lint, expected
 
