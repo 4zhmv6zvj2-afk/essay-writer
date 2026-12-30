@@ -159,7 +159,7 @@ def _detect_initial_disambiguation(
         if not card.authors:
             continue
         lead = card.authors[0]
-        if lead.is_organisation or lead.is_mononym:
+        if lead.is_organisation or lead.is_mononym or lead.static_ordering:
             continue
         inits = sanitize_clean_text(given_initials(lead.given))
         if not inits:

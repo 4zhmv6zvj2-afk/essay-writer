@@ -8,6 +8,7 @@ from typing import Final
 from camp_cite._title_casing_rules import is_common_english_academic_word
 from camp_cite._title_casing_structure import MINOR_WORDS as _MINOR_WORDS
 from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
+from camp_cite._title_casing_structure import binomial_species_indices
 from camp_cite.casing import (
     _HYPHEN_SPLIT,
     _WORD_CHUNK,
@@ -365,11 +366,13 @@ def uncertain_lowercased_title_words(
     uncertain: list[str] = []
     is_first = True
     after_boundary = False
-    for chunk in _WORD_CHUNK.split(title):
+    chunks = _WORD_CHUNK.split(title)
+    _genus_indices, epithet_indices = binomial_species_indices(chunks, _split_affixes)
+    for idx, chunk in enumerate(chunks):
         if not chunk or chunk.isspace():
             continue
         _lead, core, trail = _split_affixes(chunk)
-        if not is_first and not after_boundary and core:
+        if not is_first and not after_boundary and core and idx not in epithet_indices:
             _collect_uncertain_from_core(core, rendered_words, seen, uncertain)
         is_first = False
         after_boundary = bool(trail) and any(ch in ":?!." for ch in trail)

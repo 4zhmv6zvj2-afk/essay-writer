@@ -108,9 +108,10 @@ def _resolve_static_person_name(contributor: Contributor) -> str:
     literal = clean_field_text(contributor.literal)
     if literal:
         return literal
-    return " ".join(
-        p for p in (clean_field_text(contributor.family), clean_field_text(contributor.given)) if p
-    )
+    family = clean_field_text(contributor.family)
+    ndp = clean_field_text(contributor.non_dropping_particle)
+    full_family = join_non_dropping_particle(ndp, family) if (ndp and family) else family
+    return " ".join(p for p in (full_family, clean_field_text(contributor.given)) if p)
 
 
 def encode_contributor_for_lean(
@@ -142,6 +143,7 @@ def encode_contributor_for_lean(
             "surname": fixed_name,
             "initials": "",
             "role": _encode_role(role),
+            ("isMononym" if contributor.is_mononym else "isStaticOrder"): True,
         }
         if suf := clean_field_text(contributor.suffix):
             fixed_person["suffix"] = suf

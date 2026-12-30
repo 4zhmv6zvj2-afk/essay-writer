@@ -29,6 +29,7 @@ from camp_cite.names import (
     KNOWN_ORGANISATIONS,
     fold_sort_text,
     is_organisation_name,
+    split_given_dropping_particle,
     split_natural_person_parts,
 )
 from camp_cite.pages import ROMAN_PAGE_PATTERN, parse_locator
@@ -516,27 +517,13 @@ def split_reference_sentences(text: str) -> list[str]:
     return out
 
 
-def _split_given_and_dropping_particle(token: str) -> tuple[str, str]:
-    """Split trailing lowercase dropping particle(s) off a given-name/initials token (e.g. ``C de``)."""
-    t = token.strip()
-    if not t:
-        return ("", "")
-    words = t.split()
-    cut = len(words)
-    while cut > 1 and words[cut - 1].islower() and words[cut - 1] in AUTHOR_PARTICLES:
-        cut -= 1
-    if cut < len(words):
-        return (" ".join(words[:cut]), " ".join(words[cut:]))
-    return (t, "")
-
-
 def _looks_like_initials_only(token: str) -> bool:
-    given_core, _dp = _split_given_and_dropping_particle(token)
+    given_core, _dp = split_given_dropping_particle(token)
     return bool(given_core) and _INITIALS_OR_STACKED_RE.fullmatch(given_core) is not None
 
 
 def _looks_like_initials_or_given(token: str) -> bool:
-    given_core, _dp = _split_given_and_dropping_particle(token)
+    given_core, _dp = split_given_dropping_particle(token)
     if not given_core:
         return False
     if _INITIALS_OR_STACKED_RE.fullmatch(given_core):
@@ -700,7 +687,7 @@ def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str, str]]:
     while idx < n:
         fam = tokens[idx]
         if idx + 1 < n and _looks_like_initials_or_given(tokens[idx + 1]):
-            given, dropping_particle = _split_given_and_dropping_particle(tokens[idx + 1])
+            given, dropping_particle = split_given_dropping_particle(tokens[idx + 1])
             suffix = ""
             idx += 2
             if idx < n and tokens[idx].rstrip(".") in {

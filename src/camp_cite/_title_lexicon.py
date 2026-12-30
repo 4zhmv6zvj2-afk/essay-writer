@@ -287,3 +287,28 @@ HYPHENATED_LETTER_DESIGNATOR_PAIRS: Final[frozenset[tuple[str, str]]] = frozense
         ("Z", "scores"),
     }
 )
+
+MIXED_CASE_ACRONYMS: Final[dict[str, str]] = {
+    "FMRI": "fMRI",
+    "MRNA": "mRNA",
+}
+
+BINOMIAL_SPECIES_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("arabidopsis", "thaliana"),
+        ("bacillus", "subtilis"),
+        ("caenorhabditis", "elegans"),
+        ("danio", "rerio"),
+        ("drosophila", "melanogaster"),
+        ("escherichia", "coli"),
+        ("homo", "sapiens"),
+        ("mus", "musculus"),
+        ("mycobacterium", "tuberculosis"),
+        ("oryza", "sativa"),
+        ("plasmodium", "falciparum"),
+        ("pseudomonas", "aeruginosa"),
+        ("saccharomyces", "cerevisiae"),
+        ("staphylococcus", "aureus"),
+        ("zea", "mays"),
+    }
+)
