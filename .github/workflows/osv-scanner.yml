@@ -26,7 +26,7 @@ concurrency:
 jobs:
   scan-runtime:
     name: Runtime dependency OSV scan (blocking)
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e  # v2.8.0
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428  # v2.8.1
     permissions:
       contents: read
       # Required by osv-scanner-reusable.yml even when upload-sarif is false.
@@ -40,7 +40,7 @@ jobs:
 
   scan-dev-and-ui:
     name: Dev, build & UI lockfile OSV scan (advisory)
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e  # v2.8.0
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428  # v2.8.1
     permissions:
       contents: read
       security-events: write
