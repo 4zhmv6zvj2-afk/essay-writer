@@ -18,6 +18,7 @@ from camp_cite._coerce_ctr import (
     apply_extended_and_ctr_fields,
     extract_ctr_optional_fields,
     join_non_dropping_particle,
+    parse_contributor_string,
     split_author_string_parts,
     strip_author_editor_role,
     strip_non_dropping_particle,
@@ -52,7 +53,6 @@ from camp_cite.names import (
     ET_AL_TAIL,
     is_organisation_name,
     split_given_suffix,
-    split_natural_person_parts,
 )
 
 FORBIDDEN_CONTROL_RANGE: Final[str] = (
@@ -684,31 +684,9 @@ def contributor_to_dict(contributor: Contributor, *, include_role: bool = False)
 
 def contributor_from_string(text: str, *, is_org: bool, role: str) -> Contributor:
     """Parse one plain-text contributor name into a ``Contributor``."""
-    cleaned = sanitize_text_field(text, max_len=240)
-    if is_org or is_organisation_name(cleaned):
-        return Contributor(family=cleaned, literal=cleaned, is_organisation=True, role=role)
-    if "," in cleaned:
-        family, rest = (p.strip() for p in cleaned.split(",", 1))
-        given, suffix = split_given_suffix(rest)
-        return Contributor(
-            family=family,
-            given=_collapse_trailing_redundant_dots(given),
-            suffix=suffix,
-            role=role,
-        )
-    split = split_natural_person_parts(cleaned)
-    if split is not None:
-        family, given, suffix = split
-        return Contributor(
-            family=family,
-            given=_collapse_trailing_redundant_dots(given),
-            suffix=suffix,
-            role=role,
-        )
-    return Contributor(
-        family=cleaned,
-        literal=cleaned,
-        is_mononym=(len(cleaned.split()) == 1),
+    return parse_contributor_string(
+        sanitize_text_field(text, max_len=240),
+        is_org=is_org,
         role=role,
     )
 

@@ -147,14 +147,21 @@ def _encode_apa_special_person(contributor: Contributor, role: str) -> dict[str,
         }
     else:
         literal = clean_field_text(contributor.literal)
-        static_surname = literal or clean_field_text(contributor.family)
-        static_initials = "" if literal else clean_field_text(contributor.given)
-        if not static_surname and not static_initials:
+        if literal:
+            static_name = literal
+        else:
+            family = clean_field_text(contributor.family)
+            ndp = clean_field_text(contributor.non_dropping_particle)
+            full_family = join_non_dropping_particle(ndp, family) if (ndp and family) else family
+            static_name = " ".join(
+                p for p in (full_family, clean_field_text(contributor.given)) if p
+            )
+        if not static_name:
             return None
         out = {
             "kind": "person",
-            "surname": static_surname or static_initials,
-            "initials": "" if not static_surname else static_initials,
+            "surname": static_name,
+            "initials": "",
             "role": _encode_role(role),
             "isStaticOrder": True,
         }

@@ -35,8 +35,10 @@ __all__ = [
     "is_initials_only",
     "is_organisation_name",
     "is_personal_given_token",
+    "is_static_order_person_string",
     "is_surname_particle",
     "normalize_surname_case",
+    "split_given_dropping_particle",
     "split_given_suffix",
     "split_natural_person",
     "split_natural_person_parts",
@@ -115,6 +117,9 @@ _CHAR_TRANSLIT = str.maketrans(
         "\u2010": "-",
     }
 )
+
+_LEADING_NON_GIVEN_PARTICLES = frozenset({"ibn", "binti", "binte"})
+_STATIC_PATRONYMIC_MARKERS = frozenset({"binti", "binte"})
 
 _AUTHOR_HEADER_CONNECTORS = AUTHOR_PARTICLES | frozenset(
     {"and", "et", "al", "others", "of", "the", "for", "in", "on", "to", "by"}
@@ -199,8 +204,36 @@ def surname_start_index(words: Sequence[str], *, has_leading_given: bool = False
         if prev == "St." and (start > 1 or has_leading_given):
             start -= 1
             continue
+        if start == 1 and prev.casefold() in _LEADING_NON_GIVEN_PARTICLES:
+            start -= 1
+            continue
         break
     return start
+
+
+def split_given_dropping_particle(value: str) -> tuple[str, str]:
+    """Split trailing lowercase dropping particle(s) off a given-name/initials segment."""
+    cleaned = value.strip()
+    if not cleaned:
+        return ("", "")
+    words = cleaned.split()
+    cut = len(words)
+    while cut > 1 and words[cut - 1].islower() and words[cut - 1] in AUTHOR_PARTICLES:
+        cut -= 1
+    if cut < len(words):
+        return (" ".join(words[:cut]), " ".join(words[cut:]))
+    return (cleaned, "")
+
+
+def is_static_order_person_string(value: str) -> bool:
+    """True for uncomma'd static-order personal names (Malay ``binti``/``binte``, ``Ibn X``)."""
+    cleaned = value.strip()
+    if not cleaned or "," in cleaned or ";" in cleaned or is_organisation_name(cleaned):
+        return False
+    words = cleaned.split()
+    if len(words) == 2 and words[0].casefold() in _LEADING_NON_GIVEN_PARTICLES:
+        return True
+    return len(words) >= 3 and any(w.casefold() in _STATIC_PATRONYMIC_MARKERS for w in words[1:-1])
 
 
 def _lower_surname_tail(value: str) -> str:
