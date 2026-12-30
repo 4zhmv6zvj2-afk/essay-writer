@@ -386,3 +386,88 @@ def test_create_rejects_traversal_backslash_symlink_system_and_oversized_paths(
     assert res_conflict.is_error is True
     assert res_conflict.structured_content is not None
     assert res_conflict.structured_content["error_code"] == "invalid-input"
+
+
+def test_minted_module_avoids_dangling_symlink_essay_dir_and_parses_numbered_assignment_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    dangling = essay_dir("TECH")
+    dangling.parent.mkdir(parents=True, exist_ok=True)
+    dangling.symlink_to(tmp_path / "nonexistent-target")
+    assert dangling.is_symlink()
+    assert not dangling.exists()
+
+    res_tech = dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "brief_text": "Module Title: Technology\nWrite essay."},
+    )
+    assert res_tech.is_error is False, res_tech
+    tech_data = res_tech.structured_content["data"]  # type: ignore[index]
+    assert tech_data["module"] == "TECHB"
+    assert tech_data["essay_id"] == "TECHB-1"
+    assert tech_data["module_source"] == "minted"
+    assert dangling.is_symlink()
+
+    res_num = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "create",
+            "brief_text": "Overview\nAssignment 2: Coastal Resilience\nWrite 2000 words.",
+        },
+    )
+    assert res_num.is_error is False, res_num
+    num_data = res_num.structured_content["data"]  # type: ignore[index]
+    assert num_data["module"] == "COASRESI"
+    assert num_data["essay_id"] == "COASRESI-1"
+    assert num_data["module_source"] == "minted"
+
+
+def test_create_rejects_traversal_symlink_and_oversized_via_source_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    inbox = tmp_path / "downloads"
+    inbox.mkdir(parents=True, exist_ok=True)
+    real_brief = inbox / "real-brief.txt"
+    real_brief.write_text("Module code: URB7010\n", encoding="utf-8")
+
+    for bad_path in (
+        "../outside.txt",
+        f"{inbox}/../real-brief.txt",
+        r"\example\brief.txt",
+        r"\\example\share\brief.txt",
+        "/etc/hosts",
+    ):
+        res = dispatch_writer_tool("essay_project", {"action": "create", "source_path": bad_path})
+        assert res.is_error is True, bad_path
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "invalid-input", (bad_path, res)
+        assert "unexpected parameter" not in res.structured_content["summary"].lower()
+
+    sym_leaf = inbox / "brief-link.txt"
+    sym_leaf.symlink_to(real_brief)
+    res_leaf = dispatch_writer_tool(
+        "essay_project", {"action": "create", "source_path": str(sym_leaf)}
+    )
+    assert res_leaf.is_error is True
+    assert res_leaf.structured_content is not None
+    assert res_leaf.structured_content["error_code"] == "symlink-refused"
+
+    sym_dir = tmp_path / "sym-downloads"
+    sym_dir.symlink_to(inbox, target_is_directory=True)
+    res_dir = dispatch_writer_tool(
+        "essay_project", {"action": "create", "source_path": str(sym_dir / "real-brief.txt")}
+    )
+    assert res_dir.is_error is True
+    assert res_dir.structured_content is not None
+    assert res_dir.structured_content["error_code"] == "symlink-refused"
+
+    huge = inbox / "huge.txt"
+    with huge.open("wb") as handle:
+        handle.truncate(MAX_UPLOAD_FILE_BYTES + 1)
+    res_huge = dispatch_writer_tool("essay_project", {"action": "create", "source_path": str(huge)})
+    assert res_huge.is_error is True
+    assert res_huge.structured_content is not None
+    assert res_huge.structured_content["error_code"] == "invalid-input"
+    assert "too large" in res_huge.structured_content["summary"].lower()

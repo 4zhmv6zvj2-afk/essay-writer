@@ -9,13 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from essay_writer.brief.brief_io import decode_brief_bytes
 from essay_writer.brief.cover_spec import (
+    brief_title_line,
     mint_module_id,
+    mintable_module_words,
     module_title_from_brief,
     printed_module_code_from_brief,
 )
 from essay_writer.citations.pdf_extract import extract_pdf_pages
-from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.mcp.common import optional_str, require_str
 from essay_writer.word.docx_primitives import extract_docx_text
 from essay_writer.workspace.durable import is_link
@@ -39,20 +41,7 @@ _MAX_PDF_DETECT_PAGES: Final[int] = 10
 _MAX_TEXT_DECODE_BYTES: Final[int] = 512 * 1024
 _MAX_SEED_LINES: Final[int] = 20
 _DEFAULT_MINT_BASE: Final[str] = "ESSAY"
-_MINT_STOP: Final[frozenset[str]] = frozenset(
-    {"the", "a", "an", "of", "and", "for", "module", "assignment", "individual"}
-)
-_UTF_WIDE_BOMS: Final[tuple[bytes, ...]] = (
-    b"\xff\xfe\x00\x00",
-    b"\x00\x00\xfe\xff",
-    b"\xff\xfe",
-    b"\xfe\xff",
-)
 _CODE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ _-]+")
-_ASCII_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+")
-_TITLE_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?im)^[ \t>*_-]*(?:assignment(?:\s+title)?|title)\s*:\s*(.+?)\s*$"
-)
 _SUFFIX_ALPHABET: Final[str] = "BCDEFGHIJKLMNOPQRSTUVWXYZA"
 
 
@@ -70,25 +59,6 @@ def _validate_optional_str_arg(args: Mapping[str, Any], key: str) -> str | None:
     return optional_str(args, key)
 
 
-def _decode_brief_bytes(raw: bytes) -> str:
-    if not raw:
-        return ""
-    has_wide_bom = raw.startswith(_UTF_WIDE_BOMS)
-    if not has_wide_bom and b"\x00" in raw:
-        return ""
-    try:
-        return decode_stored_text(raw)
-    except UnicodeDecodeError:
-        if has_wide_bom:
-            return ""
-    for encoding in ("cp1252", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return ""
-
-
 def _extract_brief_text_from_bytes(path: Path, raw_bytes: bytes) -> str:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -103,7 +73,7 @@ def _extract_brief_text_from_bytes(path: Path, raw_bytes: bytes) -> str:
         except (ValueError, OSError):
             return ""
     if suffix in TEXT_SUFFIXES:
-        return _decode_brief_bytes(raw_bytes[:_MAX_TEXT_DECODE_BYTES])[:_MAX_BRIEF_TEXT_CHARS]
+        return decode_brief_bytes(raw_bytes[:_MAX_TEXT_DECODE_BYTES])[:_MAX_BRIEF_TEXT_CHARS]
     return ""
 
 
@@ -121,24 +91,20 @@ def _read_brief_file_safely(source_raw: str) -> tuple[str, str]:
     return _extract_brief_text_from_bytes(src, raw_bytes), src.stem
 
 
-def _has_mintable_words(text: str) -> bool:
-    return any(word.casefold() not in _MINT_STOP for word in _ASCII_WORD_RE.findall(text))
-
-
 def _first_mintable_text_seed(combined: str) -> str:
     module_title = module_title_from_brief(combined)
-    if module_title and _has_mintable_words(module_title):
+    if module_title and mintable_module_words(module_title):
         return module_title
-    title_match = _TITLE_LINE_RE.search(combined)
-    if title_match and _has_mintable_words(title_match.group(1)):
-        return title_match.group(1)
+    title_line = brief_title_line(combined)
+    if title_line and mintable_module_words(title_line):
+        return title_line
     seen = 0
     for line in combined.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         seen += 1
-        if _has_mintable_words(stripped):
+        if mintable_module_words(stripped):
             return stripped
         if seen >= _MAX_SEED_LINES:
             break
@@ -148,14 +114,10 @@ def _first_mintable_text_seed(combined: str) -> str:
 def _mint_base_candidate(combined: str, filename_stem: str) -> str:
     seed = _first_mintable_text_seed(combined)
     if seed:
-        candidate = mint_module_id(seed)
-    elif filename_stem and _has_mintable_words(filename_stem):
-        candidate = mint_module_id(filename_stem)
-    else:
-        candidate = _DEFAULT_MINT_BASE
-    if essay_id_error(candidate) is not None or candidate.endswith("HK"):
-        return _DEFAULT_MINT_BASE
-    return candidate
+        return mint_module_id(seed)
+    if filename_stem and mintable_module_words(filename_stem):
+        return mint_module_id(filename_stem)
+    return _DEFAULT_MINT_BASE
 
 
 def _iter_mint_suffixes() -> Iterator[str]:

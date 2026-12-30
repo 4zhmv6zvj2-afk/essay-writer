@@ -40,7 +40,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_ui/sources_model.py": 1088,
     "src/essay_writer/brief/assignment_gate.py": 1349,
     "src/essay_writer/brief/brief_checks.py": 599,
-    "src/essay_writer/brief/cover_spec.py": 1238,
+    "src/essay_writer/brief/cover_spec.py": 1234,
     "src/essay_writer/brief/referencing_detect.py": 924,
     "src/essay_writer/citations/camp_cite_adapter.py": 584,
     "src/essay_writer/citations/not_in_sources.py": 844,

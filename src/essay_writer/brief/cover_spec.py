@@ -384,13 +384,15 @@ _JUSTIFY = re.compile(
 )
 
 
-def mint_module_id(title: str) -> str:
-    """A short id from the module title. It is not forced to end in HK."""
-    words = [
+def mintable_module_words(title: str) -> list[str]:
+    return [
         word for word in re.findall(r"[A-Za-z]+", title or "") if word.casefold() not in _MINT_STOP
     ]
-    if not words:
-        words = ["Module"]
+
+
+def mint_module_id(title: str) -> str:
+    """A short id from the module title. It is not forced to end in HK."""
+    words = mintable_module_words(title) or ["Module"]
     raw = "".join(word[:4] for word in words[:3]).upper()
     raw = re.sub(r"[^A-Z]", "", raw)
     if len(raw) < 4:
@@ -961,16 +963,14 @@ def assignment_on_cover(
     found = cover_stored_title(report.get("title"))
     if found:
         return found
-    raw_brief: object = brief
-    if not isinstance(raw_brief, str):
+    return brief_title_line(brief)
+
+
+def brief_title_line(brief: object) -> str:
+    if not isinstance(brief, str):
         return ""
-    match = _ASSIGNMENT_LINE.search(brief)
-    if match is not None:
-        return match.group(1).strip()
-    match = _BRIEF_TITLE_LINE.search(brief)
-    if match is None:
-        return ""
-    return match.group(1).strip()
+    match = _ASSIGNMENT_LINE.search(brief) or _BRIEF_TITLE_LINE.search(brief)
+    return match.group(1).strip() if match is not None else ""
 
 
 def cover_residue_line(line: str, cover_lines: list[str] | None = None) -> bool:
