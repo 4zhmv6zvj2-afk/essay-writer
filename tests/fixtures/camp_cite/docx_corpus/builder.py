@@ -27,6 +27,7 @@ from camp_cite import (
     mapping_to_source_card,
 )
 from camp_cite.pages import parse_locator
+from essay_writer.word.docx_primitives import drop_stale_styles_with_effects
 
 CORPUS_CASES_PATH = Path(__file__).resolve().parent / "cases.json"
 
@@ -41,9 +42,6 @@ _COMMENTS_CONTENT_TYPE = (
 )
 _HYPERLINK_REL_TYPE = (
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
-)
-_STYLES_WITH_EFFECTS_REL = (
-    "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
 )
 _URL_OR_DOI_RE = re.compile(r"(https?://\S+|doi:\S+)", re.IGNORECASE)
 _COMPACT_STYLES_XML = (
@@ -603,7 +601,7 @@ def _new_compact_document() -> Any:
     global _COMPACT_TEMPLATE_BYTES
     if _COMPACT_TEMPLATE_BYTES is None:
         base = Document()
-        _drop_stale_styles_with_effects(base)
+        drop_stale_styles_with_effects(base)
         drop_doc_rels = ("numbering", "webSettings", "customXml")
         for rid, rel in list(base.part.rels.items()):
             if any(k in str(getattr(rel, "reltype", "")) for k in drop_doc_rels):
@@ -682,15 +680,6 @@ def _finalize_docx_bytes(docx_bytes: bytes, comments: Sequence[Mapping[str, str]
         for name, data in members.items():
             zout.writestr(name, data)
     return out_buf.getvalue()
-
-
-def _drop_stale_styles_with_effects(doc: Any) -> None:
-    rels = getattr(getattr(doc, "part", None), "rels", None)
-    if rels is None:
-        return
-    for rid, rel in list(rels.items()):
-        if getattr(rel, "reltype", None) == _STYLES_WITH_EFFECTS_REL:
-            del rels[rid]
 
 
 def _alternate_style_id(style_id: str, offset: int) -> str:
@@ -905,7 +894,7 @@ def build_case_docx(
                 for c_idx, val in enumerate(row):
                     atbl.cell(r_idx, c_idx).text = str(val)
 
-    _drop_stale_styles_with_effects(doc)
+    drop_stale_styles_with_effects(doc)
     buf = io.BytesIO()
     doc.save(buf)
     docx_bytes = _finalize_docx_bytes(buf.getvalue(), comments)

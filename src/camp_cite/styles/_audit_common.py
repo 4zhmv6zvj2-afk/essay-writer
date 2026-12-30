@@ -39,7 +39,6 @@ REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
 BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
 UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(r",\s*+vol\.\s*+\d{1,5}\b", re.IGNORECASE)
 ET_AL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
-_CASE_V_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
 
 
 def issue(
@@ -207,7 +206,6 @@ def check_missing_author_year_comma(
         or not cit.year_raw
         or cit.has_author_year_comma
         or looks_like_legal_in_text_title(cit.author_text)
-        or _CASE_V_RE.search(cit.author_text) is not None
     ):
         return []
     return [

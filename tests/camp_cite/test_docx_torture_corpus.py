@@ -165,7 +165,7 @@ def built_corpus(
 
 
 def test_corpus_manifest_covers_required_count_and_categories() -> None:
-    assert 35 <= len(_RAW_CASES) <= 50
+    assert len(_RAW_CASES) == 48
     assert len(ALL_STYLE_IDS) >= 3
     categories = {str(c["category"]) for c in _RAW_CASES}
     required_categories = {
@@ -587,6 +587,15 @@ def test_convert_preserves_page_break_and_outer_soft_break_in_docx(tmp_path: Pat
     t_pb.text = "After page break (Patel, 2022)."
     r_pb.append(t_pb)
     p_pb._p.append(r_pb)
+    p_col = doc.add_paragraph()
+    r_col = OxmlElement("w:r")
+    br_col = OxmlElement("w:br")
+    br_col.set(qn("w:type"), "column")
+    r_col.append(br_col)
+    t_col = OxmlElement("w:t")
+    t_col.text = "After column break (Smith & Jones, 2023)."
+    r_col.append(t_col)
+    p_col._p.append(r_col)
     doc.add_heading("References", level=1)
     r1 = doc.add_paragraph()
     r1.add_run("Patel, R. (2022). ")
@@ -603,14 +612,38 @@ def test_convert_preserves_page_break_and_outer_soft_break_in_docx(tmp_path: Pat
 
     report = convert(src, target_style="harvard_ctr", source_style="apa7", output_docx=dst)
     assert report.verdict != "refused"
-    assert report.citations_converted + report.citations_unchanged_for_review == 3
+    assert report.citations_converted + report.citations_unchanged_for_review == 4
     _assert_ooxml_valid(dst)
 
     with zipfile.ZipFile(dst, "r") as zf:
         root = etree.fromstring(zf.read("word/document.xml"))
     brs = root.findall(f".//{{{W_NS}}}br")
     assert any(b.get(f"{{{W_NS}}}type") == "page" for b in brs)
+    assert any(b.get(f"{{{W_NS}}}type") == "column" for b in brs)
     assert any(b.get(f"{{{W_NS}}}type") is None for b in brs)
+
+
+def test_iter_body_block_elements_respects_sdt_depth_cap() -> None:
+    from camp_cite._docx_runs import iter_body_block_elements
+
+    def _nested_sdt_body(depth: int) -> Any:
+        body = etree.Element(f"{{{W_NS}}}body")
+        cur = body
+        for _ in range(depth):
+            sdt = etree.SubElement(cur, f"{{{W_NS}}}sdt")
+            cur = etree.SubElement(sdt, f"{{{W_NS}}}sdtContent")
+        p = etree.SubElement(cur, f"{{{W_NS}}}p")
+        r = etree.SubElement(p, f"{{{W_NS}}}r")
+        t = etree.SubElement(r, f"{{{W_NS}}}t")
+        t.text = "leaf"
+        return body
+
+    at_cap = iter_body_block_elements(_nested_sdt_body(16))
+    assert len(at_cap) == 1
+    assert "".join(at_cap[0].itertext()) == "leaf"
+
+    assert iter_body_block_elements(_nested_sdt_body(17)) == []
+    assert iter_body_block_elements(_nested_sdt_body(1500)) == []
 
 
 @pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice soffice not installed")
