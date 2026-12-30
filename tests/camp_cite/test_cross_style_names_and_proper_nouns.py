@@ -14,6 +14,7 @@ from camp_cite import (
     SourceCard,
     SourceType,
     generate,
+    get_style,
     list_styles,
     mapping_to_source_card,
     source_card_to_mapping,
@@ -63,6 +64,11 @@ def test_cross_style_author_wire_parity_and_rendering(
     expected_wire = case["expected_wire"]
     assert encoded["kind"] == "person"
     assert encoded["surname"] == expected_wire["surname"], (style_id, case["id"], encoded)
+    assert encoded["initials"] == expected_wire["initials_by_style"][style_id], (
+        style_id,
+        case["id"],
+        encoded,
+    )
     assert encoded.get("particle") == expected_wire["particle"], (style_id, case["id"], encoded)
     assert encoded.get("suffix") == expected_wire["suffix"], (style_id, case["id"], encoded)
     assert bool(encoded.get("isStaticOrder", False)) is expected_wire["isStaticOrder"], (
@@ -114,6 +120,51 @@ def test_cross_style_alphabetical_sort_order(style_id: str) -> None:
     assert actual_order == suite["expected_order_by_style"][style_id], (
         style_id,
         actual_order,
+    )
+
+
+@pytest.mark.parametrize("style_id", _STYLE_IDS)
+def test_static_ordering_authors_skipped_in_initial_disambiguation(style_id: str) -> None:
+    plugin = get_style(style_id)
+    chen_b = SourceCard(
+        source_id="chen_b",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Chen", given="Bao-Jun", static_ordering=True),),
+        published_date=PartialDate(year=2024),
+        title="Rail network planning",
+        publisher="Northbridge Press",
+        publisher_place="Taipei",
+    )
+    chen_w = SourceCard(
+        source_id="chen_w",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Chen", given="Wei-Lin", static_ordering=True),),
+        published_date=PartialDate(year=2024),
+        title="Freight corridor design",
+        publisher="Northbridge Press",
+        publisher_place="Taipei",
+    )
+    literal_label = "C Wei" if style_id == "harvard_au" else "C. Wei"
+    static_looks_like_inits = SourceCard(
+        source_id="static_init_guard",
+        source_type=SourceType.BOOK,
+        authors=(
+            Contributor(
+                family="Wei",
+                given="Chen",
+                literal=literal_label,
+                static_ordering=True,
+            ),
+        ),
+        published_date=PartialDate(year=2024),
+        title="Coastal basin hydrology",
+        publisher="Northbridge Press",
+        publisher_place="Taipei",
+    )
+    plan = plugin.plan_document((chen_b, chen_w, static_looks_like_inits))
+    assert plan.author_initial_disambiguation == frozenset(), (
+        style_id,
+        plan.author_initial_disambiguation,
     )
 
 

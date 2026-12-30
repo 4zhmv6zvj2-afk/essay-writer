@@ -10,7 +10,7 @@ from camp_cite._title_casing_honorifics import (
     generational_suffix_indices,
     honorific_and_saint_indices,
 )
-from camp_cite._title_lexicon import BINOMIAL_SPECIES_PAIRS
+from camp_cite._title_lexicon import BINOMIAL_SPECIES_PAIRS, MIXED_CASE_ACRONYMS
 
 MINOR_WORDS: Final[frozenset[str]] = frozenset(
     {
@@ -403,6 +403,42 @@ def binomial_species_indices(
             genus_indices.add(g_idx)
             epithet_indices.add(e_idx)
     return genus_indices, epithet_indices
+
+
+def resolve_sentence_word_overrides(
+    chunks: list[str],
+    split_affixes: Callable[[str], tuple[str, str, str]],
+    *,
+    all_caps: bool,
+    rule_phrase_protected: set[int],
+) -> tuple[set[int], set[int], dict[int, tuple[str, str]]]:
+    """Compute protected sets and per-chunk ``(token_kind, text)`` overrides for sentence casing."""
+    range_protected = single_letter_range_word_indices(chunks, split_affixes)
+    genus_indices, epithet_indices = binomial_species_indices(chunks, split_affixes)
+    roman_phrase_indices = protected_roman_phrase_word_indices(chunks, split_affixes)
+    phrase_protected = (
+        range_protected | rule_phrase_protected
+        if all_caps
+        else roman_phrase_indices | rule_phrase_protected | range_protected
+    )
+    guard_protected = phrase_protected | genus_indices | epithet_indices
+    overrides: dict[int, tuple[str, str]] = {}
+    for idx in genus_indices | (roman_phrase_indices if all_caps else set()):
+        _lead, core, _trail = split_affixes(chunks[idx])
+        if core:
+            overrides[idx] = ("properNoun", core[0].upper() + core[1:].lower())
+    for idx in epithet_indices:
+        _lead, core, _trail = split_affixes(chunks[idx])
+        if core:
+            overrides[idx] = ("plainWord", core.lower())
+    if all_caps:
+        for idx, chunk in enumerate(chunks):
+            if not chunk or chunk.isspace() or idx in overrides:
+                continue
+            _lead, core, _trail = split_affixes(chunk)
+            if core in MIXED_CASE_ACRONYMS:
+                overrides[idx] = ("acronym", MIXED_CASE_ACRONYMS[core])
+    return phrase_protected, guard_protected, overrides
 
 
 def structural_phrase_indices(

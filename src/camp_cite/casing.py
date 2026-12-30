@@ -21,9 +21,8 @@ from camp_cite._title_casing_structure import ROMAN_LEAD_UPPER as _ROMAN_LEAD_UP
 from camp_cite._title_casing_structure import ROMAN_LEAD_WORDS as _ROMAN_LEAD_WORDS
 from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
 from camp_cite._title_casing_structure import (
-    binomial_species_indices,
     is_lowercase_non_content_token,
-    protected_roman_phrase_word_indices,
+    resolve_sentence_word_overrides,
     single_letter_range_word_indices,
 )
 from camp_cite._title_lexicon import MIXED_CASE_ACRONYMS as _MIXED_CASE_ACRONYMS
@@ -315,23 +314,18 @@ def to_sentence_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
-    range_protected = single_letter_range_word_indices(chunks, _split_affixes)
-    genus_indices, epithet_indices = binomial_species_indices(chunks, _split_affixes)
-    roman_phrase_indices = protected_roman_phrase_word_indices(chunks, _split_affixes)
-    title_case_overrides = genus_indices | (roman_phrase_indices if all_caps else set())
-    phrase_protected = (
-        range_protected | _title_rules.phrase_indices(chunks, _split_affixes, all_caps=True)
-        if all_caps
-        else (
-            roman_phrase_indices
-            | _title_rules.phrase_indices(chunks, _split_affixes)
-            | range_protected
-        )
+    phrase_protected, sentence_guard_protected, word_overrides = resolve_sentence_word_overrides(
+        chunks,
+        _split_affixes,
+        all_caps=all_caps,
+        rule_phrase_protected=_title_rules.phrase_indices(
+            chunks, _split_affixes, all_caps=all_caps
+        ),
     )
     already_sentence = _is_already_sentence_case(
         chunks,
         all_caps=all_caps,
-        protected_indices=phrase_protected | genus_indices | epithet_indices,
+        protected_indices=sentence_guard_protected,
         capitalize_after_colon=capitalize_after_colon,
     )
     out: list[str] = []
@@ -345,10 +339,8 @@ def to_sentence_case(
             out.append(chunk)
             continue
         lead, word_core, trail = _split_affixes(chunk)
-        if idx in title_case_overrides:
-            out.append(f"{lead}{_capitalize_segment(word_core)}{trail}")
-        elif idx in epithet_indices:
-            out.append(f"{lead}{word_core.lower()}{trail}")
+        if (override := word_overrides.get(idx)) is not None:
+            out.append(f"{lead}{override[1]}{trail}")
         elif idx in phrase_protected:
             out.append(chunk)
         else:

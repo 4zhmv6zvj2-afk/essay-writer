@@ -6,7 +6,13 @@
       "card": {
         "source_id": "vdb_struct_ndp",
         "type": "book",
-        "authors": [{"family": "Berg", "given": "Jan", "non_dropping_particle": "van der"}],
+        "authors": [
+          {
+            "family": "Berg",
+            "given": "Jan",
+            "non_dropping_particle": "van der"
+          }
+        ],
         "year": "2024",
         "title": "Coastal flood governance",
         "publisher": "Northbridge Press",
@@ -14,6 +20,11 @@
       },
       "expected_wire": {
         "surname": "van der Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -43,7 +54,13 @@
       "card": {
         "source_id": "vdb_struct_dp",
         "type": "book",
-        "authors": [{"family": "Berg", "given": "Jan", "dropping_particle": "van der"}],
+        "authors": [
+          {
+            "family": "Berg",
+            "given": "Jan",
+            "dropping_particle": "van der"
+          }
+        ],
         "year": "2024",
         "title": "Coastal flood governance",
         "publisher": "Northbridge Press",
@@ -51,6 +68,11 @@
       },
       "expected_wire": {
         "surname": "Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": "van der",
         "suffix": null,
         "isStaticOrder": false,
@@ -88,6 +110,11 @@
       },
       "expected_wire": {
         "surname": "van der Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -125,6 +152,11 @@
       },
       "expected_wire": {
         "surname": "Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": "van der",
         "suffix": null,
         "isStaticOrder": false,
@@ -162,6 +194,11 @@
       },
       "expected_wire": {
         "surname": "Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": "van der",
         "suffix": "Jr.",
         "isStaticOrder": false,
@@ -199,6 +236,11 @@
       },
       "expected_wire": {
         "surname": "Berg",
+        "initials_by_style": {
+          "apa7": "J.",
+          "harvard_ctr": "J.",
+          "harvard_au": "J."
+        },
         "particle": "van der",
         "suffix": null,
         "isStaticOrder": false,
@@ -236,6 +278,11 @@
       },
       "expected_wire": {
         "surname": "de la Cruz",
+        "initials_by_style": {
+          "apa7": "M.",
+          "harvard_ctr": "M.",
+          "harvard_au": "M."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -273,6 +320,11 @@
       },
       "expected_wire": {
         "surname": "Cruz",
+        "initials_by_style": {
+          "apa7": "M.",
+          "harvard_ctr": "M.",
+          "harvard_au": "M."
+        },
         "particle": "de la",
         "suffix": null,
         "isStaticOrder": false,
@@ -310,6 +362,11 @@
       },
       "expected_wire": {
         "surname": "Akker",
+        "initials_by_style": {
+          "apa7": "P.",
+          "harvard_ctr": "P.",
+          "harvard_au": "P."
+        },
         "particle": "van den",
         "suffix": null,
         "isStaticOrder": false,
@@ -347,6 +404,11 @@
       },
       "expected_wire": {
         "surname": "al-Mansoor",
+        "initials_by_style": {
+          "apa7": "T.",
+          "harvard_ctr": "T.",
+          "harvard_au": "T."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -376,7 +438,13 @@
       "card": {
         "source_id": "al_mansoor_struct",
         "type": "book",
-        "authors": [{"family": "Mansoor", "given": "Tariq", "non_dropping_particle": "al-"}],
+        "authors": [
+          {
+            "family": "Mansoor",
+            "given": "Tariq",
+            "non_dropping_particle": "al-"
+          }
+        ],
         "year": "2024",
         "title": "Arid basin hydrology",
         "publisher": "Northbridge Press",
@@ -384,6 +452,11 @@
       },
       "expected_wire": {
         "surname": "al-Mansoor",
+        "initials_by_style": {
+          "apa7": "T.",
+          "harvard_ctr": "T.",
+          "harvard_au": "T."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -421,6 +494,11 @@
       },
       "expected_wire": {
         "surname": "ibn Khaldun",
+        "initials_by_style": {
+          "apa7": "A.",
+          "harvard_ctr": "A.",
+          "harvard_au": "A."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -458,6 +536,11 @@
       },
       "expected_wire": {
         "surname": "Ibn Khaldun",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -487,7 +570,13 @@
       "card": {
         "source_id": "d_angelo_struct",
         "type": "book",
-        "authors": [{"family": "Angelo", "given": "Luca", "non_dropping_particle": "d'"}],
+        "authors": [
+          {
+            "family": "Angelo",
+            "given": "Luca",
+            "non_dropping_particle": "d'"
+          }
+        ],
         "year": "2024",
         "title": "Venetian lagoon engineering",
         "publisher": "Northbridge Press",
@@ -495,6 +584,11 @@
       },
       "expected_wire": {
         "surname": "d'Angelo",
+        "initials_by_style": {
+          "apa7": "L.",
+          "harvard_ctr": "L.",
+          "harvard_au": "L."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -532,6 +626,11 @@
       },
       "expected_wire": {
         "surname": "d'Angelo",
+        "initials_by_style": {
+          "apa7": "L.",
+          "harvard_ctr": "L.",
+          "harvard_au": "L."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -569,6 +668,11 @@
       },
       "expected_wire": {
         "surname": "García-Márquez",
+        "initials_by_style": {
+          "apa7": "G.",
+          "harvard_ctr": "G.",
+          "harvard_au": "G."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -606,6 +710,11 @@
       },
       "expected_wire": {
         "surname": "García-Márquez",
+        "initials_by_style": {
+          "apa7": "G.",
+          "harvard_ctr": "G.",
+          "harvard_au": "G."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -643,6 +752,11 @@
       },
       "expected_wire": {
         "surname": "Smith-Jones",
+        "initials_by_style": {
+          "apa7": "A.",
+          "harvard_ctr": "A.",
+          "harvard_au": "A."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -680,6 +794,11 @@
       },
       "expected_wire": {
         "surname": "Picard-Dupont",
+        "initials_by_style": {
+          "apa7": "J.-L.",
+          "harvard_ctr": "J.-L.",
+          "harvard_au": "J.-L."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -717,6 +836,11 @@
       },
       "expected_wire": {
         "surname": "Picard-Dupont",
+        "initials_by_style": {
+          "apa7": "J.-L. A.",
+          "harvard_ctr": "J.-L.A.",
+          "harvard_au": "J.-L. A."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -746,7 +870,13 @@
       "card": {
         "source_id": "chen_struct",
         "type": "book",
-        "authors": [{"family": "Chen", "given": "Wei-Lin", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Chen",
+            "given": "Wei-Lin",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "High-speed rail scheduling",
         "publisher": "Northbridge Press",
@@ -754,6 +884,11 @@
       },
       "expected_wire": {
         "surname": "Chen Wei-Lin",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -783,7 +918,13 @@
       "card": {
         "source_id": "kim_struct",
         "type": "book",
-        "authors": [{"family": "Kim", "given": "Min-Jae", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Kim",
+            "given": "Min-Jae",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Semiconductor lithography",
         "publisher": "Northbridge Press",
@@ -791,6 +932,11 @@
       },
       "expected_wire": {
         "surname": "Kim Min-Jae",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -820,7 +966,13 @@
       "card": {
         "source_id": "tanaka_struct",
         "type": "book",
-        "authors": [{"family": "Tanaka", "given": "Kenji", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Tanaka",
+            "given": "Kenji",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Seismic bridge design",
         "publisher": "Northbridge Press",
@@ -828,6 +980,11 @@
       },
       "expected_wire": {
         "surname": "Tanaka Kenji",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -857,7 +1014,12 @@
       "card": {
         "source_id": "nguyen_struct",
         "type": "book",
-        "authors": [{"literal": "Nguyen Van An", "static_ordering": true}],
+        "authors": [
+          {
+            "literal": "Nguyen Van An",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Delta salinity barriers",
         "publisher": "Northbridge Press",
@@ -865,6 +1027,11 @@
       },
       "expected_wire": {
         "surname": "Nguyen Van An",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -894,7 +1061,13 @@
       "card": {
         "source_id": "bartok_struct",
         "type": "book",
-        "authors": [{"family": "Bartók", "given": "Béla", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Bartók",
+            "given": "Béla",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Ethnomusicological field studies",
         "publisher": "Northbridge Press",
@@ -902,6 +1075,11 @@
       },
       "expected_wire": {
         "surname": "Bartók Béla",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -939,6 +1117,11 @@
       },
       "expected_wire": {
         "surname": "Faridah binti Osman",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": true,
@@ -976,6 +1159,11 @@
       },
       "expected_wire": {
         "surname": "Aristotle",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -1005,7 +1193,12 @@
       "card": {
         "source_id": "u_kyaw_zin_mononym",
         "type": "book",
-        "authors": [{"literal": "U Kyaw Zin", "is_mononym": true}],
+        "authors": [
+          {
+            "literal": "U Kyaw Zin",
+            "is_mononym": true
+          }
+        ],
         "year": "2024",
         "title": "River delta logistics",
         "publisher": "Northbridge Press",
@@ -1013,6 +1206,11 @@
       },
       "expected_wire": {
         "surname": "U Kyaw Zin",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -1050,6 +1248,11 @@
       },
       "expected_wire": {
         "surname": "Suharto",
+        "initials_by_style": {
+          "apa7": "",
+          "harvard_ctr": "",
+          "harvard_au": ""
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -1087,6 +1290,11 @@
       },
       "expected_wire": {
         "surname": "Smith",
+        "initials_by_style": {
+          "apa7": "V.",
+          "harvard_ctr": "V.",
+          "harvard_au": "V."
+        },
         "particle": null,
         "suffix": null,
         "isStaticOrder": false,
@@ -1116,7 +1324,13 @@
       {
         "source_id": "s_van_der_berg",
         "type": "book",
-        "authors": [{"family": "Berg", "given": "Jan", "non_dropping_particle": "van der"}],
+        "authors": [
+          {
+            "family": "Berg",
+            "given": "Jan",
+            "non_dropping_particle": "van der"
+          }
+        ],
         "year": "2024",
         "title": "Work v",
         "publisher": "Press",
@@ -1134,7 +1348,12 @@
       {
         "source_id": "s_ostergaard",
         "type": "book",
-        "authors": [{"family": "Østergaard", "given": "Soren"}],
+        "authors": [
+          {
+            "family": "Østergaard",
+            "given": "Soren"
+          }
+        ],
         "year": "2024",
         "title": "Work o",
         "publisher": "Press",
@@ -1152,7 +1371,13 @@
       {
         "source_id": "s_de_la_cruz",
         "type": "book",
-        "authors": [{"family": "Cruz", "given": "Maria", "non_dropping_particle": "de la"}],
+        "authors": [
+          {
+            "family": "Cruz",
+            "given": "Maria",
+            "non_dropping_particle": "de la"
+          }
+        ],
         "year": "2024",
         "title": "Work d",
         "publisher": "Press",
@@ -1161,7 +1386,13 @@
       {
         "source_id": "s_chen_weilin",
         "type": "book",
-        "authors": [{"family": "Chen", "given": "Wei-Lin", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Chen",
+            "given": "Wei-Lin",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Alpha timetable study",
         "publisher": "Press",
@@ -1170,7 +1401,13 @@
       {
         "source_id": "s_chen_baojun",
         "type": "book",
-        "authors": [{"family": "Chen", "given": "Bao-Jun", "static_ordering": true}],
+        "authors": [
+          {
+            "family": "Chen",
+            "given": "Bao-Jun",
+            "static_ordering": true
+          }
+        ],
         "year": "2024",
         "title": "Zebra timetable study",
         "publisher": "Press",
@@ -1197,7 +1434,12 @@
       {
         "source_id": "s_angstrom",
         "type": "book",
-        "authors": [{"family": "Ångström", "given": "Anders"}],
+        "authors": [
+          {
+            "family": "Ångström",
+            "given": "Anders"
+          }
+        ],
         "year": "2024",
         "title": "Work a",
         "publisher": "Press",
@@ -1206,7 +1448,13 @@
       {
         "source_id": "s_al_mansoor",
         "type": "book",
-        "authors": [{"family": "Mansoor", "given": "Tariq", "non_dropping_particle": "al-"}],
+        "authors": [
+          {
+            "family": "Mansoor",
+            "given": "Tariq",
+            "non_dropping_particle": "al-"
+          }
+        ],
         "year": "2024",
         "title": "Work al",
         "publisher": "Press",
