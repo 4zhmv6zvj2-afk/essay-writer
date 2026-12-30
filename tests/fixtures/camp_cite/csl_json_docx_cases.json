@@ -1,0 +1,196 @@
+{
+  "enrichment_sources": {
+    "smith2023": {
+      "visible_card": {
+        "source_id": "R1",
+        "source_type": "journal_article",
+        "authors": [
+          {"family": "Smith", "given": "Alice"},
+          {"family": "Jones", "given": "Bob"}
+        ],
+        "year": "2023",
+        "title": "Urban congestion pricing",
+        "container_title": "Transport Policy",
+        "pages": "12-28"
+      },
+      "csl_item_data": {
+        "id": "zot-smith-2023",
+        "type": "article-journal",
+        "author": [
+          {"family": "Smith", "given": "Alice"},
+          {"family": "Jones", "given": "Bob"}
+        ],
+        "issued": {"date-parts": [[2023, 5, 14]]},
+        "title": "Urban congestion pricing",
+        "title-short": "Congestion pricing",
+        "container-title": "Transport Policy",
+        "container-title-short": "Transp. Policy",
+        "volume": "128",
+        "issue": "2",
+        "page": "12-28",
+        "DOI": "10.1016/j.tranpol.2023.01.001",
+        "ISSN": "0967-070X",
+        "PMID": "37123456",
+        "PMCID": "PMC10123456"
+      },
+      "expected_in_output": {
+        "all": ["10.1016/j.tranpol.2023.01.001", "128", "2"],
+        "apa7": ["https://doi.org/10.1016/j.tranpol.2023.01.001", "128(2)"],
+        "harvard_au": ["vol. 128, no. 2", "10.1016/j.tranpol.2023.01.001"],
+        "harvard_ctr": ["128(2)", "https://doi.org/10.1016/j.tranpol.2023.01.001"]
+      }
+    },
+    "clark2020": {
+      "visible_card": {
+        "source_id": "R2",
+        "source_type": "book",
+        "authors": [{"family": "Clark", "given": "Elena"}],
+        "year": "2020",
+        "title": "Urban economics",
+        "publisher": "Routledge"
+      },
+      "csl_item_data": {
+        "id": "mnd-clark-2020",
+        "type": "book",
+        "author": [{"family": "Clark", "given": "Elena"}],
+        "issued": {"date-parts": [[2020]]},
+        "title": "Urban economics",
+        "edition": "2nd",
+        "publisher": "Routledge",
+        "publisher-place": "London",
+        "ISBN": "978-0-367-12345-1"
+      },
+      "expected_in_output": {
+        "all": ["Routledge"],
+        "apa7": ["2nd ed.", "Routledge"],
+        "harvard_au": ["2nd edn", "Routledge", "London"],
+        "harvard_ctr": ["2nd edn", "Routledge"]
+      }
+    },
+    "patel2022": {
+      "visible_card": {
+        "source_id": "R3",
+        "source_type": "book",
+        "authors": [{"family": "Patel", "given": "Dev"}],
+        "year": "2022",
+        "title": "Civic resilience"
+      },
+      "csl_item_data": {
+        "id": "zot-patel-2022",
+        "type": "book",
+        "author": [{"family": "Patel", "given": "Dev"}],
+        "issued": {"date-parts": [[2022]]},
+        "title": "Civic resilience",
+        "edition": "3rd",
+        "publisher": "Oxford University Press",
+        "publisher-place": "Oxford",
+        "ISBN": "978-0-19-884512-6"
+      },
+      "expected_in_output": {
+        "all": ["Oxford University Press"],
+        "apa7": ["3rd ed.", "Oxford University Press"],
+        "harvard_au": ["3rd edn", "Oxford University Press", "Oxford"],
+        "harvard_ctr": ["3rd edn", "Oxford University Press"]
+      }
+    },
+    "who2023": {
+      "visible_card": {
+        "source_id": "R4",
+        "source_type": "webpage",
+        "authors": [
+          {
+            "family": "World Health Organization",
+            "literal": "World Health Organization",
+            "is_organisation": true
+          }
+        ],
+        "year": "2023",
+        "title": "Air quality guidelines"
+      },
+      "csl_item_data": {
+        "id": "zot-who-2023",
+        "type": "webpage",
+        "author": [{"literal": "World Health Organization"}],
+        "issued": {"date-parts": [[2023]]},
+        "accessed": {"date-parts": [[2024, 6, 1]]},
+        "title": "Air quality guidelines",
+        "URL": "https://example.org/air-quality-2023"
+      },
+      "expected_in_output": {
+        "all": ["https://example.org/air-quality-2023"],
+        "apa7": ["https://example.org/air-quality-2023"],
+        "harvard_au": ["https://example.org/air-quality-2023", "1 June 2024"],
+        "harvard_ctr": ["https://example.org/air-quality-2023", "1 June 2024"]
+      }
+    }
+  },
+  "rich_csl_item": {
+    "id": "rich-1",
+    "type": "chapter",
+    "author": [
+      {
+        "family": "Berg",
+        "given": "Hendrik",
+        "non-dropping-particle": "van der",
+        "dropping-particle": "de",
+        "suffix": "Jr."
+      }
+    ],
+    "editor": [{"family": "Patel", "given": "Dev"}],
+    "translator": [{"family": "Moreau", "given": "Claire"}],
+    "issued": {"date-parts": [[2021, 9, 15]]},
+    "accessed": {"date-parts": [[2024, 3, 20]]},
+    "title": "Transit equity in European cities",
+    "title-short": "Transit equity",
+    "container-title": "Handbook of Urban Transport",
+    "container-title-short": "Handb. Urban Transp.",
+    "collection-title": "Mobility Series",
+    "volume": "4",
+    "issue": "1",
+    "page": "45-62",
+    "edition": "3rd",
+    "publisher": "Cambridge University Press",
+    "publisher-place": "Cambridge",
+    "number": "TR-42",
+    "version": "1.2",
+    "genre": "Research Monograph",
+    "archive": "arXiv",
+    "DOI": "https://doi.org/10.1017/9781009000001.004",
+    "URL": "https://example.org/handbook-transit",
+    "ISBN": "978-1-108-49200-3",
+    "ISSN": "2044-8201",
+    "PMID": "34567890",
+    "PMCID": "PMC9876543",
+    "arXiv": "2401.12345"
+  },
+  "security_vectors": {
+    "malformed_instructions": [
+      "ADDIN ZOTERO_ITEM CSL_CITATION {\"citationItems\":[{\"itemData\":{\"title\":\"Broken",
+      "ADDIN CSL_CITATION [\"not\", \"a\", \"dict\"]",
+      "ADDIN CSL_CITATION {\"citationItems\": \"not-a-list\"}",
+      "ADDIN CSL_CITATION {\"citationItems\": [{\"itemData\": [\"not-a-dict\"]}]}",
+      "ADDIN CSL_CITATION {\"citationItems\": [\"not-a-dict\"]}",
+      "ADDIN ZOTERO_ITEM CSL_CITATION {\"citationItems\": [{\"itemData\": {\"title\": NaN}}]}",
+      "ADDIN ZOTERO_ITEM CSL_CITATION not json at all",
+      "ADDIN ZOTERO_ITEM CSL_CITATION {\"a\": [1, 2}"
+    ],
+    "hostile_urls": [
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "https://example.org/evil\u202epath",
+      "https://example.org/evil\r\nheader",
+      "https://example.org/evil\u0000null"
+    ],
+    "invalid_identifiers": {
+      "DOI": ["javascript:alert(1)", "not-a-doi", "10.12/bad", "http://evil.example/10.1000/x"],
+      "ISBN": ["12345", "978-0-367-12345-9", "javascript:1"],
+      "ISSN": ["1234-5678", "not-issn"],
+      "PMID": ["0", "abc", "123456789012345"],
+      "PMCID": ["12345", "PMC", "javascript:1"],
+      "arXiv": ["not-arxiv", "javascript:1"]
+    }
+  }
+}

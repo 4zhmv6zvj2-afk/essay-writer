@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from camp_cite._docx_zip_guard import _strip_control_and_bidi
-from camp_cite.model import TextRun
+from camp_cite.model import CheckCoverage, TextRun
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W_P: Final[str] = f"{{{_W_NS}}}p"
@@ -347,3 +347,52 @@ def flatten_third_party_fields_in_paragraph(
                     is_third_party_instr=is_third_party_instr,
                     depth=depth + 1,
                 )
+
+
+def build_read_docx_coverage(
+    *,
+    body_count: int,
+    table_count: int,
+    ref_count: int,
+    footnote_count: int,
+    endnote_count: int,
+    comment_count: int,
+    has_tracked_changes: bool,
+    text_box_count: int,
+    third_party_sorted: tuple[str, ...],
+    native_fields_total: int,
+    appendix_stop_label: str,
+    appendix_skipped: int,
+) -> CheckCoverage:
+    """Build the ``CheckCoverage`` summary reported by ``read_docx()``."""
+    notes: list[str] = []
+    if footnote_count:
+        notes.append(f"Footnotes detected ({footnote_count}) — not scanned.")
+    if endnote_count:
+        notes.append(f"Endnotes detected ({endnote_count}) — not scanned.")
+    if comment_count:
+        notes.append(f"Word comments detected ({comment_count}) — not scanned.")
+    if has_tracked_changes:
+        notes.append("Track Changes detected — checked accepted text only.")
+    if text_box_count:
+        notes.append(f"Text boxes detected ({text_box_count}) — skipped.")
+    if third_party_sorted:
+        notes.append(f"Citation manager fields detected ({', '.join(third_party_sorted)}).")
+    if native_fields_total:
+        notes.append(f"Native Word citation fields detected ({native_fields_total}).")
+    if appendix_stop_label:
+        notes.append(
+            f"Stopped References scan at '{appendix_stop_label}' "
+            f"({appendix_skipped} post-reference paragraph(s) skipped)."
+        )
+    notes.append("PDF page/quote checks not verified (no PDFs attached).")
+    return CheckCoverage(
+        body_paragraphs_scanned=body_count,
+        tables_scanned=table_count,
+        references_scanned=ref_count,
+        footnotes_scanned=0,
+        text_boxes_skipped=text_box_count,
+        citation_manager_fields_detected=len(third_party_sorted) + native_fields_total,
+        pdf_page_checks_run=False,
+        notes=tuple(notes),
+    )

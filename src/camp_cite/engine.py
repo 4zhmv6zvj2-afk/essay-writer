@@ -33,8 +33,8 @@ from camp_cite._engine_convert_detect import (
 from camp_cite._engine_convert_match import (
     apply_text_replacements,
     attach_narrative_possessive,
-    enrich_missing_target_fields,
     match_item_to_references,
+    resolve_convert_reference_candidate,
     strip_placeholder_entry,
 )
 from camp_cite._engine_generate import _NON_REGISTRY_TITLE_TYPES as _NON_REGISTRY_TITLE_TYPES
@@ -1067,6 +1067,7 @@ def _parse_convert_references(
     source_plugin: StylePlugin,
     target_plugin: StylePlugin,
     resolver: MetadataResolver | None,
+    embedded_csl_cards: Sequence[SourceCard] = (),
 ) -> _ParsedConvertReferences:
     ref_candidates: list[tuple[DocxParagraph, ParseCandidate]] = []
     if ref_paras:
@@ -1081,41 +1082,28 @@ def _parse_convert_references(
     used_online_lookup = False
 
     for idx, (orig_para, cand) in enumerate(ref_candidates):
-        if cand.card is None or cand.confidence == "low":
-            unparsed_refs.append((idx, orig_para, cand))
-            continue
-        if normalize_source_type(
-            cand.card.source_type
-        ) not in _EXTENDED_PARSED_SOURCE_TYPES and _is_unparsed_extended_reference(orig_para.text):
-            unparsed_refs.append((idx, orig_para, cand))
-            continue
-        card = cand.card
-        if "elided-author-list" in cand.warnings:
-            elided_ref_ids.add(card.source_id)
-        if resolver is not None:
-            missing_before, _ = target_plugin.check_missing_fields(
-                card,
-                was_bare_offline=False,
-                ignore_explicit_no_date=True,
-            )
-            if missing_before:
-                used_online_lookup = True
-                card, filled_now = enrich_missing_target_fields(
-                    card,
-                    target_plugin=target_plugin,
-                    resolver=resolver,
-                    merge_resolved_card=_merge_resolved_card,
-                    non_registry_title_types=_NON_REGISTRY_TITLE_TYPES,
-                )
-                fields_enriched_online += filled_now
-        parsed_cards.append(card)
-        parsed_ref_records.append(
-            (
-                card,
-                str(cand.extra.get("year_norm", "")),
-                str(cand.extra.get("year_suffix", "")),
-            )
+        resolved = resolve_convert_reference_candidate(
+            orig_para.text,
+            cand,
+            idx=idx,
+            embedded_csl_cards=embedded_csl_cards,
+            target_plugin=target_plugin,
+            resolver=resolver,
+            merge_resolved_card=_merge_resolved_card,
+            non_registry_title_types=_NON_REGISTRY_TITLE_TYPES,
+            extended_parsed_types=_EXTENDED_PARSED_SOURCE_TYPES,
+            is_unparsed_extended=_is_unparsed_extended_reference,
         )
+        if resolved is None:
+            unparsed_refs.append((idx, orig_para, cand))
+            continue
+        card, year_norm, year_suffix, is_elided, filled_now, online_now = resolved
+        if is_elided:
+            elided_ref_ids.add(card.source_id)
+        fields_enriched_online += filled_now
+        used_online_lookup = used_online_lookup or online_now
+        parsed_cards.append(card)
+        parsed_ref_records.append((card, year_norm, year_suffix))
 
     return _ParsedConvertReferences(
         ref_candidates=ref_candidates,
@@ -1689,6 +1677,9 @@ def convert(
         source_plugin=source_plugin,
         target_plugin=target_plugin,
         resolver=resolver,
+        embedded_csl_cards=(
+            loaded.snapshot.embedded_csl_cards if loaded.snapshot is not None else ()
+        ),
     )
     body_parsed_cits, table_parsed_cits, total_detected_citations = _parse_convert_citations(
         loaded.body_paras,
