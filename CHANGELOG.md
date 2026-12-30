@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.26.0 - 2026-12-30
+
+- **Pinned `camp-cite-cli` to `v0.6.2`** (`48fe5a2c`, APA 7th trailing delimiter-dot normalization preserving abbreviation periods plus 4 golden regression vectors, `427/427` total) and updated `THIRD_PARTY.md`, `ARCHITECTURE.md`, `README.md`, and referencing docs.
+- **PDF verso metadata and corporate author detection** (PR #896): added `pdf_verso_extract.py` and `pdf_preview_sanitize.py`, split `_org_names.py` / `_name_tokens.py` from `camp_cite/names.py`, and hardened corporate author detection with `pdf_verso_and_corporate_authors.json` fixtures.
+- **Pinned free registry resolvers** (PR #897): added DataCite, OpenLibrary, arXiv, and PubMed resolvers (`id_resolvers.py`, `id_resolvers_parse.py`) wired into `camp_cite_resolver.py` and `THREAT-MODEL.md` with `registry_resolver_cases.json` fixtures.
+- **Cross-style author names and scientific title casing** (PR #898): standardized author name handling and scientific title casing across `camp_cite` (`_coerce_ctr.py`, `_title_casing_structure.py`, `_title_lexicon.py`, `casing.py`, `names.py`, and Lean field/title adapters) with the `name_and_proper_noun_matrix.json` matrix.
+- **Messy `.docx` torture corpus and OOXML fixes** (PR #899): added a style-agnostic `.docx` torture corpus (`tests/fixtures/camp_cite/docx_corpus/`) and hardened `_docx_runs.py`, `docx_io.py`, raw checks, and `word_import_narrative.py` for OOXML edge cases.
+- **Embedded Zotero/Mendeley CSL-JSON import** (PR #900): added `_docx_csl_json.py` and `_docx_csl_coerce.py` to parse embedded Zotero and Mendeley CSL-JSON fields during Word conversion with digit/`Cf` validation and identity matching (`csl_json_docx_cases.json`).
+- **Brief module-code detection and minting on create** (PR #901): extracted `src/essay_writer/mcp/project_create.py` to detect or mint module codes from assignment briefs during `essay_project(action="create")`, returning `module` and `module_source` and updating `contracts/client-responses.json` and MCP schemas.
+
 ## 0.25.1 - 2026-12-30
 
 - **Pinned `camp-cite-cli` to `v0.6.1`** (`945e9915`, completing 200/200 *Cite Them Right* Harvard G leaves, 50/50 APA 7th entries, and 33/33 Australian Harvard entries) and updated `THIRD_PARTY.md` and reference docs.

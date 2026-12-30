@@ -60,30 +60,30 @@ def _make_manifest_for_bytes(data: bytes, *, filename: str = "camp-cite-cli-maco
 def test_lean_manifest_json_structure_and_exact_pins() -> None:
     assert MANIFEST_PATH.is_file()
     raw = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    assert raw["version"] == "0.6.1"
-    assert raw["tag"] == "v0.6.1"
-    assert raw["commitSha"] == "945e99150b6839b51409c06b419f816840e47d25"
+    assert raw["version"] == "0.6.2"
+    assert raw["tag"] == "v0.6.2"
+    assert raw["commitSha"] == "48fe5a2c130a8bdc82aace4c6c0ced99db7ce171"
     assert raw["leanToolchain"] == "leanprover/lean4:v4.37.1"
     assert (
         raw["releaseBaseUrl"]
-        == "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.6.1"
+        == "https://github.com/4zhmv6zvj2-afk/camp-cite-lean/releases/download/v0.6.2"
     )
     platforms = raw["platforms"]
     assert set(platforms) == {"macos-arm64", "linux-x64", "windows-x64"}
     expected = {
         "macos-arm64": (
             "camp-cite-cli-macos-arm64",
-            "01bccbed8c02cd456501c245e284f78959d59faf5617448fa37172b0f695be2b",
+            "b8c37489673129bb871b2b7bd7ecf787b5f4e28dbd119f1ac0f891e97a400b15",
             4053024,
         ),
         "linux-x64": (
             "camp-cite-cli-linux-x64",
-            "c48c9602c46ac7c500ce7fddc71efc1f158d4c655548313e4f2e99fe14a4819f",
-            6436936,
+            "37c3a58d777bffdb1c9a495359012868c604e2a098ad871e945a3c897df89fc0",
+            6437064,
         ),
         "windows-x64": (
             "camp-cite-cli-windows-x64.exe",
-            "487c84e1123d7d8b57c7d2326ccbfc966994477066794fae5c32132be477190b",
+            "bb30cde5b1a34416d20df7360c114bbbde8a4b6ffebfaf8ab813f71d70130691",
             8628736,
         ),
     }
@@ -621,8 +621,8 @@ def test_vnext_health_reports_camp_cite_kernel_read_only(
 
     report = vnext_essay_health()
     kernel = report["camp_cite_kernel"]
-    assert kernel["manifest_version"] == "0.6.1"
-    assert kernel["manifest_tag"] == "v0.6.1"
+    assert kernel["manifest_version"] == "0.6.2"
+    assert kernel["manifest_tag"] == "v0.6.2"
     assert kernel["status"] in {"missing", "unsupported"}
     if kernel["platform"] is not None:
         assert kernel["status"] == "missing"
@@ -640,8 +640,8 @@ def test_third_party_and_licenses_packaging_metadata() -> None:
     tp_text = third_party.read_text(encoding="utf-8")
     for required in (
         "camp-cite-lean",
-        "v0.6.1",
-        "945e99150b6839b51409c06b419f816840e47d25",
+        "v0.6.2",
+        "48fe5a2c130a8bdc82aace4c6c0ced99db7ce171",
         "leanprover/lean4:v4.37.1",
         "libuv",
         "mimalloc",
