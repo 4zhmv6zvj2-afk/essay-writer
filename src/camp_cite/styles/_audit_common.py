@@ -191,3 +191,28 @@ def has_forbidden_ref_author_conj(ref: ParsedReferenceInfo, pattern: re.Pattern[
         and "," in ref.author_slot
         and not is_organisation_name(ref.author_slot)
     )
+
+
+def check_missing_author_year_comma(
+    cit: ExtractedCitationInfo,
+    *,
+    safe_raw: str,
+    code: str,
+    style_name: str,
+) -> list[CheckIssue]:
+    """Flag parenthetical author-year citations omitting the required comma (non-legal only)."""
+    if (
+        cit.form != "parenthetical"
+        or not cit.year_raw
+        or cit.has_author_year_comma
+        or looks_like_legal_in_text_title(cit.author_text)
+    ):
+        return []
+    return [
+        issue(
+            code,
+            f"Citation {safe_raw} omits the comma between author and year.",
+            cit.location,
+            f"Place a comma between author and year in {style_name}, e.g. '(Smith, 2020)'.",
+        )
+    ]

@@ -19,6 +19,7 @@ from camp_cite.styles._audit_common import (
     REF_DATE_PAREN_RE,
     RETRIEVED_FROM_RE,
     UNSW_VOL_LABEL_RE,
+    check_missing_author_year_comma,
     check_parenthetical_amp_narrative_and,
     has_any_body_signal,
     has_forbidden_ref_author_conj,
@@ -118,6 +119,14 @@ def check_apa_in_text_citation(
     safe_raw, is_org, listed_count, has_amp, has_and = inspect_in_text_citation(cit, context)
 
     if not cit.is_collapsed_continuation:
+        issues.extend(
+            check_missing_author_year_comma(
+                cit,
+                safe_raw=safe_raw,
+                code="intext-missing-comma-in-apa",
+                style_name="APA 7th Edition",
+            )
+        )
         issues.extend(
             check_parenthetical_amp_narrative_and(
                 cit,

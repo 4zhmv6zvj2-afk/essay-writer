@@ -13,6 +13,7 @@ from camp_cite.styles._audit_common import (
     AUTHOR_AND_RE,
     AVAILABLE_AT_RE,
     check_four_author_et_al_cutoff,
+    check_missing_author_year_comma,
     has_any_body_signal,
     inspect_in_text_citation,
     issue,
@@ -108,6 +109,14 @@ def check_ctr_in_text_citation(
     issues: list[CheckIssue] = []
     safe_raw, is_org, listed_count, has_amp, _has_and = inspect_in_text_citation(cit, context)
     if not cit.is_collapsed_continuation:
+        issues.extend(
+            check_missing_author_year_comma(
+                cit,
+                safe_raw=safe_raw,
+                code="intext-missing-comma-in-harvard",
+                style_name="Harvard (Cite Them Right, UK)",
+            )
+        )
         if has_amp and not is_org:
             issues.append(
                 issue(

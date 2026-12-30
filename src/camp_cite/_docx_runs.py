@@ -11,7 +11,23 @@ from camp_cite._docx_zip_guard import _strip_control_and_bidi
 from camp_cite.model import TextRun
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W_P: Final[str] = f"{{{_W_NS}}}p"
+_W_TBL: Final[str] = f"{{{_W_NS}}}tbl"
+_W_SDT: Final[str] = f"{{{_W_NS}}}sdt"
+_W_SDT_CONTENT: Final[str] = f"{{{_W_NS}}}sdtContent"
+_W_R: Final[str] = f"{{{_W_NS}}}r"
 _W_RPR: Final[str] = f"{{{_W_NS}}}rPr"
+_W_T: Final[str] = f"{{{_W_NS}}}t"
+_W_BR: Final[str] = f"{{{_W_NS}}}br"
+_W_CR: Final[str] = f"{{{_W_NS}}}cr"
+_W_NO_BREAK_HYPHEN: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
+_W_LAST_RENDERED_PAGE_BREAK: Final[str] = f"{{{_W_NS}}}lastRenderedPageBreak"
+_W_FLD_CHAR: Final[str] = f"{{{_W_NS}}}fldChar"
+_W_FLD_CHAR_TYPE: Final[str] = f"{{{_W_NS}}}fldCharType"
+_W_FLD_SIMPLE: Final[str] = f"{{{_W_NS}}}fldSimple"
+_W_INSTR_ATTR: Final[str] = f"{{{_W_NS}}}instr"
+_W_INSTR_TEXT: Final[str] = f"{{{_W_NS}}}instrText"
+_W_TYPE: Final[str] = f"{{{_W_NS}}}type"
 _W_RSTYLE: Final[str] = f"{{{_W_NS}}}rStyle"
 _W_B: Final[str] = f"{{{_W_NS}}}b"
 _W_COLOR: Final[str] = f"{{{_W_NS}}}color"
@@ -21,6 +37,10 @@ _W_VERT_ALIGN: Final[str] = f"{{{_W_NS}}}vertAlign"
 _W_SMALL_CAPS: Final[str] = f"{{{_W_NS}}}smallCaps"
 _W_VAL: Final[str] = f"{{{_W_NS}}}val"
 _XML_SPACE_ATTR: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
+_MAX_SDT_DEPTH: Final[int] = 16
+_SIMPLE_RUN_TAGS: Final[frozenset[str]] = frozenset(
+    {_W_RPR, _W_T, _W_LAST_RENDERED_PAGE_BREAK, _W_NO_BREAK_HYPHEN}
+)
 
 _RESET_BASE_RPR_TAGS: Final[frozenset[str]] = frozenset({_W_RSTYLE, _W_U, _W_COLOR, _W_HIGHLIGHT})
 
@@ -186,3 +206,144 @@ def _append_styled_runs_to_paragraph(
                 r.font.size = toolkit.pt_cls(default_font_size_pt)
             if default_rgb is not None:
                 r.font.color.rgb = toolkit.rgb_color_cls(*default_rgb)
+
+
+def iter_body_block_elements(container: Any, *, depth: int = 0) -> list[Any]:
+    """Return ``<w:p>`` and ``<w:tbl>`` elements in document order, unwrapping ``<w:sdt>``."""
+    if depth > _MAX_SDT_DEPTH:
+        return []
+    blocks: list[Any] = []
+    for child in list(container):
+        tag = getattr(child, "tag", None)
+        if tag in {_W_P, _W_TBL}:
+            blocks.append(child)
+        elif tag == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                blocks.extend(iter_body_block_elements(sdt_content, depth=depth + 1))
+    return blocks
+
+
+def is_soft_line_break(el: Any) -> bool:
+    """True for inline Word soft line breaks (``<w:cr/>`` or non-page/non-column ``<w:br/>``)."""
+    tag = getattr(el, "tag", None)
+    if tag == _W_CR:
+        return True
+    if tag != _W_BR:
+        return False
+    br_type = str(el.get(_W_TYPE) or "").strip().casefold()
+    return br_type not in {"page", "column"}
+
+
+def overlapping_run_is_safe(r_el: Any, covered_br_ids: frozenset[int]) -> bool:
+    """True when every child of ``r_el`` is a simple text tag or a span-covered soft break."""
+    for child in r_el:
+        ctag = getattr(child, "tag", None)
+        if ctag in _SIMPLE_RUN_TAGS:
+            continue
+        if is_soft_line_break(child) and id(child) in covered_br_ids:
+            continue
+        return False
+    return True
+
+
+def resolve_safe_touched_runs(
+    overlapping: Sequence[tuple[int, int, str, Any, Any]],
+) -> tuple[list[Any], Any] | None:
+    """Validate overlapping visible segments share one parent and only safe run tags."""
+    if not overlapping:
+        return None
+    parent = overlapping[0][3].getparent()
+    if parent is None:
+        return None
+    covered_br_ids: set[int] = set()
+    touched_runs: list[Any] = []
+    for _start, _end, _text, r_el, leaf_el in overlapping:
+        if r_el.getparent() is not parent:
+            return None
+        leaf_tag = getattr(leaf_el, "tag", None)
+        if leaf_tag not in {_W_T, _W_NO_BREAK_HYPHEN}:
+            if not is_soft_line_break(leaf_el):
+                return None
+            covered_br_ids.add(id(leaf_el))
+        if not touched_runs or touched_runs[-1] is not r_el:
+            touched_runs.append(r_el)
+    frozen_br_ids = frozenset(covered_br_ids)
+    if not all(overlapping_run_is_safe(r_el, frozen_br_ids) for r_el in touched_runs):
+        return None
+    return (touched_runs, parent)
+
+
+def _unwrap_third_party_fld_simple(
+    container: Any,
+    is_third_party_instr: Callable[[str], bool],
+) -> None:
+    for child in list(container):
+        if getattr(child, "tag", None) != _W_FLD_SIMPLE:
+            continue
+        instr = str(child.get(_W_INSTR_ATTR) or "")
+        if not is_third_party_instr(instr):
+            continue
+        idx = list(container).index(child)
+        for sub in list(child):
+            container.insert(idx, sub)
+            idx += 1
+        container.remove(child)
+
+
+def _flatten_complex_fields_direct(
+    container: Any,
+    is_third_party_instr: Callable[[str], bool],
+) -> None:
+    children = list(container)
+    stack: list[dict[str, Any]] = []
+    remove_indices: set[int] = set()
+
+    for idx, el in enumerate(children):
+        if getattr(el, "tag", None) != _W_R:
+            continue
+        for sub in el:
+            stag = getattr(sub, "tag", None)
+            if stag == _W_FLD_CHAR:
+                kind = str(sub.get(_W_FLD_CHAR_TYPE) or "")
+                if kind == "begin":
+                    stack.append({"begin_idx": idx, "sep_idx": None, "instr_parts": []})
+                elif kind == "separate" and stack and stack[-1]["sep_idx"] is None:
+                    stack[-1]["sep_idx"] = idx
+                elif kind == "end" and stack:
+                    frame = stack.pop()
+                    if not stack and is_third_party_instr("".join(frame["instr_parts"])):
+                        b_idx = int(frame["begin_idx"])
+                        s_idx = frame["sep_idx"]
+                        if s_idx is not None:
+                            remove_indices.update(range(b_idx, int(s_idx) + 1))
+                            remove_indices.add(idx)
+                        else:
+                            remove_indices.update(range(b_idx, idx + 1))
+            elif stag == _W_INSTR_TEXT and stack and stack[-1]["sep_idx"] is None and sub.text:
+                stack[-1]["instr_parts"].append(sub.text)
+
+    for r_idx in sorted(remove_indices, reverse=True):
+        container.remove(children[r_idx])
+
+
+def flatten_third_party_fields_in_paragraph(
+    container: Any,
+    *,
+    is_third_party_instr: Callable[[str], bool],
+    depth: int = 0,
+) -> None:
+    """Replace live third-party citation fields in ``container`` and nested ``<w:sdt>`` with visible runs."""
+    if depth > _MAX_SDT_DEPTH:
+        return
+    _unwrap_third_party_fld_simple(container, is_third_party_instr)
+    _flatten_complex_fields_direct(container, is_third_party_instr)
+    for child in list(container):
+        if getattr(child, "tag", None) == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                flatten_third_party_fields_in_paragraph(
+                    sdt_content,
+                    is_third_party_instr=is_third_party_instr,
+                    depth=depth + 1,
+                )

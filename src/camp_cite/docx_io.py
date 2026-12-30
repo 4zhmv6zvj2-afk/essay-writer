@@ -23,6 +23,10 @@ from camp_cite._docx_runs import (
     _bool_prop,
     _clone_run_with_text,
     _is_superscript,
+    flatten_third_party_fields_in_paragraph,
+    is_soft_line_break,
+    iter_body_block_elements,
+    resolve_safe_touched_runs,
 )
 from camp_cite._docx_zip_guard import COMPRESSION_RATIO_MIN_BYTES as COMPRESSION_RATIO_MIN_BYTES
 from camp_cite._docx_zip_guard import MAX_COMPRESSION_RATIO as MAX_COMPRESSION_RATIO
@@ -307,7 +311,7 @@ def _advance_field_char(
     return (field_depth, in_result, False, False)
 
 
-def _visible_leaf_text(ctag: Any, child: Any) -> str | None:
+def _visible_leaf_text(ctag: Any, child: Any, *, soft_break_as_space: bool = False) -> str | None:
     if ctag == _W_T:
         return (_strip_control_and_bidi(child.text) or None) if child.text else None
     if ctag == _W_NO_BREAK_HYPHEN:
@@ -315,6 +319,8 @@ def _visible_leaf_text(ctag: Any, child: Any) -> str | None:
     if ctag == _W_TAB:
         return "\t"
     if ctag in {_W_BR, _W_CR}:
+        if soft_break_as_space and is_soft_line_break(child):
+            return " "
         return "\n"
     return None
 
@@ -470,6 +476,7 @@ def _extract_paragraph(
     location_prefix: str,
     third_party_out: set[str],
     mismatches_out: list[DocxFieldMismatch],
+    soft_break_as_space: bool = False,
 ) -> tuple[DocxParagraph, bool, int, int]:
     """Return ``(DocxParagraph, has_tracked_changes, text_box_count, native_fields)``."""
     ppr = p_el.find(_W_PPR)
@@ -547,7 +554,11 @@ def _extract_paragraph(
                 elif ctag == _W_INSTR_TEXT:
                     if field_depth >= 1 and not in_result and child.text:
                         instr_parts.append(child.text)
-                elif (piece := _visible_leaf_text(ctag, child)) is not None:
+                elif (
+                    piece := _visible_leaf_text(
+                        ctag, child, soft_break_as_space=soft_break_as_space
+                    )
+                ) is not None:
                     if field_depth > 0 and not in_result:
                         continue
                     if field_depth > 0 and in_result:
@@ -781,7 +792,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     tbl_cells_seen = 0
     state = "body"  # "body" -> "references" -> "post_references"
 
-    for child in body_el:
+    for child in iter_body_block_elements(body_el):
         if child.tag == _W_P:
             para, tracked, txbx, native = _extract_paragraph(
                 child,
@@ -791,6 +802,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                 location_prefix="Paragraph",
                 third_party_out=third_party_set,
                 mismatches_out=mismatches,
+                soft_break_as_space=(state == "body"),
             )
             p_idx += 1
             has_tracked_changes = has_tracked_changes or tracked
@@ -837,6 +849,7 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                     location_prefix=f"Table {table_count} cell",
                     third_party_out=third_party_set,
                     mismatches_out=mismatches,
+                    soft_break_as_space=True,
                 )
                 has_tracked_changes = has_tracked_changes or tracked
                 text_box_count += txbx
@@ -1074,52 +1087,6 @@ _STALE_STYLES_WITH_EFFECTS_REL: Final[str] = (
 )
 
 
-def _flatten_third_party_fields_in_paragraph(p_el: Any) -> None:
-    """Replace live third-party citation-manager fields in ``p_el`` with their visible result runs."""
-    # 1. Unwrap <w:fldSimple w:instr="..."> when it is a third-party citation field
-    for child in list(p_el):
-        if getattr(child, "tag", None) == _W_FLD_SIMPLE:
-            instr = str(child.get(_W_INSTR_ATTR) or "")
-            if _is_third_party_field_instr(instr):
-                idx = list(p_el).index(child)
-                for sub in list(child):
-                    p_el.insert(idx, sub)
-                    idx += 1
-                p_el.remove(child)
-
-    # 2. Single-pass O(N) stack flatten of complex fields (<w:fldChar begin> ... <w:fldChar end>)
-    children = list(p_el)
-    stack: list[dict[str, Any]] = []
-    remove_indices: set[int] = set()
-
-    for idx, el in enumerate(children):
-        if getattr(el, "tag", None) != _W_R:
-            continue
-        for sub in el:
-            stag = getattr(sub, "tag", None)
-            if stag == _W_FLD_CHAR:
-                kind = str(sub.get(_W_FLD_CHAR_TYPE) or "")
-                if kind == "begin":
-                    stack.append({"begin_idx": idx, "sep_idx": None, "instr_parts": []})
-                elif kind == "separate" and stack and stack[-1]["sep_idx"] is None:
-                    stack[-1]["sep_idx"] = idx
-                elif kind == "end" and stack:
-                    frame = stack.pop()
-                    if not stack and _is_third_party_field_instr("".join(frame["instr_parts"])):
-                        b_idx = int(frame["begin_idx"])
-                        s_idx = frame["sep_idx"]
-                        if s_idx is not None:
-                            remove_indices.update(range(b_idx, int(s_idx) + 1))
-                            remove_indices.add(idx)
-                        else:
-                            remove_indices.update(range(b_idx, idx + 1))
-            elif stag == _W_INSTR_TEXT and stack and stack[-1]["sep_idx"] is None and sub.text:
-                stack[-1]["instr_parts"].append(sub.text)
-
-    for r_idx in sorted(remove_indices, reverse=True):
-        p_el.remove(children[r_idx])
-
-
 def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, Any]]:
     """Return ``(start, end, text, r_el, t_or_ctrl_el)`` matching ``_extract_paragraph`` visible text."""
     segments: list[tuple[int, int, str, Any, Any]] = []
@@ -1144,7 +1111,9 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
                     field_depth, in_result, _began, _ended = _advance_field_char(
                         kind, field_depth, in_result
                     )
-                elif (piece := _visible_leaf_text(ctag, child)) is not None:
+                elif (
+                    piece := _visible_leaf_text(ctag, child, soft_break_as_space=True)
+                ) is not None:
                     if not (field_depth > 0 and not in_result):
                         end = pos + len(piece)
                         segments.append((pos, end, piece, node, child))
@@ -1205,11 +1174,6 @@ def _apply_span_replacements_to_paragraph(
         else:
             run_spans[rid] = (prev[0], seg_end, r_el)
 
-    _simple_run_tags = frozenset({_W_RPR, _W_T, _W_LAST_RENDERED_PAGE_BREAK, _W_NO_BREAK_HYPHEN})
-
-    def _run_is_simple(r_el: Any) -> bool:
-        return all(getattr(child, "tag", None) in _simple_run_tags for child in r_el)
-
     # Single advancing cursor over segments to resolve each replacement's touched runs in O(S + M)
     resolved: list[tuple[DocxSpanReplacement, list[Any], Any]] = []
     seg_cursor = 0
@@ -1221,26 +1185,11 @@ def _apply_span_replacements_to_paragraph(
         while scan < n_segs and segments[scan][0] < rep.end:
             overlapping.append(segments[scan])
             scan += 1
-        if not overlapping:
+        checked = resolve_safe_touched_runs(overlapping)
+        if checked is None:
             _record_skip(rep)
             continue
-        first_seg = overlapping[0]
-        parent = first_seg[3].getparent()
-        if parent is None or any(seg[3].getparent() is not parent for seg in overlapping):
-            _record_skip(rep)
-            continue
-        if any(
-            getattr(seg[4], "tag", None) not in {_W_T, _W_NO_BREAK_HYPHEN} for seg in overlapping
-        ):
-            _record_skip(rep)
-            continue
-        touched_runs: list[Any] = []
-        for seg in overlapping:
-            if not touched_runs or touched_runs[-1] is not seg[3]:
-                touched_runs.append(seg[3])
-        if not all(_run_is_simple(r_el) for r_el in touched_runs):
-            _record_skip(rep)
-            continue
+        touched_runs, parent = checked
         resolved.append((rep, touched_runs, parent))
         # Keep seg_cursor at the last overlapping segment so a next replacement in the same run sees it
         seg_cursor = max(seg_cursor, scan - 1)
@@ -1458,7 +1407,7 @@ def convert_docx_copy(
     dummy_tp: set[str] = set()
     dummy_mm: list[DocxFieldMismatch] = []
 
-    for child in list(body_el):
+    for child in iter_body_block_elements(body_el):
         if child.tag == _W_P:
             current_p_idx = p_idx
             p_idx += 1
@@ -1470,6 +1419,7 @@ def convert_docx_copy(
                 location_prefix="Paragraph",
                 third_party_out=dummy_tp,
                 mismatches_out=dummy_mm,
+                soft_break_as_space=(state == "body"),
             )
             visible = para_snap.text.strip()
             if not visible:
@@ -1485,7 +1435,9 @@ def convert_docx_copy(
                     body_p_els.append(child)
                     visited_body_indices.add(current_p_idx)
                     if flatten_fields:
-                        _flatten_third_party_fields_in_paragraph(child)
+                        flatten_third_party_fields_in_paragraph(
+                            child, is_third_party_instr=_is_third_party_field_instr
+                        )
                     reps = body_replacements.get(current_p_idx)
                     if reps:
                         para_skipped: list[DocxSpanReplacement] = []
@@ -1541,6 +1493,7 @@ def convert_docx_copy(
                     location_prefix="Table cell",
                     third_party_out=dummy_tp,
                     mismatches_out=dummy_mm,
+                    soft_break_as_space=True,
                 )
                 if not para_snap.text.strip():
                     continue
@@ -1548,7 +1501,9 @@ def convert_docx_copy(
                 table_para_idx += 1
                 visited_table_indices.add(cur_t_idx)
                 if flatten_fields:
-                    _flatten_third_party_fields_in_paragraph(p_el)
+                    flatten_third_party_fields_in_paragraph(
+                        p_el, is_third_party_instr=_is_third_party_field_instr
+                    )
                 reps = table_replacements.get(cur_t_idx)
                 if reps:
                     tbl_skipped: list[DocxSpanReplacement] = []
