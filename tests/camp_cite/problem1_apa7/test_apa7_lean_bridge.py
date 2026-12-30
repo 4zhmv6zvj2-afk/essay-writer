@@ -809,11 +809,21 @@ def test_real_cli_parity_core_vectors_refusal_subset_and_missing_fields() -> Non
         == "(E. Robbins, personal communication, January 4, 2024)"
     )
 
-    refused_plan = lean_plugin.plan_document(
+    section_11_6_plan = lean_plugin.plan_document(
         (SourceCard("u1", SourceType.OTHER, title="Synthetic", extra={"apa_section": "11.6"}),),
         (),
     )
-    assert refused_plan.extra["lean_verdict"] == "refused"
+    assert section_11_6_plan.extra["lean_verdict"] == "ready"
+
+    with pytest.raises(LeanKernelUnavailableError, match="INVALID_VALUE"):
+        lean_plugin.plan_document(
+            (
+                SourceCard(
+                    "u2", SourceType.OTHER, title="Synthetic", extra={"apa_section": "99.99"}
+                ),
+            ),
+            (),
+        )
 
     with pytest.raises(ValueError, match="Case law requires"):
         check_missing_fields_apa_lean(SourceCard("bad_case", SourceType.CASE_LAW))
