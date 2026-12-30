@@ -7,17 +7,33 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from essay_writer.research import registry_parse, safe_url
+from essay_writer.research.id_resolvers import (
+    DOI_LOOKUP_TIMEOUT as DOI_LOOKUP_TIMEOUT,
+)
+from essay_writer.research.id_resolvers import (
+    arxiv_lookup as arxiv_lookup,
+)
+from essay_writer.research.id_resolvers import (
+    datacite_doi_lookup as datacite_doi_lookup,
+)
+from essay_writer.research.id_resolvers import (
+    lookup_url_secrets as lookup_url_secrets,
+)
+from essay_writer.research.id_resolvers import (
+    openlibrary_isbn_lookup as openlibrary_isbn_lookup,
+)
+from essay_writer.research.id_resolvers import (
+    pubmed_lookup as pubmed_lookup,
+)
 from essay_writer.research.openalex_parse import valid_lookup_url
 from essay_writer.research.registry_check import (
     CROSSREF_ALLOWED_HOSTS,
     is_pinned_registry_url,
-    openalex_api_key,
     registry_fetch_json,
     unpaywall_email,
 )
 from essay_writer.research.sources import canonical_doi, valid_doi
 
-DOI_LOOKUP_TIMEOUT: Final[float] = 5.0
 DOI_ORG_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"doi.org"})
 
 FIXTURE_SAMPLE: dict[str, Any] = {
@@ -30,10 +46,6 @@ FIXTURE_SAMPLE: dict[str, Any] = {
     "place": "London",
     "url": "https://doi.org/10.5555/fixture-chokepoint",
 }
-
-
-def lookup_url_secrets(email: str = "") -> tuple[str, ...]:
-    return tuple(s for s in (email.strip(), unpaywall_email() or "", openalex_api_key() or "") if s)
 
 
 def crossref_doi_lookup(doi: str) -> dict[str, Any] | None:

@@ -160,7 +160,16 @@ def _norm_prov_token(raw: FieldProvenance | str) -> str:
 
 
 _VERIFIED_PROVENANCE_TOKENS: Final[frozenset[str]] = frozenset(
-    {FieldProvenance.CROSSREF, FieldProvenance.OPENALEX, FieldProvenance.PDF}
+    {
+        FieldProvenance.CROSSREF,
+        FieldProvenance.OPENALEX,
+        FieldProvenance.PDF,
+        "datacite",
+        "openlibrary",
+        "arxiv",
+        "pubmed",
+        "doi_org",
+    }
 )
 
 
@@ -195,7 +204,11 @@ def derive_source_origin(card: SourceCard) -> SourceOrigin:
         return "openalex"
     if FieldProvenance.PDF in values:
         return "pdf"
-    if FieldProvenance.USER_SUPPLIED in values or "user_entered" in values:
+    if (
+        FieldProvenance.USER_SUPPLIED in values
+        or "user_entered" in values
+        or bool(values & _VERIFIED_PROVENANCE_TOKENS)
+    ):
         return "user_entered"
     if FieldProvenance.INFERRED in values:
         return "unverified"
