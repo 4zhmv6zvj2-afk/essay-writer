@@ -3595,7 +3595,7 @@ function runScenario(canMessage) {
       assert.ok(content.querySelector(".live-indicator") !== null);
       assert.ok(content.querySelector(".flow-loop-btn") !== null);
       assert.ok(content.textContent.includes("Decision model"));
-      assert.ok(content.textContent.includes("Read-only · checked Draft 2"));
+      assert.ok(content.textContent.includes("Read-only, checked Draft 2"));
       assert.ok(content.textContent.includes("sent back to Writer"));
       assert.ok(content.querySelector(".attention-item") !== null);
       const claimDisclosure = content.querySelector(".claim-disclosure");
@@ -3663,10 +3663,10 @@ function runScenario(canMessage) {
       v1Btn.click();
       assert.equal(pendingFetches.length, 2);
       pendingFetches[1].respond();
-      await waitFor(() => !readonlyStrip.hidden && readonlyStrip.textContent.includes("Viewing V1 · Submitted · read-only"), "V1 read-only strip");
+      await waitFor(() => !readonlyStrip.hidden && readonlyStrip.textContent.includes("Viewing V1 — Submitted, read-only"), "V1 read-only strip");
       pendingFetches[0].respond();
       await new Promise((r) => setTimeout(r, 40));
-      assert.ok(readonlyStrip.textContent.includes("Viewing V1 · Submitted · read-only"));
+      assert.ok(readonlyStrip.textContent.includes("Viewing V1 — Submitted, read-only"));
 
       if (canMessage) {
         const contBtn = readonlyStrip.querySelector('[data-action="continue-from-version"]');
@@ -3685,7 +3685,7 @@ function runScenario(canMessage) {
         () => content.textContent.includes("Solo Essay") && !versionPickerBtn.disabled,
         "solo module loaded",
       );
-      assert.ok(versionPickerBtn.textContent.includes("V1 · Current"));
+      assert.ok(versionPickerBtn.textContent.includes("V1 Current"));
       versionPickerBtn.click();
       assert.equal(versionPopover.hidden, false);
       assert.equal(versionPopover.querySelector('[data-action="compare-versions"]'), null);

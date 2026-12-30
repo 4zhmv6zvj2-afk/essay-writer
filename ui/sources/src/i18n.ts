@@ -483,13 +483,13 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.next": ["Next section", "下一節", "下一节"],
   "draft.searchPlaceholder": ["Find in draft", "在草稿中搜尋", "在草稿中搜索"],
   "draft.moreActions": ["More draft actions", "更多草稿操作", "更多草稿操作"],
-  "draft.fontSerif": ["Aa · Serif prose", "Aa · 襯線體正文", "Aa · 衬线体正文"],
-  "draft.fontSans": ["Aa · Sans prose", "Aa · 無襯線正文", "Aa · 无衬线正文"],
+  "draft.fontSerif": ["Aa Serif prose", "Aa 襯線體正文", "Aa 衬线体正文"],
+  "draft.fontSans": ["Aa Sans prose", "Aa 無襯線正文", "Aa 无衬线正文"],
   "draft.runReview": ["Run AI review", "運行 AI 審閱", "运行 AI 审阅"],
   "draft.approveExport": ["Approve & export Word", "確認並匯出 Word", "确认并导出 Word"],
   "draft.reviewerNote": ["Reviewer", "審閱", "审阅"],
   "draft.decisionModelNote": ["Fact check", "資料查核", "资料核查"],
-  "draft.notesAgree": ["Reviewer · Fact check agree", "審閱 · 資料查核一致", "审阅 · 资料核查一致"],
+  "draft.notesAgree": ["Reviewer and Fact check agree", "審閱與資料查核一致", "审阅与资料核查一致"],
   "draft.closeDrawer": ["Close sentence panel", "關閉句子面板", "关闭句子面板"],
   "draft.edit": ["Edit", "編輯", "编辑"],
   "draft.editSection": ["Edit this section", "編輯本章節", "编辑本章节"],
@@ -667,21 +667,21 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   "Completed (archived)": ["Completed (archived)", "已完成（已封存）", "已完成（已归档）"],
 
   // Role descriptions & badges
-  "Final say · Approves plan & draft": [
-    "Final say · Approves plan & draft",
-    "最終決定 · 確認大綱與草稿",
-    "最终决定 · 批准大纲与草稿",
+  "Final say — approves plan & draft": [
+    "Final say — approves plan & draft",
+    "最終決定 — 確認大綱與草稿",
+    "最终决定 — 批准大纲与草稿",
   ],
-  "Drafts essay · Cannot self-approve": [
-    "Drafts essay · Cannot self-approve",
-    "撰寫論文 · 不可自行確認",
-    "撰写论文 · 不可自行批准",
+  "Drafts essay — cannot self-approve": [
+    "Drafts essay — cannot self-approve",
+    "撰寫論文 — 不可自行確認",
+    "撰写论文 — 不可自行批准",
   ],
-  "Automatic checks · No AI": ["Automatic checks · No AI", "自動查核 · 非 AI", "自动核查 · 非 AI"],
-  "Separate checker · Cannot edit": [
-    "Separate checker · Cannot edit",
-    "獨立檢查 · 不可編輯",
-    "独立检查 · 不可编辑",
+  "Automatic checks — no AI": ["Automatic checks — no AI", "自動查核 — 非 AI", "自动核查 — 非 AI"],
+  "Separate checker — cannot edit": [
+    "Separate checker — cannot edit",
+    "獨立檢查 — 不可編輯",
+    "独立检查 — 不可编辑",
   ],
 
   // Role & edge status pills
@@ -1335,15 +1335,19 @@ export function fmtDraftCitationKicker(
   isVisual: boolean,
 ): string {
   const lead =
-    lang === "en" ? `In your essay · ${sectionLabel}` : `你的論文 · ${sectionLabel}`;
-  const parts = [lang === "zh-CN" ? `你的论文 · ${sectionLabel}` : lead];
+    lang === "en"
+      ? `In your essay, ${sectionLabel}`
+      : lang === "zh-HK"
+        ? `你的論文，${sectionLabel}`
+        : `你的论文，${sectionLabel}`;
+  const parts = [lead];
   if (page) {
     parts.push(lang === "en" ? `p. ${page}` : lang === "zh-HK" ? `第 ${page} 頁` : `第 ${page} 页`);
   }
   if (isVisual) {
     parts.push(t(lang, "badge.visual"));
   }
-  return parts.join(" · ");
+  return parts.join(lang === "en" ? ", " : "，");
 }
 
 export function fmtFromPaperLabel(lang: UiLang, page: string | null): string {
@@ -1532,13 +1536,13 @@ export function fmtWsMetaSummary(
 ): string {
   const formattedWords = targetWords ? targetWords.toLocaleString("en-US") : "";
   if (lang === "zh-HK") {
-    return targetWords ? `${pointCount} 個要點 · 約 ${formattedWords} 字詞` : `${pointCount} 個要點`;
+    return targetWords ? `${pointCount} 個要點，約 ${formattedWords} 字詞` : `${pointCount} 個要點`;
   }
   if (lang === "zh-CN") {
-    return targetWords ? `${pointCount} 个要点 · 约 ${formattedWords} 字词` : `${pointCount} 个要点`;
+    return targetWords ? `${pointCount} 个要点，约 ${formattedWords} 字词` : `${pointCount} 个要点`;
   }
   const ptLabel = `${pointCount} point${pointCount === 1 ? "" : "s"}`;
-  return targetWords ? `${ptLabel} · ~${formattedWords}-word essay` : ptLabel;
+  return targetWords ? `${ptLabel}, ~${formattedWords}-word essay` : ptLabel;
 }
 
 export function fmtWsTargetWords(lang: UiLang, words: number): string {
@@ -1590,12 +1594,12 @@ export function fmtDraftLocation(
   sentenceIndex: number,
 ): string {
   if (lang === "zh-HK") {
-    return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段 · 第 ${sentenceIndex} 句`;
+    return `第 ${sectionIndex} 節，第 ${paragraphIndex} 段，第 ${sentenceIndex} 句`;
   }
   if (lang === "zh-CN") {
-    return `第 ${sectionIndex} 节 · 第 ${paragraphIndex} 段 · 第 ${sentenceIndex} 句`;
+    return `第 ${sectionIndex} 节，第 ${paragraphIndex} 段，第 ${sentenceIndex} 句`;
   }
-  return `Section ${sectionIndex} · P${paragraphIndex} · Sentence ${sentenceIndex}`;
+  return `Section ${sectionIndex}, P${paragraphIndex}, Sentence ${sentenceIndex}`;
 }
 
 export function fmtDraftParagraphLocation(
@@ -1604,12 +1608,12 @@ export function fmtDraftParagraphLocation(
   paragraphIndex: number,
 ): string {
   if (lang === "zh-HK") {
-    return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段`;
+    return `第 ${sectionIndex} 節，第 ${paragraphIndex} 段`;
   }
   if (lang === "zh-CN") {
-    return `第 ${sectionIndex} 节 · 第 ${paragraphIndex} 段`;
+    return `第 ${sectionIndex} 节，第 ${paragraphIndex} 段`;
   }
-  return `Section ${sectionIndex} · Paragraph ${paragraphIndex}`;
+  return `Section ${sectionIndex}, Paragraph ${paragraphIndex}`;
 }
 
 export function fmtDraftMatchesStatus(lang: UiLang, count: number): string {
@@ -1647,12 +1651,12 @@ export function fmtSourceCitedUses(lang: UiLang, count: number): string {
     return t(lang, "filter.cited");
   }
   if (lang === "zh-HK") {
-    return `已引用 · ${count} 處`;
+    return `已引用（${count} 處）`;
   }
   if (lang === "zh-CN") {
-    return `已引用 · ${count} 处`;
+    return `已引用（${count} 处）`;
   }
-  return `Cited · ${count} use${count === 1 ? "" : "s"}`;
+  return `Cited (${count} use${count === 1 ? "" : "s"})`;
 }
 
 export function fmtProofVerifiedOnPage(lang: UiLang, page: string): string {
@@ -1780,12 +1784,12 @@ export function fmtViewingReadOnlyStrip(
   statusLabel: string,
 ): string {
   if (lang === "zh-HK") {
-    return `正在檢視 ${versionLabel} · ${statusLabel} · 唯讀`;
+    return `正在檢視 ${versionLabel} — ${statusLabel}（唯讀）`;
   }
   if (lang === "zh-CN") {
-    return `正在查看 ${versionLabel} · ${statusLabel} · 只读`;
+    return `正在查看 ${versionLabel} — ${statusLabel}（只读）`;
   }
-  return `Viewing ${versionLabel} · ${statusLabel} · read-only`;
+  return `Viewing ${versionLabel} — ${statusLabel}, read-only`;
 }
 
 export function fmtContinueVersionChat(
@@ -1834,12 +1838,12 @@ export function fmtCompareVersionsChat(
 export function fmtReviewerMetaLine(lang: UiLang, draftNumber: number | null): string {
   if (draftNumber !== null) {
     if (lang === "zh-HK") {
-      return `唯讀 · 已查核草稿 ${draftNumber}`;
+      return `唯讀，已查核草稿 ${draftNumber}`;
     }
     if (lang === "zh-CN") {
-      return `只读 · 已核查草稿 ${draftNumber}`;
+      return `只读，已核查草稿 ${draftNumber}`;
     }
-    return `Read-only · checked Draft ${draftNumber}`;
+    return `Read-only, checked Draft ${draftNumber}`;
   }
   return t(lang, "badge.readOnly");
 }
@@ -1850,15 +1854,15 @@ export function fmtClaimCheckDisclosure(
   needsRevisionCount: number,
 ): string {
   if (lang === "zh-HK") {
-    const base = `逐項論點查核 · ${totalCount} 項論點`;
-    return needsRevisionCount > 0 ? `${base} · 需修訂 ${needsRevisionCount} 項` : base;
+    const base = `逐項論點查核（${totalCount} 項論點）`;
+    return needsRevisionCount > 0 ? `${base}，需修訂 ${needsRevisionCount} 項` : base;
   }
   if (lang === "zh-CN") {
-    const base = `逐项论点核查 · ${totalCount} 项论点`;
-    return needsRevisionCount > 0 ? `${base} · 需修订 ${needsRevisionCount} 项` : base;
+    const base = `逐项论点核查（${totalCount} 项论点）`;
+    return needsRevisionCount > 0 ? `${base}，需修订 ${needsRevisionCount} 项` : base;
   }
-  const base = `Claim-by-claim check · ${totalCount} claim${totalCount === 1 ? "" : "s"}`;
-  return needsRevisionCount > 0 ? `${base} · ${needsRevisionCount} needs revision` : base;
+  const base = `Claim-by-claim check (${totalCount} claim${totalCount === 1 ? "" : "s"})`;
+  return needsRevisionCount > 0 ? `${base}, ${needsRevisionCount} needs revision` : base;
 }
 
 export function fmtFinalWordNotReady(lang: UiLang, changeCount: number): string {

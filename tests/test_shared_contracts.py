@@ -276,6 +276,23 @@ def test_i18n_shared_contract_schema_and_no_middle_dots() -> None:
             assert "\u00b7" not in value, f"{term_key}.{lang}"
 
 
+def test_ui_sources_have_no_middle_dots() -> None:
+    ui_src_dir = REPO / "ui" / "sources" / "src"
+    files = sorted(p for p in ui_src_dir.rglob("*") if p.suffix in {".ts", ".tsx"})
+    assert files, f"no TypeScript files found under {ui_src_dir}"
+    pattern = re.compile(r"\u00b7|\\u00[bB]7|\\x[bB]7")
+    hits: list[str] = []
+    for path in files:
+        rel = path.relative_to(REPO).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if pattern.search(line):
+                hits.append(f"{rel}:{lineno}: {line.strip()}")
+    assert not hits, (
+        "Legacy U+00B7 middle-dot separator found in ui/sources/src/. "
+        "Use CSS gap, comma, em dash, or natural phrasing per docs/ui-style.md:\n" + "\n".join(hits)
+    )
+
+
 def test_i18n_shared_normalization_vectors_and_ui_parity() -> None:
     _raw, contract = _load_json_contract(I18N_SHARED_PATH)
     rules = contract["normalizationRules"]

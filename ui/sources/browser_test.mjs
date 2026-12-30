@@ -2057,15 +2057,25 @@ async function checkManualAndEdgeCitationFlows(cdp) {
 
   await evalValue(
     cdp,
-    `window.__uiHost.setManualOptions({ failureMode: null, delayMs: 0 });`,
+    `window.__uiHost.setManualOptions({ failureMode: null, delayMs: 250 });`,
   );
   await clickInFrame(cdp, '[data-focus-key="manual-save:S3"]');
   await waitFor(
     cdp,
-    "Manual save renders hollow ochre badge, collapsed meta text without U+00B7, in-text row, and actions",
+    "Refresh button is disabled while manual citation save is in flight",
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const refreshBtn = doc.getElementById("refresh-btn");
+      return Boolean(refreshBtn && refreshBtn.disabled);
+    })()`,
+  );
+  await waitFor(
+    cdp,
+    "Manual save renders hollow ochre badge, collapsed meta text without U+00B7, in-text row, actions, and re-enabled Refresh",
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const row = doc.querySelector('article[data-source-id="S3"]');
+      const refreshBtn = doc.getElementById("refresh-btn");
       if (!row) return false;
       const metaManual = row.querySelector(".source-row-meta .source-row-manual");
       const dot = row.querySelector(".status-dot-manual");
@@ -2073,6 +2083,7 @@ async function checkManualAndEdgeCitationFlows(cdp) {
       const prov = row.querySelector(".cite-prov");
       const inText = row.querySelector(".manual-intext-value");
       return Boolean(
+        refreshBtn && !refreshBtn.disabled &&
         metaManual && metaManual.textContent === "Manual / unverified" &&
         !(metaManual.previousSibling && (metaManual.previousSibling.textContent || "").includes("\\u00b7")) &&
         dot && badge && badge.textContent.includes("Manual / unverified") &&
@@ -2082,6 +2093,10 @@ async function checkManualAndEdgeCitationFlows(cdp) {
         row.querySelector('[data-focus-key="manual-clear:S3"]')
       );
     })()`,
+  );
+  await evalValue(
+    cdp,
+    `window.__uiHost.setManualOptions({ failureMode: null, delayMs: 0 });`,
   );
 
   await clickInFrame(cdp, '[data-focus-key="manual-edit:S3"]');
@@ -2310,7 +2325,8 @@ async function checkManualAndEdgeCitationFlows(cdp) {
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
       const strip = doc.getElementById("readonly-strip");
-      return Boolean(strip && !strip.hidden && !doc.querySelector(".manual-badge"));
+      const refreshBtn = doc.getElementById("refresh-btn");
+      return Boolean(strip && !strip.hidden && !doc.querySelector(".manual-badge") && refreshBtn && !refreshBtn.disabled);
     })()`,
   );
 
