@@ -4,7 +4,7 @@ On MCP App–capable hosts (such as **Antigravity App** and **DeepSeek Harness (
 
 - **Side-pane-only entrypoints:** Opens in Split View (`aux_pane`, `hideFloatingComposer: true`) and the full-page sidebar (`global`) via `essay_research`; drafting calls (`essay_draft`) do not emit inline chat iframes.
 - **Single self-contained bundle:** Ships as `src/essay_ui/assets/sources.html` with zero external fonts, CDNs, or network fetches.
-- **Split module & version picker:** Always shows the essay module selector (`#project-select`) and automatically reveals a version selector (`#version-picker-btn`) whenever a module has more than one version (so archived `V1` and active `V2` stay easy to compare without cluttering single-version essays).
+- **Split module & version picker:** Always shows the essay module selector (`#project-select`) and shows the version selector (`#version-picker-btn`) whenever a module has an active version, including a single-version essay, hiding it only when there is no active project.
 - **Automatic theme sync:** Inherits light and dark mode variables from the host app via `--ui-*` tokens (see [ui-style.md](ui-style.md)).
 - **3-language chrome & student-language content:** UI chrome renders in English (`en`), Hong Kong Traditional Chinese (`zh-HK`, also used for Cantonese `yue`), and Simplified Chinese (`zh-CN`), while optional `*_localized` fields let the companion display headings, questions, and summaries in the student's language. In-text citations, full references, and verbatim PDF quotes stay in academic English.
 
