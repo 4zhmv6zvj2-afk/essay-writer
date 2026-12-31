@@ -23,12 +23,6 @@ from essay_ui._activity_items import (
     ActivityTutorComment as ActivityTutorComment,
 )
 from essay_ui._activity_items import (
-    ChangeSeverity as ChangeSeverity,
-)
-from essay_ui._activity_items import (
-    ClaimCheckStatus as ClaimCheckStatus,
-)
-from essay_ui._activity_items import (
     coerce_activity_tutor_comments as _coerce_activity_tutor_comments,
 )
 from essay_ui._model_helpers import (
