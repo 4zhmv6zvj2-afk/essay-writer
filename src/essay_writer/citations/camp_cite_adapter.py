@@ -634,7 +634,6 @@ def plan_citation_surfaces(
             rec,
             is_legislation=is_leg,
             year_suffix=year_suffix,
-            fallback_nd=fallback_nd,
             base_year_raw=base_year_raw,
             base_year_norm=base_year_norm,
             plugin=plugin,

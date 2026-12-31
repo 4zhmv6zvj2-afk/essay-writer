@@ -1,4 +1,4 @@
-"""Gate 1 auditing, export notes, and reviewer summaries for double-locked manual citations."""
+"""Gate 1 auditing and reviewer summaries for double-locked manual citations."""
 
 from __future__ import annotations
 
@@ -32,18 +32,8 @@ from essay_writer.domain.ir import (
 __all__ = [
     "audit_cited_sources_lean_and_manual",
     "build_reviewer_manual_citations_summary",
-    "manual_citation_export_note",
     "render_citation_surface_for_record",
 ]
-
-
-def manual_citation_export_note(count: int) -> str:
-    """Return the exact student-facing export note for active manual citations."""
-    if count <= 0:
-        return ""
-    if count == 1:
-        return "1 citation entered manually, not checked."
-    return f"{count} citations entered manually, not checked."
 
 
 def _records_to_cards(records: Sequence[EvidenceRecord]) -> list[SourceCard]:
@@ -218,7 +208,6 @@ def collect_surface_lists_for_record(
     *,
     is_legislation: bool,
     year_suffix: str,
-    fallback_nd: str,
     base_year_raw: str,
     base_year_norm: str,
     plugin: StylePlugin,
