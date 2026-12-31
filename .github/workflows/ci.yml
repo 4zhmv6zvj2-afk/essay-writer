@@ -182,14 +182,15 @@ jobs:
           # editable install below needs with --no-build-isolation.
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
+      # The docs-only lane still collects `tests/camp_cite/`, whose modules
+      # locate and SHA-256 verify the pinned kernel at import time. Install it
+      # before any test step runs, on every pull request including docs-only.
       - name: Cache camp-cite-cli binary
-        if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.essay-writer/bin/camp-cite-cli
           key: camp-cite-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/camp_cite/styles/harvard_ctr/lean_manifest.json') }}
       - name: Ensure verified camp-cite-cli binary
-        if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
         run: |
           python - <<'PY'
           import os
