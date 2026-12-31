@@ -3,6 +3,6 @@
 # Recompile with:
 #   uv pip compile --universal --generate-hashes --python-version 3.12 \
 #       requirements-runtime.in -o requirements-runtime.txt
-mcp==2.3.0
-pypdfium2==5.15.2
+mcp==2.4.1
+pypdfium2==5.16.0
 python-docx==1.2.0
