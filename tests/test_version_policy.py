@@ -17,7 +17,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -182,17 +185,360 @@ def _pinned_requirements(path: Path) -> list[tuple[str, str]]:
     return pinned
 
 
+def _parse_declared_specs(
+    entries: list[str], *, source: str
+) -> tuple[dict[tuple[str, str], SpecifierSet], list[str]]:
+    specs: dict[tuple[str, str], SpecifierSet] = {}
+    errors: list[str] = []
+    for raw in entries:
+        req = Requirement(raw)
+        key = (canonicalize_name(req.name), str(req.marker) if req.marker else "")
+        if key in specs:
+            errors.append(f"{source} declares {req.name} more than once")
+        specs[key] = req.specifier
+    return specs, errors
+
+
+def _parse_requirements_in(
+    path: Path,
+) -> tuple[dict[tuple[str, str], SpecifierSet], list[str]]:
+    entries: list[str] = []
+    errors: list[str] = []
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("-"):
+            errors.append(f"{path.name}:{lineno} has unexpected option line: {line}")
+            continue
+        entries.append(line)
+    specs, dup_errors = _parse_declared_specs(entries, source=path.name)
+    return specs, [*errors, *dup_errors]
+
+
+def _check_spec_map(
+    label: str,
+    expected: dict[tuple[str, str], SpecifierSet],
+    actual: dict[tuple[str, str], SpecifierSet],
+) -> list[str]:
+    errors: list[str] = []
+    for key, spec in sorted(expected.items()):
+        if key not in actual:
+            errors.append(f"{label} is missing {key[0]}{spec}")
+        elif actual[key] != spec:
+            errors.append(f"{label} has {key[0]}{actual[key]}, expected {key[0]}{spec}")
+    for key, spec in sorted(actual.items()):
+        if key not in expected:
+            errors.append(f"{label} has unexpected {key[0]}{spec}")
+    return errors
+
+
+def _check_lockfile_pins(
+    filename: str,
+    pinned: list[tuple[str, str]],
+    resolved: dict[str, str],
+    required_specs: dict[tuple[str, str], SpecifierSet],
+) -> list[str]:
+    errors: list[str] = []
+    pinned_map = dict(pinned)
+    mismatches = [
+        (name, version, resolved.get(name))
+        for name, version in pinned
+        if resolved.get(name) != version
+    ]
+    if mismatches:
+        errors.append(f"{filename} drifted from uv.lock: {mismatches}")
+    for (name, _marker), spec in sorted(required_specs.items()):
+        version = pinned_map.get(name)
+        if version is None:
+            errors.append(f"{filename} is missing declared dependency {name}{spec}")
+        elif Version(version) not in spec:
+            errors.append(f"{filename} pins {name}=={version}, which does not satisfy {spec}")
+    return errors
+
+
+def _project_lock_specs(
+    lock: dict[str, object], project_name: str
+) -> tuple[
+    dict[str, dict[tuple[str, str], SpecifierSet]] | None,
+    list[str],
+]:
+    packages = lock.get("package")
+    if not isinstance(packages, list):
+        return None, ["uv.lock is missing [[package]] entries"]
+    project_entry = next(
+        (
+            pkg
+            for pkg in packages
+            if isinstance(pkg, dict) and canonicalize_name(str(pkg.get("name", ""))) == project_name
+        ),
+        None,
+    )
+    if project_entry is None:
+        return None, [f"uv.lock has no {project_name} package entry"]
+    metadata = project_entry.get("metadata")
+    requires_dist = metadata.get("requires-dist") if isinstance(metadata, dict) else None
+    if not isinstance(requires_dist, list):
+        return None, [f"uv.lock {project_name} entry is missing metadata.requires-dist"]
+
+    by_group: dict[str, dict[tuple[str, str], SpecifierSet]] = {"": {}}
+    errors: list[str] = []
+    for item in requires_dist:
+        if not isinstance(item, dict) or "name" not in item:
+            errors.append(f"uv.lock {project_name} has invalid requires-dist entry: {item!r}")
+            continue
+        name = canonicalize_name(str(item["name"]))
+        spec = SpecifierSet(str(item.get("specifier", "")))
+        marker = str(item.get("marker", "")).strip()
+        extra_match = re.fullmatch(r"extra\s*==\s*['\"]([^'\"]+)['\"]", marker)
+        if extra_match:
+            group = extra_match.group(1)
+            key = (name, "")
+        else:
+            group = ""
+            key = (name, marker)
+        bucket = by_group.setdefault(group, {})
+        if key in bucket:
+            errors.append(f"uv.lock {project_name} declares {name} more than once in {group!r}")
+        bucket[key] = spec
+    return by_group, errors
+
+
+def lockfile_sync_errors(root: Path) -> list[str]:
+    """Check pyproject.toml, requirements-runtime.in, uv.lock, and requirements*.txt agree."""
+    errors: list[str] = []
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    project = pyproject["project"]
+    project_name = canonicalize_name(project["name"])
+
+    runtime_specs, rt_err = _parse_declared_specs(
+        project.get("dependencies", []), source="pyproject.toml [project].dependencies"
+    )
+    errors.extend(rt_err)
+
+    in_specs, in_err = _parse_requirements_in(root / "requirements-runtime.in")
+    errors.extend(in_err)
+    errors.extend(
+        _check_spec_map(
+            "requirements-runtime.in vs pyproject.toml [project].dependencies",
+            runtime_specs,
+            in_specs,
+        )
+    )
+
+    extras_specs: dict[str, dict[tuple[str, str], SpecifierSet]] = {}
+    for extra_name, entries in project.get("optional-dependencies", {}).items():
+        parsed, extra_err = _parse_declared_specs(
+            entries, source=f"pyproject.toml [project.optional-dependencies].{extra_name}"
+        )
+        errors.extend(extra_err)
+        extras_specs[extra_name] = parsed
+
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    lock_groups, lock_err = _project_lock_specs(lock, project_name)
+    errors.extend(lock_err)
+    packages = lock.get("package", [])
+    resolved = (
+        {
+            canonicalize_name(pkg["name"]): pkg["version"]
+            for pkg in packages
+            if isinstance(pkg, dict)
+        }
+        if isinstance(packages, list)
+        else {}
+    )
+
+    if lock_groups is not None:
+        errors.extend(
+            _check_spec_map(
+                "uv.lock metadata.requires-dist (runtime) vs pyproject.toml",
+                runtime_specs,
+                lock_groups.get("", {}),
+            )
+        )
+        all_extras = sorted(set(extras_specs) | (set(lock_groups) - {""}))
+        for extra_name in all_extras:
+            errors.extend(
+                _check_spec_map(
+                    f"uv.lock metadata.requires-dist ({extra_name}) vs pyproject.toml",
+                    extras_specs.get(extra_name, {}),
+                    lock_groups.get(extra_name, {}),
+                )
+            )
+
+    all_declared = dict(runtime_specs)
+    for extra_name, extra_map in extras_specs.items():
+        for (name, marker), spec in extra_map.items():
+            all_declared[(name, marker or f"extra == '{extra_name}'")] = spec
+
+    for (name, _marker), spec in sorted(all_declared.items()):
+        version = resolved.get(name)
+        if version is None:
+            errors.append(f"uv.lock is missing resolved package for {name}{spec}")
+        elif Version(version) not in spec:
+            errors.append(f"uv.lock resolves {name}=={version}, which does not satisfy {spec}")
+
+    runtime_pinned = _pinned_requirements(root / "requirements-runtime.txt")
+    errors.extend(
+        _check_lockfile_pins("requirements-runtime.txt", runtime_pinned, resolved, runtime_specs)
+    )
+
+    ci_required = dict(runtime_specs)
+    for (name, marker), spec in extras_specs.get("dev", {}).items():
+        ci_required[(name, marker or "extra == 'dev'")] = spec
+    ci_pinned = _pinned_requirements(root / "requirements-ci.txt")
+    errors.extend(_check_lockfile_pins("requirements-ci.txt", ci_pinned, resolved, ci_required))
+
+    build_specs, build_err = _parse_declared_specs(
+        pyproject.get("build-system", {}).get("requires", []),
+        source="pyproject.toml [build-system].requires",
+    )
+    errors.extend(build_err)
+    build_pinned = dict(_pinned_requirements(root / "requirements-build.txt"))
+    for (name, _marker), spec in sorted(build_specs.items()):
+        version = build_pinned.get(name)
+        if version is None:
+            errors.append(f"requirements-build.txt is missing {name}{spec}")
+        elif Version(version) not in spec:
+            errors.append(
+                f"requirements-build.txt pins {name}=={version}, which does not satisfy {spec}"
+            )
+    return errors
+
+
+_LOCKFILE_FIX_HINT = (
+    "Regenerate lockfiles after editing pyproject.toml or requirements-runtime.in:\n"
+    "  uv lock\n"
+    "  uv pip compile --universal --generate-hashes --python-version 3.12 "
+    "requirements-runtime.in -o requirements-runtime.txt\n"
+    "  uv export --frozen --extra dev --no-emit-project --output-file requirements-ci.txt"
+)
+
+
 @pytest.mark.contract
 def test_requirements_lockfiles_match_uv_lock() -> None:
-    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    resolved = {canonicalize_name(pkg["name"]): pkg["version"] for pkg in lock["package"]}
-    for filename in ("requirements-runtime.txt", "requirements-ci.txt"):
-        mismatches = [
-            (name, version, resolved.get(name))
-            for name, version in _pinned_requirements(ROOT / filename)
-            if resolved.get(name) != version
-        ]
-        assert not mismatches, f"{filename} drifted from uv.lock: {mismatches}"
+    errors = lockfile_sync_errors(ROOT)
+    assert not errors, (
+        "Lockfile sync check failed:\n- " + "\n- ".join(errors) + "\n\n" + (_LOCKFILE_FIX_HINT)
+    )
+
+
+def _write_minimal_lockfile_repo(
+    root: Path,
+    *,
+    mcp_declared: str = "2.3.0",
+    mcp_in: str = "2.3.0",
+    mcp_locked: str = "2.3.0",
+    pytest_declared: str = ">=9.2.0",
+    pytest_locked_spec: str = ">=9.2.0",
+    pytest_resolved: str = "9.2.0",
+    setuptools_declared: str = "84.2.1",
+    setuptools_build: str = "84.2.1",
+    runtime_txt: str | None = None,
+    ci_txt: str | None = None,
+    include_project_entry: bool = True,
+) -> None:
+    (root / "pyproject.toml").write_text(
+        f"""
+[project]
+name = "essay-writer"
+version = "0.1.0"
+dependencies = ["mcp=={mcp_declared}"]
+
+[project.optional-dependencies]
+dev = ["pytest{pytest_declared}"]
+
+[build-system]
+requires = ["setuptools=={setuptools_declared}"]
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (root / "requirements-runtime.in").write_text(f"mcp=={mcp_in}\n", encoding="utf-8")
+    project_block = (
+        f"""
+[[package]]
+name = "essay-writer"
+version = "0.1.0"
+
+[package.metadata]
+requires-dist = [
+  {{ name = "mcp", specifier = "=={mcp_locked}" }},
+  {{ name = "pytest", marker = "extra == 'dev'", specifier = "{pytest_locked_spec}" }},
+]
+"""
+        if include_project_entry
+        else ""
+    )
+    (root / "uv.lock").write_text(
+        f"""{project_block}
+[[package]]
+name = "mcp"
+version = "{mcp_locked}"
+
+[[package]]
+name = "pytest"
+version = "{pytest_resolved}"
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (root / "requirements-runtime.txt").write_text(
+        f"mcp=={mcp_locked}\n" if runtime_txt is None else runtime_txt, encoding="utf-8"
+    )
+    (root / "requirements-ci.txt").write_text(
+        f"mcp=={mcp_locked}\npytest=={pytest_resolved}\n" if ci_txt is None else ci_txt,
+        encoding="utf-8",
+    )
+    (root / "requirements-build.txt").write_text(
+        f"setuptools=={setuptools_build}\n", encoding="utf-8"
+    )
+
+
+@pytest.mark.contract
+def test_lockfile_sync_errors_catches_manifest_and_lockfile_drift(tmp_path: Path) -> None:
+    _write_minimal_lockfile_repo(tmp_path)
+    assert lockfile_sync_errors(tmp_path) == []
+
+    # Reproduces Dependabot PR #908: pyproject.toml + .in bumped, lockfiles untouched.
+    _write_minimal_lockfile_repo(tmp_path, mcp_declared="2.4.1", mcp_in="2.4.1", mcp_locked="2.3.0")
+    errors = lockfile_sync_errors(tmp_path)
+    assert any(
+        "uv.lock metadata.requires-dist (runtime)" in e and "mcp==2.4.1" in e for e in errors
+    )
+    assert any("requirements-runtime.txt pins mcp==2.3.0" in e for e in errors)
+    assert any("requirements-ci.txt pins mcp==2.3.0" in e for e in errors)
+
+    # requirements-runtime.in diverges from pyproject.toml [project].dependencies.
+    _write_minimal_lockfile_repo(tmp_path, mcp_declared="2.4.1", mcp_in="2.3.0")
+    errors = lockfile_sync_errors(tmp_path)
+    assert any(
+        "requirements-runtime.in vs pyproject.toml" in e and "mcp==2.4.1" in e for e in errors
+    )
+
+    # Dev extra floor bumped in pyproject.toml without updating uv.lock / requirements-ci.txt.
+    _write_minimal_lockfile_repo(tmp_path, pytest_declared=">=9.5.0", pytest_locked_spec=">=9.2.0")
+    errors = lockfile_sync_errors(tmp_path)
+    assert any("uv.lock metadata.requires-dist (dev)" in e and ">=9.5.0" in e for e in errors)
+    assert any("requirements-ci.txt pins pytest==9.2.0" in e for e in errors)
+
+    # Missing direct dependency in requirements-runtime.txt and requirements-ci.txt.
+    _write_minimal_lockfile_repo(tmp_path, runtime_txt="", ci_txt="mcp==2.3.0\n")
+    errors = lockfile_sync_errors(tmp_path)
+    assert any(
+        "requirements-runtime.txt is missing declared dependency mcp==2.3.0" in e for e in errors
+    )
+    assert any(
+        "requirements-ci.txt is missing declared dependency pytest>=9.2.0" in e for e in errors
+    )
+
+    # Build-system requirement drifted from requirements-build.txt.
+    _write_minimal_lockfile_repo(tmp_path, setuptools_declared="85.0.0", setuptools_build="84.2.1")
+    errors = lockfile_sync_errors(tmp_path)
+    assert any("requirements-build.txt pins setuptools==84.2.1" in e for e in errors)
+
+    # Missing essay-writer entry in uv.lock.
+    _write_minimal_lockfile_repo(tmp_path, include_project_entry=False)
+    errors = lockfile_sync_errors(tmp_path)
+    assert any("uv.lock has no essay-writer package entry" in e for e in errors)
 
 
 @pytest.mark.contract
