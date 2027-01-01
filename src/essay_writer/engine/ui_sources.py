@@ -7,8 +7,6 @@ through ``engine.evidence_verify.resolve_verified_pdf_uri``.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import os
 import stat
 from collections.abc import Mapping
@@ -54,6 +52,7 @@ from essay_writer.engine.ui_delete_archived import (
     compute_archived_trash_plan,
     desktop_trash_supported,
 )
+from essay_writer.engine.ui_file_cache import verify_ui_deliverable_zip_fd
 from essay_writer.engine.ui_sources_casing import (
     count_cited_manual_sources as _count_cited_manual_sources,
 )
@@ -106,9 +105,7 @@ MAX_UI_SOURCES = 500
 MAX_ACTIVITY_PROVENANCE_EVENTS = 200
 MAX_ACTIVITY_REVISIONS = 40
 MAX_ACTIVITY_VERDICTS = 40
-_OOXML_ZIP_MAGIC = b"PK\x03\x04"
 _MAX_DELIVERABLE_BYTES = 100 * 1024 * 1024
-_READ_CHUNK_BYTES = 65536
 
 
 @dataclass(frozen=True)
@@ -231,30 +228,19 @@ def _open_confined_regular_fd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int 
         os.close(dfd)
 
 
-def _hash_and_check_zip_fd(fd: int, expected_sha256: str) -> bool:
+def _hash_and_check_zip_fd(
+    fd: int,
+    expected_sha256: str,
+    *,
+    candidate: Path | None = None,
+) -> bool:
     """Verify non-empty regular file, OOXML ZIP magic, and SHA-256 directly on an open fd."""
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > _MAX_DELIVERABLE_BYTES:
-            return False
-        hasher = hashlib.sha256()
-        total = 0
-        head = b""
-        while True:
-            chunk = os.read(fd, _READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            if len(head) < 4:
-                head += chunk[: 4 - len(head)]
-            total += len(chunk)
-            if total > _MAX_DELIVERABLE_BYTES:
-                return False
-            hasher.update(chunk)
-        if total <= 0 or head != _OOXML_ZIP_MAGIC:
-            return False
-        return hmac.compare_digest(hasher.hexdigest().lower(), expected_sha256.lower())
-    except OSError:
-        return False
+    return verify_ui_deliverable_zip_fd(
+        fd,
+        expected_sha256,
+        candidate=candidate,
+        max_bytes=_MAX_DELIVERABLE_BYTES,
+    )
 
 
 def _resolve_verified_deliverables(
@@ -306,10 +292,11 @@ def _resolve_verified_deliverables(
                     fd = _open_confined_regular_fd(seq_abs, rel_parts)
                     if fd is not None:
                         try:
-                            if _hash_and_check_zip_fd(fd, expected_sha):
-                                candidate = seq_resolved.joinpath(*rel_parts)
-                                if candidate.is_relative_to(seq_resolved):
-                                    file_uri = candidate.as_uri()
+                            candidate = seq_resolved.joinpath(*rel_parts)
+                            if candidate.is_relative_to(seq_resolved) and _hash_and_check_zip_fd(
+                                fd, expected_sha, candidate=candidate
+                            ):
+                                file_uri = candidate.as_uri()
                         finally:
                             os.close(fd)
             except (OSError, ValueError):

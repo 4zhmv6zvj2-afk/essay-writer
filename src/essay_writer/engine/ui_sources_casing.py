@@ -8,6 +8,7 @@ from typing import Any
 
 from camp_cite import SourceCard, SourceOrigin, title_casing_advisories
 from camp_cite._generate_guardrails import (
+    check_missing_fields_from_plan,
     evaluate_source_guardrails,
     extract_plan_guardrails,
 )
@@ -78,7 +79,9 @@ def _project_single_source(
     plan_verdict, plan_diagnostics, sections_by_id = extract_plan_guardrails(plan)
     cleaned = entries_by_id.get(rec.source_id, "").strip()
     advisories = title_casing_advisories(card, cleaned) if cleaned else ()
-    missing, _notes = plugin.check_missing_fields(card)
+    missing, _notes = check_missing_fields_from_plan(
+        plugin, plan, card, plan_diagnostics=plan_diagnostics
+    )
     cit_verdict, origin, cit_diags, _extra = evaluate_source_guardrails(
         card,
         plan_verdict=plan_verdict,

@@ -2722,3 +2722,767 @@ def test_essay_ui_sources_state_exposes_guardrails_provenance_and_scrubs_diagnos
     assert reparsed.sources[0].source_origin == "pdf"
     assert reparsed.sources[0].missing_fields == ("ctr_section",)
     assert reparsed.sources[0].citation_diagnostics[0].code == "UNSUPPORTED_SECTION"
+
+
+def test_format_sources_with_guardrails_batches_lean_once_and_matches_per_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Batch UI guardrail projection invokes camp-cite-cli once (not N+1) with exact per-card parity."""
+    from camp_cite import DocumentCitationPlan, ReferenceEntry
+    from camp_cite._generate_guardrails import evaluate_source_guardrails, extract_plan_guardrails
+    from camp_cite.styles.apa7 import _lean_bridge as apa7_bridge
+    from camp_cite.styles.harvard_au import _lean_bridge as harvard_au_bridge
+    from camp_cite.styles.harvard_ctr import _lean_bridge as harvard_ctr_bridge
+    from essay_writer.citations.camp_cite_adapter import (
+        evidence_record_to_source_card,
+        get_essay_style,
+    )
+    from essay_writer.engine.ui_sources_casing import format_sources_with_guardrails
+
+    records = (
+        EvidenceRecord(
+            source_id="S1",
+            title="Urban Congestion Pricing",
+            authors=("Smith, Alice",),
+            year="2024",
+            source_type="journal_article",
+            journal="Transport Policy",
+            volume="128",
+            issue="2",
+            pages="12-24",
+            doi="10.1000/congestion.2024",
+            locator="sources/s1.pdf",
+            source_origin="crossref",
+        ),
+        EvidenceRecord(
+            source_id="S2",
+            title="Missing Year Article",
+            authors=("Patel, Priya",),
+            year="",
+            source_type="journal_article",
+            journal="Urban Studies",
+            locator="sources/s2.pdf",
+            source_origin="user_entered",
+        ),
+        EvidenceRecord(
+            source_id="S3",
+            title="Book Missing Publisher",
+            authors=("Lee, Dana",),
+            year="2022",
+            source_type="book",
+            locator="sources/s3.pdf",
+            source_origin="pdf",
+        ),
+        EvidenceRecord(
+            source_id="S4",
+            title="City Transit Dashboard",
+            authors=("Transport for London",),
+            year="2023",
+            source_type="webpage",
+            url="https://example.org/transit",
+            locator="sources/s4.pdf",
+            source_origin="user_entered",
+        ),
+        EvidenceRecord(
+            source_id="S5",
+            title="Retracted Urban Heat Paper",
+            authors=("Brown, Chris",),
+            year="2021",
+            source_type="journal_article",
+            journal="Energy Notes",
+            volume="9",
+            pages="1-10",
+            retracted=True,
+            locator="sources/s5.pdf",
+            source_origin="openalex",
+        ),
+        EvidenceRecord(
+            source_id="S6",
+            title="Edited Chapter Without Pages",
+            authors=("Kim, Min",),
+            year="2020",
+            source_type="book_chapter",
+            journal="Handbook of Urban Mobility",
+            publisher="Oxford University Press",
+            locator="sources/s6.pdf",
+            source_origin="user_entered",
+        ),
+    )
+    catalog = EvidenceCatalog(records=records)
+    bridges = {
+        "harvard_ctr": harvard_ctr_bridge,
+        "apa7": apa7_bridge,
+        "harvard_au": harvard_au_bridge,
+    }
+
+    for style_id, bridge_mod in bridges.items():
+        plugin = get_essay_style(style_id)
+        expected_by_id: dict[str, tuple[list[str], str, list[dict[str, Any]]]] = {}
+        for rec in records:
+            card = evidence_record_to_source_card(rec)
+            single_plan = plugin.plan_document([card])
+            entries = {e.source_id: e.text for e in plugin.render_bibliography(single_plan)}
+            p_verdict, p_diags, _p_secs = extract_plan_guardrails(single_plan)
+            missing, _notes = plugin.check_missing_fields(card)
+            verdict, _origin, diags, _extra = evaluate_source_guardrails(
+                card,
+                plan_verdict=p_verdict,
+                plan_diagnostics=p_diags,
+                missing_fields=missing,
+                has_rendered_entry=bool(entries.get(rec.source_id, "").strip()),
+                was_bare_offline=False,
+            )
+            expected_by_id[rec.source_id] = (
+                list(missing),
+                verdict,
+                [
+                    {
+                        "code": d.code,
+                        "severity": d.severity,
+                        "message": d.message,
+                        "location": d.location,
+                        "source_id": d.source_id,
+                        "suggestion": d.suggestion,
+                    }
+                    for d in diags
+                ],
+            )
+
+        cli_calls = 0
+        orig_cli = bridge_mod.run_camp_cite_cli_json
+
+        def _counting_cli(payload: Any, *, _orig: Any = orig_cli) -> Any:
+            nonlocal cli_calls
+            cli_calls += 1
+            return _orig(payload)
+
+        monkeypatch.setattr(bridge_mod, "run_camp_cite_cli_json", _counting_cli)
+        proj = format_sources_with_guardrails(catalog, style_id)
+        monkeypatch.setattr(bridge_mod, "run_camp_cite_cli_json", orig_cli)
+
+        assert cli_calls == 1, f"{style_id}: expected 1 batch Lean CLI call, got {cli_calls}"
+        assert len(proj.citation_meta_by_id) == len(records)
+        for rec in records:
+            meta = proj.citation_meta_by_id[rec.source_id]
+            exp_missing, exp_verdict, exp_diags = expected_by_id[rec.source_id]
+            assert meta["missing_fields"] == exp_missing, (style_id, rec.source_id)
+            assert meta["citation_verdict"] == exp_verdict, (style_id, rec.source_id)
+            assert meta["citation_diagnostics"] == exp_diags, (style_id, rec.source_id)
+
+    fallback_calls: list[str] = []
+
+    class _NonLeanPlugin:
+        def plan_document(self, cards: Any, clusters: Any = ()) -> DocumentCitationPlan:
+            del clusters
+            return DocumentCitationPlan(
+                style_id="harvard_ctr",
+                cards={c.source_id: c for c in cards},
+                bibliography_order=tuple(c.source_id for c in cards),
+                extra={},
+            )
+
+        def render_bibliography(self, plan: DocumentCitationPlan) -> tuple[ReferenceEntry, ...]:
+            return tuple(
+                ReferenceEntry(source_id=sid, text=f"Ref {sid}", runs=())
+                for sid in plan.bibliography_order
+            )
+
+        def check_missing_fields(
+            self,
+            card: Any,
+            *,
+            was_bare_offline: bool = False,
+            ignore_explicit_no_date: bool = False,
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            del was_bare_offline, ignore_explicit_no_date
+            fallback_calls.append(card.source_id)
+            return (("publisher",), ())
+
+    monkeypatch.setattr(
+        "essay_writer.engine.ui_sources_casing.get_essay_style",
+        lambda _style: _NonLeanPlugin(),
+    )
+    fallback_proj = format_sources_with_guardrails(EvidenceCatalog(records=records[:2]), "harvard")
+    assert fallback_calls == ["S1", "S2"]
+    assert fallback_proj.citation_meta_by_id["S1"]["missing_fields"] == ["publisher"]
+
+
+def test_discover_projects_readonly_uses_lightweight_summary_with_exact_phase_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project discovery avoids full IR deserialization while matching exact phase/title parity."""
+    from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
+    from essay_writer.engine.ui_access import discover_projects_readonly, project_title
+    from essay_writer.workspace.paths import work_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+
+    def _seed_store(seq_id: str) -> SequenceStore:
+        folder = work_dir(seq_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        store = SequenceStore(seq_id, db_path=folder / SEQUENCE_DB_NAME)
+        store.initialize()
+        return store
+
+    def _sample_ev() -> EvidenceCatalog:
+        return EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Transit Pricing Evidence",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/s1.pdf",
+                ),
+            )
+        )
+
+    def _sample_cg() -> ClaimGraph:
+        return ClaimGraph(
+            thesis_or_purpose="Cordon tolls curb peak congestion.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Tolls reduce peak traffic.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+                ),
+                ClaimNode(
+                    claim_id="C2",
+                    section_id="sec-2",
+                    claim_text="Bus funding sustains mode shift.",
+                    rhetorical_move="synthesis",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="13"),),
+                ),
+            ),
+        )
+
+    def _make_ms(
+        seq_id: str,
+        contract: AssignmentContract,
+        evidence: EvidenceCatalog,
+        *,
+        section_ids: tuple[str, ...],
+        title: str = "Urban Transit Pricing Essay",
+    ) -> ManuscriptIR:
+        sections = tuple(
+            parse_section_markdown(
+                sid,
+                f"Section {idx}",
+                f"Peak congestion declines under pricing [@S1, p. {12 + idx}].",
+            )
+            for idx, sid in enumerate(section_ids, start=1)
+        )
+        return ManuscriptIR(
+            sequence_id=seq_id,
+            revision=1,
+            contract_sha256=contract.content_sha256(),
+            evidence_sha256=evidence.catalog_sha256,
+            title=title,
+            sections=sections,
+        )
+
+    # 1. Empty DB
+    _seed_store("DISC101-1")
+
+    # 2. Contract only
+    s2 = _seed_store("DISC102-1")
+    s2.save_contract(_make_contract(question="Contract-only question"))
+
+    # 3. Contract + evidence (no claim graph)
+    s3 = _seed_store("DISC103-1")
+    s3.save_contract(_make_contract(question="Evidence-only question"))
+    s3.save_evidence(_sample_ev())
+
+    # 4. Contract + evidence + unapproved claim graph
+    s4 = _seed_store("DISC104-1")
+    s4.save_contract(_make_contract(question="Unapproved plan question"))
+    s4.save_evidence(_sample_ev())
+    s4.save_claim_graph(_sample_cg())
+
+    # 5. Plan approved, no manuscript
+    s5 = _seed_store("DISC105-1")
+    s5.save_contract(_make_contract(question="Plan approved question"))
+    s5.save_evidence(_sample_ev())
+    s5.save_claim_graph(_sample_cg())
+    s5.approve_plan()
+
+    # 6. Partial sections drafted
+    s6 = _seed_store("DISC106-1")
+    c6 = _make_contract(question="Partial draft question")
+    e6 = _sample_ev()
+    s6.save_contract(c6)
+    s6.save_evidence(e6)
+    s6.save_claim_graph(_sample_cg())
+    s6.approve_plan()
+    s6.save_manuscript(_make_ms("DISC106-1", c6, e6, section_ids=("sec-1",), title="Partial Draft"))
+
+    # 7. All sections drafted, unreviewed
+    s7 = _seed_store("DISC107-1")
+    c7 = _make_contract(question="All drafted question")
+    e7 = _sample_ev()
+    s7.save_contract(c7)
+    s7.save_evidence(e7)
+    s7.save_claim_graph(_sample_cg())
+    s7.approve_plan()
+    s7.save_manuscript(
+        _make_ms("DISC107-1", c7, e7, section_ids=("sec-1", "sec-2"), title="Full Draft")
+    )
+
+    # 8. Review passed, not draft approved
+    s8 = _seed_store("DISC108-1")
+    c8 = _make_contract(question="Reviewed question")
+    e8 = _sample_ev()
+    s8.save_contract(c8)
+    s8.save_evidence(e8)
+    s8.save_claim_graph(_sample_cg())
+    s8.approve_plan()
+    ms8 = s8.save_manuscript(
+        _make_ms("DISC108-1", c8, e8, section_ids=("sec-1", "sec-2"), title="Reviewed Draft")
+    )
+    s8.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms8.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            reviewer_seat="reviewer",
+            examiner_summary="Clear argument supported by opened sources.",
+        )
+    )
+
+    # 9. Review passed + draft approved (COMPILE)
+    s9 = _seed_store("DISC109-1")
+    c9 = _make_contract(question="Approved question")
+    e9 = _sample_ev()
+    s9.save_contract(c9)
+    s9.save_evidence(e9)
+    s9.save_claim_graph(_sample_cg())
+    s9.approve_plan()
+    ms9 = s9.save_manuscript(
+        _make_ms("DISC109-1", c9, e9, section_ids=("sec-1", "sec-2"), title="Ready To Compile")
+    )
+    s9.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms9.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            reviewer_seat="reviewer",
+            examiner_summary="Solid evidence synthesis.",
+        )
+    )
+    s9.approve_draft_for_compile(ms9.ir_sha256)
+
+    # 10. Compiled (COMPLETE)
+    s10 = _seed_store("DISC110-1")
+    c10 = _make_contract(question="Compiled question")
+    e10 = _sample_ev()
+    s10.save_contract(c10)
+    s10.save_evidence(e10)
+    s10.save_claim_graph(_sample_cg())
+    s10.approve_plan()
+    ms10 = s10.save_manuscript(
+        _make_ms("DISC110-1", c10, e10, section_ids=("sec-1", "sec-2"), title="Compiled Draft")
+    )
+    s10.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms10.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            reviewer_seat="reviewer",
+            examiner_summary="Passed.",
+        )
+    )
+    s10.approve_draft_for_compile(ms10.ir_sha256)
+    s10.record_compiled(ms10.ir_sha256)
+
+    # 11. Archived compiled version
+    s11 = _seed_store("DISC111-1")
+    c11 = _make_contract(question="Archived compiled question")
+    e11 = _sample_ev()
+    s11.save_contract(c11)
+    s11.save_evidence(e11)
+    s11.save_claim_graph(_sample_cg())
+    s11.approve_plan()
+    ms11 = s11.save_manuscript(
+        _make_ms("DISC111-1", c11, e11, section_ids=("sec-1", "sec-2"), title="Archived Final")
+    )
+    s11.mark_version_archived(ms11.ir_sha256, reason="compiled")
+
+    # 12. Archived superseded version (still derives underlying phase)
+    s12 = _seed_store("DISC112-1")
+    c12 = _make_contract(question="Superseded question")
+    e12 = _sample_ev()
+    s12.save_contract(c12)
+    s12.save_evidence(e12)
+    s12.save_claim_graph(_sample_cg())
+    s12.approve_plan()
+    ms12 = s12.save_manuscript(
+        _make_ms("DISC112-1", c12, e12, section_ids=("sec-1",), title="Superseded Draft")
+    )
+    s12.mark_version_archived(ms12.ir_sha256, reason="superseded", superseded_by="DISC112-2")
+
+    # 13. Legacy passing verdict JSON without explicit `reviewer_seat` (defaults to "reviewer")
+    import sqlite3
+
+    s13 = _seed_store("DISC113-1")
+    c13 = _make_contract(question="Legacy verdict question")
+    e13 = _sample_ev()
+    s13.save_contract(c13)
+    s13.save_evidence(e13)
+    s13.save_claim_graph(_sample_cg())
+    s13.approve_plan()
+    ms13 = s13.save_manuscript(
+        _make_ms(
+            "DISC113-1", c13, e13, section_ids=("sec-1", "sec-2"), title="Legacy Verdict Draft"
+        )
+    )
+    legacy_verdict_json = json.dumps(
+        {
+            "ir_sha256": ms13.ir_sha256,
+            "passed": True,
+            "rubric_rows": [],
+            "craft_findings": [],
+            "revision_tickets": [],
+            "examiner_summary": "Legacy passing verdict without reviewer_seat.",
+        }
+    )
+    conn13 = sqlite3.connect(str(s13.db_path))
+    try:
+        conn13.execute(
+            "INSERT INTO review_verdicts (ir_sha256, passed, payload_json, created_at) "
+            "VALUES (?, 1, ?, '2026-01-01T00:00:00+00:00')",
+            (ms13.ir_sha256, legacy_verdict_json),
+        )
+        conn13.commit()
+    finally:
+        conn13.close()
+    s13.approve_draft_for_compile(ms13.ir_sha256)
+
+    all_ids = [f"DISC{n}-1" for n in range(101, 114)]
+    expected: dict[str, tuple[str, str, bool, str | None]] = {}
+    for sid in all_ids:
+        ro = SequenceStore.open_readonly(sid, db_path=work_dir(sid) / SEQUENCE_DB_NAME)
+        snap = load_sequence_snapshot(ro, include_profile=False)
+        expected[sid] = (
+            derive_phase(snap).value,
+            project_title(snap.manuscript, snap.contract),
+            snap.version_archived,
+            snap.version_archived_reason,
+        )
+
+    def _forbid_full_deserialization(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("discover_projects_readonly must not deserialize full IR payloads")
+
+    monkeypatch.setattr(EvidenceCatalog, "from_dict", classmethod(_forbid_full_deserialization))
+    monkeypatch.setattr(ManuscriptIR, "from_dict", classmethod(_forbid_full_deserialization))
+    monkeypatch.setattr(ReviewVerdict, "from_dict", classmethod(_forbid_full_deserialization))
+
+    discovered = discover_projects_readonly()
+    by_id = {p.option.essay_id: p.option for p in discovered}
+    assert set(by_id) == set(all_ids)
+    for sid in all_ids:
+        opt = by_id[sid]
+        exp_phase, exp_title, exp_arch, exp_reason = expected[sid]
+        assert opt.phase == exp_phase, sid
+        assert opt.title == exp_title, sid
+        assert opt.version_archived is exp_arch, sid
+        assert opt.version_archived_reason == exp_reason, sid
+
+
+def test_ui_pdf_sha_cache_hits_on_unchanged_invalidates_on_edit_and_keeps_gates_uncached(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UI PDF page maps use stat-keyed SHA caching after live O_NOFOLLOW checks while gates never cache."""
+    from essay_writer.engine import evidence_verify
+    from essay_writer.workspace.paths import work_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "CACHE201-1"
+    seq_folder = work_dir(seq_id)
+    pdf_path = seq_folder / "sources" / "paper.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    pdf_bytes = make_standard_pdf(
+        [
+            ["Urban Transit Study", "Green corridors lower peak emissions.", "12"],
+            ["Methods and Results", "Measured over twelve months.", "13"],
+        ]
+    )
+    pdf_path.write_bytes(pdf_bytes)
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Urban Transit Study",
+                authors=("Smith, Alice",),
+                year="2024",
+                locator="sources/paper.pdf",
+                printed_pages=("12", "13"),
+            ),
+        )
+    )
+    verified = evidence_verify.verify_and_open_evidence(seq_id, catalog, base_dir=seq_folder)
+    verified_catalog = verified.catalog
+
+    hash_flags: list[bool] = []
+    orig_read = evidence_verify.read_regular_pdf
+
+    def _spy_read(target: Any, *args: Any, **kwargs: Any) -> Any:
+        hash_flags.append(bool(kwargs.get("compute_sha256", False)))
+        return orig_read(target, *args, **kwargs)
+
+    monkeypatch.setattr(evidence_verify, "read_regular_pdf", _spy_read)
+
+    # 1. First UI read warms the stat-keyed SHA cache.
+    maps_1, totals_1 = evidence_verify.load_verified_pdf_ui_page_maps(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert totals_1 == {"S1": 2}
+    assert maps_1["S1"]["12"] == 1
+    assert any(hash_flags)
+
+    # 2. Second UI read on unchanged PDF probes live fd without re-hashing full bytes.
+    hash_flags.clear()
+    maps_2, totals_2 = evidence_verify.load_verified_pdf_ui_page_maps(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert maps_2 == maps_1
+    assert totals_2 == totals_1
+    assert hash_flags == [False], f"Expected probe-only cache hit, got compute_sha256={hash_flags}"
+
+    # 3. Editing the PDF changes stat -> immediately misses cache, re-hashes, and rejects mismatch.
+    hash_flags.clear()
+    pdf_path.write_bytes(pdf_bytes + b"\n% edited\n")
+    maps_3, totals_3 = evidence_verify.load_verified_pdf_ui_page_maps(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert maps_3 == {}
+    assert totals_3 == {}
+    assert True in hash_flags
+
+    # 4. Replacing PDF with a symlink is ALWAYS rejected by live O_NOFOLLOW/is_link checks.
+    outside_pdf = tmp_path / "outside.pdf"
+    outside_pdf.write_bytes(pdf_bytes)
+    pdf_path.write_bytes(pdf_bytes)
+    maps_warm, _ = evidence_verify.load_verified_pdf_ui_page_maps(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert maps_warm["S1"]["12"] == 1
+    pdf_path.unlink()
+    pdf_path.symlink_to(outside_pdf)
+    maps_sym, totals_sym = evidence_verify.load_verified_pdf_ui_page_maps(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert maps_sym == {}
+    assert totals_sym == {}
+
+    # 5. Gate/compile source verification NEVER uses the UI SHA cache.
+    pdf_path.unlink()
+    pdf_path.write_bytes(pdf_bytes)
+    hash_flags.clear()
+    loaded_a = evidence_verify.load_verified_source_texts(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    loaded_b = evidence_verify.load_verified_source_texts(
+        seq_id, verified_catalog, base_dir=seq_folder
+    )
+    assert not loaded_a.disk_blockers
+    assert not loaded_b.disk_blockers
+    assert hash_flags == [True, True]
+
+
+def test_ui_deliverable_cache_hits_on_unchanged_and_rehashes_on_change_or_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UI deliverable check caches stat-verified hashes after live magic checks and rejects edits/symlinks."""
+    import hashlib
+
+    from essay_writer.engine import ui_sources
+    from essay_writer.workspace.paths import work_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_dir = work_dir("CACHE202-1")
+    out_dir = seq_dir / "output"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    docx_path = out_dir / "CACHE202-final.docx"
+    payload = b"PK\x03\x04" + (b"x" * 131072)
+    docx_path.write_bytes(payload)
+    expected_sha = hashlib.sha256(payload).hexdigest()
+
+    raw_deliverables = {"docx_path": str(docx_path)}
+    expected_hashes = {docx_path.name: expected_sha}
+
+    bytes_read_per_call: list[int] = []
+    orig_os_read = os.read
+    call_bytes = 0
+
+    def _counting_read(fd: int, n: int) -> bytes:
+        nonlocal call_bytes
+        chunk = orig_os_read(fd, n)
+        call_bytes += len(chunk)
+        return chunk
+
+    monkeypatch.setattr(os, "read", _counting_read)
+
+    # 1. First call streams full deliverable to verify SHA-256.
+    call_bytes = 0
+    res_1 = ui_sources._resolve_verified_deliverables(
+        seq_dir, raw_deliverables, expected_hashes=expected_hashes
+    )
+    bytes_read_per_call.append(call_bytes)
+    assert res_1[0]["file_uri"] == docx_path.resolve().as_uri()
+    assert bytes_read_per_call[0] == len(payload)
+
+    # 2. Second call on unchanged file checks live fd + 4-byte ZIP magic, then hits stat cache.
+    call_bytes = 0
+    res_2 = ui_sources._resolve_verified_deliverables(
+        seq_dir, raw_deliverables, expected_hashes=expected_hashes
+    )
+    bytes_read_per_call.append(call_bytes)
+    assert res_2[0]["file_uri"] == docx_path.resolve().as_uri()
+    assert bytes_read_per_call[1] <= 4, (
+        f"Expected stat-cached hit reading only magic header, read {bytes_read_per_call[1]} bytes"
+    )
+
+    # 3. Editing the deliverable invalidates cache immediately and fails closed.
+    docx_path.write_bytes(payload + b"tampered")
+    res_3 = ui_sources._resolve_verified_deliverables(
+        seq_dir, raw_deliverables, expected_hashes=expected_hashes
+    )
+    assert res_3[0]["file_uri"] is None
+
+    # 4. Restoring then replacing with a symlink fails closed immediately even with warm cache.
+    outside_docx = tmp_path / "outside.docx"
+    outside_docx.write_bytes(payload)
+    docx_path.write_bytes(payload)
+    res_warm = ui_sources._resolve_verified_deliverables(
+        seq_dir, raw_deliverables, expected_hashes=expected_hashes
+    )
+    assert res_warm[0]["file_uri"] == docx_path.resolve().as_uri()
+    docx_path.unlink()
+    docx_path.symlink_to(outside_docx)
+    res_sym = ui_sources._resolve_verified_deliverables(
+        seq_dir, raw_deliverables, expected_hashes=expected_hashes
+    )
+    assert res_sym[0]["file_uri"] is None
+
+
+def test_ui_file_cache_lru_eviction_and_mtime_inode_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bounded LRU evicts least-recently-used entries at max=256 and invalidates on mtime/inode changes."""
+    from dataclasses import dataclass
+
+    from essay_writer.engine import ui_file_cache
+
+    @dataclass(frozen=True)
+    class _FakeRead:
+        stat_result: os.stat_result
+        sha256: str | None
+
+    monkeypatch.setattr(ui_file_cache, "_UI_PDF_SHA_CACHE", type(ui_file_cache._UI_PDF_SHA_CACHE)())
+
+    # 1. LRU bound (max=256): insert 257 distinct entries after touching entry 0 -> entry 1 is evicted, entry 0 stays hot.
+    hash_calls: list[str] = []
+    base_file = tmp_path / "base.pdf"
+    base_file.write_bytes(b"%PDF-1.4\nbase")
+    base_stat = base_file.stat()
+
+    def _fake_read_lru(target: Path, *, compute_sha256: bool = False, **_kw: Any) -> _FakeRead:
+        if compute_sha256:
+            hash_calls.append(target.name)
+            return _FakeRead(stat_result=base_stat, sha256=f"sha-{target.name}")
+        return _FakeRead(stat_result=base_stat, sha256=None)
+
+    for idx in range(ui_file_cache._UI_CACHE_MAX):
+        res = ui_file_cache.read_ui_cached_pdf_sha256(
+            tmp_path / f"p{idx}.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+        )
+        assert res is not None and res[1] == f"sha-p{idx}.pdf"
+    assert len(ui_file_cache._UI_PDF_SHA_CACHE) == ui_file_cache._UI_CACHE_MAX
+
+    # Touch p0 so p1 becomes the LRU entry, then insert p256 to trigger eviction.
+    hash_calls.clear()
+    hit0 = ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p0.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hit0 is not None and hit0[1] == "sha-p0.pdf"
+    assert hash_calls == []
+
+    res_new = ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p256.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert res_new is not None and res_new[1] == "sha-p256.pdf"
+    assert len(ui_file_cache._UI_PDF_SHA_CACHE) == ui_file_cache._UI_CACHE_MAX
+    assert hash_calls == ["p256.pdf"]
+
+    # p0 is still cached (no re-hash); p1 was evicted (must re-hash).
+    hash_calls.clear()
+    ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p0.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hash_calls == []
+    ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p1.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hash_calls == ["p1.pdf"]
+
+    # 2. mtime_ns and inode invalidation on real files with identical byte length.
+    import hashlib
+
+    real_pdf = tmp_path / "mutated.pdf"
+    body_a = b"%PDF-1.4\nAAAA"
+    body_b = b"%PDF-1.4\nBBBB"
+    assert len(body_a) == len(body_b)
+    real_pdf.write_bytes(body_a)
+
+    real_hash_calls = 0
+
+    def _real_read(target: Path, *, compute_sha256: bool = False, **_kw: Any) -> _FakeRead:
+        nonlocal real_hash_calls
+        st = target.stat()
+        if compute_sha256:
+            real_hash_calls += 1
+            return _FakeRead(stat_result=st, sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+        return _FakeRead(stat_result=st, sha256=None)
+
+    first = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert first is not None and first[1] == hashlib.sha256(body_a).hexdigest()
+    assert real_hash_calls == 1
+
+    # Bump mtime_ns alone -> must miss cache and re-hash.
+    st_before = real_pdf.stat()
+    os.utime(real_pdf, ns=(st_before.st_atime_ns, st_before.st_mtime_ns + 5_000_000))
+    second = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert second is not None and real_hash_calls == 2
+
+    # Atomic replace with same size and forced identical mtime_ns -> new inode must miss cache and re-hash.
+    st_mid = real_pdf.stat()
+    replacement = tmp_path / "replacement.pdf"
+    replacement.write_bytes(body_b)
+    os.utime(replacement, ns=(st_mid.st_atime_ns, st_mid.st_mtime_ns))
+    os.replace(replacement, real_pdf)
+    st_after = real_pdf.stat()
+    assert st_after.st_ino != st_mid.st_ino
+    assert st_after.st_size == st_mid.st_size
+    assert st_after.st_mtime_ns == st_mid.st_mtime_ns
+    third = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert third is not None and third[1] == hashlib.sha256(body_b).hexdigest()
+    assert real_hash_calls == 3

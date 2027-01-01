@@ -40,42 +40,6 @@ from essay_writer.workspace.vnext_projects import parse_sequence_id
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
 
-def version_archived_status_label(
-    *,
-    version_archived: bool,
-    version_archived_reason: str | None,
-    module_archived: bool = False,
-) -> str:
-    """Return the canonical status label for an essay version or archived module."""
-    if module_archived:
-        return "Completed (archived)"
-    if version_archived:
-        return (
-            "Saved version" if version_archived_reason == "superseded" else "Completed (archived)"
-        )
-    return "Current"
-
-
-def version_archived_readonly_message(
-    essay_id: str | None,
-    version_archived_reason: str | None,
-) -> str:
-    """Return an honest plain-English read-only message for compiled vs superseded versions."""
-    if version_archived_reason == "superseded":
-        if essay_id:
-            return (
-                f"Version {essay_id} is a read-only saved version because a newer version was "
-                "started. Switch to the current version or start a new version to make changes."
-            )
-        return "This saved essay version is read-only because a newer version was started."
-    if essay_id:
-        return (
-            f"Version {essay_id} is finished and archived so your approved Word file stays "
-            "protected. Start a new version to make changes."
-        )
-    return "This completed essay version is archived and read-only."
-
-
 def is_valid_passing_verdict(
     verdict: ReviewVerdict | None,
     *,
@@ -340,36 +304,64 @@ def load_sequence_snapshot(
     )
 
 
+def derive_phase_from_flags(
+    *,
+    is_compiled_archived: bool,
+    has_contract: bool,
+    contract_reopen_required: bool,
+    has_evidence: bool,
+    has_claim_graph: bool,
+    plan_approved: bool,
+    drafting_reopen_required: bool,
+    has_manuscript: bool,
+    all_sections_drafted: bool,
+    review_passed: bool,
+    draft_approved_for_compile: bool,
+    compiled: bool,
+    gate_passed: bool | None = None,
+    require_gates: bool = False,
+) -> Phase:
+    """Derive the deterministic 5-phase state from pre-evaluated boolean workflow flags."""
+    if is_compiled_archived:
+        return Phase.COMPLETE
+    if not has_contract or contract_reopen_required:
+        return Phase.INGEST_CONTRACT
+    if not has_evidence or not has_claim_graph or not plan_approved:
+        return Phase.EVIDENCE_GRAPH
+    if drafting_reopen_required or not has_manuscript or not all_sections_drafted:
+        return Phase.MICRO_SHEET_AND_DRAFTING
+    if require_gates and gate_passed is None:
+        return Phase.VERIFY_AND_REVISE
+    if gate_passed is False:
+        return Phase.VERIFY_AND_REVISE
+    if not review_passed or not draft_approved_for_compile:
+        return Phase.VERIFY_AND_REVISE
+    return Phase.COMPLETE if compiled else Phase.COMPILE
+
+
 def derive_phase(
     snapshot: SequenceSnapshot,
     *,
     gate_report: GateReport | None = None,
     require_gates: bool = False,
 ) -> Phase:
-    """Derive the deterministic 5-phase state from a snapshot and optional gate report.
-
-    When ``gate_report`` is ``None`` and ``require_gates`` is ``False`` (fast DB-only mode
-    for Companion UI polling), skips PDF verification and unified gate execution while still
-    enforcing every DB-verifiable invariant (prose presence, reviewer-sealed passing verdict,
-    student approval, and compile/archive flags).
-    """
-    if snapshot.is_compiled_archived:
-        return Phase.COMPLETE
-    if snapshot.contract is None or snapshot.contract_reopen_required:
-        return Phase.INGEST_CONTRACT
-    if snapshot.evidence is None or snapshot.claim_graph is None or not snapshot.plan_approved:
-        return Phase.EVIDENCE_GRAPH
-    if snapshot.drafting_reopen_required or snapshot.manuscript is None:
-        return Phase.MICRO_SHEET_AND_DRAFTING
-    if not snapshot.all_sections_drafted:
-        return Phase.MICRO_SHEET_AND_DRAFTING
-    if require_gates and gate_report is None:
-        return Phase.VERIFY_AND_REVISE
-    if gate_report is not None and not gate_report.passed:
-        return Phase.VERIFY_AND_REVISE
-    if not snapshot.review_passed or not snapshot.draft_approved_for_compile:
-        return Phase.VERIFY_AND_REVISE
-    return Phase.COMPLETE if snapshot.compiled else Phase.COMPILE
+    """Derive the deterministic 5-phase state from a snapshot and optional gate report."""
+    return derive_phase_from_flags(
+        is_compiled_archived=snapshot.is_compiled_archived,
+        has_contract=snapshot.contract is not None,
+        contract_reopen_required=snapshot.contract_reopen_required,
+        has_evidence=snapshot.evidence is not None,
+        has_claim_graph=snapshot.claim_graph is not None,
+        plan_approved=snapshot.plan_approved,
+        drafting_reopen_required=snapshot.drafting_reopen_required,
+        has_manuscript=snapshot.manuscript is not None,
+        all_sections_drafted=snapshot.all_sections_drafted,
+        review_passed=snapshot.review_passed,
+        draft_approved_for_compile=snapshot.draft_approved_for_compile,
+        compiled=snapshot.compiled,
+        gate_passed=gate_report.passed if gate_report is not None else None,
+        require_gates=require_gates,
+    )
 
 
 def derive_draft_status(

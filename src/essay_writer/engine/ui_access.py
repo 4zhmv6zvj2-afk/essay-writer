@@ -25,7 +25,10 @@ from essay_writer.domain.text_norm import (
 from essay_writer.engine.sequence_eval import (
     SequenceSnapshot,
     derive_phase,
+    derive_phase_from_flags,
     load_sequence_snapshot,
+)
+from essay_writer.store.sequence_codecs import (
     version_archived_readonly_message,
     version_archived_status_label,
 )
@@ -206,19 +209,6 @@ def read_readonly_sequence[T](
     return run_readonly_safe(_run)
 
 
-def _read_discovered_meta(
-    ro_store: SequenceStore,
-) -> tuple[bool, str | None, str, AssignmentContract | None, ManuscriptIR | None]:
-    snap = load_sequence_snapshot(ro_store, include_profile=False)
-    return (
-        snap.version_archived,
-        snap.version_archived_reason,
-        derive_phase(snap).value,
-        snap.contract,
-        snap.manuscript,
-    )
-
-
 def discover_projects_readonly() -> list[DiscoveredProject]:
     """Discover up to ``MAX_UI_PROJECTS`` readable vNext ``sequence.db`` essays without writes."""
     essay_root = workspace_root() / SETUP_DIRNAME
@@ -301,18 +291,34 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
         if len(found) >= MAX_UI_PROJECTS:
             break
         try:
-            version_archived, version_archived_reason, phase, contract, ms = read_readonly_sequence(
+            summary = read_readonly_sequence(
                 cand.seq_id,
                 cand.db_file,
-                _read_discovered_meta,
+                SequenceStore.load_project_option_summary,
             )
         except (OSError, ValueError):
             continue
+        version_archived = summary.version_archived
+        version_archived_reason = summary.version_archived_reason
         effectively_archived = bool(cand.mod_archived or version_archived)
+        phase = derive_phase_from_flags(
+            is_compiled_archived=summary.is_compiled_archived,
+            has_contract=summary.has_contract,
+            contract_reopen_required=summary.contract_reopen_required,
+            has_evidence=summary.has_evidence,
+            has_claim_graph=summary.has_claim_graph,
+            plan_approved=summary.plan_approved,
+            drafting_reopen_required=summary.drafting_reopen_required,
+            has_manuscript=summary.has_manuscript,
+            all_sections_drafted=summary.all_sections_drafted,
+            review_passed=summary.review_passed,
+            draft_approved_for_compile=summary.draft_approved_for_compile,
+            compiled=summary.compiled,
+        ).value
         option = EssayProjectOption(
             essay_id=cand.seq_id,
             module=cand.module,
-            title=project_title(ms, contract),
+            title=summary.title,
             phase=phase,
             version_archived=bool(version_archived),
             status_label=version_archived_status_label(

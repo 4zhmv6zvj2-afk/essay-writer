@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.engine.fsm import compute_phase
-from essay_writer.engine.sequence_eval import version_archived_status_label
+from essay_writer.store.sequence_codecs import version_archived_status_label
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.paths import (
     ESSAY_ID,

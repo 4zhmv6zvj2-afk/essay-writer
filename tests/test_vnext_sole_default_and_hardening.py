@@ -773,3 +773,89 @@ def test_vnext_upload_unassigned_refuses_symlinked_loose_dir_without_copy_or_unl
     assert secret_file.is_file()
     assert secret_file.read_bytes() == secret_payload
     assert not (uploads_dir("URB9100") / "secret-note.txt").exists()
+
+
+def test_cold_start_version_and_reviewer_server_skip_heavy_imports() -> None:
+    """`essay-writer --version` and `build_vnext_review_server()` stay fast without loading PDF/DOCX stacks."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    repo_src = str(Path(__file__).resolve().parents[1] / "src")
+    api_key_vars = {
+        "CONSENSUS_API_KEY",
+        "OPENALEX_API_KEY",
+        "XAI_API_KEY",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TYPESAFE_API_KEY",
+        "GOOGLE_CLOUD_PROJECT",
+        "CLOUDSDK_CONFIG",
+        "ESSAY_WRITER_DECISION_RERANK",
+        "ESSAY_WRITER_DECISION_AUDIT",
+        "ESSAY_WRITER_DECISION_PROVIDER",
+        "ESSAY_WRITER_DECISION_MODEL",
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k not in api_key_vars}
+    clean_env["PYTHONPATH"] = repo_src
+
+    version_probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import json, sys\n"
+                "from essay_writer.server import main\n"
+                "main(['--version'])\n"
+                "loaded = sorted(m for m in ('pypdfium2', 'docx', 'lxml', 'mcp') if m in sys.modules)\n"
+                "sys.stderr.write(json.dumps({'mods': len(sys.modules), 'heavy': loaded}))\n"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        env=clean_env,
+        check=False,
+    )
+    assert version_probe.returncode == 0, version_probe.stderr
+    assert version_probe.stdout.strip()
+    version_stats = json.loads(version_probe.stderr)
+    assert version_stats["heavy"] == [], f"--version loaded heavy modules: {version_stats}"
+    assert version_stats["mods"] < 250, f"--version imported too many modules: {version_stats}"
+
+    reviewer_probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import json, sys\n"
+                "from essay_writer.server import build_vnext_review_server\n"
+                "srv = build_vnext_review_server()\n"
+                "assert srv.name == 'essay-reviewer'\n"
+                "forbidden = (\n"
+                "    'pypdfium2',\n"
+                "    'docx',\n"
+                "    'lxml',\n"
+                "    'essay_writer.mcp.tool_compile',\n"
+                "    'essay_writer.mcp.tool_draft',\n"
+                "    'essay_writer.mcp.tool_research',\n"
+                "    'essay_writer.mcp.tool_intake',\n"
+                "    'essay_writer.mcp.tool_project',\n"
+                "    'essay_writer.mcp.tool_system',\n"
+                "    'essay_writer.mcp.tool_camp_cite',\n"
+                ")\n"
+                "loaded = sorted(m for m in forbidden if m in sys.modules)\n"
+                "sys.stdout.write(json.dumps({'mods': len(sys.modules), 'heavy': loaded}))\n"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        env=clean_env,
+        check=False,
+    )
+    assert reviewer_probe.returncode == 0, reviewer_probe.stderr
+    reviewer_stats = json.loads(reviewer_probe.stdout)
+    assert reviewer_stats["heavy"] == [], (
+        f"build_vnext_review_server loaded heavy/writer modules: {reviewer_stats}"
+    )

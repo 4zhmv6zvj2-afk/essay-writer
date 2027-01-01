@@ -12,8 +12,8 @@ and backwards-compatible re-export facade over the per-tool modules in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from typing import Any, Final, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import anyio
 import mcp.server.stdio as mcp_stdio
@@ -23,20 +23,9 @@ from mcp.server.lowlevel.server import HandlerResult, ServerRequestContext
 from mcp.server.runner import CallNext
 from mcp.shared.exceptions import MCPError
 
-import essay_writer.mcp.confirm_mw as confirm_mw
 from essay_writer import __version__
 from essay_writer.domain.ir import PendingAction
 from essay_writer.domain.progress import ProgressReporter
-from essay_writer.engine.compiler import compile_deliverables
-from essay_writer.engine.fsm import resume_status
-from essay_writer.engine.research_ops import ResearchProviders
-from essay_writer.install.setup import essay_setup
-from essay_writer.install.update import apply_update, check_update
-from essay_writer.mcp.action_keys import (
-    INTERNAL_DEFERRED_KEYS,
-    reject_unknown_tool_args,
-    reject_wire_or_schema_args,
-)
 from essay_writer.mcp.capabilities import (
     extract_protocol_version as _extract_protocol_version,
 )
@@ -44,14 +33,6 @@ from essay_writer.mcp.capabilities import (
     extract_request_capabilities as _extract_request_capabilities,
 )
 from essay_writer.mcp.capabilities import supports_elicitation
-from essay_writer.mcp.common import (
-    error_result,
-    exception_result,
-    make_result,
-    optional_str,
-    sanitize_student_text,
-    store_for,
-)
 from essay_writer.mcp.elicitation import (
     MIN_PROTOCOL_VERSION,
     MRTR_CONFIRM_INPUT_KEY,
@@ -79,35 +60,12 @@ from essay_writer.mcp.schemas import (
     vnext_instructions,
     vnext_reviewer_instructions,
 )
-from essay_writer.mcp.tool_camp_cite import handle_camp_cite
-from essay_writer.mcp.tool_compile import handle_compile
-from essay_writer.mcp.tool_draft import handle_draft
-from essay_writer.mcp.tool_intake import handle_intake
-from essay_writer.mcp.tool_project import handle_project
-from essay_writer.mcp.tool_research import handle_research
-from essay_writer.mcp.tool_review import handle_review
-from essay_writer.mcp.tool_system import handle_system
-from essay_writer.mcp.tool_ui_delete_archived import handle_ui_delete_archived
-from essay_writer.mcp.tool_ui_draft import (
-    handle_ui_draft_edit_sentence,
-    handle_ui_draft_save_section,
-    handle_ui_draft_state,
-)
-from essay_writer.mcp.tool_ui_sources import dispatch_ui_sources_tool
-from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
-from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
-from essay_writer.mcp.tx_fallback import safe_mark_chat_fallback, safe_record_dispatch_chat_fallback
-from essay_writer.research.downloads import essay_download_leftovers
-from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import check_two_registry_existence
-from essay_writer.research.search import essay_dig
-from essay_writer.research.snowball import openalex_snowball
+from essay_writer.mcp.server_lazy import resolve_server_vnext_symbol
 from essay_writer.workspace.paths import sequence_number
-from essay_writer.workspace.sequence_handoff import essay_handoff
-from essay_writer.workspace.vnext_projects import normalize_version_target
-from essay_writer.workspace.vnext_projects import vnext_project_delete as essay_project_delete
-from essay_writer.workspace.vnext_projects import vnext_upload_unassigned as upload_unassigned_file
-from essay_writer.workspace.voice_profile import essay_voice_profile
+
+if TYPE_CHECKING:
+    from essay_writer.mcp.common import sanitize_student_text as sanitize_student_text
+    from essay_writer.mcp.transactions import StagedTxKind
 
 __all__ = [
     "ALL_WRITER_TOOL_NAMES",
@@ -131,13 +89,21 @@ __all__ = [
 ]
 
 
-_SIMPLE_UI_WRITER_HANDLERS: Final[
-    dict[str, Callable[[Mapping[str, Any]], types.CallToolResult]]
-] = {
-    "essay_ui_draft_state": handle_ui_draft_state,
-    "essay_ui_draft_edit_sentence": handle_ui_draft_edit_sentence,
-    "essay_ui_draft_save_section": handle_ui_draft_save_section,
-    "essay_ui_delete_archived": handle_ui_delete_archived,
+def __getattr__(name: str) -> Any:
+    return resolve_server_vnext_symbol(name)
+
+
+def _sym(name: str) -> Any:
+    if name in globals():
+        return globals()[name]
+    return resolve_server_vnext_symbol(name)
+
+
+_SIMPLE_UI_WRITER_HANDLER_NAMES: Final[dict[str, str]] = {
+    "essay_ui_draft_state": "handle_ui_draft_state",
+    "essay_ui_draft_edit_sentence": "handle_ui_draft_edit_sentence",
+    "essay_ui_draft_save_section": "handle_ui_draft_save_section",
+    "essay_ui_delete_archived": "handle_ui_delete_archived",
 }
 
 
@@ -151,10 +117,10 @@ def _dispatch_writer_tool_inner(
     """Stateless dispatcher for the 7 writer tools (never exposes ``essay_review``)."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     action = str(args.get("action") or "")
-    essay_id = optional_str(args, "essay_id")
+    essay_id = _sym("optional_str")(args, "essay_id")
 
     if name == "essay_review":
-        return error_result(
+        return _sym("error_result")(
             name,
             action or "unknown",
             "reviewer-seat-required",
@@ -166,69 +132,71 @@ def _dispatch_writer_tool_inner(
         )
 
     if (
-        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
+        refused := _sym("reject_unknown_tool_args")(
+            name, arguments, ignore_keys=_sym("INTERNAL_DEFERRED_KEYS")
+        )
     ) is not None:
         return refused
 
     try:
         if name == "essay_project":
-            return handle_project(
+            return _sym("handle_project")(
                 args,
                 client_capabilities=client_capabilities,
-                resume_status_fn=resume_status,
-                essay_project_delete_fn=essay_project_delete,
-                essay_handoff_fn=essay_handoff,
+                resume_status_fn=_sym("resume_status"),
+                essay_project_delete_fn=_sym("essay_project_delete"),
+                essay_handoff_fn=_sym("essay_handoff"),
             )
         if name == "essay_intake":
-            return handle_intake(
+            return _sym("handle_intake")(
                 args,
                 client_capabilities=client_capabilities,
-                essay_voice_profile_fn=essay_voice_profile,
-                upload_unassigned_fn=upload_unassigned_file,
+                essay_voice_profile_fn=_sym("essay_voice_profile"),
+                upload_unassigned_fn=_sym("upload_unassigned_file"),
             )
         if name == "essay_research":
-            return handle_research(
+            return _sym("handle_research")(
                 args,
                 client_capabilities=client_capabilities,
-                providers=ResearchProviders(
-                    essay_dig=essay_dig,
-                    essay_download_leftovers=essay_download_leftovers,
-                    essay_research_summary=essay_research_summary,
-                    essay_research_full=essay_research_full,
-                    openalex_snowball=openalex_snowball,
-                    check_two_registry_existence=check_two_registry_existence,
+                providers=_sym("ResearchProviders")(
+                    essay_dig=_sym("essay_dig"),
+                    essay_download_leftovers=_sym("essay_download_leftovers"),
+                    essay_research_summary=_sym("essay_research_summary"),
+                    essay_research_full=_sym("essay_research_full"),
+                    openalex_snowball=_sym("openalex_snowball"),
+                    check_two_registry_existence=_sym("check_two_registry_existence"),
                 ),
             )
         if name == "essay_draft":
-            return handle_draft(
+            return _sym("handle_draft")(
                 args,
                 client_capabilities=client_capabilities,
-                essay_project_delete_fn=essay_project_delete,
+                essay_project_delete_fn=_sym("essay_project_delete"),
             )
         if name == "essay_compile":
-            return handle_compile(
+            return _sym("handle_compile")(
                 args,
                 client_capabilities=client_capabilities,
-                compile_deliverables_fn=compile_deliverables,
+                compile_deliverables_fn=_sym("compile_deliverables"),
             )
         if name == "essay_system":
-            return handle_system(
+            return _sym("handle_system")(
                 args,
                 client_capabilities=client_capabilities,
                 protocol_version=protocol_version,
-                essay_setup_fn=essay_setup,
-                check_update_fn=check_update,
-                apply_update_fn=apply_update,
+                essay_setup_fn=_sym("essay_setup"),
+                check_update_fn=_sym("check_update"),
+                apply_update_fn=_sym("apply_update"),
             )
         if name == "camp_cite":
-            return handle_camp_cite(args)
-        if (ui_sources_res := dispatch_ui_sources_tool(name, args)) is not None:
+            return _sym("handle_camp_cite")(args)
+        if (ui_sources_res := _sym("dispatch_ui_sources_tool")(name, args)) is not None:
             return ui_sources_res
         if name == "essay_ui_writing_sheet":
-            return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
-        if (ui_handler := _SIMPLE_UI_WRITER_HANDLERS.get(name)) is not None:
-            return ui_handler(args)
-        return error_result(
+            return _sym("handle_ui_writing_sheet")(args, client_capabilities=client_capabilities)
+        if (ui_sym := _SIMPLE_UI_WRITER_HANDLER_NAMES.get(name)) is not None:
+            return _sym(ui_sym)(args)
+        return _sym("error_result")(
             name,
             action or "unknown",
             "unknown-tool",
@@ -236,22 +204,24 @@ def _dispatch_writer_tool_inner(
             essay_id=essay_id,
         )
     except Exception as exc:
-        return exception_result(name, action or "unknown", exc, essay_id=essay_id)
+        return _sym("exception_result")(name, action or "unknown", exc, essay_id=essay_id)
 
 
-_MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
-    ("essay_draft", "commit_section"): frozenset({"commit_section"}),
-    ("essay_draft", "writing_sheet_import"): frozenset({"writing_sheet_import"}),
-    ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
-    ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
-    ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
-    ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
-    ("essay_system", "backups"): frozenset({"restore_backup"}),
-    ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
-    ("essay_project", "create"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
-    ("essay_project", "clone"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
-    ("essay_intake", "upload_file"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
-}
+def _mrtr_allowed_staged_actions() -> dict[tuple[str, str], frozenset[str]]:
+    roll_forward_actions: frozenset[str] = _sym("confirm_mw").ROLL_FORWARD_STAGED_ACTIONS
+    return {
+        ("essay_draft", "commit_section"): frozenset({"commit_section"}),
+        ("essay_draft", "writing_sheet_import"): frozenset({"writing_sheet_import"}),
+        ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
+        ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
+        ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
+        ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
+        ("essay_system", "backups"): frozenset({"restore_backup"}),
+        ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
+        ("essay_project", "create"): roll_forward_actions,
+        ("essay_project", "clone"): roll_forward_actions,
+        ("essay_intake", "upload_file"): roll_forward_actions,
+    }
 
 
 def dispatch_writer_tool(
@@ -266,11 +236,11 @@ def dispatch_writer_tool(
         name, arguments, client_capabilities=client_capabilities, protocol_version=protocol_version
     )
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
-    return safe_record_dispatch_chat_fallback(
+    return _sym("safe_record_dispatch_chat_fallback")(
         result,
         tool=name,
         action=str(args.get("action") or "unknown"),
-        essay_id=optional_str(args, "essay_id"),
+        essay_id=_sym("optional_str")(args, "essay_id"),
     )
 
 
@@ -309,28 +279,36 @@ def _load_staged_pending(
         str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
     )
 
-    if staged_action in confirm_mw.MODULE_DELETE_STAGED_ACTIONS:
+    if staged_action in _sym("confirm_mw").MODULE_DELETE_STAGED_ACTIONS:
         try:
-            md_pending = confirm_mw.load_module_delete_action(tx_id)
+            md_pending = _sym("confirm_mw").load_module_delete_action(tx_id)
         except Exception as exc:
-            return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
+            return (
+                None,
+                None,
+                _sym("exception_result")(tool_name, action_name, exc, essay_id=essay_id),
+            )
         if md_pending is not None and str(md_pending.payload.get("module") or "") == essay_id:
             return md_pending, "module_delete", None
         return None, None, None
 
-    if staged_action in confirm_mw.ROLL_FORWARD_STAGED_ACTIONS:
+    if staged_action in _sym("confirm_mw").ROLL_FORWARD_STAGED_ACTIONS:
         try:
-            rf_pending = confirm_mw.load_roll_forward_action(tx_id)
+            rf_pending = _sym("confirm_mw").load_roll_forward_action(tx_id)
         except Exception as exc:
-            return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
+            return (
+                None,
+                None,
+                _sym("exception_result")(tool_name, action_name, exc, essay_id=essay_id),
+            )
         if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
             return rf_pending, "roll_forward", None
 
     try:
-        store = store_for(essay_id, args)
+        store = _sym("store_for")(essay_id, args)
         pending = store.load_pending_tx(tx_id)
     except Exception as exc:
-        return None, None, exception_result(tool_name, action_name, exc, essay_id=essay_id)
+        return None, None, _sym("exception_result")(tool_name, action_name, exc, essay_id=essay_id)
     return pending, "pending_tx", None
 
 
@@ -344,10 +322,10 @@ def _resolve_mrtr_resumption(
     """Resume a ``2026-07-28`` MRTR ``InputRequiredResult`` without re-staging."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     action_name = str(args.get("action") or "")
-    essay_id = optional_str(args, "essay_id")
+    essay_id = _sym("optional_str")(args, "essay_id")
 
     def _tx_missing(summary: str, target_id: str | None = None) -> types.CallToolResult:
-        return error_result(
+        return _sym("error_result")(
             tool_name,
             action_name or "unknown",
             "tx-missing",
@@ -355,7 +333,7 @@ def _resolve_mrtr_resumption(
             essay_id=target_id,
         )
 
-    allowed_actions = _MRTR_ALLOWED_STAGED_ACTIONS.get((tool_name, action_name))
+    allowed_actions = _mrtr_allowed_staged_actions().get((tool_name, action_name))
     if allowed_actions is None:
         return _tx_missing(
             "That confirmation cannot be resumed for this action. Start a fresh preview to continue.",
@@ -363,7 +341,7 @@ def _resolve_mrtr_resumption(
         )
 
     cleaned_tx_id = request_state.strip() if isinstance(request_state, str) else ""
-    if not cleaned_tx_id or not confirm_mw.is_valid_tx_id(cleaned_tx_id):
+    if not cleaned_tx_id or not _sym("confirm_mw").is_valid_tx_id(cleaned_tx_id):
         return _tx_missing(
             "That preview is no longer waiting. Generate a fresh preview to continue.",
             essay_id,
@@ -374,12 +352,12 @@ def _resolve_mrtr_resumption(
     db_exists = False
     try:
         delete_module = (
-            optional_str(args, "module")
+            _sym("optional_str")(args, "module")
             if (tool_name, action_name) == ("essay_project", "delete")
             else None
         )
         delete_version = (
-            optional_str(args, "version")
+            _sym("optional_str")(args, "version")
             if (tool_name, action_name) == ("essay_project", "delete")
             else None
         )
@@ -389,11 +367,11 @@ def _resolve_mrtr_resumption(
             and (essay_id is None or sequence_number(essay_id) is None)
         )
         if essay_id is None and delete_module and delete_version:
-            essay_id = normalize_version_target(delete_module, delete_version)
+            essay_id = _sym("normalize_version_target")(delete_module, delete_version)
 
         if is_whole_module_delete:
             tx_kind = "module_delete"
-            md_pending = confirm_mw.load_module_delete_action(cleaned_tx_id)
+            md_pending = _sym("confirm_mw").load_module_delete_action(cleaned_tx_id)
             if md_pending is not None:
                 if md_pending.action not in allowed_actions:
                     return _tx_missing(
@@ -415,9 +393,9 @@ def _resolve_mrtr_resumption(
                 essay_id = md_module
             elif essay_id is None and delete_module:
                 essay_id = delete_module
-        elif allowed_actions == confirm_mw.ROLL_FORWARD_STAGED_ACTIONS:
+        elif allowed_actions == _sym("confirm_mw").ROLL_FORWARD_STAGED_ACTIONS:
             tx_kind = "roll_forward"
-            rf_pending = confirm_mw.load_roll_forward_action(cleaned_tx_id)
+            rf_pending = _sym("confirm_mw").load_roll_forward_action(cleaned_tx_id)
             if rf_pending is not None:
                 if rf_pending.action not in allowed_actions:
                     return _tx_missing(
@@ -426,8 +404,8 @@ def _resolve_mrtr_resumption(
                     )
                 rf_parent_id = str(rf_pending.payload.get("parent_id") or "")
                 rf_module = str(rf_pending.payload.get("module") or "")
-                caller_module = optional_str(args, "module")
-                caller_parent = optional_str(args, "parent")
+                caller_module = _sym("optional_str")(args, "module")
+                caller_parent = _sym("optional_str")(args, "parent")
                 if essay_id is not None and essay_id != rf_parent_id:
                     return _tx_missing(
                         "That preview belongs to a different essay. Start a fresh preview to continue.",
@@ -442,7 +420,7 @@ def _resolve_mrtr_resumption(
                     )
                 if caller_parent is not None:
                     norm_parent = (
-                        normalize_version_target(rf_module, caller_parent)
+                        _sym("normalize_version_target")(rf_module, caller_parent)
                         if rf_module
                         else caller_parent
                     )
@@ -460,7 +438,7 @@ def _resolve_mrtr_resumption(
                 return _tx_missing(
                     "No essay ID was supplied for this confirmation. Start a fresh preview to continue."
                 )
-            ro = store_for(essay_id, args, read_only=True)
+            ro = _sym("store_for")(essay_id, args, read_only=True)
             db_exists = ro.exists()
             if db_exists:
                 pending = ro.load_pending_tx(cleaned_tx_id)
@@ -470,7 +448,7 @@ def _resolve_mrtr_resumption(
                         essay_id,
                     )
     except Exception as exc:
-        return exception_result(tool_name, action_name, exc, essay_id=essay_id)
+        return _sym("exception_result")(tool_name, action_name, exc, essay_id=essay_id)
 
     outcome = parse_elicitation_response(input_responses.get(MRTR_CONFIRM_INPUT_KEY))
     if outcome.decision is None:
@@ -488,7 +466,7 @@ def _resolve_mrtr_resumption(
             }
             if outcome.fallback_reason:
                 conf["fallback_reason"] = outcome.fallback_reason
-            fb_err = safe_mark_chat_fallback(
+            fb_err = _sym("safe_mark_chat_fallback")(
                 cleaned_tx_id,
                 tool=tool_name,
                 action=action_name,
@@ -497,7 +475,7 @@ def _resolve_mrtr_resumption(
             )
             if fb_err is not None:
                 return fb_err
-            return make_result(
+            return _sym("make_result")(
                 tool=tool_name,
                 action=action_name,
                 ok=True,
@@ -506,7 +484,7 @@ def _resolve_mrtr_resumption(
                 data={"staged": True, "tx_id": cleaned_tx_id, "confirmation": conf},
             )
         if tx_kind == "pending_tx" and db_exists and essay_id:
-            return resolve_staged_tx(
+            return _sym("resolve_staged_tx")(
                 tool=tool_name,
                 action=action_name,
                 essay_id=essay_id,
@@ -515,7 +493,7 @@ def _resolve_mrtr_resumption(
                 args=args,
                 tx_kind="pending_tx",
                 elicitation_resolved=True,
-                essay_project_delete_fn=essay_project_delete,
+                essay_project_delete_fn=_sym("essay_project_delete"),
             )
         return _tx_missing(
             "That preview is no longer waiting. Generate a fresh preview to continue.",
@@ -527,7 +505,7 @@ def _resolve_mrtr_resumption(
             "That preview is no longer waiting. Generate a fresh preview to continue."
         )
 
-    return resolve_staged_tx(
+    return _sym("resolve_staged_tx")(
         tool=tool_name,
         action=action_name,
         essay_id=essay_id,
@@ -538,7 +516,7 @@ def _resolve_mrtr_resumption(
         note=outcome.note,
         override_stage=outcome.other_stage or None,
         elicitation_resolved=True,
-        essay_project_delete_fn=essay_project_delete,
+        essay_project_delete_fn=_sym("essay_project_delete"),
     )
 
 
@@ -589,7 +567,7 @@ async def _maybe_resolve_with_elicitation(
             if outcome.fallback_reason:
                 conf["fallback_reason"] = outcome.fallback_reason
             updated_data["confirmation"] = conf
-        fb_err = safe_mark_chat_fallback(
+        fb_err = _sym("safe_mark_chat_fallback")(
             tx_id,
             tool=tool_name,
             action=action_name,
@@ -598,7 +576,7 @@ async def _maybe_resolve_with_elicitation(
         )
         if fb_err is not None:
             return fb_err
-        return make_result(
+        return _sym("make_result")(
             tool=tool_name,
             action=action_name,
             ok=True,
@@ -610,7 +588,7 @@ async def _maybe_resolve_with_elicitation(
 
     return await run_sync_with_progress(
         progress_reporter,
-        resolve_staged_tx,
+        _sym("resolve_staged_tx"),
         tool=tool_name,
         action=action_name,
         essay_id=essay_id,
@@ -622,7 +600,7 @@ async def _maybe_resolve_with_elicitation(
         override_stage=outcome.other_stage or None,
         elicitation_resolved=True,
         staged_data=data,
-        essay_project_delete_fn=essay_project_delete,
+        essay_project_delete_fn=_sym("essay_project_delete"),
     )
 
 
@@ -662,10 +640,10 @@ def dispatch_reviewer_tool(
     """Stateless dispatcher for the isolated reviewer seat (read-only manuscript inspection; verdict-only writes; ONLY ``essay_review``)."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     action = str(args.get("action") or "")
-    essay_id = optional_str(args, "essay_id")
+    essay_id = _sym("optional_str")(args, "essay_id")
 
     if name != "essay_review":
-        return error_result(
+        return _sym("error_result")(
             name,
             action or "unknown",
             "writer-seat-only",
@@ -677,14 +655,16 @@ def dispatch_reviewer_tool(
         )
 
     if (
-        refused := reject_unknown_tool_args(name, arguments, ignore_keys=INTERNAL_DEFERRED_KEYS)
+        refused := _sym("reject_unknown_tool_args")(
+            name, arguments, ignore_keys=_sym("INTERNAL_DEFERRED_KEYS")
+        )
     ) is not None:
         return refused
 
     try:
-        return handle_review(args)
+        return _sym("handle_review")(args)
     except Exception as exc:
-        return exception_result(name, action or "unknown", exc, essay_id=essay_id)
+        return _sym("exception_result")(name, action or "unknown", exc, essay_id=essay_id)
 
 
 async def _enforce_min_protocol_version(
@@ -748,7 +728,7 @@ def build_vnext_writer_server() -> Server[Any]:
                     "essay_compile, essay_system, or camp_cite."
                 ),
             )
-        refused = reject_wire_or_schema_args(params.name, params.arguments)
+        refused = _sym("reject_wire_or_schema_args")(params.name, params.arguments)
         if refused is not None:
             return refused
         caps = _extract_request_capabilities(ctx)
@@ -847,7 +827,7 @@ def build_vnext_reviewer_server() -> Server[Any]:
                     "and project tools."
                 ),
             )
-        refused = reject_wire_or_schema_args(params.name, params.arguments)
+        refused = _sym("reject_wire_or_schema_args")(params.name, params.arguments)
         if refused is not None:
             return refused
         progress_reporter = build_request_progress_reporter(ctx)

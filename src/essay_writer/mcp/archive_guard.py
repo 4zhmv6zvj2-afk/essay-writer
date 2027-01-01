@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from essay_writer.engine.fsm import WorkflowGateError
-from essay_writer.engine.sequence_eval import version_archived_readonly_message
+from essay_writer.engine.fsm_errors import WorkflowGateError
+from essay_writer.store.sequence_codecs import version_archived_readonly_message
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,

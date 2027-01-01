@@ -66,6 +66,41 @@ def filter_diagnostics_for_source(
     return tuple(out)
 
 
+def check_missing_fields_from_plan(
+    plugin: Any,
+    plan: Any,
+    card: SourceCard,
+    *,
+    plan_diagnostics: Sequence[CheckIssue] | None = None,
+    was_bare_offline: bool = False,
+    ignore_explicit_no_date: bool = False,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Derive ``(missing_fields, notes)`` from an already-computed Lean plan without a subprocess."""
+    extra = getattr(plan, "extra", None)
+    mapper = getattr(plugin, "missing_fields_from_diagnostics", None)
+    if callable(mapper) and isinstance(extra, Mapping) and "lean_diagnostics" in extra:
+        diags = (
+            plan_diagnostics if plan_diagnostics is not None else extract_plan_guardrails(plan)[1]
+        )
+        card_diags = filter_diagnostics_for_source(diags, card.source_id)
+        missing, notes = mapper(
+            card,
+            card_diags,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+        return tuple(missing), tuple(notes)
+    if was_bare_offline or ignore_explicit_no_date:
+        missing, notes = plugin.check_missing_fields(
+            card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+    else:
+        missing, notes = plugin.check_missing_fields(card)
+    return tuple(missing), tuple(notes)
+
+
 def evaluate_source_guardrails(
     card: SourceCard,
     *,
