@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.27.0 - 2027-01-01
+
+- **Style-driven Word `.docx` layout, brief precedence, locked citation fields, and academic tables** (PR #919): added style-owned `DocumentLayout` defaults (`apa7`: US Letter, 1 in margins, Arial 11pt, 2.0 line spacing, APA 7 heading levels; `harvard_ctr` and `harvard_au`: A4, 2.54 cm margins, Arial 12pt, 1.5 line spacing, tiered left headings) overridden cleanly by explicit assignment brief `page_layout`/`references_layout`, moved body typography into `styles.xml` with zero redundant inline run overrides, locked Word `CITATION` fields (`w:fldLock="true"`), applied `pageBreakBefore` cover latching, switched tables to horizontal academic rules, and fixed footer `PAGE` field rendering.
+- **Body inline Markdown, blockquotes, and numbered lists in Word export** (PR #920): added linear-time inline Markdown parsing (`***bold italic***`, `**bold**`, `*italic*`), `>` blockquotes (`0.5 in` indent, no accent bar), and `1.` numbered lists (`List Number`) in `src/essay_writer/word/markdown_runs.py` and `render.py`, with accurate rendered word counts.
+- **Quick Look-safe native chart fallback and citation/compartment hardening** (PR #918): wrapped native OOXML charts in `<mc:AlternateContent>` (`mc:Choice Requires="c14"` editable chart + zero-dependency stdlib PNG `<mc:Fallback>`) fixing macOS Quick Look hangs, preserved split CJK Han author names (`王`+`小明` -> `王小明`) across all three Lean wire bridges, stripped redundant leading ASCII `(YYYY) ` on CTR13 `G10.13b` legal citations, and added a downward-only strongly-connected-component ratchet (`15` members / `85` internal edges) in `tools/check_compartments.py`.
+- **Pinned `camp-cite-cli` to `v0.6.3`** (`002718fc`, `camp-cite-lean` `v0.6.3` release with verified 4-platform binaries and SHA-256 checksums) and synced referencing/architecture docs and Companion UI bundle.
+
 ## 0.26.1 - 2027-01-01
 
 - **Isolated desktop runtime launcher API (`installRuntimeOnly`) and private Python preference** (PRs #911, #912): exported standalone `installRuntimeOnly(options)` in `src/essay_writer/install/dsh_plugin/assets/launcher.mjs` supporting validated `runtimeDirSegments`, `versionDirName`, and `preserveDirNames` with confined private `uv-bin`/`python` installations, and updated launcher Python selection to prefer private `uv` Python 3.12 on supported platforms before falling back to host system Python.
