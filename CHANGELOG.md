@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.26.1 - 2027-01-01
+
+- **Isolated desktop runtime launcher API (`installRuntimeOnly`) and private Python preference** (PRs #911, #912): exported standalone `installRuntimeOnly(options)` in `src/essay_writer/install/dsh_plugin/assets/launcher.mjs` supporting validated `runtimeDirSegments`, `versionDirName`, and `preserveDirNames` with confined private `uv-bin`/`python` installations, and updated launcher Python selection to prefer private `uv` Python 3.12 on supported platforms before falling back to host system Python.
+- **Core cold-start, Companion UI refresh, and Lean batching optimizations** (PR #913): eliminated `N + 1` `camp-cite-cli` subprocess calls in `ui_sources_casing.py`/`camp_cite` (batching all sources into one invocation), added lightweight SQLite project summary loading (`SequenceStore.load_project_option_summary()`) with single-owner phase derivation (`derive_phase_from_flags`), added bounded stat-keyed LRU caching (`engine/ui_file_cache.py`) for read-only UI PDF/DOCX checks, and deferred heavy imports across `server.py`, `mcp/__init__.py`, and `mcp/server_vnext.py` so CLI and reviewer cold start avoid loading `pypdfium2`, `python-docx`, and `lxml`.
+- **Dependency, lockfile, and test-integrity gates** (PRs #903, #904, #905, #906, #910): upgraded `mcp` to `2.4.1` and `pypdfium2` to `5.16.0` with regenerated lockfiles and a `pyproject.toml`/lockfile drift test, added the static tautological-test gate, removed unused re-exports, and synced Companion UI and engine documentation.
+
 ## 0.26.0 - 2026-12-30
 
 - **Pinned `camp-cite-cli` to `v0.6.2`** (`48fe5a2c`, APA 7th trailing delimiter-dot normalization preserving abbreviation periods plus 4 golden regression vectors, `427/427` total) and updated `THIRD_PARTY.md`, `ARCHITECTURE.md`, `README.md`, and referencing docs.
