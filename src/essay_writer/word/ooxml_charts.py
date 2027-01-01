@@ -28,6 +28,13 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import strip_citation_markers
 from essay_writer.word.docx_primitives import strip_control_and_bidi
+from essay_writer.word.ooxml_chart_fallback import (
+    ACADEMIC_PALETTE as _ACADEMIC_PALETTE,
+)
+from essay_writer.word.ooxml_chart_fallback import (
+    render_chart_png,
+    wrap_chart_with_fallback,
+)
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -40,13 +47,6 @@ NS_R: Final[str] = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 NS_WP: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 NS_W: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
-_ACADEMIC_PALETTE: Final[tuple[str, ...]] = (
-    "2B4C7E",
-    "4D8B8C",
-    "6C7A89",
-    "B07D4F",
-    "5B6E82",
-)
 _AXIS_LINE_HEX: Final[str] = "B8B8B8"
 _GRIDLINE_HEX: Final[str] = "E0E0E0"
 _TEXT_HEX: Final[str] = "333333"
@@ -442,13 +442,32 @@ def add_native_chart(
     )
     rel_id = document.part.relate_to(chart_part, opc_const.RELATIONSHIP_TYPE.CHART)
     doc_pr_id = embed_state.allocate_doc_pr_id(document)
+    fallback_doc_pr_id = embed_state.allocate_doc_pr_id(document)
+    pic_cnv_id = embed_state.allocate_doc_pr_id(document)
+    clean_alt = _clean_chart_text(alt_text) or f"Chart {chart_index}"
     drawing = _build_chart_drawing(
         rel_id=rel_id,
         doc_pr_id=doc_pr_id,
         chart_index=chart_index,
-        alt_text=alt_text,
+        alt_text=clean_alt,
+    )
+    png_bytes = render_chart_png(
+        chart_type=chart_type,
+        headers=headers,
+        rows=rows,
+    )
+    alt_content = wrap_chart_with_fallback(
+        document,
+        choice_drawing=drawing,
+        png_bytes=png_bytes,
+        chart_index=chart_index,
+        fallback_doc_pr_id=fallback_doc_pr_id,
+        pic_cnv_id=pic_cnv_id,
+        alt_text=clean_alt,
+        width_emu=_DEFAULT_WIDTH_EMU,
+        height_emu=_DEFAULT_HEIGHT_EMU,
     )
     para = document.add_paragraph()
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    para.add_run()._r.append(drawing)
+    para.add_run()._r.append(alt_content)
     return chart_index
