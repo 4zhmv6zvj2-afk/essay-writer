@@ -65,11 +65,20 @@ def _text_spec(
     aliases: tuple[str, ...] | None = None,
     max_len: int = MAX_FREE_TEXT_LEN,
     post: Callable[[str], str] | None = None,
+    select_raw_first: bool = False,
 ) -> FieldDescriptor:
     out_key = output_key or attr
     keys = aliases if aliases is not None else (out_key,)
 
     def _decode(source: Mapping[str, Any]) -> str:
+        if select_raw_first:
+            raw = ""
+            for key in keys:
+                if candidate := clean_scalar(source.get(key)):
+                    raw = candidate
+                    break
+            val = clean_bib_text(raw, max_len=max_len)
+            return post(val) if post is not None else val
         for key in keys:
             val = clean_bib_text(clean_scalar(source.get(key)), max_len=max_len)
             if post is not None:
@@ -204,12 +213,20 @@ SOURCE_CARD_FIELD_SPECS: Final[tuple[FieldDescriptor, ...]] = (
     _text_spec("edition", max_len=80),
     _text_spec("publisher", max_len=300),
     _text_spec(
-        "publisher_place", output_key="place", aliases=("publisher_place", "place"), max_len=240
+        "publisher_place",
+        output_key="place",
+        aliases=("publisher_place", "place"),
+        max_len=240,
+        select_raw_first=True,
     ),
     _text_spec("institution", max_len=300),
     _text_spec("genre", max_len=120),
     _text_spec(
-        "report_number", output_key="number", aliases=("report_number", "number"), max_len=240
+        "report_number",
+        output_key="number",
+        aliases=("report_number", "number"),
+        max_len=240,
+        select_raw_first=True,
     ),
     _text_spec("version", max_len=120),
     _text_spec("archive", max_len=240),
@@ -391,13 +408,15 @@ def extract_user_extra(source: Mapping[str, Any]) -> dict[str, str]:
     raw_extra = source.get("extra")
     if not isinstance(raw_extra, Mapping):
         return extra
+    accepted = 0
     for k, v in raw_extra.items():
         key_str = sanitize_text_field(str(k), max_len=80)
         if not key_str or key_str.startswith("legacy_"):
             continue
-        if len(extra) >= MAX_EXTRA_KEYS:
+        if accepted >= MAX_EXTRA_KEYS:
             break
         extra[key_str] = sanitize_text_field(str(v), max_len=MAX_FREE_TEXT_LEN)
+        accepted += 1
     return extra
 
 

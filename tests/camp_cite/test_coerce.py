@@ -790,3 +790,57 @@ def test_source_card_projection_type_and_sole_org_defaults() -> None:
     assert org_with_flag == Contributor(family="", literal="", is_organisation=True)
     org_without_flag, _ = contributor_from_mapping({"organisation": "OECD"}, role="author")
     assert org_without_flag == Contributor(family="OECD", literal="OECD", is_organisation=True)
+
+
+def test_alias_precedence_with_dirty_leading_values() -> None:
+    dirty_raw_first = mapping_to_source_card(
+        {
+            "source_id": "AL1",
+            "publisher_place": "<b></b>",
+            "place": "London",
+            "report_number": "N/A",
+            "number": "42",
+        }
+    )
+    assert dirty_raw_first.publisher_place == ""
+    assert dirty_raw_first.report_number == ""
+
+    blank_raw_first = mapping_to_source_card(
+        {
+            "source_id": "AL2",
+            "publisher_place": "   ",
+            "place": "London",
+            "report_number": "",
+            "number": "42",
+        }
+    )
+    assert blank_raw_first.publisher_place == "London"
+    assert blank_raw_first.report_number == "42"
+
+    ctr_and_container_fallback = mapping_to_source_card(
+        {
+            "source_id": "AL3",
+            "container": "<b></b>",
+            "journal": "Nature",
+            "ctr_section": "<b></b>",
+            "ctrSection": "G1.9",
+            "original_language": "N/A",
+            "originalLanguage": "French",
+            "reprint_note": "<i></i>",
+            "reprintNote": "Reprint 1999",
+        }
+    )
+    assert ctr_and_container_fallback.container_title == "Nature"
+    assert ctr_and_container_fallback.ctr_section == "G1.9"
+    assert ctr_and_container_fallback.original_language == "French"
+    assert ctr_and_container_fallback.reprint_note == "Reprint 1999"
+
+
+def test_extra_cap_counts_accepted_raw_entries_on_key_collapse() -> None:
+    collapsing_extra: dict[str, str] = {
+        f"a{chr(0x7F + idx)}": str(idx) for idx in range(MAX_EXTRA_KEYS)
+    }
+    collapsing_extra["late"] = "kept"
+    extra_card = mapping_to_source_card({"source_id": "EX1", "extra": collapsing_extra})
+    assert dict(extra_card.extra) == {"a": str(MAX_EXTRA_KEYS - 1)}
+    assert "late" not in extra_card.extra
