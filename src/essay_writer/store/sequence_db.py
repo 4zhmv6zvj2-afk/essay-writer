@@ -69,6 +69,7 @@ from essay_writer.store.sequence_db_summary import (
     ProjectOptionSummary as ProjectOptionSummary,
 )
 from essay_writer.store.sequence_db_summary import SequenceSummaryMixin
+from essay_writer.store.sequence_db_writing_sheet_guides import SequenceWritingSheetGuidesMixin
 from essay_writer.workspace.durable import file_lock, is_link, replace_bytes
 
 SOURCES_NAME: Final[str] = "sources.json"
@@ -183,6 +184,7 @@ class SequenceStore(
     SequenceReviewsTxMixin,
     SequenceApprovalsMixin,
     SequenceManualCitationsMixin,
+    SequenceWritingSheetGuidesMixin,
     SequenceLifecycleMixin,
     SequenceSummaryMixin,
 ):

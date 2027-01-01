@@ -26,6 +26,9 @@ from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_eviden
 from essay_writer.store.sequence_db_manual_citations import (
     prune_manual_citations_for_catalog_tx,
 )
+from essay_writer.store.sequence_db_writing_sheet_guides import (
+    prune_writing_sheet_guides_for_sections_tx,
+)
 
 
 def _has_active_review_or_compile_seal(conn: Any, prev_ir_sha256: str | None) -> tuple[bool, bool]:
@@ -378,6 +381,9 @@ class SequenceArtifactsMixin(_ops.StoreSessionBase):
                 "INSERT OR REPLACE INTO claim_graphs (id, payload_json, updated_at) "
                 "VALUES (1, ?, ?)",
                 (payload, now),
+            )
+            prune_writing_sheet_guides_for_sections_tx(
+                conn, {node.section_id for node in graph.nodes if node.section_id}
             )
             pruned_tx_ids = _ops.invalidate_review_compile_tx(
                 conn,

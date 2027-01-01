@@ -8,7 +8,7 @@ from typing import Any
 
 from mcp import types
 
-from essay_writer.domain.ir import StudentSeedNote
+from essay_writer.domain.ir import ClaimGraph, StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed
 from essay_writer.engine.fsm import (
@@ -27,19 +27,129 @@ _INLINE_ARG_KEYS: tuple[str, ...] = ("seed_notes", "markdown", "sections")
 
 
 def default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
-    """Derive sensible section headings from saved contract/claim graph when omitted."""
-    contract = store.load_contract() if store.exists() else None
-    claim_graph = store.load_claim_graph() if store.exists() else None
+    """Derive sensible section headings (with saved guide paragraphs) when omitted."""
+    store_exists = store.exists()
+    contract = store.load_contract() if store_exists else None
+    claim_graph = store.load_claim_graph() if store_exists else None
+    saved_guides = store.load_writing_sheet_guides() if store_exists else {}
     if contract is not None and contract.required_headings:
-        return [{"heading": h} for h in contract.required_headings]
+        heading_map = _heading_to_section_id_map(store) if saved_guides else {}
+        sections_out: list[dict[str, Any]] = []
+        for heading in contract.required_headings:
+            entry: dict[str, Any] = {"heading": heading}
+            sid = heading_map.get(_normalize_heading_key(heading)) or _slugify_section_heading(
+                heading, ""
+            )
+            if sid and (guide := saved_guides.get(sid)):
+                entry["guide_paragraph"] = guide
+            sections_out.append(entry)
+        return sections_out
     if claim_graph is not None and claim_graph.nodes:
         seen_ids = list(dict.fromkeys(node.section_id for node in claim_graph.nodes))
-        return [{"heading": sid.replace("-", " ").replace("_", " ").title()} for sid in seen_ids]
+        sections_out = []
+        for sid in seen_ids:
+            entry = {"heading": sid.replace("-", " ").replace("_", " ").title()}
+            if guide := saved_guides.get(sid):
+                entry["guide_paragraph"] = guide
+            sections_out.append(entry)
+        return sections_out
     return [
         {"heading": "Introduction"},
         {"heading": "Main Argument"},
         {"heading": "Conclusion"},
     ]
+
+
+def extract_section_guides_for_graph(
+    raw_guides: object,
+    valid_section_ids: set[str],
+) -> dict[str, str]:
+    """Extract guide paragraphs matching ``valid_section_ids`` from mapping or list-of-objects input."""
+    extracted: dict[str, str] = {}
+    if isinstance(raw_guides, Mapping):
+        for raw_sid, raw_text in raw_guides.items():
+            if not isinstance(raw_sid, str) or not isinstance(raw_text, str):
+                continue
+            sid = raw_sid.strip()
+            text = raw_text.strip()
+            if sid in valid_section_ids and text:
+                extracted[sid] = text
+        return extracted
+    if isinstance(raw_guides, Sequence) and not isinstance(raw_guides, (str, bytes)):
+        for item in raw_guides:
+            if not isinstance(item, Mapping):
+                continue
+            raw_sid = item.get("section_id")
+            if not isinstance(raw_sid, str):
+                continue
+            sid = raw_sid.strip()
+            if sid not in valid_section_ids:
+                continue
+            for key in ("guide_paragraph", "draft_paragraph", "guide", "text"):
+                val = item.get(key)
+                if isinstance(val, str) and val.strip():
+                    extracted[sid] = val.strip()
+                    break
+    return extracted
+
+
+def persist_claim_graph_with_guides(
+    store: SequenceStore,
+    graph: ClaimGraph,
+    raw_guides: object,
+) -> dict[str, str]:
+    """Save ``graph`` and persist/prune plan-aligned Writing Sheet guide paragraphs."""
+    store.save_claim_graph(graph, actor="assistant")
+    if raw_guides is None:
+        return store.load_writing_sheet_guides()
+    valid_ids = {node.section_id for node in graph.nodes if node.section_id}
+    filtered = extract_section_guides_for_graph(raw_guides, valid_ids)
+    return store.save_writing_sheet_guides(filtered, actor="assistant")
+
+
+def _extract_guides_from_sheet_sections(
+    store: SequenceStore,
+    sections: Sequence[Any],
+) -> dict[str, str]:
+    heading_map = _heading_to_section_id_map(store)
+    extracted: dict[str, str] = {}
+    for item in sections:
+        if not isinstance(item, Mapping):
+            continue
+        guide_text = ""
+        for key in ("guide_paragraph", "draft_paragraph"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                guide_text = val.strip()
+                break
+        if not guide_text:
+            continue
+        raw_sid = item.get("section_id")
+        sid = ""
+        if isinstance(raw_sid, str) and raw_sid.strip():
+            sid = raw_sid.strip()
+        else:
+            raw_heading = item.get("heading") or item.get("title") or item.get("name")
+            if isinstance(raw_heading, str) and raw_heading.strip():
+                sid = heading_map.get(_normalize_heading_key(raw_heading), "")
+        if sid:
+            extracted[sid] = guide_text
+    return extracted
+
+
+def resolve_writing_sheet_create_sections(
+    store: SequenceStore,
+    raw_sections: object,
+) -> list[dict[str, Any]]:
+    """Resolve sections for ``writing_sheet_create``, syncing explicit guide paragraphs to SQLite."""
+    if isinstance(raw_sections, list):
+        if store.exists():
+            extracted = _extract_guides_from_sheet_sections(store, raw_sections)
+            if extracted:
+                merged = {**store.load_writing_sheet_guides(), **extracted}
+                store.save_writing_sheet_guides(merged, actor="assistant")
+        return raw_sections
+    return default_writing_sheet_sections(store)
 
 
 def has_inline_writing_sheet_args(args: Mapping[str, Any]) -> bool:

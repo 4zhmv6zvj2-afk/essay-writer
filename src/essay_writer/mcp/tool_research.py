@@ -56,6 +56,7 @@ from essay_writer.mcp.common import (
     store_for,
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.draft_writing_sheet import persist_claim_graph_with_guides
 from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.mcp.research_add_pdf import handle_add_pdf_action
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -566,10 +567,9 @@ def _claim_audit_payload(
 def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     graph = _build_claim_graph_from_args(ctx.args)
     store = store_for(ctx.seq_id, ctx.args)
-    store.save_claim_graph(graph, actor="assistant")
+    persist_claim_graph_with_guides(store, graph, ctx.args.get("section_guides"))
     audit = audit_claim_graph(store, graph)
     all_warnings = audit.all_warnings
-    phase = compute_phase(store).value
     lead = (
         f"Saved your argument plan ({len(graph.nodes)} claims), with {len(all_warnings)} "
         "plan tip(s) to check before drafting."
@@ -584,7 +584,7 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
             f"{lead} Review the brief and argument plan with the student and approve the plan before drafting."
         ),
         essay_id=ctx.seq_id,
-        phase=phase,
+        phase=compute_phase(store).value,
         data={
             "claim_graph": graph.to_dict(),
             "plan_approved": False,

@@ -21,7 +21,6 @@ from essay_ui import (
     WritingSheetViewPayload,
     build_writing_sheet_view,
 )
-from essay_ui.writing_sheet_model import MAX_GOAL_CHARS
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -54,6 +53,7 @@ from essay_writer.engine.ui_access import (
     validate_writable_essay,
 )
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
+from essay_writer.engine.ui_writing_sheet_guides import build_section_goal_and_guide
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.ui_language import load_ui_language
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
@@ -105,6 +105,7 @@ class _WritingSheetSnapshot:
     plan_approved: bool
     version_archived: bool
     writing_sheet_status: WritingSheetStatus
+    saved_guides: Mapping[str, str]
     phase: str
 
 
@@ -125,21 +126,6 @@ def _exact_note_matches_section(note: StudentSeedNote, section_id: str, heading:
     if folded in {"general", "unassigned"}:
         return False
     return seed_note_matches_section(note, section_id, heading)
-
-
-def _build_section_goal(claims: Sequence[ClaimNode], *, use_localized: bool = False) -> str:
-    parts: list[str] = []
-    for claim in claims:
-        raw = (
-            claim.claim_text_localized
-            if use_localized and claim.claim_text_localized.strip()
-            else claim.claim_text
-        )
-        cleaned = " ".join(scrub_ui_text(raw, allow_multiline_ws=True).split()).strip()
-        if cleaned:
-            parts.append(cleaned if cleaned[-1] in ".!?。！？" else f"{cleaned}.")
-    joined = " ".join(dict.fromkeys(parts))
-    return f"{joined[: MAX_GOAL_CHARS - 1].rstrip()}…" if len(joined) > MAX_GOAL_CHARS else joined
 
 
 def _build_section_sources(
@@ -286,6 +272,7 @@ def _read_snapshot(seq_id: str, db_file: Path) -> _WritingSheetSnapshot:
     def _read(ro_store: SequenceStore) -> _WritingSheetSnapshot:
         snap = load_sequence_snapshot(ro_store, include_profile=False)
         ws_status = ro_store.get_writing_sheet_status()
+        saved_guides = ro_store.load_writing_sheet_guides()
         return _WritingSheetSnapshot(
             contract=snap.contract,
             evidence=snap.evidence,
@@ -294,6 +281,7 @@ def _read_snapshot(seq_id: str, db_file: Path) -> _WritingSheetSnapshot:
             plan_approved=snap.plan_approved,
             version_archived=snap.version_archived,
             writing_sheet_status=ws_status,
+            saved_guides=saved_guides,
             phase=derive_phase(snap).value,
         )
 
@@ -403,8 +391,14 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         heading_subtitle = (
             scrub_ui_text(english_heading) if loc_heading and loc_heading != english_heading else ""
         )
-        goal = _build_section_goal(sec_claims, use_localized=use_localized)
         sources = _build_section_sources(sec_claims, evidence, use_localized=use_localized)
+        goal, guide_paragraph, guide_is_fallback = build_section_goal_and_guide(
+            section_id=sec_id,
+            claims=sec_claims,
+            saved_guides=snapshot.saved_guides,
+            sources=sources,
+            use_localized=use_localized,
+        )
         matched_notes = [
             note
             for note in seed_notes
@@ -425,6 +419,8 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
                 sources=sources,
                 note_text=note_text,
                 word_count=0,
+                guide_paragraph=guide_paragraph,
+                guide_is_fallback=guide_is_fallback,
             )
         )
 

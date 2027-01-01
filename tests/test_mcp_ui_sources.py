@@ -1933,6 +1933,12 @@ _OPTIONAL_EMPTY_LIST_LEAVES = frozenset(
         "updated_sections",
     }
 )
+_OPTIONAL_ADDITIVE_FIXTURE_KEYS = frozenset(
+    {
+        "guide_paragraph",
+        "guide_is_fallback",
+    }
+)
 
 
 def _assert_fixture_shape_matches_live(
@@ -1962,7 +1968,7 @@ def _assert_fixture_shape_matches_live(
             return
         fixture_keys = set(fixture.keys())
         live_keys = set(live.keys())
-        missing = sorted(live_keys - fixture_keys)
+        missing = sorted(live_keys - fixture_keys - _OPTIONAL_ADDITIVE_FIXTURE_KEYS)
         extra = sorted(fixture_keys - live_keys)
         assert not missing and not extra, (
             f"{path}: key drift against live Python payload (missing={missing}, extra={extra})"

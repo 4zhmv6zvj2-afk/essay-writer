@@ -97,3 +97,16 @@ def clean_writing_sheet_text(value: object) -> str:
     if _BANNED_TERMS.search(cleaned) is not None:
         raise ValueError("Writing sheet text contains disallowed detector terminology.")
     return cleaned
+
+
+def clean_writing_sheet_multiline(value: object, *, max_chars: int = 4_000) -> str:
+    """Clean a multiline guide paragraph for Word while preserving paragraph breaks."""
+    if not isinstance(value, str):
+        return ""
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = [
+        cleaned
+        for raw_line in normalized.split("\n")
+        if (cleaned := clean_writing_sheet_text(raw_line))
+    ]
+    return "\n".join(paragraphs)[:max_chars].rstrip()
