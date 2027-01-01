@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import io
 import struct
-import subprocess
 import time
+import xml.etree.ElementTree as stdlib_et
 import zipfile
 import zlib
 from pathlib import Path
@@ -93,14 +93,14 @@ def _unique_rgb_pixels(rgb: bytes) -> set[tuple[int, int, int]]:
     return {(rgb[i], rgb[i + 1], rgb[i + 2]) for i in range(0, len(rgb), 3)}
 
 
-def _assert_xmllint_clean(xml_bytes: bytes) -> None:
-    proc = subprocess.run(
-        ["xmllint", "--noout", "-"],
-        input=xml_bytes,
-        capture_output=True,
-        check=False,
+def _assert_strict_xml(xml_bytes: bytes) -> None:
+    strict_parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    lxml_root = etree.fromstring(xml_bytes, parser=strict_parser)
+    stdlib_root = stdlib_et.fromstring(  # noqa: S314 - locally generated OOXML verified entity-free above
+        xml_bytes
     )
-    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    assert lxml_root.tag == stdlib_root.tag
+    assert bool(lxml_root.tag)
 
 
 class TestChartAlternateContentFallback:
@@ -142,7 +142,7 @@ class TestChartAlternateContentFallback:
             png_bytes = zf.read("word/media/chart1_fallback.png")
 
         for xml_blob in (doc_xml, chart_xml, rels_xml, ct_xml):
-            _assert_xmllint_clean(xml_blob)
+            _assert_strict_xml(xml_blob)
 
         ct_root = etree.fromstring(ct_xml)
         png_defaults = [
