@@ -17,6 +17,7 @@ from camp_cite.model import (
     SourceCard,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._author_common import probe_creator_sort_key
 from camp_cite.styles._field_common import EN_DASH
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
 from camp_cite.styles.harvard_ctr._author_text import given_initials
@@ -290,10 +291,7 @@ def _probe_sort_key(
     creators = card.authors or card.editors
     if creators:
         creator_key = tuple(
-            (
-                fold_sort_text(c.literal or c.family),
-                fold_sort_text(given_initials(c.given)) if not c.is_organisation else "",
-            )
+            probe_creator_sort_key(c, initials_fn=given_initials, fold_fn=fold_sort_text)
             for c in creators
         )
     else:

@@ -8,6 +8,7 @@ from typing import Any
 from camp_cite.coerce import contributors_from_raw, parse_partial_date
 from camp_cite.model import CheckIssue, CitationCluster, CitationItem, SecondaryRef, SourceCard
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._author_common import probe_creator_sort_key
 from camp_cite.styles._style_common import collect_cited_cards, validate_citation_form
 from camp_cite.styles.apa7._author_text import format_initials
 from camp_cite.styles.apa7._lean_fields import (
@@ -189,10 +190,7 @@ def _apa_probe_sort_key(card: SourceCard) -> tuple[Any, ...]:
     creators = card.authors or card.editors
     if creators:
         creator_key = tuple(
-            (
-                fold_sort_text(c.literal or c.family),
-                fold_sort_text(format_initials(c.given)) if not c.is_organisation else "",
-            )
+            probe_creator_sort_key(c, initials_fn=format_initials, fold_fn=fold_sort_text)
             for c in creators
         )
     else:

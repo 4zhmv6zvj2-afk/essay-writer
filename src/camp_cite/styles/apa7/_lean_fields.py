@@ -16,6 +16,7 @@ from camp_cite.identifiers import (
 from camp_cite.model import Contributor, Locator, PartialDate, SourceCard
 from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
+from camp_cite.styles._author_common import split_cjk_han_full_name
 from camp_cite.styles._field_common import (
     EN_DASH,
     MONTH_NAMES,
@@ -181,6 +182,14 @@ def encode_apa_contributor(
     role = role_override if role_override is not None else (contributor.role or "author")
     if contributor.is_mononym or contributor.static_ordering:
         return _encode_apa_special_person(contributor, role)
+    if (cjk_name := split_cjk_han_full_name(contributor, clean_fn=clean_field_text)) is not None:
+        return {
+            "kind": "person",
+            "surname": cjk_name,
+            "initials": "",
+            "role": _encode_role(role),
+            "isMononym": True,
+        }
     surname = _resolve_apa_person_surname(contributor)
     if not surname:
         return None
