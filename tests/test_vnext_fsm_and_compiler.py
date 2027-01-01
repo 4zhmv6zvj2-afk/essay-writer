@@ -27,7 +27,11 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.domain.stylometry import compute_stylometric_profile
-from essay_writer.engine.compiler import CompileError, compile_deliverables
+from essay_writer.engine.compiler import (
+    CompileError,
+    compile_deliverables,
+    verify_ready_for_compile,
+)
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
     Phase,
@@ -1182,3 +1186,82 @@ def test_body_first_drafting_orders_by_required_headings_and_heals_existing(
         if getattr(p.style, "name", "").startswith("Heading")
     ]
     assert [h for h in headings if h in expected_order] == expected_order
+
+
+def test_verify_ready_for_compile_word_band_ack_and_stale_hash_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder = _make_sequence(tmp_path, module="URB7018", number=1)
+    store = SequenceStore(seq_id)
+    store.initialize()
+    store.save_contract(_sample_contract(min_words=400, max_words=600, target_words=500))
+    store.save_evidence(_sample_evidence())
+    store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store, actor="student")
+
+    commit_section(
+        store,
+        "introduction",
+        "Introduction",
+        "Urban congestion pricing shifts travel demand across peak hours [@S1, p. 12].",
+        title="Congestion Pricing Equity",
+    )
+    commit_section(
+        store,
+        "equity-analysis",
+        "Equity Analysis",
+        "Rural shift workers lacked viable early-morning bus alternatives [@S2, p. 5].",
+    )
+    committed = commit_section(
+        store,
+        "conclusion",
+        "Conclusion",
+        "Cordon revenue should fund outer bus links [@S1, p. 14] and fare discounts [@S2, p. 6].",
+    )
+    ms = committed.manuscript
+
+    with pytest.raises(CompileError) as exc_unreviewed:
+        verify_ready_for_compile(store, require_student_approval=False)
+    assert exc_unreviewed.value.code == "unreviewed-manuscript"
+
+    record_review_verdict(
+        seq_id,
+        build_review_verdict(
+            inspect_for_review(seq_id, word_count_acknowledged=True),
+            passed=True,
+        ),
+    )
+
+    with pytest.raises(CompileError) as exc_band:
+        verify_ready_for_compile(
+            store, require_student_approval=False, word_count_acknowledged=False
+        )
+    assert exc_band.value.code == "gate-blockers"
+    assert "contract-word-count-low" in exc_band.value.details["blocker_codes"]
+
+    with pytest.raises(CompileError) as exc_stale:
+        verify_ready_for_compile(
+            store,
+            require_student_approval=False,
+            expected_ir_sha256="f" * 64,
+            word_count_acknowledged=True,
+        )
+    assert exc_stale.value.code == "unreviewed-manuscript"
+
+    with pytest.raises(CompileError) as exc_unapproved:
+        verify_ready_for_compile(store, require_student_approval=True, word_count_acknowledged=True)
+    assert exc_unapproved.value.code == "student-approval-required"
+
+    store.approve_draft_for_compile(ms.ir_sha256, actor="student")
+    readiness = verify_ready_for_compile(
+        store,
+        require_student_approval=True,
+        expected_ir_sha256=ms.ir_sha256,
+        word_count_acknowledged=True,
+    )
+    assert readiness.manuscript.ir_sha256 == ms.ir_sha256
+    assert readiness.verdict.passed is True
+    assert readiness.gate_report.passed is True
+    assert readiness.word_count_acknowledged is True
