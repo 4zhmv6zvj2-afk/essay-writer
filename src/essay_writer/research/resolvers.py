@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import json as json
 import re
-import unicodedata
 import urllib.parse
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from essay_writer.research import registry_parse, safe_url
 from essay_writer.research.doi_lookup import DOI_LOOKUP_TIMEOUT as DOI_LOOKUP_TIMEOUT
 from essay_writer.research.doi_lookup import FIXTURE_SAMPLE as FIXTURE_SAMPLE
+from essay_writer.research.doi_lookup import FIXTURE_TITLE as FIXTURE_TITLE
 from essay_writer.research.doi_lookup import arxiv_lookup as arxiv_lookup
 from essay_writer.research.doi_lookup import crossref_doi_lookup as crossref_doi_lookup
 from essay_writer.research.doi_lookup import datacite_doi_lookup as datacite_doi_lookup
 from essay_writer.research.doi_lookup import doi_org_lookup as doi_org_lookup
+from essay_writer.research.doi_lookup import fixture_crossref_fetch as fixture_crossref_fetch
 from essay_writer.research.doi_lookup import lookup_url_secrets as _lookup_url_secrets
 from essay_writer.research.doi_lookup import openlibrary_isbn_lookup as openlibrary_isbn_lookup
 from essay_writer.research.doi_lookup import pubmed_lookup as pubmed_lookup
@@ -31,16 +32,19 @@ from essay_writer.research.registry_check import fetch_json_object
 from essay_writer.research.registry_check import openalex_api_key as openalex_api_key
 from essay_writer.research.registry_check import unpaywall_email as unpaywall_email
 from essay_writer.research.registry_parse import (
+    author_name_key as _name_key,
+)
+from essay_writer.research.registry_parse import (
     crossref_retraction_info as crossref_retraction_info,
 )
-from essay_writer.research.registry_parse import pinned_hosts_for_url
-from essay_writer.research.sources import (
-    ET_AL_TAIL,
-    canonical_doi,
-    structured_authors,
-    surname,
-    valid_doi,
+from essay_writer.research.registry_parse import (
+    extract_author_surname as _surname,
 )
+from essay_writer.research.registry_parse import (
+    has_author_surname as _has_author_surname,
+)
+from essay_writer.research.registry_parse import pinned_hosts_for_url
+from essay_writer.research.sources import canonical_doi, valid_doi
 
 _exact_crossref_title = registry_parse.exact_crossref_title
 _normalize_registry_title = registry_parse.normalize_registry_title
@@ -74,7 +78,6 @@ LookupRecord = dict[str, Any]
 ResolverCall = dict[str, str]
 EnrichResult = tuple[list[dict[str, Any]], list[ResolverCall], dict[str, Any]]
 
-FIXTURE_TITLE = "Maritime chokepoints and energy security"
 OPPOSING_MARKERS = (
     "opposing view",
     "counterargument",
@@ -117,37 +120,6 @@ def _doi_in_text(doi: str, text: str) -> bool:
         return True
     compact = re.sub(r"\s+", "", needle)
     return bool(compact) and compact in re.sub(r"\s+", "", folded)
-
-
-def _name_key(text: str) -> str:
-    return "".join(ch for ch in unicodedata.normalize("NFKD", text).casefold() if ch.isalpha())
-
-
-def _surname(author: object) -> str | None:
-    if isinstance(author, dict):
-        return next(
-            (
-                v.strip()
-                for k in ("family", "name", "literal")
-                if isinstance((v := author.get(k)), str) and v.strip()
-            ),
-            None,
-        )
-    if isinstance(author, (list, tuple)):
-        return next((found for item in author if (found := _surname(item))), None)
-    if isinstance(author, str) and (cleaned := ET_AL_TAIL.sub("", author.strip()).strip()):
-        if parsed := structured_authors(cleaned):
-            first = parsed[0]
-            for key in ("family", "organisation"):
-                val = first.get(key)
-                if isinstance(val, str) and val.strip():
-                    return val.strip()
-        return surname(cleaned) or None
-    return None
-
-
-def _has_author_surname(candidates: Iterable[object], wanted: str) -> bool:
-    return any((name := _surname(item)) and _name_key(name) == wanted for item in candidates)
 
 
 def _match_crossref_items(
@@ -225,29 +197,6 @@ def crossref_lookup(
         ):
             return matched
     return None
-
-
-def fixture_crossref_fetch(query: str) -> dict[str, object]:
-    if not _title_matches(query, FIXTURE_TITLE):
-        return {"message": {"items": []}}
-    return {
-        "message": {
-            "items": [
-                {
-                    "DOI": FIXTURE_SAMPLE["doi"],
-                    "title": [FIXTURE_TITLE],
-                    "container-title": [FIXTURE_SAMPLE["container"]],
-                    "volume": FIXTURE_SAMPLE["volume"],
-                    "issue": FIXTURE_SAMPLE["issue"],
-                    "page": FIXTURE_SAMPLE["pages"],
-                    "publisher": FIXTURE_SAMPLE["publisher"],
-                    "publisher-location": FIXTURE_SAMPLE["place"],
-                    "issued": {"date-parts": [[2020]]},
-                    "author": [{"family": "Smith"}],
-                }
-            ]
-        }
-    }
 
 
 def openalex_lookup(

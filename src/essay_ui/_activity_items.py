@@ -13,7 +13,7 @@ from essay_ui._model_helpers import (
     clean_str,
     dataclass_to_dict,
 )
-from essay_ui.activity_text import strip_control_and_bidi
+from essay_ui.activity_text import Tone, strip_control_and_bidi
 
 MAX_ACTIVITY_TUTOR_COMMENTS: Final[int] = 200
 _MAX_COMMENT_ID_CHARS: Final[int] = 64
@@ -129,3 +129,33 @@ def coerce_activity_tutor_comments(
             )
         )
     return tuple(out)
+
+
+def resolve_fact_check_status(
+    latest_fc_kind: str | None,
+    *,
+    issues_label: str,
+    empty_label: str,
+) -> tuple[str, Tone]:
+    """Return status label and tone for the latest fact-check event."""
+    if latest_fc_kind is None:
+        return (empty_label, "neutral")
+    if latest_fc_kind == "fact_check_issues":
+        return (issues_label, "warn")
+    return ("Facts checked ✓", "ok")
+
+
+def resolve_reviewer_role_status(
+    *,
+    last_verdict_passed: bool | None,
+    last_verdict_is_current: bool,
+    review_round_count: int,
+) -> tuple[str, Tone]:
+    """Return status label and tone for the independent reviewer role card."""
+    if last_verdict_is_current and last_verdict_passed is True:
+        return ("Approved ✓", "ok")
+    if last_verdict_is_current and last_verdict_passed is False:
+        return ("Sent feedback", "warn")
+    if review_round_count > 0:
+        return ("Earlier review", "warn")
+    return ("Waiting for checks", "neutral")

@@ -36,6 +36,7 @@ from essay_writer.research.sources import canonical_doi, valid_doi
 
 DOI_ORG_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"doi.org"})
 
+FIXTURE_TITLE = "Maritime chokepoints and energy security"
 FIXTURE_SAMPLE: dict[str, Any] = {
     "doi": "10.5555/fixture-chokepoint",
     "container": "Journal of Transport Geography",
@@ -46,6 +47,30 @@ FIXTURE_SAMPLE: dict[str, Any] = {
     "place": "London",
     "url": "https://doi.org/10.5555/fixture-chokepoint",
 }
+
+
+def fixture_crossref_fetch(query: str) -> dict[str, object]:
+    """Return a deterministic offline Crossref payload when ``query`` matches the fixture title."""
+    if not registry_parse.title_matches(query, FIXTURE_TITLE):
+        return {"message": {"items": []}}
+    return {
+        "message": {
+            "items": [
+                {
+                    "DOI": FIXTURE_SAMPLE["doi"],
+                    "title": [FIXTURE_TITLE],
+                    "container-title": [FIXTURE_SAMPLE["container"]],
+                    "volume": FIXTURE_SAMPLE["volume"],
+                    "issue": FIXTURE_SAMPLE["issue"],
+                    "page": FIXTURE_SAMPLE["pages"],
+                    "publisher": FIXTURE_SAMPLE["publisher"],
+                    "publisher-location": FIXTURE_SAMPLE["place"],
+                    "issued": {"date-parts": [[2020]]},
+                    "author": [{"family": "Smith"}],
+                }
+            ]
+        }
+    }
 
 
 def crossref_doi_lookup(doi: str) -> dict[str, Any] | None:
