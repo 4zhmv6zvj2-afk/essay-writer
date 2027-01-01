@@ -42,7 +42,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/brief/cover_spec.py": 1206,
     "src/essay_writer/brief/referencing_detect.py": 921,
     "src/essay_writer/citations/camp_cite_adapter.py": 583,
-    "src/essay_writer/citations/not_in_sources.py": 844,
     "src/essay_writer/citations/pdf_folio_extract.py": 980,
     "src/essay_writer/citations/pdf_metadata.py": 762,
     "src/essay_writer/citations/textutil.py": 690,

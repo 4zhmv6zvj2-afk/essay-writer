@@ -434,3 +434,446 @@ def test_span_in_gathered_text_and_not_in_sources_real_world_matching(workspace)
         'Smith (2021, p. 25) reports "The afternoon shift succeeded." This supports the claim.',
     )
     assert bad_prose and bad_prose[0]["code"] == "not-in-sources"
+
+
+def test_gather_source_intake_and_origin_refusals(workspace):
+    from essay_writer.citations.not_in_sources import gather_source
+
+    seq = open_sequence()
+    write_upload(workspace, name="valid.md", text="Smith, J. (2022) Study on corridors.\n")
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Brief note text.\n", encoding="utf-8")
+
+    kept, issues = gather_source(seq, "not-a-dict", 0)
+    assert kept is None
+    assert issues == [
+        {
+            "code": "not-in-sources",
+            "reason": "Part of the gathered source was not sent in a form I can read.",
+        }
+    ]
+
+    kept, issues = gather_source(
+        seq,
+        {
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/valid.md",
+            "retracted": True,
+        },
+        0,
+    )
+    assert kept is None
+    assert issues[0]["code"] == "retracted-source"
+    assert "has been retracted and cannot be used in this essay." in issues[0]["reason"]
+
+    kept, issues = gather_source(
+        seq,
+        {
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/valid.md",
+            "resolver": "Scopus",
+        },
+        0,
+    )
+    assert kept is None
+    assert issues[0]["code"] == "not-in-sources"
+    assert "names the paid resolver" in issues[0]["reason"]
+
+    kept, issues = gather_source(seq, {"origin": "upload"}, 0)
+    assert kept is None
+    assert issues == [{"code": "not-in-sources", "reason": "sources[0] has no gathered locator"}]
+
+    kept, issues = gather_source(
+        seq,
+        {"origin": "upload", "author": "Smith, J.", "title": "Study"},
+        0,
+    )
+    assert kept is None
+    assert issues[0]["code"] == "not-in-sources"
+    assert "has author, title but no gathered locator." in issues[0]["reason"]
+
+    kept, issues = gather_source(
+        seq,
+        {"origin": "upload", "locator": "docs/samples-study.md"},
+        0,
+    )
+    assert kept is None
+    assert issues[0]["code"] == "not-in-sources"
+    assert "points at the samples study." in issues[0]["reason"]
+
+    mismatch_cases = [
+        (
+            {"origin": "web", "locator": f"uploads/{ESSAY}/valid.md"},
+            "origin must be upload, brief, or kb1.",
+        ),
+        (
+            {"origin": "kb1", "locator": f"uploads/{ESSAY}/valid.md"},
+            "origin kb1 does not match the locator",
+        ),
+        (
+            {"origin": "upload", "locator": f"Essay-writer/{ESSAY}/brief.md"},
+            "origin upload does not match the locator",
+        ),
+        (
+            {"origin": "brief", "locator": f"uploads/{ESSAY}/valid.md"},
+            "origin brief does not match the locator",
+        ),
+        (
+            {"origin": "kb1", "locator": f"kb1/{ESSAY}/missing.md"},
+            "KB1 note is not a file on disk:",
+        ),
+        (
+            {"origin": "upload", "locator": f"uploads/{ESSAY}/missing.md"},
+            "locator is not a file on disk:",
+        ),
+    ]
+    for payload, expected in mismatch_cases:
+        kept, issues = gather_source(seq, payload, 0)
+        assert kept is None, payload
+        assert issues and issues[0]["code"] == "not-in-sources", (payload, issues)
+        assert expected in issues[0]["reason"], (expected, issues)
+
+    kept, issues = gather_source(seq, {"origin": "kb1", "locator": "kb1/note-id"}, 0)
+    assert kept is None
+    assert issues[0]["code"] == "not-in-sources"
+    assert "locator must start with uploads/, Essay-writer/, or kb1/" in issues[0]["reason"]
+
+    # Integer year converts cleanly via _as_text while boolean is ignored as absent.
+    kept_int, issues_int = gather_source(
+        seq,
+        {
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/valid.md",
+            "author": "Smith, J.",
+            "year": 2022,
+            "title": True,
+        },
+        0,
+    )
+    assert issues_int == []
+    assert kept_int is not None
+    assert kept_int["year"] == "2022"
+    assert "title" not in kept_int
+
+
+def test_gather_source_id_conflicts_and_short_id_rules(workspace):
+    from essay_writer.citations.not_in_sources import gather_source
+    from essay_writer.workspace.paths import work_dir
+    from essay_writer.workspace.state import load_state, save_state
+
+    seq = open_sequence()
+    write_upload(workspace, name="a.md", text="Alpha, A. (2020) First study.\n")
+    write_upload(workspace, name="b.md", text="Beta, B. (2021) Second study.\n")
+    loc_a = f"uploads/{ESSAY}/a.md"
+    loc_b = f"uploads/{ESSAY}/b.md"
+
+    # Saved sources.json written without short_id on loc_b rejects supplied short_id,
+    # and saved id conflict on another locator is refused.
+    (work_dir(seq) / "sources.json").write_text(
+        json.dumps(
+            {
+                "written": True,
+                "entries": [
+                    {"source_id": "src-a", "locator": loc_a, "short_id": "S1"},
+                    {"source_id": "src-b", "locator": loc_b},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    kept, issues = gather_source(
+        seq,
+        {"id": "src-b", "short_id": "S9", "origin": "upload", "locator": loc_b},
+        0,
+    )
+    assert kept is None
+    assert any("is not on saved sources.json." in item["reason"] for item in issues), issues
+
+    kept, issues = gather_source(
+        seq,
+        {"id": "src-a", "origin": "upload", "locator": loc_b},
+        0,
+    )
+    assert kept is None
+    assert issues == [
+        {
+            "code": "not-in-sources",
+            "reason": "sources[0] id 'src-a' belongs to another saved source.",
+        }
+    ]
+
+    # Without sources.json, an id already owned by another locator in gathered research state is refused.
+    (work_dir(seq) / "sources.json").unlink()
+    for depth in ("summary", "full"):
+        state = load_state(seq)
+        state["research"] = {
+            "summary": None,
+            "full": None,
+            depth: {"sources": [{"id": "src-gathered", "locator": loc_a}]},
+        }
+        save_state(seq, state)
+        kept, issues = gather_source(
+            seq,
+            {"id": "src-gathered", "origin": "upload", "locator": loc_b},
+            0,
+        )
+        assert kept is None, depth
+        assert issues == [
+            {
+                "code": "not-in-sources",
+                "reason": "sources[0] id 'src-gathered' belongs to another gathered source.",
+            }
+        ]
+        # Re-gathering the owner locator with its own id succeeds.
+        kept_owner, owner_issues = gather_source(
+            seq,
+            {"id": "src-gathered", "origin": "upload", "locator": loc_a},
+            0,
+        )
+        assert owner_issues == []
+        assert kept_owner is not None
+        assert kept_owner["id"] == "src-gathered"
+
+
+def test_gather_source_article_number_doi_author_and_bv_publisher(workspace):
+    from essay_writer.citations.not_in_sources import gather_source
+    from essay_writer.workspace.paths import work_dir
+    from essay_writer.workspace.state import load_state, save_state
+
+    seq = open_sequence()
+    folder = workspace / "uploads" / ESSAY
+    folder.mkdir(parents=True, exist_ok=True)
+
+    # Opened PDF with article number: matching or omitted keeps it; invented article number refuses.
+    pdf_art = folder / "article-num.pdf"
+    pdf_art.write_bytes(
+        _pdf(
+            [
+                "Journal of Flows 18 (2023) Article 104567",
+                "Jan van der Berg",
+                "Published by Elsevier B. V.",
+                "Corridor transit remained steady.",
+            ]
+        )
+    )
+    art_loc = f"uploads/{ESSAY}/article-num.pdf"
+
+    kept_art, issues_art = gather_source(
+        seq,
+        {
+            "id": "src-art",
+            "origin": "upload",
+            "locator": art_loc,
+            "author": "van der Berg, J.",
+            "publisher": "Elsevier BV",
+        },
+        0,
+    )
+    assert issues_art == [], issues_art
+    assert kept_art is not None
+    assert kept_art["article_number"] == "104567"
+    assert kept_art["publisher"] == "Elsevier BV"
+
+    bad_art, bad_art_issues = gather_source(
+        seq,
+        {
+            "id": "src-art-bad",
+            "origin": "upload",
+            "locator": art_loc,
+            "article_number": "999999",
+        },
+        0,
+    )
+    assert bad_art is None
+    assert bad_art_issues and bad_art_issues[0]["code"] == "not-in-sources"
+    assert "article number '999999' is not in the gathered text." in bad_art_issues[0]["reason"]
+
+    # Lookup pages holding an article number promote to article_number when raw supplies matching pages.
+    md_art = folder / "lookup-art.md"
+    md_art.write_text("Smith, J. (2023) Maritime article.\n", encoding="utf-8")
+    md_art_loc = f"uploads/{ESSAY}/lookup-art.md"
+    state = load_state(seq)
+    state["research"] = {
+        "summary": {
+            "sources": [
+                {
+                    "id": "src-lookup-art",
+                    "origin": "upload",
+                    "locator": md_art_loc,
+                    "pages": "e104567",
+                    "field_sources": {"pages": "lookup"},
+                }
+            ]
+        },
+        "full": None,
+    }
+    save_state(seq, state)
+    kept_lart, lart_issues = gather_source(
+        seq,
+        {
+            "id": "src-lookup-art",
+            "origin": "upload",
+            "locator": md_art_loc,
+            "pages": "e104567",
+        },
+        0,
+    )
+    assert lart_issues == [], lart_issues
+    assert kept_lart is not None
+    assert kept_lart["article_number"] == "e104567"
+    assert kept_lart["field_sources"]["article_number"] == "lookup"
+
+    # Verified DOI lookup author reconciles matching personal author and refuses mismatch.
+    doi_md = folder / "doi-author.md"
+    doi_md.write_text(
+        "Corridor resilience analysis.\nDOI: 10.1016/j.marpol.2023.105001\n",
+        encoding="utf-8",
+    )
+    doi_loc = f"uploads/{ESSAY}/doi-author.md"
+    (work_dir(seq) / "search-results.json").write_text(
+        json.dumps(
+            {
+                "pdf_files": [
+                    {
+                        "doi": "10.1016/j.marpol.2023.105001",
+                        "author": "Segura, Ricard",
+                        "title": "Corridor resilience analysis",
+                        "year": "2023",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    kept_doi, doi_issues = gather_source(
+        seq,
+        {
+            "id": "src-doi-ok",
+            "origin": "upload",
+            "locator": doi_loc,
+            "doi": "10.1016/j.marpol.2023.105001",
+            "author": "Segura, R.",
+        },
+        0,
+    )
+    assert doi_issues == [], doi_issues
+    assert kept_doi is not None
+    assert kept_doi["author"] == "Segura, Ricard"
+    assert kept_doi["field_sources"]["author"] == "lookup"
+
+    bad_doi_auth, bad_doi_auth_issues = gather_source(
+        seq,
+        {
+            "id": "src-doi-bad",
+            "origin": "upload",
+            "locator": doi_loc,
+            "doi": "10.1016/j.marpol.2023.105001",
+            "author": "Jones, A.",
+        },
+        0,
+    )
+    assert bad_doi_auth is None
+    assert bad_doi_auth_issues and bad_doi_auth_issues[0]["code"] == "not-in-sources"
+    assert (
+        "does not match the looked-up value 'Segura, Ricard'." in bad_doi_auth_issues[0]["reason"]
+    )
+
+
+def test_gather_sources_and_check_claims_edge_cases(workspace):
+    from essay_writer.citations.not_in_sources import gather_sources
+
+    seq = open_sequence()
+    text = "Corridors carry crude on page 42.\n"
+    write_upload(workspace, name="smith.md", text=text)
+    loc = f"uploads/{ESSAY}/smith.md"
+
+    assert gather_sources(seq, None) == ([], [])
+    assert gather_sources(seq, "not-a-list") == (
+        [],
+        [{"code": "not-in-sources", "reason": "sources must be a list"}],
+    )
+
+    # Duplicate unsupplied-id sources deduplicate silently; duplicate supplied ids refuse.
+    kept_dedup, dedup_issues = gather_sources(
+        seq,
+        [
+            {"origin": "upload", "locator": loc},
+            {"origin": "upload", "locator": loc},
+        ],
+    )
+    assert dedup_issues == []
+    assert len(kept_dedup) == 1
+
+    kept_dup, dup_issues = gather_sources(
+        seq,
+        [
+            {"id": "src-dup", "origin": "upload", "locator": loc},
+            {"id": "src-dup", "origin": "upload", "locator": loc},
+        ],
+    )
+    assert len(kept_dup) == 1
+    assert dup_issues == [{"code": "not-in-sources", "reason": "duplicate source id src-dup"}]
+
+    # check_claims input-shape and page/origin edge cases.
+    src = {"id": "src-1", "origin": "upload", "locator": loc}
+    assert check_claims([src], None, {loc: text}, seq) == []
+    assert check_claims([src], "not-a-list", {loc: text}, seq) == [
+        {"code": "not-in-sources", "reason": "claims must be a list"}
+    ]
+    bad_shape = check_claims([src], ["bad-claim"], {loc: text}, seq)
+    assert bad_shape == [
+        {
+            "code": "not-in-sources",
+            "reason": "Part of the gathered source was not sent in a form I can read.",
+        }
+    ]
+    unknown_src = check_claims(
+        [src], [{"source_id": "missing", "quote": "Corridors"}], {loc: text}, seq
+    )
+    assert unknown_src == [
+        {"code": "not-in-sources", "reason": "claims[0] cites a source that was not gathered."}
+    ]
+
+    assert (
+        check_claims(
+            [src],
+            [{"source_id": "src-1", "quote": "Corridors carry crude on page 42.", "page": "42"}],
+            {loc: text},
+            seq,
+        )
+        == []
+    )
+    missing_page = check_claims(
+        [src],
+        [{"source_id": "src-1", "quote": "Corridors carry crude on page 42.", "page": "99"}],
+        {loc: text},
+        seq,
+    )
+    assert missing_page == [
+        {
+            "code": "not-in-sources",
+            "reason": "claims[0] page is not in the gathered text. Omit the page.",
+        }
+    ]
+
+    # _ungathered_reason branches via check_claims: short locator, bad origin, brief/kb1 mismatch.
+    ungathered_cases = [
+        ({"id": "short", "origin": "upload", "locator": "uploads"}, "has no gathered locator."),
+        (
+            {"id": "bad-orig", "origin": "web", "locator": loc},
+            "origin must be upload, brief, or kb1.",
+        ),
+        (
+            {"id": "brief-mis", "origin": "brief", "locator": loc},
+            "origin brief does not match the locator.",
+        ),
+        (
+            {"id": "kb1-mis", "origin": "kb1", "locator": loc},
+            "origin kb1 does not match the locator.",
+        ),
+    ]
+    for bad_src, expected in ungathered_cases:
+        res = check_claims([bad_src], [{"source_id": bad_src["id"], "quote": "x"}], {}, seq)
+        assert res and res[0]["code"] == "not-in-sources", (bad_src, res)
+        assert expected in res[0]["reason"], (expected, res)
