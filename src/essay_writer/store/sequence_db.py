@@ -65,6 +65,10 @@ from essay_writer.store.sequence_db_schema import (
     MAX_DELIVERABLE_BYTES,
     stream_sha256_regular_nofollow,
 )
+from essay_writer.store.sequence_db_summary import (
+    ProjectOptionSummary as ProjectOptionSummary,
+)
+from essay_writer.store.sequence_db_summary import SequenceSummaryMixin
 from essay_writer.workspace.durable import file_lock, is_link, replace_bytes
 
 SOURCES_NAME: Final[str] = "sources.json"
@@ -180,6 +184,7 @@ class SequenceStore(
     SequenceApprovalsMixin,
     SequenceManualCitationsMixin,
     SequenceLifecycleMixin,
+    SequenceSummaryMixin,
 ):
     """Transactional single-file SQLite store for one essay sequence."""
 

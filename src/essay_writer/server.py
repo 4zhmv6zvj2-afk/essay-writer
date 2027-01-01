@@ -8,18 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.diagnostics.debug_log import (
-    essay_debug_export,
-    support_bundle,
-)
-from essay_writer.diagnostics.operator_event import debug_tail
-from essay_writer.diagnostics.vnext_health import vnext_essay_health
-from essay_writer.mcp.server_vnext import (
-    build_vnext_reviewer_server,
-    build_vnext_writer_server,
-    run_vnext_reviewer_stdio,
-    run_vnext_writer_stdio,
-)
 
 _FIRST_RUN_FLAGS = frozenset(
     {
@@ -41,14 +29,56 @@ _FIRST_RUN_FLAGS = frozenset(
 )
 
 
+def __getattr__(name: str) -> Any:
+    if name == "essay_debug_export":
+        from essay_writer.diagnostics.debug_log import essay_debug_export
+
+        return essay_debug_export
+    if name == "support_bundle":
+        from essay_writer.diagnostics.debug_log import support_bundle
+
+        return support_bundle
+    if name == "debug_tail":
+        from essay_writer.diagnostics.operator_event import debug_tail
+
+        return debug_tail
+    if name == "vnext_essay_health":
+        from essay_writer.diagnostics.vnext_health import vnext_essay_health
+
+        return vnext_essay_health
+    if name == "build_vnext_reviewer_server":
+        from essay_writer.mcp.server_vnext import build_vnext_reviewer_server
+
+        return build_vnext_reviewer_server
+    if name == "build_vnext_writer_server":
+        from essay_writer.mcp.server_vnext import build_vnext_writer_server
+
+        return build_vnext_writer_server
+    if name == "run_vnext_reviewer_stdio":
+        from essay_writer.mcp.server_vnext import run_vnext_reviewer_stdio
+
+        return run_vnext_reviewer_stdio
+    if name == "run_vnext_writer_stdio":
+        from essay_writer.mcp.server_vnext import run_vnext_writer_stdio
+
+        return run_vnext_writer_stdio
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _resolve_server_symbol(name: str) -> Any:
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
+
+
 def build_vnext_server() -> Any:
     """Build the 7-tool stateless writer MCP server (6 essay workflow tools + standalone camp_cite)."""
-    return build_vnext_writer_server()
+    return _resolve_server_symbol("build_vnext_writer_server")()
 
 
 def build_vnext_review_server() -> Any:
     """Build the 1-tool isolated reviewer MCP server (read-only inspection, verdict-only writes)."""
-    return build_vnext_reviewer_server()
+    return _resolve_server_symbol("build_vnext_reviewer_server")()
 
 
 def first_run_request(args: list[str]) -> bool:
@@ -65,7 +95,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.stdout.write(f"{__version__}\n")
         return
     if args == ["--health"]:
-        json.dump(vnext_essay_health(), sys.stdout, indent=2)
+        json.dump(_resolve_server_symbol("vnext_essay_health")(), sys.stdout, indent=2)
         sys.stdout.write("\n")
         return
     if args == ["--check-update"]:
@@ -94,7 +124,7 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(1)
         return
     if args == ["--debug-export"]:
-        payload = essay_debug_export()
+        payload = _resolve_server_symbol("essay_debug_export")()
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:
@@ -103,22 +133,22 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--debug-tail"]:
         if len(args) > 2:
             raise SystemExit("usage: essay-writer --debug-tail [SEQUENCE]")
-        code = debug_tail(args[1] if len(args) == 2 else None)
+        code = _resolve_server_symbol("debug_tail")(args[1] if len(args) == 2 else None)
         if code:
             raise SystemExit(code)
         return
     if args == ["--support-bundle"]:
-        payload = support_bundle()
+        payload = _resolve_server_symbol("support_bundle")()
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
     if args == ["--vnext"]:
-        run_vnext_writer_stdio()
+        _resolve_server_symbol("run_vnext_writer_stdio")()
         return
     if args in (["--reviewer"], ["--vnext", "--reviewer"], ["--reviewer", "--vnext"]):
-        run_vnext_reviewer_stdio()
+        _resolve_server_symbol("run_vnext_reviewer_stdio")()
         return
     if first_run_request(args):
         from essay_writer.install.first_run import main as first_run_main
@@ -239,4 +269,4 @@ def main(argv: list[str] | None = None) -> None:
             "--attach-dsh [--dsh-profile NAME] [--plugin-dir FOLDER] [--no-reviewer] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
-    run_vnext_writer_stdio()
+    _resolve_server_symbol("run_vnext_writer_stdio")()

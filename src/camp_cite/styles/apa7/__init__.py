@@ -37,6 +37,7 @@ from camp_cite.styles.apa7._lean_bridge import (
     plan_document_apa_lean,
     render_cluster_apa_lean,
 )
+from camp_cite.styles.apa7._lean_decode import apa_lean_diagnostics_to_missing_fields
 from camp_cite.styles.apa7._parse import (
     parse_citations as _parse_apa7_citations,
 )
@@ -163,6 +164,21 @@ class Apa7Plugin(BaseStylePlugin):
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return check_missing_fields_apa_lean(
             card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+
+    def missing_fields_from_diagnostics(
+        self,
+        card: SourceCard,
+        diagnostics: Sequence[CheckIssue],
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        return apa_lean_diagnostics_to_missing_fields(
+            card,
+            diagnostics,
             was_bare_offline=was_bare_offline,
             ignore_explicit_no_date=ignore_explicit_no_date,
         )

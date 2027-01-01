@@ -56,6 +56,7 @@ from camp_cite.styles.harvard_ctr._lean_bridge import (
     render_cluster_lean,
 )
 from camp_cite.styles.harvard_ctr._lean_decode import (
+    lean_diagnostics_to_missing_fields,
     plan_lean_subset,
     render_lean_bibliography,
 )
@@ -241,6 +242,21 @@ class HarvardCtrPlugin(BaseStylePlugin):
             list_all_authors_in_refs=self._list_all_authors_in_refs,
             strict_accessed_date=self._strict_accessed_date,
             force_accessed_with_doi=self._force_accessed_with_doi,
+        )
+
+    def missing_fields_from_diagnostics(
+        self,
+        card: SourceCard,
+        diagnostics: Sequence[CheckIssue],
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        return lean_diagnostics_to_missing_fields(
+            card,
+            diagnostics,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
         )
 
     def reference_sort_author_key(self, author_slot: str) -> tuple[Any, ...]:

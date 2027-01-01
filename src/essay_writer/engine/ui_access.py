@@ -22,6 +22,7 @@ from essay_writer.domain.text_norm import BIDI_CONTROL_CHARS as BIDI_CONTROL_CHA
 from essay_writer.domain.text_norm import (
     strip_invisible_format_chars as strip_invisible_format_chars,
 )
+from essay_writer.engine.fsm_models import Phase
 from essay_writer.engine.sequence_eval import (
     SequenceSnapshot,
     derive_phase,
@@ -31,6 +32,7 @@ from essay_writer.engine.sequence_eval import (
 )
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
+    ProjectOptionSummary,
     SequenceStore,
     run_readonly_safe,
 )
@@ -206,17 +208,22 @@ def read_readonly_sequence[T](
     return run_readonly_safe(_run)
 
 
-def _read_discovered_meta(
-    ro_store: SequenceStore,
-) -> tuple[bool, str | None, str, AssignmentContract | None, ManuscriptIR | None]:
-    snap = load_sequence_snapshot(ro_store, include_profile=False)
-    return (
-        snap.version_archived,
-        snap.version_archived_reason,
-        derive_phase(snap).value,
-        snap.contract,
-        snap.manuscript,
-    )
+def _phase_from_project_summary(summary: ProjectOptionSummary) -> Phase:
+    if summary.is_compiled_archived:
+        return Phase.COMPLETE
+    if not summary.has_contract or summary.contract_reopen_required:
+        return Phase.INGEST_CONTRACT
+    if not summary.has_evidence or not summary.has_claim_graph or not summary.plan_approved:
+        return Phase.EVIDENCE_GRAPH
+    if (
+        summary.drafting_reopen_required
+        or not summary.has_manuscript
+        or not summary.all_sections_drafted
+    ):
+        return Phase.MICRO_SHEET_AND_DRAFTING
+    if not summary.review_passed or not summary.draft_approved_for_compile:
+        return Phase.VERIFY_AND_REVISE
+    return Phase.COMPLETE if summary.compiled else Phase.COMPILE
 
 
 def discover_projects_readonly() -> list[DiscoveredProject]:
@@ -301,19 +308,21 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
         if len(found) >= MAX_UI_PROJECTS:
             break
         try:
-            version_archived, version_archived_reason, phase, contract, ms = read_readonly_sequence(
+            summary = read_readonly_sequence(
                 cand.seq_id,
                 cand.db_file,
-                _read_discovered_meta,
+                SequenceStore.load_project_option_summary,
             )
         except (OSError, ValueError):
             continue
+        version_archived = summary.version_archived
+        version_archived_reason = summary.version_archived_reason
         effectively_archived = bool(cand.mod_archived or version_archived)
         option = EssayProjectOption(
             essay_id=cand.seq_id,
             module=cand.module,
-            title=project_title(ms, contract),
-            phase=phase,
+            title=summary.title,
+            phase=_phase_from_project_summary(summary).value,
             version_archived=bool(version_archived),
             status_label=version_archived_status_label(
                 version_archived=bool(version_archived),

@@ -11,8 +11,6 @@ from __future__ import annotations
 import os
 import re
 import stat
-import threading
-from collections import OrderedDict
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -41,6 +39,10 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import quote_appears_in_text
 from essay_writer.domain.progress import report_progress
+from essay_writer.engine.ui_file_cache import (
+    cached_pdf_page_index_and_total,
+    read_ui_cached_pdf_sha256,
+)
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
@@ -65,12 +67,6 @@ _SKIP_SCAN_DIRS: Final[frozenset[str]] = frozenset(
         "tracking",
     }
 )
-_PDF_PAGE_INDEX_CACHE_MAX: Final[int] = 256
-_PDF_PAGE_INDEX_CACHE_LOCK: Final[threading.Lock] = threading.Lock()
-_PDF_PAGE_INDEX_CACHE: OrderedDict[
-    tuple[str, int, int, int, int, str, tuple[int, int]],
-    tuple[Mapping[str, tuple[int, int]], int],
-] = OrderedDict()
 
 
 @dataclass(frozen=True)
@@ -766,6 +762,7 @@ def _iter_verified_pdf_records(
     *,
     base_dir: Path | None = None,
     only_source_ids: Collection[str] | None = None,
+    use_ui_sha_cache: bool = False,
 ) -> Iterator[tuple[EvidenceRecord, Path, os.stat_result, str, str | None]]:
     """Yield verified non-retracted PDF records with single-fd ``O_NOFOLLOW`` + ``samestat`` + SHA-256."""
     if evidence is None or not evidence.records:
@@ -786,23 +783,35 @@ def _iter_verified_pdf_records(
             seen_entry = seen_targets[target]
         else:
             try:
-                pdf_read = read_regular_pdf(
-                    target,
-                    max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
-                    require_nonempty=True,
-                    require_pdf_magic=True,
-                    compute_sha256=True,
-                    return_bytes=False,
-                )
+                if use_ui_sha_cache:
+                    cached_res = read_ui_cached_pdf_sha256(
+                        target,
+                        max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+                        read_regular_pdf_fn=read_regular_pdf,
+                    )
+                    if cached_res is None:
+                        seen_targets[target] = None
+                        continue
+                    read_st, read_sha = cached_res
+                else:
+                    pdf_read = read_regular_pdf(
+                        target,
+                        max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+                        require_nonempty=True,
+                        require_pdf_magic=True,
+                        compute_sha256=True,
+                        return_bytes=False,
+                    )
+                    if pdf_read.sha256 is None:
+                        seen_targets[target] = None
+                        continue
+                    read_st, read_sha = pdf_read.stat_result, pdf_read.sha256
             except OSError:
                 seen_targets[target] = None
                 continue
-            if pdf_read.sha256 is None:
-                seen_targets[target] = None
-                continue
             seen_entry = (
-                pdf_read.stat_result,
-                pdf_read.sha256,
+                read_st,
+                read_sha,
                 cite_essay_id_for_target(essay_id, target),
             )
             seen_targets[target] = seen_entry
@@ -847,50 +856,13 @@ def _pdf_gaps_stat_sig(target: Path) -> tuple[int, int]:
     return (0, 0)
 
 
-def _cached_pdf_page_index_and_total(
-    target: Path,
-    st: os.stat_result,
-    actual_sha: str,
-    *,
-    cite_essay_id: str | None,
-) -> tuple[Mapping[str, tuple[int, int]], int]:
-    """Return cached or freshly extracted ``(index_map, total_pages)`` with zero disk writes."""
-    cache_key = (
-        str(target),
-        st.st_dev,
-        st.st_ino,
-        st.st_mtime_ns,
-        st.st_size,
-        actual_sha,
-        _pdf_gaps_stat_sig(target),
-    )
-    with _PDF_PAGE_INDEX_CACHE_LOCK:
-        cached = _PDF_PAGE_INDEX_CACHE.get(cache_key)
-        if cached is not None:
-            _PDF_PAGE_INDEX_CACHE.move_to_end(cache_key)
-            return cached
-
-    page_index_map, total_pages = extract_printed_page_index_map_and_total(
-        target, essay_id=cite_essay_id
-    )
-    frozen_entry: tuple[Mapping[str, tuple[int, int]], int] = (
-        MappingProxyType(dict(page_index_map)),
-        total_pages,
-    )
-    with _PDF_PAGE_INDEX_CACHE_LOCK:
-        _PDF_PAGE_INDEX_CACHE[cache_key] = frozen_entry
-        _PDF_PAGE_INDEX_CACHE.move_to_end(cache_key)
-        while len(_PDF_PAGE_INDEX_CACHE) > _PDF_PAGE_INDEX_CACHE_MAX:
-            _PDF_PAGE_INDEX_CACHE.popitem(last=False)
-    return frozen_entry
-
-
 def _load_verified_pdf_page_index_and_totals(
     essay_id: str,
     evidence: EvidenceCatalog | None,
     *,
     base_dir: Path | None = None,
     only_source_ids: Collection[str] | None = None,
+    use_ui_sha_cache: bool = False,
 ) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int]]], dict[str, int]]:
     """Read-only hash-verified PDF paths, printed-page index maps, and physical page counts."""
     pdf_paths: dict[str, Path] = {}
@@ -901,12 +873,15 @@ def _load_verified_pdf_page_index_and_totals(
         evidence,
         base_dir=base_dir,
         only_source_ids=only_source_ids,
+        use_ui_sha_cache=use_ui_sha_cache,
     ):
-        page_index_map, total_pages = _cached_pdf_page_index_and_total(
+        page_index_map, total_pages = cached_pdf_page_index_and_total(
             target,
             st,
             actual_sha,
+            _pdf_gaps_stat_sig(target),
             cite_essay_id=cite_essay_id,
+            extract_fn=extract_printed_page_index_map_and_total,
         )
         if page_index_map:
             pdf_paths[rec.source_id] = target
@@ -946,6 +921,7 @@ def load_verified_pdf_ui_page_maps(
         evidence,
         base_dir=base_dir,
         only_source_ids=only_source_ids,
+        use_ui_sha_cache=True,
     )
     page_maps_1based: dict[str, dict[str, int]] = {}
     for sid, raw_map in index_maps.items():

@@ -41,6 +41,9 @@ from camp_cite.styles.harvard_au._lean_bridge import (
     plan_document_harvard_au_lean,
     render_cluster_harvard_au_lean,
 )
+from camp_cite.styles.harvard_au._lean_decode import (
+    harvard_au_lean_diagnostics_to_missing_fields,
+)
 from camp_cite.styles.harvard_au._parse import (
     parse_citations as _parse_unsw_citations,
 )
@@ -173,6 +176,21 @@ class HarvardAuPlugin(BaseStylePlugin):
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return check_missing_fields_harvard_au_lean(
             card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+
+    def missing_fields_from_diagnostics(
+        self,
+        card: SourceCard,
+        diagnostics: Sequence[CheckIssue],
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        return harvard_au_lean_diagnostics_to_missing_fields(
+            card,
+            diagnostics,
             was_bare_offline=was_bare_offline,
             ignore_explicit_no_date=ignore_explicit_no_date,
         )
