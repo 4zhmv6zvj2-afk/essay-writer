@@ -598,10 +598,10 @@ def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old
         assert stage1_report["next"] == "./bootstrap.sh --install-python"
 
 
-def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_provision(
+def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_bootstrap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When Stage 1 exports MCP_BOOTSTRAP_UV, provision() resolves and invokes that exact uv."""
+    """When Stage 1 exports MCP_BOOTSTRAP_UV, bootstrap() resolves and invokes that exact uv."""
     staged_uv = tmp_path / "staged-uv" / ("uv.exe" if os.name == "nt" else "uv")
     staged_uv.parent.mkdir(parents=True)
     staged_uv.write_text("#!/bin/sh\n", encoding="utf-8")

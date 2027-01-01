@@ -120,6 +120,47 @@ def test_note_keeps_allowlisted_message_and_drops_freeform_message(workspace, mo
         incident._CACHE.clear()
 
 
+def test_note_dedupes_consecutive_identical_entries_on_disk(workspace) -> None:
+    note(
+        "page-cursor-repeat",
+        severity="warn",
+        disposition="fallback",
+        tool="read",
+        step="page",
+        sequence="MOD1004AA-1",
+    )
+    note(
+        "page-cursor-repeat",
+        severity="warn",
+        disposition="fallback",
+        tool="read",
+        step="page",
+        sequence="MOD1004AA-1",
+    )
+    assert len(_rows()) == 1
+
+    note(
+        "page-cursor-other",
+        severity="warn",
+        disposition="fallback",
+        tool="read",
+        step="page",
+        sequence="MOD1004AA-1",
+    )
+    assert [row["code"] for row in _rows()] == ["page-cursor-repeat", "page-cursor-other"]
+
+    note(
+        "page-cursor-other",
+        severity="warn",
+        disposition="fallback",
+        tool="read",
+        step="page",
+        sequence="MOD1004AA-2",
+    )
+    assert len(_rows()) == 3
+    assert _rows()[-1]["sequence"] == "MOD1004AA-2"
+
+
 def test_the_two_hundredth_line_rotates(workspace) -> None:
     for index in range(200):
         _plant(f"row-{index}")
