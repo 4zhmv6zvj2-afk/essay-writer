@@ -54,6 +54,7 @@ from essay_writer.engine.compiler_paths import (
     attach_manual_citations_requirement,
     build_compiled_ai_declaration_payload,
     portable_deliverable_ref,
+    resolve_compile_page_layout,
     resolve_confined_output_dir,
 )
 from essay_writer.engine.compiler_paths import (
@@ -189,9 +190,7 @@ def _build_word_requirements(
         requirements["question"] = contract.question
         requirements["word_band"] = contract.word_band.to_dict()
         requirements["exclude_in_text_citations"] = contract.word_band.exclude_in_text_citations
-        requirements["page_layout"] = {
-            "justify": contract.cover_spec.layout_justified,
-        }
+        requirements["page_layout"] = resolve_compile_page_layout(essay_id, contract)
         cover = contract.cover_spec
         if cover.field_values:
             blocked_keys = (

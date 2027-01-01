@@ -26,6 +26,7 @@ from essay_writer.citations.textutil import is_reference_heading
 from essay_writer.diagnostics.incident import note
 from essay_writer.model_contract import ContractRefusal, parse_word_title
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
+from essay_writer.word.document_layout import append_page_number_field
 from essay_writer.word.docx_ooxml import MAX_DOCX_FILE_BYTES as MAX_DOCX_FILE_BYTES
 from essay_writer.word.docx_ooxml import MAX_DOCX_MEMBER_BYTES as MAX_DOCX_MEMBER_BYTES
 from essay_writer.word.docx_ooxml import MAX_DOCX_RELS_ENTRIES as MAX_DOCX_RELS_ENTRIES
@@ -233,8 +234,10 @@ class EmptyFooter(Exception):
 def font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:
     """Apply standard Arial font styling and explicit XML font family attributes to a run."""
     run.font.name = "Arial"
-    run.bold = bold
-    run.italic = italic
+    if bold:
+        run.bold = True
+    if italic:
+        run.italic = True
     run.font.size = Pt(size)
     run.font.color.rgb = RGBColor(0, 0, 0)
     rpr = run._element.get_or_add_rPr()
@@ -248,18 +251,7 @@ def font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:
 
 def page_number(paragraph) -> None:
     """Insert an updatable Word PAGE field into a footer paragraph."""
-    run = paragraph.add_run()
-    font(run, 12)
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
-    instruction = OxmlElement("w:instrText")
-    instruction.set(qn("xml:space"), "preserve")
-    instruction.text = " PAGE "
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    run._r.append(begin)
-    run._r.append(instruction)
-    run._r.append(end)
+    append_page_number_field(paragraph, inline_font_name="Arial", inline_font_pt=12)
 
 
 def style_document(

@@ -18,6 +18,9 @@ from camp_cite.model import (
     StyleMetadata,
 )
 from camp_cite.styles._style_common import (
+    build_document_layout,
+)
+from camp_cite.styles._style_common import (
     validate_citation_form as validate_citation_form,
 )
 from camp_cite.styles.base import (
@@ -171,6 +174,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 hanging_indent_inches=0.5,
                 space_after_pt=6.0,
             ),
+            document_layout=build_document_layout(self._style),
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=False,
