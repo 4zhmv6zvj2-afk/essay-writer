@@ -88,11 +88,13 @@ export const PYTHON_PROBE_TIMEOUT_MS = 5_000;
 export const SANITY_IMPORT_TIMEOUT_MS = 30_000;
 export const PIP_TIMEOUT_MS = 300_000;
 export const MIN_PYTHON_MINOR = 12;
+export const DEFAULT_RUNTIME_DIR_SEGMENTS = Object.freeze([".essay-writer", "dsh-runtime"]);
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
 const WHEEL_FILENAME_RE = /^essay_writer-[0-9A-Za-z._-]+-py3-none-any\.whl$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
-const RUNTIME_VERSION_DIR_RE = /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
+const RUNTIME_VERSION_DIR_RE =
+  /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?(?:-(?:darwin|linux|win32)-(?:arm64|x64|ia32|arm))?$/;
 const STAGING_DIR_RE = /^\.(?:uv-)?staging-(\d+)-[0-9a-f]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\u0080-\u009f]/;
@@ -423,10 +425,97 @@ function assertSafeSegment(segment) {
     segment === ".." ||
     segment.includes("/") ||
     segment.includes("\\") ||
+    segment.includes(":") ||
     CONTROL_CHAR_RE.test(segment)
   ) {
     throw new Error(`Unsafe runtime path segment: ${JSON.stringify(segment)}`);
   }
+}
+
+/**
+ * Validate `runtimeDirSegments`: non-empty array of plain relative single-segment strings.
+ * Defaults to `[".essay-writer", "dsh-runtime"]` when omitted.
+ *
+ * @param {readonly string[] | undefined} rawSegments
+ * @returns {readonly string[]}
+ */
+function resolveRuntimeDirSegments(rawSegments) {
+  if (rawSegments === undefined) {
+    return DEFAULT_RUNTIME_DIR_SEGMENTS;
+  }
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
+    throw new Error("runtimeDirSegments must be a non-empty array of relative path segments.");
+  }
+  /** @type {string[]} */
+  const validated = [];
+  for (const segment of rawSegments) {
+    if (
+      typeof segment !== "string" ||
+      !segment ||
+      segment !== segment.trim() ||
+      segment === "." ||
+      segment === ".." ||
+      segment.includes("/") ||
+      segment.includes("\\") ||
+      segment.includes(":") ||
+      CONTROL_CHAR_RE.test(segment)
+    ) {
+      throw new Error(`Unsafe runtimeDirSegments entry: ${JSON.stringify(segment)}`);
+    }
+    validated.push(segment);
+  }
+  return validated;
+}
+
+/**
+ * Validate a runtime version directory name (`v<semver>` or `v<semver>-<platform>-<arch>`).
+ *
+ * @param {unknown} rawVersionDirName
+ * @returns {string}
+ */
+function assertValidVersionDirName(rawVersionDirName) {
+  if (
+    typeof rawVersionDirName !== "string" ||
+    !rawVersionDirName ||
+    rawVersionDirName === "." ||
+    rawVersionDirName === ".." ||
+    rawVersionDirName.includes("/") ||
+    rawVersionDirName.includes("\\") ||
+    rawVersionDirName.includes(":") ||
+    rawVersionDirName.includes("..") ||
+    CONTROL_CHAR_RE.test(rawVersionDirName) ||
+    !RUNTIME_VERSION_DIR_RE.test(rawVersionDirName)
+  ) {
+    throw new Error(`Invalid runtime versionDirName: ${JSON.stringify(rawVersionDirName)}`);
+  }
+  return rawVersionDirName;
+}
+
+/**
+ * Validate optional `preserveDirNames` iterable of safe single-segment strings.
+ *
+ * @param {Iterable<string> | undefined} rawPreserveDirNames
+ * @returns {string[] | undefined}
+ */
+function resolvePreserveDirNames(rawPreserveDirNames) {
+  if (rawPreserveDirNames === undefined) {
+    return undefined;
+  }
+  if (
+    typeof rawPreserveDirNames === "string" ||
+    rawPreserveDirNames === null ||
+    typeof rawPreserveDirNames !== "object" ||
+    typeof rawPreserveDirNames[Symbol.iterator] !== "function"
+  ) {
+    throw new Error("preserveDirNames must be an iterable of safe directory names.");
+  }
+  /** @type {string[]} */
+  const validated = [];
+  for (const entry of rawPreserveDirNames) {
+    assertSafeSegment(entry);
+    validated.push(entry);
+  }
+  return validated;
 }
 
 /**
@@ -1010,6 +1099,7 @@ function sleep(ms) {
  *   waitTimeoutMs?: number,
  *   pollIntervalMs?: number,
  *   errorTtlMs?: number,
+ *   runtimeDirSegments?: readonly string[],
  * }} options
  * @returns {Promise<
  *   | { status: "acquired", nonce: string, release: () => Promise<void> }
@@ -1029,6 +1119,7 @@ export async function acquireInstallLock(runtimeRoot, options) {
   const waitTimeoutMs = options.waitTimeoutMs ?? LOCK_WAIT_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? LOCK_POLL_INTERVAL_MS;
   const errorTtlMs = options.errorTtlMs ?? INSTALL_ERROR_TTL_MS;
+  const runtimeDirSegments = resolveRuntimeDirSegments(options.runtimeDirSegments);
 
   const lockPath = join(runtimeRoot, ".install.lock");
   const deadline = nowFn() + waitTimeoutMs;
@@ -1196,7 +1287,7 @@ export async function acquireInstallLock(runtimeRoot, options) {
     if (now >= deadline) {
       throw new Error(
         "Timed out waiting for another Essay Writer runtime bootstrap to finish. " +
-          "Restart the app or remove ~/.essay-writer/dsh-runtime/.install.lock if no install is running.",
+          `Restart the app or remove ~/${runtimeDirSegments.join("/")}/.install.lock if no install is running.`,
       );
     }
     await sleepFn(pollIntervalMs);
@@ -1686,6 +1777,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
  * @param {{
  *   platform?: string,
  *   homeDir?: string,
+ *   runtimeDirSegments?: readonly string[],
  *   execPath?: string,
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
@@ -1698,6 +1790,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
 export async function discoverPythonCandidates(options = {}) {
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? homedir();
+  const runtimeDirSegments = resolveRuntimeDirSegments(options.runtimeDirSegments);
   const execPath = options.execPath ?? process.execPath;
   const env = options.env ?? process.env;
   const includeSystem = options.includeSystem !== false;
@@ -1745,13 +1838,14 @@ export async function discoverPythonCandidates(options = {}) {
     }
   };
 
+  const managedPythonSegments = [...runtimeDirSegments, "python"];
   const managedPaths = await scanManagedPythonDir(
-    join(homeDir, ".essay-writer", "dsh-runtime", "python"),
+    join(homeDir, ...managedPythonSegments),
     isWin,
     {
       requireConfined: true,
       homeDir,
-      segments: [".essay-writer", "dsh-runtime", "python"],
+      segments: managedPythonSegments,
       platform,
       getuid: options.getuid,
       realpathImpl: options.realpathImpl,
@@ -2036,6 +2130,7 @@ async function probePythonCandidate(cand, options) {
  *   platform?: string,
  *   arch?: string,
  *   homeDir?: string,
+ *   runtimeDirSegments?: readonly string[],
  *   execPath?: string,
  *   cwd?: string,
  *   env?: Record<string, string | undefined>,
@@ -2314,6 +2409,7 @@ export async function canAutoProvisionPrivatePython(options = {}) {
  *   arch?: string,
  *   homeDir?: string,
  *   runtimeRoot?: string,
+ *   runtimeDirSegments?: readonly string[],
  *   cwd?: string,
  *   env?: Record<string, string | undefined>,
  *   getuid?: (() => number) | undefined,
@@ -2335,6 +2431,7 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
   const homeDir = options.homeDir ?? homedir();
+  const runtimeDirSegments = resolveRuntimeDirSegments(options.runtimeDirSegments);
   const rawEnv = options.env ?? process.env;
   const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
   const probeTimeoutMs = options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
@@ -2381,20 +2478,19 @@ export async function provisionPrivatePythonWithUv(options = {}) {
     );
   }
 
-  // 3. Ensure confined runtime directories (~/.essay-writer/dsh-runtime/{uv-bin,python}).
   const runtimeRoot =
     options.runtimeRoot ??
-    (await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime"], {
+    (await ensureConfinedDir(homeDir, runtimeDirSegments, {
       create: true,
       platform,
       getuid,
     }));
-  const uvBinDir = await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", "uv-bin"], {
+  const uvBinDir = await ensureConfinedDir(homeDir, [...runtimeDirSegments, "uv-bin"], {
     create: true,
     platform,
     getuid,
   });
-  const pythonDir = await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", "python"], {
+  const pythonDir = await ensureConfinedDir(homeDir, [...runtimeDirSegments, "python"], {
     create: true,
     platform,
     getuid,
@@ -2421,7 +2517,7 @@ export async function provisionPrivatePythonWithUv(options = {}) {
     const uvStagingName = `.uv-staging-${process.pid}-${randomBytes(6).toString("hex")}`;
     const uvStagingDir = await ensureConfinedDir(
       homeDir,
-      [".essay-writer", "dsh-runtime", uvStagingName],
+      [...runtimeDirSegments, uvStagingName],
       { create: true, platform, getuid },
     );
     try {
@@ -2448,7 +2544,7 @@ export async function provisionPrivatePythonWithUv(options = {}) {
 
       const extractDir = await ensureConfinedDir(
         homeDir,
-        [".essay-writer", "dsh-runtime", uvStagingName, "extract"],
+        [...runtimeDirSegments, uvStagingName, "extract"],
         { create: true, platform, getuid },
       );
       const tarCmd = isWin ? await resolveWindowsTarExe(rawEnv) : "/usr/bin/tar";
@@ -3097,7 +3193,8 @@ export async function cleanupOrphanedStagingDirs(runtimeRoot, options = {}) {
  */
 export async function cleanupOldRuntimeVersions(runtimeRoot, currentDirName, options = {}) {
   const keepPrevious = options.keepPrevious ?? 2;
-  const preserveSet = new Set(options.preserveDirNames ? options.preserveDirNames : []);
+  const validatedPreserve = resolvePreserveDirNames(options.preserveDirNames);
+  const preserveSet = new Set(validatedPreserve ?? []);
   try {
     const entries = await readdir(runtimeRoot);
     /** @type {Array<{ name: string, fullPath: string, mtimeMs: number }>} */
@@ -3256,6 +3353,7 @@ async function removeVenvDirConfined(venvDir, versionDirName) {
  * @param {{
  *   python: SuitablePython,
  *   homeDir: string,
+ *   runtimeDirSegments: readonly string[],
  *   runtimeRoot: string,
  *   versionDirName: string,
  *   venvDir: string,
@@ -3274,6 +3372,7 @@ async function installRuntimeIntoVenv(params) {
   const {
     python,
     homeDir,
+    runtimeDirSegments,
     runtimeRoot,
     versionDirName,
     venvDir,
@@ -3288,7 +3387,7 @@ async function installRuntimeIntoVenv(params) {
     spawnImpl,
   } = params;
 
-  await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", versionDirName], {
+  await ensureConfinedDir(homeDir, [...runtimeDirSegments, versionDirName], {
     create: true,
     platform,
     getuid,
@@ -3476,11 +3575,7 @@ export async function prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv,
 }
 
 /**
- * Full verified bootstrap-and-launch workflow.
- * Supports dependency injection for deterministic hermetic tests without weakening any guard.
- *
- * @param {{
- *   argv?: readonly string[],
+ * @typedef {{
  *   pkgRoot?: string,
  *   homeDir?: string,
  *   platform?: string,
@@ -3489,6 +3584,9 @@ export async function prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv,
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
  *   getuid?: (() => number) | undefined,
+ *   runtimeDirSegments?: readonly string[],
+ *   versionDirName?: string,
+ *   preserveDirNames?: Iterable<string>,
  *   fetchImpl?: typeof fetch,
  *   spawnImpl?: typeof spawn,
  *   nowFn?: () => number,
@@ -3508,11 +3606,29 @@ export async function prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv,
  *   detectMusl?: () => Promise<boolean> | boolean,
  *   findPythonImpl?: typeof findSuitablePython,
  *   provisionPythonImpl?: typeof provisionPrivatePythonWithUv,
- * }} [options]
- * @returns {Promise<number>}
+ * }} InstallRuntimeOptions
  */
-export async function bootstrapAndLaunch(options = {}) {
-  const argv = options.argv ?? process.argv.slice(2);
+
+/**
+ * @typedef {{
+ *   runtimeRoot: string,
+ *   venvDir: string,
+ *   venvPython: string,
+ *   executable: string,
+ *   version: string,
+ *   versionDirName: string,
+ *   installed: boolean,
+ * }} InstallRuntimeResult
+ */
+
+/**
+ * Provision or reuse a verified Essay Writer Python runtime virtualenv without
+ * launching an MCP server.
+ *
+ * @param {InstallRuntimeOptions} [options]
+ * @returns {Promise<InstallRuntimeResult>}
+ */
+export async function installRuntimeOnly(options = {}) {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
   const homeDir = options.homeDir ?? homedir();
@@ -3524,11 +3640,14 @@ export async function bootstrapAndLaunch(options = {}) {
 
   const pkgRoot = options.pkgRoot ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-  // 1. Validate CLI args and platform before touching disk or network.
-  const mcpArgs = parseLauncherArgs(argv);
   checkSupportedPlatform(platform, arch);
+  const runtimeDirSegments = resolveRuntimeDirSegments(options.runtimeDirSegments);
+  const requestedVersionDirName =
+    options.versionDirName !== undefined
+      ? assertValidVersionDirName(options.versionDirName)
+      : undefined;
+  const preserveDirNames = resolvePreserveDirNames(options.preserveDirNames);
 
-  // 2. Read and strictly validate runtime-manifest.json and requirements-runtime.txt.
   const manifestPath = join(pkgRoot, "runtime-manifest.json");
   const requirementsPath = join(pkgRoot, "requirements-runtime.txt");
   /** @type {unknown} */
@@ -3539,6 +3658,7 @@ export async function bootstrapAndLaunch(options = {}) {
     throw new Error(`Failed to read runtime-manifest.json: ${errorMessage(err)}`);
   }
   const manifest = validateRuntimeManifest(rawManifest);
+  const versionDirName = requestedVersionDirName ?? assertValidVersionDirName(`v${manifest.version}`);
 
   /** @type {Uint8Array} */
   let requirementsBytes;
@@ -3549,35 +3669,36 @@ export async function bootstrapAndLaunch(options = {}) {
   }
   const requirementsSha256 = sha256Hex(requirementsBytes);
 
-  // 3. Confine ~/.essay-writer/dsh-runtime (no symlinks/junctions, 0o700, POSIX uid/mode check).
-  const runtimeRoot = await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime"], {
+  const runtimeRoot = await ensureConfinedDir(homeDir, runtimeDirSegments, {
     create: true,
     platform,
     getuid,
   });
 
-  const versionDirName = `v${manifest.version}`;
   const venvDir = join(runtimeRoot, versionDirName);
+  const executable = getVenvConsoleScriptPath(venvDir, platform);
   const expectedReady = {
     version: manifest.version,
     wheel_sha256: manifest.wheel_sha256,
     requirements_sha256: requirementsSha256,
   };
 
-  // 4. Fast path: already bootstrapped and healthy?
   const fastCheck = await checkVenvReady(venvDir, manifest, requirementsSha256, {
     platform,
     getuid,
   });
   if (fastCheck.ready && fastCheck.venvPython) {
-    return launchMcpServer(fastCheck.venvPython, mcpArgs, {
-      env,
-      platform,
-      spawnImpl: options.spawnImpl,
-    });
+    return {
+      runtimeRoot,
+      venvDir,
+      venvPython: fastCheck.venvPython,
+      executable,
+      version: manifest.version,
+      versionDirName,
+      installed: false,
+    };
   }
 
-  // 5. Acquire exclusive install lock (or wait for sibling to finish / fast-fail).
   const lockOutcome = await acquireInstallLock(runtimeRoot, {
     expected: expectedReady,
     checkReady: () =>
@@ -3590,23 +3711,28 @@ export async function bootstrapAndLaunch(options = {}) {
     waitTimeoutMs: options.lockWaitTimeoutMs,
     pollIntervalMs: options.lockPollIntervalMs,
     errorTtlMs: options.errorTtlMs,
+    runtimeDirSegments,
   });
 
   if (lockOutcome.status === "ready") {
-    return launchMcpServer(lockOutcome.venvPython, mcpArgs, {
-      env,
-      platform,
-      spawnImpl: options.spawnImpl,
-    });
+    return {
+      runtimeRoot,
+      venvDir,
+      venvPython: lockOutcome.venvPython,
+      executable,
+      version: manifest.version,
+      versionDirName,
+      installed: false,
+    };
   }
 
   let venvPython = getVenvPythonPath(venvDir, platform);
+  let installed = false;
   const stagingName = `.staging-${process.pid}-${randomBytes(6).toString("hex")}`;
   /** @type {string | null} */
   let stagingDir = null;
 
   try {
-    // Re-check `.ready` inside the lock in case the previous holder just completed.
     const lockedCheck = await checkVenvReady(venvDir, manifest, requirementsSha256, {
       platform,
       getuid,
@@ -3650,6 +3776,7 @@ export async function bootstrapAndLaunch(options = {}) {
           arch,
           homeDir,
           runtimeRoot,
+          runtimeDirSegments,
           cwd: runtimeRoot,
           env,
           getuid,
@@ -3670,6 +3797,7 @@ export async function bootstrapAndLaunch(options = {}) {
           platform,
           arch,
           homeDir,
+          runtimeDirSegments,
           execPath,
           cwd: runtimeRoot,
           env,
@@ -3692,7 +3820,7 @@ export async function bootstrapAndLaunch(options = {}) {
 
       stagingDir = await ensureConfinedDir(
         homeDir,
-        [".essay-writer", "dsh-runtime", stagingName],
+        [...runtimeDirSegments, stagingName],
         { create: true, platform, getuid },
       );
 
@@ -3715,6 +3843,7 @@ export async function bootstrapAndLaunch(options = {}) {
         installRuntimeIntoVenv({
           python: selectedPython,
           homeDir,
+          runtimeDirSegments,
           runtimeRoot,
           versionDirName,
           venvDir,
@@ -3793,9 +3922,11 @@ export async function bootstrapAndLaunch(options = {}) {
 
       await cleanupOldRuntimeVersions(runtimeRoot, versionDirName, {
         activeStagingName: stagingName,
+        preserveDirNames,
         nowFn,
         killFn: options.killFn,
       });
+      installed = true;
     }
   } catch (err) {
     const msg = errorMessage(err);
@@ -3804,7 +3935,6 @@ export async function bootstrapAndLaunch(options = {}) {
       getuid,
       stderrWrite: options.stderrWrite,
     });
-    // Record short-lived error before releasing lock so sibling waiter fails fast.
     await writeInstallError(
       runtimeRoot,
       {
@@ -3824,7 +3954,33 @@ export async function bootstrapAndLaunch(options = {}) {
     await lockOutcome.release();
   }
 
-  return launchMcpServer(venvPython, mcpArgs, {
+  return {
+    runtimeRoot,
+    venvDir,
+    venvPython,
+    executable,
+    version: manifest.version,
+    versionDirName,
+    installed,
+  };
+}
+
+/**
+ * Full verified bootstrap-and-launch workflow.
+ * Supports dependency injection for deterministic hermetic tests without weakening any guard.
+ *
+ * @param {InstallRuntimeOptions & { argv?: readonly string[] }} [options]
+ * @returns {Promise<number>}
+ */
+export async function bootstrapAndLaunch(options = {}) {
+  const argv = options.argv ?? process.argv.slice(2);
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+
+  const mcpArgs = parseLauncherArgs(argv);
+  const runtime = await installRuntimeOnly(options);
+
+  return launchMcpServer(runtime.venvPython, mcpArgs, {
     env,
     platform,
     spawnImpl: options.spawnImpl,

@@ -3524,3 +3524,582 @@ test("bootstrapAndLaunch prefers private Python on uv-supported platforms and fa
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName with preserveDirNames, never spawns MCP server, and reuses ready venvs", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-install-only-"));
+  try {
+    const home = path.join(dir, "home");
+    await mkdir(home, { mode: 0o700 });
+
+    const desktopVersion = SYNTHETIC_VERSION;
+    const desktopWheelBytes = SYNTHETIC_WHEEL_BYTES;
+    const desktopWheelUrl = SYNTHETIC_WHEEL_URL;
+    const pkgRoot = await createFakePkgRoot(dir);
+
+    const desktopSegments = [".essay-writer", "desktop-runtime"];
+    const versionDirName = `v${desktopVersion}-darwin-arm64`;
+    const desktopRoot = await launcher.ensureConfinedDir(home, desktopSegments);
+
+    const managedPyDir = path.join(desktopRoot, "python", "cpython-3.12.14-macos-aarch64-none");
+    const managedPyBin = path.join(managedPyDir, "bin");
+    const managedPy = path.join(managedPyBin, "python3");
+    await mkdir(path.join(desktopRoot, "python"), { mode: 0o700 });
+    await mkdir(managedPyDir, { mode: 0o700 });
+    await mkdir(managedPyBin, { mode: 0o700 });
+    await writeFile(managedPy, "#!/bin/sh\n", { mode: 0o755 });
+
+    const oldVersions = [
+      ["v1.0.0-darwin-arm64", 1_000],
+      ["v1.0.1-darwin-arm64", 2_000],
+      ["v1.1.0-darwin-arm64", 3_000],
+      ["v1.2.0-darwin-arm64", 4_000],
+      ["v1.2.1-darwin-arm64", 5_000],
+    ];
+    for (const [name, ts] of oldVersions) {
+      const p = path.join(desktopRoot, name);
+      await mkdir(p, { mode: 0o700 });
+      await utimes(p, new Date(ts), new Date(ts));
+    }
+
+    /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
+    const spawnCalls = [];
+    let fetchCount = 0;
+
+    const fakeSpawn = (cmd, args, opts) => {
+      spawnCalls.push({ cmd, args: [...args], opts });
+      if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+        assert.equal(cmd, managedPy, "must discover managed Python inside desktop-runtime/python");
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ version: [3, 12, 14], executable: managedPy }) + "\n",
+        });
+      }
+      if (args.includes("venv")) {
+        const venvDir = args[args.length - 1];
+        assert.equal(venvDir, path.join(desktopRoot, versionDirName));
+        const venvBin = path.join(venvDir, "bin");
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => true;
+        mkdir(venvBin, { recursive: true })
+          .then(() => symlink(managedPy, path.join(venvBin, "python")))
+          .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${managedPyBin}\n`, "utf8"))
+          .then(() => child.emit("close", 0, null));
+        return child;
+      }
+      if (args.includes("pip")) {
+        if (args.includes("--no-deps")) {
+          const consoleScript = path.join(path.dirname(cmd), "essay-writer");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          writeFile(consoleScript, "#!/bin/sh\n", { mode: 0o755 }).then(() =>
+            child.emit("close", 0, null),
+          );
+          return child;
+        }
+        return makeFakeChild({ code: 0 });
+      }
+      if (args.includes("-c") && args[args.length - 1].includes("cryptography.hazmat.bindings._rust")) {
+        return makeFakeChild({ code: 0 });
+      }
+      if (args.includes("-c") && args[args.length - 1].includes("ensure_camp_cite_cli")) {
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ ok: true, status: "verified", message: "ok" }) + "\n",
+        });
+      }
+      throw new Error(`Unexpected spawn in installRuntimeOnly: ${cmd} ${args.join(" ")}`);
+    };
+
+    const result = await launcher.installRuntimeOnly({
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      runtimeDirSegments: desktopSegments,
+      versionDirName,
+      preserveDirNames: new Set(["v1.1.0-darwin-arm64", versionDirName]),
+      env: {},
+      fetchImpl: /** @type {any} */ (async (url) => {
+        fetchCount += 1;
+        assert.equal(String(url), desktopWheelUrl);
+        return new Response(desktopWheelBytes, { status: 200 });
+      }),
+      spawnImpl: /** @type {any} */ (fakeSpawn),
+      stderrWrite: () => {},
+    });
+
+    const expectedVenvDir = path.join(desktopRoot, versionDirName);
+    assert.deepEqual(result, {
+      runtimeRoot: desktopRoot,
+      venvDir: expectedVenvDir,
+      venvPython: launcher.getVenvPythonPath(expectedVenvDir, "darwin"),
+      executable: launcher.getVenvConsoleScriptPath(expectedVenvDir, "darwin"),
+      version: desktopVersion,
+      versionDirName,
+      installed: true,
+    });
+    assert.equal(fetchCount, 1);
+    assert.equal(
+      spawnCalls.some((c) => c.args.includes("essay_writer")),
+      false,
+      "installRuntimeOnly must never launch the MCP server",
+    );
+    await assert.rejects(
+      () => lstat(path.join(home, ".essay-writer", "dsh-runtime")),
+      { code: "ENOENT" },
+      "isolated desktop-runtime install must not create dsh-runtime",
+    );
+
+    // Retention check: current + preserved v1.1.0 + 2 newest unpinned (v1.2.1, v1.2.0) kept; older removed.
+    assert.equal((await lstat(expectedVenvDir)).isDirectory(), true);
+    assert.equal((await lstat(path.join(desktopRoot, "v1.1.0-darwin-arm64"))).isDirectory(), true);
+    assert.equal((await lstat(path.join(desktopRoot, "v1.2.1-darwin-arm64"))).isDirectory(), true);
+    assert.equal((await lstat(path.join(desktopRoot, "v1.2.0-darwin-arm64"))).isDirectory(), true);
+    await assert.rejects(() => lstat(path.join(desktopRoot, "v1.0.0-darwin-arm64")), { code: "ENOENT" });
+    await assert.rejects(() => lstat(path.join(desktopRoot, "v1.0.1-darwin-arm64")), { code: "ENOENT" });
+
+    // Fast-path reuse returns installed: false with zero fetch or spawn calls.
+    spawnCalls.length = 0;
+    const reused = await launcher.installRuntimeOnly({
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      runtimeDirSegments: desktopSegments,
+      versionDirName,
+      preserveDirNames: ["v1.1.0-darwin-arm64"],
+      env: {},
+      fetchImpl: /** @type {any} */ (() => {
+        throw new Error("fast path must not fetch");
+      }),
+      spawnImpl: /** @type {any} */ (() => {
+        throw new Error("fast path must not spawn");
+      }),
+      stderrWrite: () => {},
+    });
+    assert.deepEqual(reused, {
+      runtimeRoot: desktopRoot,
+      venvDir: expectedVenvDir,
+      venvPython: launcher.getVenvPythonPath(expectedVenvDir, "darwin"),
+      executable: launcher.getVenvConsoleScriptPath(expectedVenvDir, "darwin"),
+      version: desktopVersion,
+      versionDirName,
+      installed: false,
+    });
+    assert.equal(spawnCalls.length, 0);
+
+    // Windows layout returns Scripts/python.exe and Scripts/essay-writer.exe.
+    const winHome = path.join(dir, "win-home");
+    await mkdir(winHome, { mode: 0o700 });
+    const winVersionDir = `v${desktopVersion}-win32-x64`;
+    const winBaseHome = path.join(dir, "win-base-py");
+    const winBasePy = path.join(winBaseHome, "python.exe");
+    await mkdir(winBaseHome, { recursive: true });
+    await writeFile(winBasePy, "MZ", "utf8");
+    const winRes = await launcher.installRuntimeOnly({
+      pkgRoot,
+      homeDir: winHome,
+      platform: "win32",
+      arch: "x64",
+      runtimeDirSegments: desktopSegments,
+      versionDirName: winVersionDir,
+      env: {},
+      findPythonImpl: async () => ({
+        command: winBasePy,
+        prefixArgs: [],
+        executable: winBasePy,
+        version: [3, 12, 9],
+        source: "managed",
+      }),
+      fetchImpl: /** @type {any} */ (async () => new Response(desktopWheelBytes, { status: 200 })),
+      spawnImpl: /** @type {any} */ ((cmd, args) => {
+        if (args.includes("venv")) {
+          const venvDir = args[args.length - 1];
+          const scriptsDir = path.join(venvDir, "Scripts");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(scriptsDir, { recursive: true })
+            .then(() => writeFile(path.join(scriptsDir, "python.exe"), "MZ", "utf8"))
+            .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${winBaseHome}\r\n`, "utf8"))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (args.includes("pip") && args.includes("--no-deps")) {
+          const consoleScript = path.join(path.dirname(cmd), "essay-writer.exe");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          writeFile(consoleScript, "MZ", "utf8").then(() => child.emit("close", 0, null));
+          return child;
+        }
+        return makeFakeChild({ code: 0 });
+      }),
+      stderrWrite: () => {},
+    });
+    const expectedWinVenvDir = path.join(winHome, ".essay-writer", "desktop-runtime", winVersionDir);
+    assert.deepEqual(winRes, {
+      runtimeRoot: path.join(winHome, ".essay-writer", "desktop-runtime"),
+      venvDir: expectedWinVenvDir,
+      venvPython: path.join(expectedWinVenvDir, "Scripts", "python.exe"),
+      executable: path.join(expectedWinVenvDir, "Scripts", "essay-writer.exe"),
+      version: desktopVersion,
+      versionDirName: winVersionDir,
+      installed: true,
+    });
+
+    // Omitting runtimeDirSegments and versionDirName defaults to ~/.essay-writer/dsh-runtime/v<version>.
+    const defaultHome = path.join(dir, "default-home");
+    await mkdir(defaultHome, { mode: 0o700 });
+    const defaultRes = await launcher.installRuntimeOnly({
+      pkgRoot,
+      homeDir: defaultHome,
+      platform: "darwin",
+      arch: "arm64",
+      env: {},
+      findPythonImpl: async () => ({
+        command: managedPy,
+        prefixArgs: [],
+        executable: managedPy,
+        version: [3, 12, 14],
+        source: "managed",
+      }),
+      fetchImpl: /** @type {any} */ (async () => new Response(desktopWheelBytes, { status: 200 })),
+      spawnImpl: /** @type {any} */ ((cmd, args) => {
+        if (args.includes("venv")) {
+          const venvDir = args[args.length - 1];
+          const venvBin = path.join(venvDir, "bin");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(venvBin, { recursive: true })
+            .then(() => symlink(managedPy, path.join(venvBin, "python")))
+            .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${managedPyBin}\n`, "utf8"))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (args.includes("pip") && args.includes("--no-deps")) {
+          const consoleScript = path.join(path.dirname(cmd), "essay-writer");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          writeFile(consoleScript, "#!/bin/sh\n", { mode: 0o755 }).then(() =>
+            child.emit("close", 0, null),
+          );
+          return child;
+        }
+        return makeFakeChild({ code: 0 });
+      }),
+      stderrWrite: () => {},
+    });
+    const expectedDefaultRoot = path.join(defaultHome, ".essay-writer", "dsh-runtime");
+    const expectedDefaultVenvDir = path.join(expectedDefaultRoot, `v${desktopVersion}`);
+    assert.deepEqual(defaultRes, {
+      runtimeRoot: expectedDefaultRoot,
+      venvDir: expectedDefaultVenvDir,
+      venvPython: launcher.getVenvPythonPath(expectedDefaultVenvDir, "darwin"),
+      executable: launcher.getVenvConsoleScriptPath(expectedDefaultVenvDir, "darwin"),
+      version: desktopVersion,
+      versionDirName: `v${desktopVersion}`,
+      installed: true,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("provisionPrivatePythonWithUv and discoverPythonCandidates respect custom runtimeDirSegments without leaking into dsh-runtime", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-isolated-uv-"));
+  try {
+    const home = path.join(dir, "home");
+    await mkdir(home, { mode: 0o700 });
+    const desktopSegments = [".essay-writer", "desktop-runtime"];
+    const desktopRoot = path.join(home, ...desktopSegments);
+
+    // Plant a managed Python in dsh-runtime to verify desktop-runtime discovery stays isolated.
+    const dshPyDir = path.join(
+      home,
+      ".essay-writer",
+      "dsh-runtime",
+      "python",
+      "cpython-3.12.14-macos-aarch64-none",
+      "bin",
+    );
+    await mkdir(dshPyDir, { recursive: true, mode: 0o700 });
+    const dshPy = path.join(dshPyDir, "python3");
+    await writeFile(dshPy, "#!/bin/sh\n", { mode: 0o755 });
+
+    const beforeCandidates = await launcher.discoverPythonCandidates({
+      platform: "darwin",
+      homeDir: home,
+      runtimeDirSegments: desktopSegments,
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+      includeSystem: false,
+    });
+    assert.equal(
+      beforeCandidates.some((c) => c.command === dshPy),
+      false,
+      "desktop-runtime discovery must not pick up managed Python from dsh-runtime",
+    );
+
+    const uvArchiveBytes = new TextEncoder().encode("fake-uv-archive-bytes");
+    const uvArchiveSha256 = launcher.sha256Hex(uvArchiveBytes);
+    const uvReleaseOverride = {
+      filename: "uv-aarch64-apple-darwin.tar.gz",
+      sha256: uvArchiveSha256,
+    };
+
+    const expectedDesktopPy = path.join(
+      desktopRoot,
+      "python",
+      "cpython-3.12.14-macos-aarch64-none",
+      "bin",
+      "python3",
+    );
+
+    const provisioned = await launcher.provisionPrivatePythonWithUv({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: home,
+      runtimeDirSegments: desktopSegments,
+      env: {},
+      uvReleaseOverride,
+      fetchImpl: /** @type {any} */ (async () => new Response(uvArchiveBytes, { status: 200 })),
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        if (cmd === "/usr/bin/tar") {
+          const extractIdx = args.indexOf("-C");
+          const extractDir = args[extractIdx + 1];
+          assert.ok(
+            extractDir.startsWith(desktopRoot),
+            `uv staging extractDir must stay inside desktop-runtime: ${extractDir}`,
+          );
+          const uvDir = path.join(extractDir, "uv-aarch64-apple-darwin");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(uvDir, { recursive: true, mode: 0o700 })
+            .then(() => writeFile(path.join(uvDir, "uv"), "#!/bin/sh\n", { mode: 0o700 }))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (cmd === path.join(desktopRoot, "uv-bin", "uv") && args[0] === "--version") {
+          return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+        }
+        if (cmd === path.join(desktopRoot, "uv-bin", "uv") && args[0] === "python" && args[1] === "install") {
+          assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, path.join(desktopRoot, "python"));
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(path.dirname(expectedDesktopPy), { recursive: true, mode: 0o700 })
+            .then(() => writeFile(expectedDesktopPy, "#!/bin/sh\n", { mode: 0o755 }))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (cmd === path.join(desktopRoot, "uv-bin", "uv") && args[0] === "python" && args[1] === "find") {
+          assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, path.join(desktopRoot, "python"));
+          return makeFakeChild({ code: 0, stdout: `${expectedDesktopPy}\n` });
+        }
+        if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 14], executable: expectedDesktopPy }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1, stderr: `unexpected spawn: ${cmd} ${args.join(" ")}` });
+      }),
+      codesignCheck: async () => ({ blocked: false, reason: "" }),
+      stderrWrite: () => {},
+    });
+
+    assert.equal(provisioned.source, "managed");
+    assert.equal((await lstat(path.join(desktopRoot, "uv-bin", "uv"))).isFile(), true);
+    await assert.rejects(() => lstat(path.join(home, ".essay-writer", "dsh-runtime", "uv-bin")), {
+      code: "ENOENT",
+    });
+
+    const afterCandidates = await launcher.discoverPythonCandidates({
+      platform: "darwin",
+      homeDir: home,
+      runtimeDirSegments: desktopSegments,
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+      includeSystem: false,
+    });
+    assert.equal(afterCandidates[0]?.command, expectedDesktopPy);
+    assert.equal(afterCandidates[0]?.source, "managed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("installRuntimeOnly fails closed on invalid runtimeDirSegments, versionDirName, preserveDirNames, and symlinked custom roots", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-boundary-"));
+  try {
+    const home = path.join(dir, "home");
+    await mkdir(home, { mode: 0o700 });
+    const pkgRoot = await createFakePkgRoot(dir);
+
+    let fetchCalled = false;
+    let spawnCalled = false;
+    const baseOpts = {
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      env: {},
+      fetchImpl: /** @type {any} */ (() => {
+        fetchCalled = true;
+        throw new Error("must not fetch on invalid inputs");
+      }),
+      spawnImpl: /** @type {any} */ (() => {
+        spawnCalled = true;
+        throw new Error("must not spawn on invalid inputs");
+      }),
+      stderrWrite: () => {},
+    };
+
+    const badSegments = [
+      [],
+      null,
+      ".essay-writer/desktop-runtime",
+      [""],
+      [".essay-writer", ""],
+      [".essay-writer", "."],
+      [".essay-writer", ".."],
+      [".essay-writer", "a/b"],
+      [".essay-writer", "a\\b"],
+      ["/absolute/path"],
+      ["C:"],
+      ["C:desktop-runtime"],
+      [".essay-writer", "foo:bar"],
+      [".essay-writer", "bad\x00name"],
+      [".essay-writer", "bad\nname"],
+      [".essay-writer", " padded "],
+    ];
+    for (const segs of badSegments) {
+      await assert.rejects(
+        () =>
+          launcher.installRuntimeOnly({
+            ...baseOpts,
+            runtimeDirSegments: /** @type {any} */ (segs),
+          }),
+        /runtimeDirSegments/i,
+        `expected rejection for runtimeDirSegments=${JSON.stringify(segs)}`,
+      );
+    }
+
+    const badVersionDirNames = [
+      "",
+      null,
+      123,
+      ".",
+      "..",
+      "../v1.2.3",
+      "v1.2.3/sub",
+      "v1.2.3\\sub",
+      "v1.2.3..4",
+      "v1.2.3\x00",
+      "v1.2.3\n",
+      "C:v1.2.3",
+      "1.2.3",
+      "desktop-runtime",
+      "v1.2.3-darwin-arm64-extra",
+    ];
+    for (const vdn of badVersionDirNames) {
+      await assert.rejects(
+        () =>
+          launcher.installRuntimeOnly({
+            ...baseOpts,
+            versionDirName: /** @type {any} */ (vdn),
+          }),
+        /versionDirName/i,
+        `expected rejection for versionDirName=${JSON.stringify(vdn)}`,
+      );
+    }
+
+    const badPreserveLists = [
+      "v1.2.3",
+      null,
+      123,
+      {},
+      [""],
+      ["."],
+      [".."],
+      ["../v1.2.3"],
+      ["v1.2.3/sub"],
+      ["v1.2.3\\sub"],
+      ["C:v1.2.3"],
+      ["v1.2.3\x00"],
+    ];
+    for (const preserve of badPreserveLists) {
+      await assert.rejects(
+        () =>
+          launcher.installRuntimeOnly({
+            ...baseOpts,
+            preserveDirNames: /** @type {any} */ (preserve),
+          }),
+        /preserveDirNames|Unsafe runtime path segment/i,
+        `expected rejection for preserveDirNames=${JSON.stringify(preserve)}`,
+      );
+    }
+
+    assert.equal(fetchCalled, false);
+    assert.equal(spawnCalled, false);
+
+    // Symlink at custom desktop-runtime segment must be refused.
+    const outside = path.join(dir, "outside");
+    await mkdir(outside, { mode: 0o700 });
+    await mkdir(path.join(home, ".essay-writer"), { recursive: true, mode: 0o700 });
+    await symlink(outside, path.join(home, ".essay-writer", "desktop-runtime"));
+    await assert.rejects(
+      () =>
+        launcher.installRuntimeOnly({
+          ...baseOpts,
+          runtimeDirSegments: [".essay-writer", "desktop-runtime"],
+          versionDirName: "v1.2.3-darwin-arm64",
+        }),
+      /symbolic link/i,
+    );
+
+    // Custom runtimeDirSegments lock timeout error names the custom runtime root.
+    const lockHome = path.join(dir, "lock-home");
+    await mkdir(lockHome, { mode: 0o700 });
+    const lockRoot = await launcher.ensureConfinedDir(lockHome, [".essay-writer", "desktop-runtime"]);
+    let now = 2_000_000;
+    await writeFile(
+      path.join(lockRoot, ".install.lock"),
+      JSON.stringify({ pid: 4242, startedAtMs: now - 100, nonce: "live" }) + "\n",
+      "utf8",
+    );
+    await assert.rejects(
+      () =>
+        launcher.installRuntimeOnly({
+          ...baseOpts,
+          homeDir: lockHome,
+          runtimeDirSegments: [".essay-writer", "desktop-runtime"],
+          versionDirName: "v1.2.3-darwin-arm64",
+          nowFn: () => now,
+          killFn: () => true,
+          lockWaitTimeoutMs: 50,
+          lockPollIntervalMs: 10,
+          sleepFn: async () => {
+            now += 60;
+          },
+        }),
+      /~\/\.essay-writer\/desktop-runtime\/\.install\.lock/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
