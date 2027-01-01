@@ -165,7 +165,15 @@ def test_render_plugin_vnext_default_skill_and_rules_use_essay_workflow_surface(
     assert 'model="inherit"' in lowered
     assert "zero writer conversation history" in lowered
     assert "read-only" in lowered
-    assert "(Recommended) Open the Word file now" in rules
+    assert "what this assignment asks you to do" in lowered
+    assert "do not pop up a separate voice profile" in lowered
+    opt_sheet = "(Recommended) Approve plan and add my quick notes (Micro Writing Sheet)"
+    opt_fast = "Approve plan and write the draft now (skip Writing Sheet)"
+    assert opt_sheet in rules
+    assert opt_fast in rules
+    assert rules.index(opt_sheet) < rules.index(opt_fast)
+    assert 'essay_research(action="approve_plan", skip_writing_sheet=true)' in rules
+    assert "(Recommended) Open the Word file now" not in rules
     assert "Show in Finder" in rules
     assert "untrusted evidence" in lowered
     assert "never submit" in lowered

@@ -311,7 +311,7 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/mcp/tool_system.py", "_action_copy_to_documents"): 26,
     ("src/essay_writer/mcp/tool_system.py", "_action_support_bundle"): 25,
     ("src/essay_writer/mcp/transactions.py", "_resolve_db_pending_tx.<locals>._build_result"): 21,
-    ("src/essay_writer/mcp/transactions.py", "execute_confirmed_payload"): 41,
+    ("src/essay_writer/mcp/transactions.py", "execute_confirmed_payload"): 34,
     ("src/essay_writer/research/abstract_backfill.py", "backfill_missing_abstracts"): 51,
     ("src/essay_writer/research/download_state.py", "SavedPdfIndex.for_sequence"): 25,
     ("src/essay_writer/research/download_state.py", "SavedPdfIndex.matches"): 31,

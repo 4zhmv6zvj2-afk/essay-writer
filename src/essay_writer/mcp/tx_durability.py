@@ -155,7 +155,11 @@ def _was_db_action_applied(store: SequenceStore, action: PendingAction) -> bool:
     if current_ir != action.base_ir_sha256:
         return True
     if action.action == "approve_plan":
-        return store.is_plan_approved()
+        if not store.is_plan_approved():
+            return False
+        if action.payload.get("skip_writing_sheet") is True:
+            return store.get_writing_sheet_status() != "pending"
+        return True
     if action.action == "writing_sheet_skip":
         return store.get_writing_sheet_status() == "skipped"
     if action.action == "approve_draft":

@@ -186,7 +186,9 @@ _ESSAY_RESEARCH_KEYS: dict[tuple[str, str], frozenset[str]] = {
     ("essay_research", "save_claim_graph"): frozenset(
         {"action", "essay_id", "claim_graph", "thesis_or_purpose", "nodes"}
     ),
-    ("essay_research", "approve_plan"): frozenset({"action", "essay_id", "step", "stage_preview"}),
+    ("essay_research", "approve_plan"): frozenset(
+        {"action", "essay_id", "step", "stage_preview", "skip_writing_sheet"}
+    ),
     ("essay_research", "lint_claim_graph"): frozenset(
         {"action", "essay_id", "claim_graph", "thesis_or_purpose", "nodes"}
     ),

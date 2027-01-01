@@ -10,8 +10,19 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from essay_writer.domain.ir import content_sha256
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    content_sha256,
+)
+from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.compiler import CompileError, verify_ready_for_compile
+from essay_writer.engine.fsm import WorkflowGateError, compute_phase
+from essay_writer.mcp.popup_copy import (
+    PopupLanguage,
+    approve_plan_popup_body,
+    sanitize_popup_line,
+)
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import is_link
 from essay_writer.workspace.paths import (
@@ -302,3 +313,102 @@ def execute_approve_draft_payload(
         "ir_sha256": approved_sha,
         "phase": readiness.evaluation.phase_after_draft_approval().value,
     }
+
+
+def approve_plan_summary(essay_id: str, writing_sheet_status: str, points: int) -> str:
+    """Format the student-facing summary after ``approve_plan`` executes directly."""
+    if writing_sheet_status == "skipped":
+        return (
+            f"Approved your brief and section argument plan for {essay_id} and skipped the "
+            "Micro Writing Sheet. Drafting is unlocked now (plain-academic style checks stay active automatically)."
+        )
+    if writing_sheet_status == "imported":
+        return (
+            f"Approved your brief and section argument plan for {essay_id}. "
+            "Your Micro Writing Sheet notes are already imported and drafting is unlocked."
+        )
+    return (
+        f"Approved your brief and section argument plan for {essay_id}. "
+        f"Next, add {points} short writing notes on your Micro Writing Sheet (or explicitly skip it) before drafting."
+    )
+
+
+def build_approve_plan_preview(
+    store: SequenceStore,
+    *,
+    essay_id: str,
+    contract: AssignmentContract,
+    claim_graph: ClaimGraph,
+    audit: Any,
+    lang: PopupLanguage,
+    skip_writing_sheet: bool,
+) -> tuple[str, str, dict[str, Any]]:
+    """Build summary, diff preview, and staged payload for an ``approve_plan`` checkpoint."""
+    disagreement_lines = [
+        line
+        for item in audit.source_disagreements[:2]
+        if (line := sanitize_popup_line(str(item.get("summary") or ""), max_chars=140))
+    ]
+    warning_lines = [
+        line
+        for warning in audit.evidence_warnings[:3]
+        if (line := sanitize_popup_line(warning.message, max_chars=140))
+    ]
+    popup_summary, preview_lines = approve_plan_popup_body(
+        lang=lang,
+        essay_id=essay_id,
+        question=sanitize_popup_line(contract.question, max_chars=180),
+        min_words=contract.word_band.min_words,
+        max_words=contract.word_band.max_words,
+        target_words=contract.word_band.target_words,
+        thesis_or_purpose=sanitize_popup_line(claim_graph.thesis_or_purpose, max_chars=180),
+        claim_count=len(claim_graph.nodes),
+        disagreement_lines=disagreement_lines,
+        warning_lines=warning_lines,
+    )
+    staged_payload: dict[str, Any] = {
+        "kind": "approve_plan",
+        "plan_sha256": store.current_plan_sha256(),
+    }
+    if skip_writing_sheet:
+        staged_payload["skip_writing_sheet"] = True
+    return popup_summary, "\n".join(preview_lines), staged_payload
+
+
+def execute_approve_plan_payload(
+    store: SequenceStore,
+    payload: Mapping[str, Any],
+    *,
+    tx_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute a confirmed ``approve_plan`` staged payload against the live plan digest."""
+    raw_plan_sha = payload.get("plan_sha256")
+    expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
+    current_plan_sha = store.current_plan_sha256()
+    if not expected_plan_sha or current_plan_sha is None or current_plan_sha != expected_plan_sha:
+        if tx_id:
+            store.discard_pending_tx(tx_id)
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Your assignment summary or argument plan changed after this approval preview was created. Review the updated plan and approve again.",
+            next_step="Review the updated plan and request approval again.",
+        )
+
+    skip_sheet = payload.get("skip_writing_sheet") is True
+    plan_sha = store.approve_plan(actor="student", skip_writing_sheet=skip_sheet)
+    writing_sheet_status = store.get_writing_sheet_status()
+    contract = store.load_contract()
+    points = (
+        recommended_writing_sheet_points(contract.word_band.target_words)
+        if contract is not None
+        else None
+    )
+    approved_out: dict[str, Any] = {
+        "plan_approved": True,
+        "plan_approved_sha256": plan_sha,
+        "writing_sheet_status": writing_sheet_status,
+        "phase": compute_phase(store).value,
+    }
+    if points is not None:
+        approved_out["recommended_sheet_points"] = points
+    return approved_out

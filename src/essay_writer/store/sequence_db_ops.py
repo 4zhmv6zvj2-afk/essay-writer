@@ -24,8 +24,10 @@ from essay_writer.store.sequence_codecs import (
     VERSION_ARCHIVED_IR_META_KEY,
     VERSION_ARCHIVED_META_KEY,
     VERSION_ARCHIVED_REASON_META_KEY,
+    WRITING_SHEET_STATUS_META_KEY,
     ArchivedSequenceError,
     VersionArchiveReason,
+    WritingSheetStatus,
     utc_now_iso,
 )
 from essay_writer.store.sequence_db_schema import lookup_expected_deliverable_sha256
@@ -416,6 +418,19 @@ def latest_manuscript_tx(conn: Any) -> ManuscriptIR | None:
         "SELECT payload_json FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
     ).fetchone()
     return ManuscriptIR.from_dict(json.loads(row[0])) if row is not None else None
+
+
+def writing_sheet_status_tx(conn: Any) -> WritingSheetStatus:
+    """Return writing-sheet status ('pending', 'imported', or 'skipped') on an active connection."""
+    stored = get_meta_tx(conn, WRITING_SHEET_STATUS_META_KEY)
+    if stored == "imported":
+        return "imported"
+    if stored == "skipped":
+        return "skipped"
+    latest = latest_manuscript_tx(conn)
+    if latest is not None and latest.seed_notes:
+        return "imported"
+    return "pending"
 
 
 def write_manuscript_row_tx(

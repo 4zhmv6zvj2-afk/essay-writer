@@ -707,6 +707,10 @@
             "type": "boolean",
             "description": "Optional flag to stage a confirmation preview for approve_plan."
           },
+          "skip_writing_sheet": {
+            "type": "boolean",
+            "description": "Optional flag for approve_plan to atomically skip the Micro Writing Sheet alongside plan approval and unlock drafting immediately (preserves already-imported writing sheet notes)."
+          },
           "candidate_papers": {
             "type": "array",
             "description": "Optional extra candidate paper records for download_remaining or check_pdfs."

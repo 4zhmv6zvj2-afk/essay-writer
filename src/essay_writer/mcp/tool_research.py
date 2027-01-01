@@ -52,12 +52,11 @@ from essay_writer.mcp.common import (
     optional_str,
     require_str,
     run_two_step_action,
-    sanitize_preview_line,
     store_for,
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
-from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.mcp.research_add_pdf import handle_add_pdf_action
+from essay_writer.mcp.tx_snapshots import approve_plan_summary, build_approve_plan_preview
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.workspace.ui_language import load_ui_language
 
@@ -611,42 +610,29 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
 
     audit = audit_claim_graph(store, loaded_graph, contract=contract)
     audit_data = _claim_audit_payload(audit, include_plan_evidence_warnings=True)
+    skip_writing_sheet = coerce_bool(ctx.args.get("skip_writing_sheet"), default=False)
 
     if wants_stage_preview(
         ctx.args,
         client_capabilities=ctx.client_capabilities,
         include_elicitation=True,
     ):
-        current_plan_sha = store.current_plan_sha256()
         lang = load_ui_language()
-        disagreement_lines = [
-            line
-            for item in audit.source_disagreements[:2]
-            if (line := sanitize_preview_line(str(item.get("summary") or ""), max_chars=140))
-        ]
-        warning_lines = [
-            line
-            for warning in audit.evidence_warnings[:3]
-            if (line := sanitize_preview_line(warning.message, max_chars=140))
-        ]
-        popup_summary, preview_lines = approve_plan_popup_body(
-            lang=lang,
+        popup_summary, diff_preview, staged_payload = build_approve_plan_preview(
+            store,
             essay_id=ctx.seq_id,
-            question=sanitize_preview_line(contract.question, max_chars=180),
-            min_words=contract.word_band.min_words,
-            max_words=contract.word_band.max_words,
-            target_words=contract.word_band.target_words,
-            thesis_or_purpose=sanitize_preview_line(loaded_graph.thesis_or_purpose, max_chars=180),
-            claim_count=len(loaded_graph.nodes),
-            disagreement_lines=disagreement_lines,
-            warning_lines=warning_lines,
+            contract=contract,
+            claim_graph=loaded_graph,
+            audit=audit,
+            lang=lang,
+            skip_writing_sheet=skip_writing_sheet,
         )
         pending = stage_pending_action(
             store,
             action="approve_plan",
             summary=popup_summary,
-            diff_preview="\n".join(preview_lines),
-            payload={"kind": "approve_plan", "plan_sha256": current_plan_sha},
+            diff_preview=diff_preview,
+            payload=staged_payload,
         )
         return staged_preview_result(
             pending,
@@ -663,22 +649,21 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             extra_data=audit_data,
         )
 
-    plan_sha = store.approve_plan(actor="student")
+    plan_sha = store.approve_plan(actor="student", skip_writing_sheet=skip_writing_sheet)
+    writing_sheet_status = store.get_writing_sheet_status()
     points = recommended_writing_sheet_points(contract.word_band.target_words)
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
-        summary=(
-            f"Approved your brief and section argument plan for {ctx.seq_id}. "
-            f"Next, add {points} short writing notes on your Micro Writing Sheet (or explicitly skip it) before drafting."
-        ),
+        summary=approve_plan_summary(ctx.seq_id, writing_sheet_status, points),
         essay_id=ctx.seq_id,
         phase=compute_phase(store).value,
         data={
             "staged": False,
             "plan_approved": True,
             "plan_approved_sha256": plan_sha,
+            "writing_sheet_status": writing_sheet_status,
             "recommended_sheet_points": points,
             **audit_data,
         },
