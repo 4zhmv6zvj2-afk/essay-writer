@@ -619,6 +619,8 @@ function makeFixtures() {
         heading_subtitle: "",
         target_words: 600,
         goal: "Explain urban canopy cooling evidence for shaded streets across dense commercial corridors. Assess why nocturnal heat retention in asphalt limits vegetation-only interventions and requires complementary cool-pavement design. Compare afternoon canopy cooling with nocturnal heat retention and equity trade-offs across lower-income metropolitan wards.",
+        guide_paragraph: "Urban tree canopy expansion substantially lowers peak afternoon street-level surface temperatures along shaded commercial corridors (@S1, p. 12). However, nocturnal heat stored in dense asphalt surfaces limits vegetation-only interventions, motivating complementary cool-pavement design and equitable maintenance funding across lower-income metropolitan wards.",
+        guide_is_fallback: false,
         sources: [
           {
             source_id: "S1",
@@ -638,6 +640,8 @@ function makeFixtures() {
         heading_subtitle: "",
         target_words: 600,
         goal: "Synthesise evidence on rail corridors and private car use.",
+        guide_paragraph: "Synthesise evidence on rail corridors and private car use across high-density metropolitan districts.",
+        guide_is_fallback: true,
         sources: [],
         note_text: "",
         word_count: 0,
@@ -2417,18 +2421,41 @@ async function checkWritingSheetSkipFlow(cdp, label) {
 }
 
 async function checkWritingSheetSaveFlow(cdp, label) {
-  const goalCheck = await evalValue(
+  const guideCheck = await evalValue(
     cdp,
     `(() => {
       const doc = document.getElementById("app-frame").contentDocument;
-      const goalEl = doc.querySelector('.ws-point[data-section-id="sec-1"] .ws-point-goal');
-      if (!goalEl) return { ok: false, reason: "missing .ws-point-goal" };
+      const introEl = doc.querySelector(".ws-intro-hint");
+      const sec1Block = doc.querySelector('.ws-point[data-section-id="sec-1"] .ws-guide-block');
+      const sec1Label = sec1Block && sec1Block.querySelector(".ws-guide-label");
+      const goalEl = sec1Block && sec1Block.querySelector(".ws-point-goal");
+      const sec2Label = doc.querySelector('.ws-point[data-section-id="sec-2"] .ws-guide-block .ws-guide-label');
+      const promptEl = doc.querySelector('.ws-point[data-section-id="sec-1"] label.ws-note-prompt');
+      const ta = doc.querySelector('.ws-textarea[data-section-id="sec-1"]');
+      if (!introEl || !sec1Block || !sec1Label || !goalEl || !sec2Label || !promptEl || !ta) {
+        return {
+          ok: false,
+          reason: "missing guide/prompt DOM",
+          hasIntro: Boolean(introEl),
+          hasBlock: Boolean(sec1Block),
+          hasLabel: Boolean(sec1Label),
+          hasGoal: Boolean(goalEl),
+          hasSec2Label: Boolean(sec2Label),
+          hasPrompt: Boolean(promptEl),
+          hasTa: Boolean(ta),
+        };
+      }
       const text = (goalEl.textContent || "").trim();
       const style = doc.defaultView.getComputedStyle(goalEl);
       return {
         ok:
+          (introEl.textContent || "").includes("Rewrite it in your own words") &&
+          (sec1Label.textContent || "").trim() === "Guide paragraph (following your plan)" &&
+          (sec2Label.textContent || "").trim() === "Plan guide (from your approved plan)" &&
+          Boolean(ta.id) &&
+          promptEl.getAttribute("for") === ta.id &&
           text.length > 300 &&
-          text.startsWith("Explain urban canopy cooling evidence") &&
+          text.startsWith("Urban tree canopy expansion substantially lowers peak afternoon") &&
           text.endsWith("across lower-income metropolitan wards.") &&
           !text.endsWith("…") &&
           style.textOverflow !== "ellipsis" &&
@@ -2438,16 +2465,49 @@ async function checkWritingSheetSaveFlow(cdp, label) {
         textOverflow: style.textOverflow,
         scrollHeight: goalEl.scrollHeight,
         clientHeight: goalEl.clientHeight,
+        guideText: text,
       };
     })()`,
   );
   assert.equal(
-    goalCheck.ok,
+    guideCheck.ok,
     true,
-    `${label}: full Writing Sheet goal instruction renders without ellipsis (${JSON.stringify(goalCheck)})`,
+    `${label}: full Writing Sheet guide paragraph renders unclipped with plan labels and linked prompt (${JSON.stringify(guideCheck)})`,
   );
 
-  const noteText = "Shaded streets cut afternoon surface heat quickly in dense wards.";
+  await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const ta = doc.querySelector('.ws-textarea[data-section-id="sec-1"]');
+      if (!ta) throw new Error("Missing Writing Sheet textarea for sec-1");
+      ta.value = ${JSON.stringify(guideCheck.guideText)};
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  const hintVisible = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const hint = doc.querySelector('.ws-point[data-section-id="sec-1"] .ws-similarity-hint');
+      const saveBtn = doc.querySelector(".ws-action-bar .btn-primary");
+      if (!hint || !saveBtn) return { ok: false, hasHint: Boolean(hint), hasSave: Boolean(saveBtn) };
+      const rect = hint.getBoundingClientRect();
+      return {
+        ok: !hint.hidden && rect.height > 0 && !saveBtn.disabled,
+        hidden: hint.hidden,
+        height: rect.height,
+        saveDisabled: saveBtn.disabled,
+      };
+    })()`,
+  );
+  assert.equal(
+    hintVisible.ok,
+    true,
+    `${label}: pasting guide paragraph shows non-blocking .ws-similarity-hint while Save stays enabled (${JSON.stringify(hintVisible)})`,
+  );
+
+  const noteText = "In my view, adding trees cools busy retail lanes by afternoon, yet warm pavements still hold heat overnight so cities also need reflective surfaces and fair upkeep budgets.";
   await evalValue(
     cdp,
     `(() => {
@@ -2458,6 +2518,20 @@ async function checkWritingSheetSaveFlow(cdp, label) {
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
+  const hintHidden = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const hint = doc.querySelector('.ws-point[data-section-id="sec-1"] .ws-similarity-hint');
+      return { ok: Boolean(hint && hint.hidden), hidden: hint ? hint.hidden : null };
+    })()`,
+  );
+  assert.equal(
+    hintHidden.ok,
+    true,
+    `${label}: rephrasing in own words hides .ws-similarity-hint (${JSON.stringify(hintHidden)})`,
+  );
+
   await clickInFrame(cdp, ".ws-action-bar .btn-primary");
   await waitFor(
     cdp,
@@ -2470,7 +2544,7 @@ async function checkWritingSheetSaveFlow(cdp, label) {
           c.args &&
           c.args.action === "save" &&
           Array.isArray(c.args.notes) &&
-          c.args.notes.some((n) => n.section_id === "sec-1" && String(n.text || "").includes("Shaded streets"))
+          c.args.notes.some((n) => n.section_id === "sec-1" && String(n.text || "").includes("adding trees cools"))
       );
     })()`,
   );
@@ -2599,12 +2673,20 @@ async function checkArchivedTrashFlow(cdp, label) {
       const textareas = Array.from(doc.querySelectorAll(".ws-textarea"));
       return {
         hasActionBar: Boolean(doc.querySelector(".ws-action-bar")),
+        hasIntroHint: Boolean(doc.querySelector(".ws-intro-hint")),
+        hasNotePrompt: Boolean(doc.querySelector(".ws-note-prompt")),
+        hasSimilarityHint: Boolean(doc.querySelector(".ws-similarity-hint")),
+        hasGuideBlock: Boolean(doc.querySelector(".ws-guide-block")),
         textareaCount: textareas.length,
         allDisabled: textareas.every((el) => el.disabled),
       };
     })()`,
   );
   assert.equal(wsReadOnly.hasActionBar, false, `${label}: archived Writing Sheet must hide save/skip bar`);
+  assert.equal(wsReadOnly.hasIntroHint, false, `${label}: archived Writing Sheet must hide .ws-intro-hint`);
+  assert.equal(wsReadOnly.hasNotePrompt, false, `${label}: archived Writing Sheet must hide .ws-note-prompt`);
+  assert.equal(wsReadOnly.hasSimilarityHint, false, `${label}: archived Writing Sheet must hide .ws-similarity-hint`);
+  assert.equal(wsReadOnly.hasGuideBlock, true, `${label}: archived Writing Sheet keeps .ws-guide-block`);
   assert(wsReadOnly.textareaCount > 0 && wsReadOnly.allDisabled, `${label}: archived Writing Sheet textareas must be disabled`);
 
   await assertTabRendered(cdp, "tab-draft", ".draft-para-block", `${label} [Archived Draft]`);

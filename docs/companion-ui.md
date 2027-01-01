@@ -26,7 +26,7 @@ Lists every saved source in calm hairline-divided rows (accordion on narrow pane
 
 ![Writing Sheet companion tab](images/ui-writing-sheet.png)
 
-An interactive in-app companion to the 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`). Shows length-scaled hairline-divided section points (`2`–`6` points), target word counts, section goals, inline source links that jump straight to Tab 2 and expand that source, auto-growing note areas with live word counters, plain-text autosave status (`✓ Saved`, `Saving…`, `Couldn’t save · Retry`), a **Word ⌄** chat-handoff menu, and a sticky footer with **Skip** (confirmation-gated) and **Save & start drafting**.
+An interactive in-app companion to the 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`) that pairs each hairline-divided section's plan-aligned guide paragraph and inline Tab 2 source links with a "Rewrite in your own words" note area, a calm non-blocking near-verbatim similarity hint, live word counters, plain-text autosave status (`✓ Saved`, `Saving…`, `Couldn’t save · Retry`), a **Word ⌄** chat-handoff menu, and a sticky footer with **Skip** (confirmation-gated) and **Save & start drafting**.
 
 ### 4. Draft
 
