@@ -286,13 +286,11 @@ def test_live_repo_passes_strict_complexity_ratchet() -> None:
     assert mod.MAX_NESTED_TERNARIES == 0
     assert mod.LEGACY_COMPLEX_FUNCTIONS
     assert mod.LEGACY_LONG_FUNCTIONS
-    assert mod.LEGACY_NESTED_TERNARIES
+    assert mod.LEGACY_NESTED_TERNARIES == {}
     assert list(mod.LEGACY_COMPLEX_FUNCTIONS) == sorted(mod.LEGACY_COMPLEX_FUNCTIONS)
     assert list(mod.LEGACY_LONG_FUNCTIONS) == sorted(mod.LEGACY_LONG_FUNCTIONS)
-    assert list(mod.LEGACY_NESTED_TERNARIES) == sorted(mod.LEGACY_NESTED_TERNARIES)
     assert all(c > mod.MAX_COMPLEXITY for c in mod.LEGACY_COMPLEX_FUNCTIONS.values())
     assert all(s > mod.MAX_STATEMENTS for s in mod.LEGACY_LONG_FUNCTIONS.values())
-    assert all(n > mod.MAX_NESTED_TERNARIES for n in mod.LEGACY_NESTED_TERNARIES.values())
     assert mod.check_complexity(REPO, strict_no_stale=True) == []
 
 

@@ -126,7 +126,11 @@ def _clean_optional_page(raw: object) -> str | None:
 
 def _coerce_status(raw: object) -> WritingSheetStatus:
     cleaned = clean_enum(raw, _VALID_STATUSES, "pending")
-    return "imported" if cleaned == "imported" else "skipped" if cleaned == "skipped" else "pending"
+    if cleaned == "imported":
+        return "imported"
+    if cleaned == "skipped":
+        return "skipped"
+    return "pending"
 
 
 @dataclass(frozen=True)

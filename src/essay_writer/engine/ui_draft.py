@@ -162,11 +162,8 @@ def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
 def _record_excerpt(rec: EvidenceRecord | None, *, truncate_first: bool = False) -> str:
     if rec is None:
         return ""
-    raw = (
-        rec.quotes[0].strip()
-        if rec.quotes
-        else (rec.key_findings[0].strip() if rec.key_findings else "")
-    )
+    candidates = rec.quotes or rec.key_findings
+    raw = candidates[0].strip() if candidates else ""
     if truncate_first:
         if len(raw) > _MAX_EXCERPT_CHARS:
             raw = f"{raw[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"

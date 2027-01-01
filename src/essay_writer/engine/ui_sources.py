@@ -344,8 +344,7 @@ def _build_decision_checks_dict(
     """Join Decision AI check IDs/counts against scrubbed essay text and PDF quotes."""
     short_by_sid = {s.source_id: s.short_citation for s in sources_payload.sources}
     first_quote_by_sid = {
-        s.source_id: (s.quotes[0] if s.quotes else (s.key_findings[0] if s.key_findings else ""))
-        for s in sources_payload.sources
+        s.source_id: next(iter(s.quotes or s.key_findings), "") for s in sources_payload.sources
     }
     section_headings: dict[str, str] = {}
     sentence_text_by_key: dict[tuple[str, str], str] = {}

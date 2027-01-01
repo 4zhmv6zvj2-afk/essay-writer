@@ -306,7 +306,9 @@ _MAX_INDEXED_SURNAMES_PER_SLOT: Final[int] = 16
 
 
 def _doi_kind(doi_key: str) -> int:
-    return 0 if not doi_key else (1 if is_preprint_doi(doi_key) else 2)
+    if not doi_key:
+        return 0
+    return 1 if is_preprint_doi(doi_key) else 2
 
 
 class _TitleDedupIndex:

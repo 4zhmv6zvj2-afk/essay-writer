@@ -105,6 +105,21 @@ def _earliest_unparen_split(
     return best
 
 
+def _extract_ref_author_slot(
+    raw_rp: str,
+    *,
+    has_paren_date: bool,
+    date_m: re.Match[str] | None,
+    has_unparen_date: bool,
+    unparen_sp: ReferenceAuthorYearSplit | None,
+) -> str:
+    if has_paren_date and date_m is not None:
+        return raw_rp[: date_m.start()].strip()
+    if has_unparen_date and unparen_sp is not None:
+        return unparen_sp.author_slot.strip()
+    return ""
+
+
 def detect_source_style_and_check_mixing(
     body_paras: Sequence[DocxParagraph],
     table_paras: Sequence[DocxParagraph],
@@ -157,14 +172,12 @@ def detect_source_style_and_check_mixing(
         )
         has_paren_date = date_m is not None and not has_unparen_date
 
-        author_slot = (
-            raw_rp[: date_m.start()].strip()
-            if (has_paren_date and date_m is not None)
-            else (
-                unparen_sp.author_slot.strip()
-                if (has_unparen_date and unparen_sp is not None)
-                else ""
-            )
+        author_slot = _extract_ref_author_slot(
+            raw_rp,
+            has_paren_date=has_paren_date,
+            date_m=date_m,
+            has_unparen_date=has_unparen_date,
+            unparen_sp=unparen_sp,
         )
         paren_token = date_m.group(1) if (has_paren_date and date_m is not None) else ""
         parsed_ref_lines.append(

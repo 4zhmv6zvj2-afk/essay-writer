@@ -20,6 +20,11 @@ from camp_cite.model import (
 )
 from camp_cite.names import fold_sort_text, normalize_surname_case
 from camp_cite.styles._author_common import extract_initial_tokens
+from camp_cite.styles._lean_wire_common import (
+    EncodedWireDocument,
+    clean_field_text,
+    sanitize_clean_text,
+)
 from camp_cite.styles.harvard_au._lean_sections import (
     harvard_au_lean_primary_creators,
     is_harvard_au_title_led_av,
@@ -32,8 +37,6 @@ from camp_cite.styles.harvard_ctr._lean_decode import (
     decode_text_runs,
 )
 from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
-from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
-from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
 
 __all__ = [
     "decode_harvard_au_lean_plan",

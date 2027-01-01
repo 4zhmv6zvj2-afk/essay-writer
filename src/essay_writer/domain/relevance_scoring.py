@@ -107,7 +107,11 @@ def evaluate_candidate(
         in_title = term in title_set
         in_topic = term in topic_set
         in_abstract = term in abstract_set
-        field_base = 1.0 if in_title else (0.75 if in_topic else 0.65)
+        field_base = 0.65
+        if in_title:
+            field_base = 1.0
+        elif in_topic:
+            field_base = 0.75
         extra_fields = (1 if in_title else 0) + (1 if in_topic else 0) + (1 if in_abstract else 0)
         field_mult = min(1.2, field_base + 0.15 * max(0, extra_fields - 1))
         weighted_sum += q_weight * field_mult
