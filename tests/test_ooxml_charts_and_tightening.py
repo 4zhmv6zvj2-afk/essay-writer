@@ -411,8 +411,8 @@ class TestNativeWordChartsAndInlinePlacement:
                     "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr"
                 )
             ]
-            assert len(doc_pr_ids) == 2
-            assert len(set(doc_pr_ids)) == 2
+            assert len(doc_pr_ids) == 4
+            assert len(set(doc_pr_ids)) == 4
 
 
 class TestVisualGatesWriterMarkersAndPrune:
