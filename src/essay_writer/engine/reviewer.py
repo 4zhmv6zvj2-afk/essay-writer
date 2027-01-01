@@ -28,11 +28,9 @@ from essay_writer.domain.claim_audit import (
     build_semantic_audit_coverage,
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
-    format_claim_support_note,
     is_standalone_quote_sentence,
     merge_priority_audit_sentence_ids,
     priority_audit_sentence_ids,
-    short_citation_for_record,
 )
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -52,11 +50,14 @@ from essay_writer.engine.evidence_verify import (
 )
 from essay_writer.engine.gates import GateReport
 from essay_writer.engine.reviewer_context import (
-    build_planned_claims_by_section as _build_planned_claims_by_section,
+    build_claim_source_mismatch_finding,
+    build_reviewer_manual_summary_for_eval,
+    build_rubric_audit_checklist,
+    serialize_planned_claims_by_section,
+    should_include_verdict_advisory,
 )
 from essay_writer.engine.reviewer_context import (
-    build_reviewer_manual_summary_for_eval,
-    should_include_verdict_advisory,
+    build_planned_claims_by_section as _build_planned_claims_by_section,
 )
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -111,16 +112,7 @@ class ReviewContext:
     manual_citations: tuple[Mapping[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        planned_out: dict[str, list[dict[str, Any]]] = {}
-        for sec_id, items in self.planned_claims_by_section.items():
-            serialized_claims: list[dict[str, Any]] = []
-            for item in items:
-                entry = dict(item)
-                raw_refs = entry.get("evidence_refs")
-                if isinstance(raw_refs, Sequence) and not isinstance(raw_refs, (str, bytes)):
-                    entry["evidence_refs"] = [dict(r) for r in raw_refs if isinstance(r, Mapping)]
-                serialized_claims.append(entry)
-            planned_out[sec_id] = serialized_claims
+        planned_out = serialize_planned_claims_by_section(self.planned_claims_by_section)
         coverage_out: dict[str, Any] = {
             k: (dict(v) if isinstance(v, Mapping) else v)
             for k, v in self.semantic_audit_coverage.items()
@@ -291,20 +283,7 @@ def inspect_for_review(
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
-    rubric_checklist = tuple(
-        MappingProxyType(
-            {
-                "criterion": row.criterion,
-                "weight_percent": row.weight_percent,
-                "top_band_description": row.top_band_description,
-                "guidance": (
-                    "Give qualitative feedback on what is strong, what is weak, and what to fix "
-                    "first against this criterion. Never output a mark out of 100 or predicted grade."
-                ),
-            }
-        )
-        for row in (contract.rubric_criteria if contract is not None else ())
-    )
+    rubric_checklist = build_rubric_audit_checklist(contract)
 
     manual_summary = build_reviewer_manual_summary_for_eval(
         gate_report.cited_ids,
@@ -407,23 +386,7 @@ def build_review_verdict(
     for finding in context.gate_report.blockers:
         _add_finding(finding)
     for note in blocker_claim_notes:
-        rec = context.evidence.get(note.source_id) if context.evidence is not None else None
-        short_cite = short_citation_for_record(rec, note.source_id)
-        _add_finding(
-            GateFinding(
-                code="claim-source-mismatch",
-                severity="blocker",
-                gate_group="citation",
-                section_id=note.section_id,
-                sentence_id=note.sentence_id,
-                message=format_claim_support_note(note, short_citation=short_cite),
-                excerpt=note.essay_claim[:180],
-                remediation=(
-                    note.suggested_fix.strip()
-                    or "Change the sentence so it matches the opened paper, or cite a different paper."
-                ),
-            )
-        )
+        _add_finding(build_claim_source_mismatch_finding(note, context.evidence))
     for finding in context.gate_report.advisories:
         if should_include_verdict_advisory(finding):
             _add_finding(finding)

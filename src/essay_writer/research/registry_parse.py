@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from camp_cite import page_value_kind
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.source_relevance import strip_jats_html
-from essay_writer.research.sources import canonical_doi, parse_calendar_year
+from essay_writer.research.sources import (
+    ET_AL_TAIL,
+    canonical_doi,
+    parse_calendar_year,
+    structured_authors,
+    surname,
+)
 
 UNSAFE_REGISTRY_CHARS_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
@@ -348,3 +355,40 @@ def exact_crossref_title(item: object, query: str) -> bool:
         item.get("title"), max_chars=MAX_REGISTRY_TITLE_CHARS, strip_markup=True
     )
     return bool(title) and title_matches(query, title)
+
+
+def author_name_key(text: str) -> str:
+    """Fold an author name to lowercase ASCII/Unicode letters for surname comparison."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text).casefold() if ch.isalpha())
+
+
+def extract_author_surname(author: object) -> str | None:
+    """Extract the primary family/organisation surname from dict, list, or string author metadata."""
+    if isinstance(author, dict):
+        return next(
+            (
+                v.strip()
+                for k in ("family", "name", "literal")
+                if isinstance((v := author.get(k)), str) and v.strip()
+            ),
+            None,
+        )
+    if isinstance(author, (list, tuple)):
+        return next((found for item in author if (found := extract_author_surname(item))), None)
+    if isinstance(author, str) and (cleaned := ET_AL_TAIL.sub("", author.strip()).strip()):
+        if parsed := structured_authors(cleaned):
+            first = parsed[0]
+            for key in ("family", "organisation"):
+                val = first.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        return surname(cleaned) or None
+    return None
+
+
+def has_author_surname(candidates: Iterable[object], wanted: str) -> bool:
+    """True when any candidate author entry matches the folded ``wanted`` surname key."""
+    return any(
+        (name := extract_author_surname(item)) and author_name_key(name) == wanted
+        for item in candidates
+    )

@@ -42,6 +42,12 @@ from essay_writer.workspace.upload_io import read_upload_source_bytes_bounded
 
 READ_CHAR_CAP = 200_000
 
+_PDF_PAGE_READ_ERRORS: dict[str, str] = {
+    "too-large": "That PDF is too large to render as a page photo.",
+    "empty": "I could not open that PDF to render a page photo.",
+    "invalid-magic": "I could not open that PDF to render a page photo.",
+}
+
 _SEQUENCE_TOP_ALLOWLIST = frozenset({"sources.json", "first-draft.md", "draft.json"})
 _SEQUENCE_JSON_ALLOWLIST = frozenset({"sources.json", "draft.json"})
 _SEQUENCE_READ_MAX_BYTES = 10 * 1024 * 1024
@@ -431,13 +437,7 @@ def _render_pdf_page_image(
         )
     except OSError as exc:
         reason = getattr(exc, "reason", None)
-        msg = (
-            "That PDF is too large to render as a page photo."
-            if reason == "too-large"
-            else "I could not open that PDF to render a page photo."
-            if reason in {"empty", "invalid-magic"}
-            else "I could not read that PDF file."
-        )
+        msg = _PDF_PAGE_READ_ERRORS.get(str(reason), "I could not read that PDF file.")
         return refuse("files", msg, next="Try another PDF file from this essay.")
     st = pdf_read.stat_result
     data = pdf_read.data or b""
@@ -876,11 +876,11 @@ def essay_originals(
         if saved_sources:
             body["saved_sources"] = saved_sources
         return body
-    requested = (
-        name
-        if isinstance(name, str) and name.strip()
-        else (locator if isinstance(locator, str) and locator.strip() else None)
-    )
+    requested: str | None = None
+    if isinstance(name, str) and name.strip():
+        requested = name
+    elif isinstance(locator, str) and locator.strip():
+        requested = locator
     if not requested:
         return refuse(
             "files",

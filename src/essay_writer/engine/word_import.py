@@ -135,6 +135,44 @@ def _build_section_id_resolver(
     return by_heading, seeds_by_sec_id, used_ids
 
 
+def _resolve_import_referencing_style(
+    referencing_style: str | None,
+    contract: AssignmentContract | None,
+) -> str | None:
+    if referencing_style is not None:
+        return referencing_style
+    if contract is not None:
+        return contract.referencing_style
+    return None
+
+
+def _resolve_imported_title(
+    parent_manuscript: ManuscriptIR | None,
+    *,
+    cover_title: str,
+    contract: AssignmentContract | None,
+    sequence_id: str,
+) -> str:
+    if parent_manuscript is not None and parent_manuscript.title.strip():
+        return parent_manuscript.title.strip()
+    if cover_title.strip():
+        return cover_title.strip()
+    if contract is not None and contract.question.strip():
+        return contract.question.strip()
+    return sequence_id.strip()
+
+
+def _resolve_imported_contract_sha(
+    contract: AssignmentContract | None,
+    parent_manuscript: ManuscriptIR | None,
+) -> str:
+    if contract is not None:
+        return contract.content_sha256()
+    if parent_manuscript is not None:
+        return parent_manuscript.contract_sha256
+    return ""
+
+
 def import_edited_word_manuscript(
     docx_path: Path,
     *,
@@ -162,9 +200,7 @@ def import_edited_word_manuscript(
     style_names = docx_style_names(document)
 
     active_style = normalize_essay_style(
-        referencing_style
-        if referencing_style is not None
-        else (contract.referencing_style if contract is not None else None)
+        _resolve_import_referencing_style(referencing_style, contract)
     )
     lookup = _build_citation_lookup(
         evidence, referencing_style=active_style, manual_citations=manual_citations
@@ -277,24 +313,13 @@ def import_edited_word_manuscript(
             )
         )
 
-    resolved_title = (
-        parent_manuscript.title.strip()
-        if parent_manuscript is not None and parent_manuscript.title.strip()
-        else (
-            cover_title.strip()
-            if cover_title.strip()
-            else (
-                contract.question.strip()
-                if contract is not None and contract.question.strip()
-                else sequence_id.strip()
-            )
-        )
+    resolved_title = _resolve_imported_title(
+        parent_manuscript,
+        cover_title=cover_title,
+        contract=contract,
+        sequence_id=sequence_id,
     )
-    contract_sha = (
-        contract.content_sha256()
-        if contract is not None
-        else (parent_manuscript.contract_sha256 if parent_manuscript is not None else "")
-    )
+    contract_sha = _resolve_imported_contract_sha(contract, parent_manuscript)
     prior_log = parent_manuscript.student_revision_log if parent_manuscript is not None else ()
     import_diff = RevisionDiff(
         revision=1,

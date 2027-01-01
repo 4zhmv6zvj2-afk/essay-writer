@@ -25,6 +25,10 @@ from essay_ui._activity_items import (
 from essay_ui._activity_items import (
     coerce_activity_tutor_comments as _coerce_activity_tutor_comments,
 )
+from essay_ui._activity_items import (
+    resolve_fact_check_status,
+    resolve_reviewer_role_status,
+)
 from essay_ui._model_helpers import (
     as_mapping as _as_mapping,
 )
@@ -1139,10 +1143,9 @@ def _build_edges_and_roles(
         if latest_draft_number is not None
         else ("Not drafted yet", "neutral")
     )
-    fr: tuple[str, Tone] = (
-        ("Fixes needed", "warn")
-        if latest_fc is not None and latest_fc.kind == "fact_check_issues"
-        else (("Facts checked ✓", "ok") if latest_fc is not None else ("Pending", "neutral"))
+    latest_fc_kind = latest_fc.kind if latest_fc is not None else None
+    fr = resolve_fact_check_status(
+        latest_fc_kind, issues_label="Fixes needed", empty_label="Pending"
     )
     if rw_events:
         rw_n = len(rw_events[-1].requested_changes)
@@ -1200,21 +1203,13 @@ def _build_edges_and_roles(
     role_status: dict[RoleId, tuple[str, Tone]] = {
         "you": you_status,
         "writer": writer_status,
-        "fact_check": ("Issues found", "warn")
-        if latest_fc is not None and latest_fc.kind == "fact_check_issues"
-        else (
-            ("Facts checked ✓", "ok") if latest_fc is not None else ("Waiting for draft", "neutral")
+        "fact_check": resolve_fact_check_status(
+            latest_fc_kind, issues_label="Issues found", empty_label="Waiting for draft"
         ),
-        "reviewer": ("Approved ✓", "ok")
-        if last_verdict_passed is True and last_verdict_is_current
-        else (
-            ("Sent feedback", "warn")
-            if last_verdict_passed is False and last_verdict_is_current
-            else (
-                ("Earlier review", "warn")
-                if review_round_count > 0
-                else ("Waiting for checks", "neutral")
-            )
+        "reviewer": resolve_reviewer_role_status(
+            last_verdict_passed=last_verdict_passed,
+            last_verdict_is_current=last_verdict_is_current,
+            review_round_count=review_round_count,
         ),
     }
     roles = tuple(

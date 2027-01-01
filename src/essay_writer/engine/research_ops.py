@@ -297,11 +297,9 @@ def _resolve_targets(
     caller_target_words: int | None,
     caller_gather_floor: int | None,
 ) -> tuple[int | None, int | None]:
-    effective_target_words = (
-        caller_target_words
-        if caller_target_words is not None
-        else (saved_contract.word_band.target_words if saved_contract is not None else None)
-    )
+    effective_target_words = caller_target_words
+    if effective_target_words is None and saved_contract is not None:
+        effective_target_words = saved_contract.word_band.target_words
     if caller_gather_floor is not None:
         effective_gather_floor: int | None = caller_gather_floor
     elif caller_target_words is not None:
@@ -331,18 +329,12 @@ def build_relevance_context(
 ) -> RelevanceContext | None:
     """Build a unified ``RelevanceContext`` for search, download_remaining, snowball, or save_evidence."""
     store_exists = store.exists()
-    saved_contract = (
-        contract if contract is not None else (store.load_contract() if store_exists else None)
-    )
-    saved_graph = (
-        claim_graph
-        if claim_graph is not None
-        else (
-            store.load_claim_graph()
-            if (include_section_claims or fallback_to_claim_graph) and store_exists
-            else None
-        )
-    )
+    saved_contract = contract
+    if saved_contract is None and store_exists:
+        saved_contract = store.load_contract()
+    saved_graph = claim_graph
+    if saved_graph is None and store_exists and (include_section_claims or fallback_to_claim_graph):
+        saved_graph = store.load_claim_graph()
     section_claims = _claim_graph_section_claims(saved_graph) if include_section_claims else ()
     cleaned_sub_questions = tuple(
         item.strip() for item in (sub_questions or ()) if isinstance(item, str) and item.strip()
@@ -569,12 +561,12 @@ def audit_claim_graph(
         raise ValueError("No argument plan is saved yet. Save your section plan first.")
     persist_prov = graph is None or (saved_graph is not None and graph == saved_graph)
 
-    resolved_evidence = (
-        evidence if evidence is not None else (store.load_evidence() if store_exists else None)
-    )
-    resolved_contract = (
-        contract if contract is not None else (store.load_contract() if store_exists else None)
-    )
+    resolved_evidence = evidence
+    if resolved_evidence is None and store_exists:
+        resolved_evidence = store.load_evidence()
+    resolved_contract = contract
+    if resolved_contract is None and store_exists:
+        resolved_contract = store.load_contract()
     structural_warnings = tuple(lint_claim_graph(resolved_graph))
     loaded_sources = _load_plan_source_texts_best_effort(
         store.essay_id,

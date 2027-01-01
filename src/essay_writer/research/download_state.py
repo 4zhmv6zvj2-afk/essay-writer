@@ -7,8 +7,22 @@ import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Required, TypedDict, cast
+from typing import Any, cast
 
+from essay_writer.research.download_models import BUCKET_LABELS as BUCKET_LABELS
+from essay_writer.research.download_models import DownloadCandidate as DownloadCandidate
+from essay_writer.research.download_models import DownloadFailureRow as DownloadFailureRow
+from essay_writer.research.download_models import DownloadRunSummary as DownloadRunSummary
+from essay_writer.research.download_models import DownloadStateRecord as DownloadStateRecord
+from essay_writer.research.download_models import SavedPaperRow as SavedPaperRow
+from essay_writer.research.download_models import bucket_label as bucket_label
+from essay_writer.research.download_models import cite_text as cite_text
+from essay_writer.research.download_models import doi_url as doi_url
+from essay_writer.research.download_models import http_url as http_url
+from essay_writer.research.download_models import links_card as links_card
+from essay_writer.research.download_models import pdf_stem as pdf_stem
+from essay_writer.research.download_models import row_url as row_url
+from essay_writer.research.download_models import web_address as web_address
 from essay_writer.research.sources import (
     TOKEN_MIN,
     canonical_doi,
@@ -16,23 +30,11 @@ from essay_writer.research.sources import (
     slug,
     token_overlap,
 )
-from essay_writer.student_voice import say
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.paths import is_link, uploads_dir, work_dir
 
 STATE_NAME = "download-run.json"
 _STATE_LOCK = "download-run.json.lock"
-
-BUCKET_LABELS = {
-    "html-abstract": "HTML abstract page",
-    "404": "Not found (404)",
-    "paywall": "Paywall",
-    "bot-blocked": "Blocked automated download (try opening in browser)",
-    "empty": "Empty download",
-    "not-pdf": "Not a PDF",
-    "leftover": "Still needs a PDF",
-    "read-gap": "Part not readable",
-}
 
 _COLLISION_SUFFIX = re.compile(r"-\d+$")
 _URL_KEYS = ("url", "oa_url", "pdf_url")
@@ -52,65 +54,6 @@ _GENERIC_PDF_FILENAMES = frozenset(
         "viewcontent.pdf",
     }
 )
-
-
-class DownloadCandidate(TypedDict, total=False):
-    url: Required[str]
-    doi: str
-    title: str
-    fallback_urls: list[str]
-
-
-class SavedPaperRow(TypedDict, total=False):
-    url: Required[str]
-    path: Required[str]
-    bucket: Required[str]
-    doi: str
-    title: str
-    read_gaps: list[dict[str, object]]
-
-
-class DownloadFailureRow(TypedDict, total=False):
-    url: Required[str]
-    bucket: Required[str]
-    attempts: Required[int]
-    doi: str
-    title: str
-    path: str
-    reason: str
-    http_status: int
-    read_gaps: list[dict[str, object]]
-
-
-class DownloadStateRecord(TypedDict):
-    attempts: dict[str, int]
-    seen_urls: list[str]
-    failures: list[Any]
-    papers: list[Any]
-    started_at: str | None
-    last_useful_at: str | None
-    stopped: bool
-    stop_reason: str | None
-
-
-class DownloadRunSummary(TypedDict):
-    ok: bool
-    essay_id: str
-    wrote: bool
-    papers: list[SavedPaperRow]
-    failures: list[DownloadFailureRow]
-    skipped: list[DownloadCandidate]
-    stopped: bool
-    stop_reason: str | None
-    missing: list[str]
-    attempts: dict[str, int]
-    fetched: list[str]
-    download_list: str | None
-    annotation: str | None
-    annotation_chat: dict[str, object] | None
-    papers_zip: str | None
-    links: dict[str, object]
-    next: str | None
 
 
 def empty_download_state() -> DownloadStateRecord:
@@ -203,59 +146,6 @@ def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
         if is_link(path):
             return
         write_json(path, cast(dict[str, Any], state), mkdir=True)
-
-
-def http_url(url: str) -> bool:
-    """True when a URL uses HTTP or HTTPS with a non-empty host."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError:
-        return False
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
-
-
-def bucket_label(bucket: str) -> str:
-    return BUCKET_LABELS.get(bucket, bucket)
-
-
-def cite_text(item: Mapping[str, object]) -> str:
-    for key in ("doi", "title", "url"):
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Untitled download"
-
-
-def web_address(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    token = value.strip()
-    return token if http_url(token) else ""
-
-
-def doi_url(value: object) -> str:
-    """A doi.org address the row already carries. A bare DOI is not a URL."""
-    if not isinstance(value, str):
-        return ""
-    token = value.strip()
-    lower = token.casefold()
-    if lower.startswith("https://doi.org/"):
-        return token
-    if lower.startswith("http://doi.org/"):
-        return "https://doi.org/" + token.split("doi.org/", 1)[-1]
-    return ""
-
-
-def row_url(item: Mapping[str, object]) -> str:
-    return web_address(item.get("url")) or doi_url(item.get("doi"))
-
-
-def pdf_stem(doi: str | None, url: str) -> str:
-    """Canonical filename stem (without ``.pdf``) for a downloaded open-copy PDF."""
-    canon_doi = canonical_doi(doi) if isinstance(doi, str) else ""
-    stem = canon_doi or (doi.strip() if isinstance(doi, str) and doi.strip() else "") or url
-    stem = re.sub(r"^https?://", "", stem, flags=re.IGNORECASE)
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")[:80] or "download"
 
 
 def _pdf_basename(raw_path: object, *, require_pdf: bool = False) -> str:
@@ -506,44 +396,6 @@ def partition_download_list[
         and not any(token_overlap(item, other) for other in blocked)
     ]
     return waiting, failed, held
-
-
-def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
-    """Chat card for sources that still need a PDF. Title, cite, and URL."""
-    items: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        url = row_url(item)
-        cite = say(cite_text(item)) or cite_text(item)
-        title_raw = item.get("title")
-        title = title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite
-        title = say(title) or title
-        key = (url or cite).casefold()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        entry = {
-            "title": title,
-            "cite": cite,
-            "label": bucket_label(str(item.get("bucket") or "leftover")),
-            **({"url": url} if url else {}),
-        }
-        items.append(entry)
-    text = (
-        "These sources still need a PDF. Each line has the title and a link. "
-        "Fetch the file from the university library."
-        if items
-        else "Nothing is waiting on this list."
-    )
-    return {
-        "deliver": "chat",
-        "kind": "links",
-        "name": "Sources to download",
-        "text": say(text),
-        "items": items,
-    }
 
 
 def download_links(
