@@ -48,8 +48,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_check_parse.py", "_extract_citations_from_paragraph"): 37,
     ("src/camp_cite/_engine_convert_detect.py", "detect_source_style_and_check_mixing"): 83,
     ("src/camp_cite/_engine_convert_match.py", "match_item_to_references"): 65,
-    ("src/camp_cite/casing.py", "_is_protected_segment"): 22,
-    ("src/camp_cite/casing.py", "to_title_case"): 35,
     ("src/camp_cite/docx_io.py", "_apply_span_replacements_to_paragraph"): 38,
     ("src/camp_cite/docx_io.py", "_expand_multiline_reference_paragraph"): 22,
     ("src/camp_cite/docx_io.py", "_extract_paragraph.<locals>._walk"): 30,
