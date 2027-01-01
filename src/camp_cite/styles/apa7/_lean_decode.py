@@ -22,6 +22,11 @@ from camp_cite.model import (
     TextRun,
     Verdict,
 )
+from camp_cite.styles._lean_wire_common import (
+    EncodedWireDocument,
+    clean_field_text,
+    sanitize_clean_text,
+)
 from camp_cite.styles.apa7._author_text import format_initials
 from camp_cite.styles.harvard_ctr._lean_decode import (
     LeanOnDemandCache,
@@ -30,8 +35,6 @@ from camp_cite.styles.harvard_ctr._lean_decode import (
     decode_text_runs,
 )
 from camp_cite.styles.harvard_ctr._lean_locator import LeanKernelUnavailableError
-from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
-from camp_cite.styles.harvard_ctr._lean_wire import EncodedWireDocument
 
 __all__ = [
     "apa_lean_diagnostics_to_missing_fields",
