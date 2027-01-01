@@ -1691,6 +1691,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
  *   tempDir?: string,
  *   getuid?: (() => number) | undefined,
  *   realpathImpl?: (p: string) => Promise<string> | string,
+ *   includeSystem?: boolean,
  * }} [options]
  * @returns {Promise<PythonCandidate[]>}
  */
@@ -1699,6 +1700,7 @@ export async function discoverPythonCandidates(options = {}) {
   const homeDir = options.homeDir ?? homedir();
   const execPath = options.execPath ?? process.execPath;
   const env = options.env ?? process.env;
+  const includeSystem = options.includeSystem !== false;
   const isWin = platform === "win32";
   const relPy = isWin
     ? ["dependencies", "python", "python.exe"]
@@ -1794,50 +1796,52 @@ export async function discoverPythonCandidates(options = {}) {
     }
   }
 
-  // 5. Standard trusted macOS Python 3.12+ locations (Electron GUI apps have minimal PATH).
-  if (platform === "darwin") {
-    const minors = ["3.15", "3.14", "3.13", "3.12"];
-    for (const prefix of ["/opt/homebrew/bin", "/usr/local/bin"]) {
-      for (const minor of minors) {
-        pushCandidate(join(prefix, `python${minor}`), [], "system");
+  if (includeSystem) {
+    // 5. Standard trusted macOS Python 3.12+ locations (Electron GUI apps have minimal PATH).
+    if (platform === "darwin") {
+      const minors = ["3.15", "3.14", "3.13", "3.12"];
+      for (const prefix of ["/opt/homebrew/bin", "/usr/local/bin"]) {
+        for (const minor of minors) {
+          pushCandidate(join(prefix, `python${minor}`), [], "system");
+        }
+        pushCandidate(join(prefix, "python3"), [], "system");
       }
-      pushCandidate(join(prefix, "python3"), [], "system");
-    }
-    for (const minor of minors) {
-      pushCandidate(
-        join("/Library/Frameworks/Python.framework/Versions", minor, "bin", "python3"),
-        [],
-        "system",
+      for (const minor of minors) {
+        pushCandidate(
+          join("/Library/Frameworks/Python.framework/Versions", minor, "bin", "python3"),
+          [],
+          "system",
+        );
+      }
+      for (const minor of minors) {
+        pushCandidate(join(homeDir, ".local", "bin", `python${minor}`), [], "system");
+      }
+      const uvUserPaths = await scanManagedPythonDir(
+        join(homeDir, ".local", "share", "uv", "python"),
+        false,
+        {
+          requireConfined: true,
+          homeDir,
+          segments: [".local", "share", "uv", "python"],
+          platform,
+          getuid: options.getuid,
+          realpathImpl: options.realpathImpl,
+        },
       );
+      for (const uvPy of uvUserPaths) {
+        pushCandidate(uvPy, [], "system");
+      }
     }
-    for (const minor of minors) {
-      pushCandidate(join(homeDir, ".local", "bin", `python${minor}`), [], "system");
-    }
-    const uvUserPaths = await scanManagedPythonDir(
-      join(homeDir, ".local", "share", "uv", "python"),
-      false,
-      {
-        requireConfined: true,
-        homeDir,
-        segments: [".local", "share", "uv", "python"],
-        platform,
-        getuid: options.getuid,
-        realpathImpl: options.realpathImpl,
-      },
-    );
-    for (const uvPy of uvUserPaths) {
-      pushCandidate(uvPy, [], "system");
-    }
-  }
 
-  // 6. System Python fallbacks.
-  if (isWin) {
-    for (const ver of ["-3.15", "-3.14", "-3.13", "-3.12", "-3"]) {
-      pushCandidate("py", [ver], "system");
+    // 6. System Python fallbacks.
+    if (isWin) {
+      for (const ver of ["-3.15", "-3.14", "-3.13", "-3.12", "-3"]) {
+        pushCandidate("py", [ver], "system");
+      }
     }
-  }
-  for (const name of ["python3.15", "python3.14", "python3.13", "python3.12", "python3", "python"]) {
-    pushCandidate(name, [], "system");
+    for (const name of ["python3.15", "python3.14", "python3.13", "python3.12", "python3", "python"]) {
+      pushCandidate(name, [], "system");
+    }
   }
 
   return candidates;
@@ -2041,6 +2045,7 @@ async function probePythonCandidate(cand, options) {
  *   probeTimeoutMs?: number,
  *   codesignCheck?: CodesignCheckFn,
  *   realpathImpl?: (p: string) => Promise<string> | string,
+ *   includeSystem?: boolean,
  * }} [options]
  * @returns {Promise<SuitablePython>}
  */
@@ -2247,8 +2252,62 @@ async function copySingleBinaryAtomic(srcPath, destDir, destName, platform) {
 }
 
 /**
+ * @param {Record<string, string | undefined>} rawEnv
+ * @returns {boolean}
+ */
+function isUvAutoProvisionOptedOut(rawEnv) {
+  const noUvDownload = (rawEnv.ESSAY_WRITER_DSH_NO_UV_DOWNLOAD || "").trim().toLowerCase();
+  return noUvDownload === "1" || noUvDownload === "true" || noUvDownload === "yes";
+}
+
+/**
+ * Return true when automatic private Python provisioning via pinned `uv` is
+ * enabled and supported on the target platform/arch.
+ *
+ * @param {{
+ *   platform?: string,
+ *   arch?: string,
+ *   env?: Record<string, string | undefined>,
+ *   cwd?: string,
+ *   spawnImpl?: typeof spawn,
+ *   probeTimeoutMs?: number,
+ *   linuxLibDir?: string,
+ *   detectMusl?: () => Promise<boolean> | boolean,
+ * }} [options]
+ * @returns {Promise<boolean>}
+ */
+export async function canAutoProvisionPrivatePython(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const rawEnv = options.env ?? process.env;
+  if (isUvAutoProvisionOptedOut(rawEnv)) {
+    return false;
+  }
+  const releaseKey = `${platform}/${arch}`;
+  if (!Object.prototype.hasOwnProperty.call(UV_RELEASES, releaseKey)) {
+    return false;
+  }
+  if (platform === "linux") {
+    const bootstrapEnv = buildBootstrapEnv(rawEnv, platform);
+    const musl = await isLinuxMusl({
+      platform,
+      linuxLibDir: options.linuxLibDir,
+      detectMusl: options.detectMusl,
+      spawnImpl: options.spawnImpl,
+      cwd: options.cwd,
+      env: bootstrapEnv,
+      timeoutMs: options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS,
+    });
+    if (musl) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Provision a private managed Python 3.12 under `~/.essay-writer/dsh-runtime/python/`
- * using hash-pinned `uv 0.13.7` when no compatible system or bundled Python 3.12+ exists.
+ * using hash-pinned `uv 0.13.7` when no compatible bundled or private Python 3.12+ exists.
  *
  * @param {{
  *   platform?: string,
@@ -2284,8 +2343,7 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   const bootstrapEnv = buildBootstrapEnv(rawEnv, platform);
 
   // 1. Respect explicit opt-out.
-  const noUvDownload = (rawEnv.ESSAY_WRITER_DSH_NO_UV_DOWNLOAD || "").trim().toLowerCase();
-  if (noUvDownload === "1" || noUvDownload === "true" || noUvDownload === "yes") {
+  if (isUvAutoProvisionOptedOut(rawEnv)) {
     throw new Error(
       "No suitable Python 3.12+ interpreter was found and ESSAY_WRITER_DSH_NO_UV_DOWNLOAD is set. " +
         "Install Python 3.12+ manually or unset ESSAY_WRITER_DSH_NO_UV_DOWNLOAD to enable automatic private Python provisioning.",
@@ -3446,6 +3504,8 @@ export async function prefetchCampCiteCli(venvPython, runtimeRoot, bootstrapEnv,
  *   lockPollIntervalMs?: number,
  *   errorTtlMs?: number,
  *   codesignCheck?: CodesignCheckFn,
+ *   linuxLibDir?: string,
+ *   detectMusl?: () => Promise<boolean> | boolean,
  *   findPythonImpl?: typeof findSuitablePython,
  *   provisionPythonImpl?: typeof provisionPrivatePythonWithUv,
  * }} [options]
@@ -3572,6 +3632,18 @@ export async function bootstrapAndLaunch(options = {}) {
 
       const findPy = options.findPythonImpl || findSuitablePython;
       const provisionPy = options.provisionPythonImpl || provisionPrivatePythonWithUv;
+      const preferPrivatePython = options.findPythonImpl
+        ? false
+        : await canAutoProvisionPrivatePython({
+            platform,
+            arch,
+            env,
+            cwd: runtimeRoot,
+            spawnImpl: options.spawnImpl,
+            probeTimeoutMs: options.probeTimeoutMs,
+            linuxLibDir: options.linuxLibDir,
+            detectMusl: options.detectMusl,
+          });
       const provisionManagedPython = () =>
         provisionPy({
           platform,
@@ -3587,6 +3659,8 @@ export async function bootstrapAndLaunch(options = {}) {
           pipTimeoutMs,
           probeTimeoutMs: options.probeTimeoutMs,
           codesignCheck: options.codesignCheck,
+          linuxLibDir: options.linuxLibDir,
+          detectMusl: options.detectMusl,
           stderrWrite: options.stderrWrite,
         });
       /** @type {SuitablePython} */
@@ -3604,11 +3678,12 @@ export async function bootstrapAndLaunch(options = {}) {
           spawnImpl: options.spawnImpl,
           probeTimeoutMs: options.probeTimeoutMs,
           codesignCheck: options.codesignCheck,
+          includeSystem: !preferPrivatePython,
         });
       } catch (findErr) {
         await logBootstrap(
           runtimeRoot,
-          `No compatible bundled or system Python 3.12+ found (${errorMessage(findErr)}). ` +
+          `No compatible bundled or private Python 3.12+ found (${errorMessage(findErr)}). ` +
             `Provisioning private Python 3.12 via pinned uv ${UV_VERSION}...`,
           { platform, getuid, stderrWrite: options.stderrWrite },
         );
