@@ -28,6 +28,9 @@ ALLOWED_PATH_SEGMENTS = frozenset(
 )
 
 _LOCAL_NOTE_EXACT = frozenset({"NOTES.local", "LOCAL-NOTES.md"})
+_BUCKET_TEST_FILENAME_PATTERN = re.compile(
+    r"^test_(?:pr\d+|wave\d+|tier\d+|leftovers)(?:_|\.py$)|(?:_polish|_fixes|_overnight)\.py$"
+)
 _PATH_PATTERN = re.compile(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)")
 _WIN_HOME_PATH_PATTERN = re.compile(
     r"(?<![A-Za-z0-9._-])[A-Za-z]:(?:\\+|/)Users(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
@@ -102,6 +105,14 @@ def _is_local_note(rel_path: str) -> bool:
     return rel_path.endswith(".local.md") or name in _LOCAL_NOTE_EXACT
 
 
+def _is_bucket_test_filename(rel_path: str) -> bool:
+    parts = Path(rel_path).parts
+    if len(parts) < 2 or parts[0] != "tests":
+        return False
+    name = parts[-1]
+    return name.endswith(".py") and bool(_BUCKET_TEST_FILENAME_PATTERN.search(name))
+
+
 def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
     """Return human-readable hygiene violation lines for files under ``root``."""
     violations: list[str] = []
@@ -117,6 +128,11 @@ def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
                 f"(remove with: git rm --cached {rel_path})"
             )
             continue
+        if rel_path in tracked_set and _is_bucket_test_filename(rel_path):
+            violations.append(
+                f"{rel_path}: chronological/bucket test filename — "
+                "rename or fold into a feature-aligned test module (CODING_STANDARDS.md §6)"
+            )
         if rel_path.startswith(".github/"):
             continue
         file_path = root / rel_path

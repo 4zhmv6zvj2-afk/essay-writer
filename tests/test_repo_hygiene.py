@@ -163,3 +163,69 @@ def test_non_secret_prose_with_key_like_prefixes_passes(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     assert "repository hygiene ok" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    [
+        pytest.param("tests/test_pr7_misc.py", id="pr_prefix"),
+        pytest.param("tests/test_pr7.py", id="pr_bare"),
+        pytest.param("tests/test_wave3_stuff.py", id="wave_prefix"),
+        pytest.param("tests/test_wave1.py", id="wave_bare"),
+        pytest.param("tests/test_tier2_feature.py", id="tier_prefix"),
+        pytest.param("tests/test_tier1.py", id="tier_bare"),
+        pytest.param("tests/test_leftovers_misc.py", id="leftovers_prefix"),
+        pytest.param("tests/test_leftovers.py", id="leftovers_bare"),
+        pytest.param("tests/test_ux_polish.py", id="polish_suffix"),
+        pytest.param("tests/test_bug_fixes.py", id="fixes_suffix"),
+        pytest.param("tests/test_overnight.py", id="overnight_suffix"),
+        pytest.param("tests/test_vnext_overnight.py", id="vnext_overnight_suffix"),
+    ],
+)
+def test_bucket_test_filenames_fail(tmp_path: Path, rel_path: str) -> None:
+    """Chronological or bucket test filenames fail repository hygiene."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_file(repo, rel_path, "def test_placeholder() -> None:\n    assert True\n")
+    result = _run(repo)
+    assert result.returncode == 1, f"{rel_path} unexpectedly passed: {result.stdout}"
+    assert f"{rel_path}: chronological/bucket test filename" in result.stderr
+    assert "CODING_STANDARDS.md §6" in result.stderr
+
+
+def test_bucket_test_filename_still_scans_file_contents(tmp_path: Path) -> None:
+    """Bucket-named test files still report path and secret violations in their contents."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    rel = (Path("tests") / f"test_{'pr7'}_leak.py").as_posix()
+    bad_path = "/" + "Users/jdoe/private"
+    fake_token = "ghp_" + "A" * 24
+    _commit_file(
+        repo,
+        rel,
+        f"PATH = {bad_path!r}\nTOKEN = {fake_token!r}\n",
+    )
+    result = _run(repo)
+    assert result.returncode == 1
+    assert f"{rel}: chronological/bucket test filename" in result.stderr
+    assert f"{rel}:1: real home or volume path" in result.stderr
+    assert f"{rel}:2: secret material" in result.stderr
+
+
+def test_feature_aligned_test_filenames_pass(tmp_path: Path) -> None:
+    """Feature-aligned test filenames pass repository hygiene."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    for rel_path in (
+        "tests/test_cover_fields.py",
+        "tests/test_word_pipeline.py",
+        "tests/test_polish_locale.py",
+    ):
+        _commit_file(repo, rel_path, "def test_placeholder() -> None:\n    assert True\n")
+    result = _run(repo)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert "repository hygiene ok" in result.stdout
