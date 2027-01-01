@@ -58,6 +58,15 @@ from essay_writer.word.citation_fields import (
 )
 from essay_writer.word.citation_fields import read_citation_fields as read_citation_fields
 from essay_writer.word.citation_fields import sanitize_citation_page as sanitize_citation_page
+from essay_writer.word.document_layout import (
+    CoverBreakLatch,
+    ResolvedDocumentLayout,
+    add_cover_paragraphs,
+    add_styled_run,
+    apply_essay_document_layout,
+    resolve_document_layout,
+    style_visual_table,
+)
 from essay_writer.word.docx_primitives import (
     HASH_HEADING,
     WORD_TITLE_LIMIT,
@@ -66,12 +75,9 @@ from essay_writer.word.docx_primitives import (
     document_title,
     drop_stale_styles_with_effects,
     flat_title,
-    font,
     hanging_paragraph,
     heading_parts,
-    paragraph,
     strip_control_and_bidi,
-    style_document,
 )
 from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
 from essay_writer.word.render_references import (
@@ -933,47 +939,10 @@ def _validate_table_grid_strict(
     return clean_headers, clean_rows
 
 
-def _style_table_header_row(row: Any) -> None:
-    """Mark a table header row to repeat across pages and give it light neutral shading."""
-    tr_pr = row._tr.get_or_add_trPr()
-    if tr_pr.find(qn("w:tblHeader")) is None:
-        tr_pr.append(OxmlElement("w:tblHeader"))
-    for cell in row.cells:
-        tc_pr = cell._tc.get_or_add_tcPr()
-        if tc_pr.find(qn("w:shd")) is None:
-            shd = OxmlElement("w:shd")
-            shd.set(qn("w:val"), "clear")
-            shd.set(qn("w:color"), "auto")
-            shd.set(qn("w:fill"), "EDEDED")
-            tc_pr.append(shd)
-
-
-def _add_clean_run(
-    para: Any,
-    raw_text: str,
-    size: int,
-    *,
-    bold: bool = False,
-    italic: bool = False,
-    superscript: bool = False,
-    small_caps: bool = False,
-) -> None:
-    cleaned = strip_control_and_bidi(raw_text)
-    if not cleaned:
-        return
-    w_run = para.add_run(cleaned)
-    font(w_run, size, bold=bold, italic=italic)
-    if superscript:
-        w_run.font.superscript = True
-    if small_caps:
-        w_run.font.small_caps = True
-
-
 def _render_span_text(
     para: Any,
     text: str,
     prepared: _PreparedRender,
-    size: int,
     *,
     bold: bool = False,
     scan: MarkerScan | None = None,
@@ -983,7 +952,7 @@ def _render_span_text(
     if active_scan.broken:
         if strict_markers:
             raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
-        _add_clean_run(para, text, size, bold=bold)
+        add_styled_run(para, text, bold=bold)
         return
 
     def _quote(raw: str) -> str:
@@ -992,13 +961,13 @@ def _render_span_text(
     cursor = 0
     for span in active_scan.spans:
         if span.start > cursor:
-            _add_clean_run(para, text[cursor : span.start], size, bold=bold)
+            add_styled_run(para, text[cursor : span.start], bold=bold)
         try:
             citation = prepared.render_span(span, preceding_text=text[: span.start])
         except ValueError:
             if strict_markers:
                 raise
-            _add_clean_run(para, text[span.start : span.end], size, bold=bold)
+            add_styled_run(para, text[span.start : span.end], bold=bold)
             cursor = span.end
             continue
         items = citation.field_items
@@ -1011,14 +980,15 @@ def _render_span_text(
         ):
             el = OxmlElement("w:fldChar" if kind else "w:instrText")
             el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+            if kind == "begin":
+                el.set(qn("w:fldLock"), "true")
             if node is not None:
                 el.text = node
             para.add_run()._r.append(el)
         for run_spec in citation.inline_runs:
-            _add_clean_run(
+            add_styled_run(
                 para,
                 run_spec.text,
-                size,
                 bold=bold or run_spec.bold,
                 italic=run_spec.italic,
                 superscript=run_spec.superscript,
@@ -1029,14 +999,14 @@ def _render_span_text(
         para.add_run()._r.append(end_el)
         cursor = span.end
     if cursor < len(text):
-        _add_clean_run(para, text[cursor:], size, bold=bold)
+        add_styled_run(para, text[cursor:], bold=bold)
 
 
 def _render_visual_table(
     document: DocumentType,
     headers: Sequence[str] | None,
     rows: Sequence[Sequence[str]] | None,
-    body_pt: int,
+    layout: ResolvedDocumentLayout,
     *,
     prepared: _PreparedRender | None = None,
     strict_markers: bool = True,
@@ -1047,8 +1017,7 @@ def _render_visual_table(
     if cols <= 0 or total_rows <= 0:
         return
     table = document.add_table(rows=total_rows, cols=cols)
-    if "Table Grid" in document.styles:
-        table.style = "Table Grid"
+    style_visual_table(document, table, layout, has_header=bool(headers))
 
     def _fill_row(doc_row: Any, values: Sequence[str], *, bold: bool) -> None:
         for col_idx, raw_value in enumerate(values[:cols]):
@@ -1064,16 +1033,14 @@ def _render_visual_table(
                     para,
                     cleaned,
                     prepared,
-                    body_pt,
                     bold=bold,
                     strict_markers=strict_markers,
                 )
             else:
-                font(para.add_run(cleaned), body_pt, bold=bold)
+                add_styled_run(para, cleaned, bold=bold)
 
     row_offset = 0
     if headers:
-        _style_table_header_row(table.rows[0])
         _fill_row(table.rows[0], headers, bold=True)
         row_offset = 1
     if rows:
@@ -1209,8 +1176,8 @@ def _render_references_section(
     draft: Mapping[str, Any],
     requirements: Mapping[str, Any],
     *,
-    head_pt: int,
-    body_pt: int,
+    resolved_layout: ResolvedDocumentLayout,
+    cover_break: CoverBreakLatch,
 ) -> None:
     """Emit References from explicit markdown, cited markers, or marker-less fallback references.
 
@@ -1234,17 +1201,13 @@ def _render_references_section(
         return
 
     bib_layout = prepared.plugin.metadata.bibliography_layout
-    raw_page_layout = requirements.get("page_layout")
-    page_layout = raw_page_layout if isinstance(raw_page_layout, Mapping) else {}
     raw_ref_layout = requirements.get("references_layout")
     ref_layout = raw_ref_layout if isinstance(raw_ref_layout, Mapping) else {}
 
     if ref_layout.get("line_spacing") is not None:
         line_spacing = float(ref_layout["line_spacing"])
-    elif page_layout.get("line_spacing") is not None:
-        line_spacing = float(page_layout["line_spacing"])
     else:
-        line_spacing = float(bib_layout.line_spacing)
+        line_spacing = resolved_layout.line_spacing
 
     heading_align_raw = str(
         ref_layout.get("heading_alignment") or bib_layout.heading_alignment
@@ -1277,12 +1240,14 @@ def _render_references_section(
         space_after_pt = max(0.0, float(bib_layout.space_after_pt))
 
     ref_h = document.add_heading(prepared.plugin.metadata.default_heading or "References", level=1)
+    cover_break.apply(ref_h)
     ref_h.alignment = heading_align
     ref_h.paragraph_format.line_spacing = line_spacing
     if page_break_before:
         ref_h.paragraph_format.page_break_before = True
-    for run in ref_h.runs:
-        font(run, head_pt, bold=heading_bold)
+    if not heading_bold:
+        for run in ref_h.runs:
+            run.bold = False
     for runs in run_rows:
         cleaned_runs = [
             (piece, run_spec)
@@ -1297,10 +1262,9 @@ def _render_references_section(
         para.paragraph_format.first_line_indent = Inches(-hanging_indent_in)
         para.paragraph_format.space_after = Pt(space_after_pt)
         for piece, run_spec in cleaned_runs:
-            _add_clean_run(
+            add_styled_run(
                 para,
                 piece,
-                body_pt,
                 bold=run_spec.bold,
                 italic=run_spec.italic,
                 superscript=run_spec.superscript,
@@ -1368,9 +1332,12 @@ def render_word_document(
     counted = prepared.word_count
 
     raw_layout = requirements.get("page_layout")
-    layout = dict(raw_layout) if isinstance(raw_layout, Mapping) else {}
-    body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
-    justify = layout.get("justify") is True
+    resolved_layout = resolve_document_layout(
+        prepared.plugin.metadata.document_layout,
+        raw_layout if isinstance(raw_layout, Mapping) else None,
+    )
+    line_spacing = resolved_layout.line_spacing
+    justify = resolved_layout.justify
 
     explicit_cover = requirements.get("cover_lines")
     if _is_seq(explicit_cover):
@@ -1382,7 +1349,7 @@ def render_word_document(
     else:
         cover = render_cover_lines(title, sections, requirements, counted)
     document = Document()
-    style_document(document, page_layout=layout, different_first_page=bool(cover))
+    apply_essay_document_layout(document, resolved_layout, different_first_page=bool(cover))
     if not (footer_check or footer_has_page)(document):
         raise EmptyFooter()
 
@@ -1397,10 +1364,8 @@ def render_word_document(
         )
         doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
     document.core_properties.title = doc_t
-    for idx, line in enumerate(cover):
-        paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
-    if cover:
-        document.add_page_break()
+    add_cover_paragraphs(document, cover, resolved_layout)
+    cover_break = CoverBreakLatch(bool(cover))
 
     visuals_by_sec_idx, trailing_visuals = _partition_visuals_by_section(sections, visuals)
     chart_state = ChartEmbedState()
@@ -1409,13 +1374,14 @@ def render_word_document(
         label_text = strip_control_and_bidi(prose_for_surface(str(visual["label"]), "word"))
         if label_text and label_text.strip():
             vpara = document.add_paragraph()
+            cover_break.apply(vpara)
             vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            vpara.paragraph_format.line_spacing = 1.5
+            vpara.paragraph_format.line_spacing = line_spacing
+            vpara.paragraph_format.keep_with_next = True
             _render_span_text(
                 vpara,
                 label_text,
                 prepared,
-                body_pt,
                 bold=True,
                 strict_markers=True,
             )
@@ -1436,7 +1402,7 @@ def render_word_document(
                 document,
                 visual.get("headers"),
                 visual.get("rows"),
-                body_pt,
+                resolved_layout,
                 prepared=prepared,
                 strict_markers=True,
             )
@@ -1444,45 +1410,36 @@ def render_word_document(
             cap_text = strip_control_and_bidi(prose_for_surface(str(visual["caption"]), "word"))
             if cap_text and cap_text.strip():
                 cpara = document.add_paragraph()
+                cover_break.apply(cpara)
                 cpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                cpara.paragraph_format.line_spacing = 1.5
-                _render_span_text(
-                    cpara,
-                    cap_text,
-                    prepared,
-                    body_pt,
-                    strict_markers=True,
-                )
+                cpara.paragraph_format.line_spacing = line_spacing
+                _render_span_text(cpara, cap_text, prepared, strict_markers=True)
         if visual.get("source_note"):
             sn_text = strip_control_and_bidi(prose_for_surface(str(visual["source_note"]), "word"))
             if sn_text and sn_text.strip():
                 sn_para = document.add_paragraph()
+                cover_break.apply(sn_para)
                 sn_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                sn_para.paragraph_format.line_spacing = 1.5
-                _render_span_text(
-                    sn_para,
-                    sn_text,
-                    prepared,
-                    body_pt,
-                    strict_markers=True,
-                )
+                sn_para.paragraph_format.line_spacing = line_spacing
+                _render_span_text(sn_para, sn_text, prepared, strict_markers=True)
         elif visual.get("source_line"):
-            paragraph(
-                document,
-                strip_control_and_bidi(str(visual["source_line"])),
-                size=body_pt,
-            )
+            sl_text = strip_control_and_bidi(prose_for_surface(str(visual["source_line"]), "word"))
+            if sl_text and sl_text.strip():
+                sl_para = document.add_paragraph()
+                cover_break.apply(sl_para)
+                sl_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                sl_para.paragraph_format.line_spacing = line_spacing
+                add_styled_run(sl_para, sl_text)
 
     for sec_idx, sec in enumerate(prepared.sections):
         if sec.heading_surface.strip():
             hpara = document.add_heading("", level=sec.heading_level)
-            hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+            cover_break.apply(hpara)
+            hpara.paragraph_format.line_spacing = line_spacing
             _render_span_text(
                 hpara,
                 sec.heading_surface,
                 prepared,
-                head_pt,
-                bold=True,
                 scan=sec.heading_surface_scan,
                 strict_markers=strict_body_markers,
             )
@@ -1491,38 +1448,37 @@ def render_word_document(
                 continue
             if para_block.kind == "heading":
                 hpara = document.add_heading("", level=para_block.heading_level)
-                hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+                cover_break.apply(hpara)
+                hpara.paragraph_format.line_spacing = line_spacing
                 _render_span_text(
                     hpara,
                     para_block.surface_text,
                     prepared,
-                    head_pt,
-                    bold=True,
                     scan=para_block.surface_scan,
                     strict_markers=strict_body_markers,
                 )
                 continue
             if para_block.kind == "bullet":
                 bpara = document.add_paragraph(style="List Bullet")
+                cover_break.apply(bpara)
                 bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                bpara.paragraph_format.line_spacing = 1.5
+                bpara.paragraph_format.line_spacing = line_spacing
                 _render_span_text(
                     bpara,
                     para_block.surface_text,
                     prepared,
-                    body_pt,
                     scan=para_block.surface_scan,
                     strict_markers=strict_body_markers,
                 )
                 continue
             para = document.add_paragraph()
+            cover_break.apply(para)
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
-            para.paragraph_format.line_spacing = 1.5
+            para.paragraph_format.line_spacing = line_spacing
             _render_span_text(
                 para,
                 para_block.surface_text,
                 prepared,
-                body_pt,
                 scan=para_block.surface_scan,
                 strict_markers=strict_body_markers,
             )
@@ -1537,8 +1493,8 @@ def render_word_document(
         prepared,
         draft,
         requirements,
-        head_pt=head_pt,
-        body_pt=body_pt,
+        resolved_layout=resolved_layout,
+        cover_break=cover_break,
     )
 
     drop_stale_styles_with_effects(document)

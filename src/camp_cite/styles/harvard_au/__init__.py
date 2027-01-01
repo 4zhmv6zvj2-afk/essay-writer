@@ -23,7 +23,7 @@ from camp_cite.model import (
     StyleMetadata,
 )
 from camp_cite.styles._parse_common import lead_author_key, normalize_year_token, org_acronym
-from camp_cite.styles._style_common import build_bibliography_layout
+from camp_cite.styles._style_common import build_bibliography_layout, build_document_layout
 from camp_cite.styles._style_common import (
     validate_citation_form as validate_citation_form,
 )
@@ -114,6 +114,7 @@ class HarvardAuPlugin(BaseStylePlugin):
             ),
             default_heading=default_heading,
             bibliography_layout=layout,
+            document_layout=build_document_layout(self._style),
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=True,

@@ -12,6 +12,8 @@ CitationForm = Literal["parenthetical", "narrative", "note"]
 CitationPlacement = Literal["inline", "after_punctuation", "footnote"]
 DateStatus = Literal["published", "in_press", "forthcoming", "advance_online", "no_date"]
 HeadingAlignment = Literal["left", "center", "right"]
+PaperSize = Literal["a4", "letter"]
+TableStyle = Literal["academic_rules", "grid"]
 IssueSeverity = Literal["error", "warning", "info"]
 LocatorKind = Literal[
     "page",
@@ -296,6 +298,25 @@ class BibliographyLayout:
 
 
 @dataclass(frozen=True)
+class DocumentLayout:
+    """Fallback Word document layout used only when an assignment brief is silent."""
+
+    paper_size: PaperSize = "a4"
+    margin_cm: float = 2.54
+    line_spacing: float = 1.5
+    font_name: str = "Arial"
+    body_pt: int = 12
+    heading_sizes_pt: tuple[int, int, int] = (14, 13, 12)
+    heading_alignments: tuple[HeadingAlignment, HeadingAlignment, HeadingAlignment] = (
+        "left",
+        "left",
+        "left",
+    )
+    heading_italics: tuple[bool, bool, bool] = (False, False, True)
+    table_style: TableStyle = "academic_rules"
+
+
+@dataclass(frozen=True)
 class StyleMetadata:
     """Identity, handbook display name, and layout defaults for a style plugin."""
 
@@ -305,6 +326,7 @@ class StyleMetadata:
     aliases: tuple[str, ...] = ()
     default_heading: str = "References"
     bibliography_layout: BibliographyLayout = field(default_factory=BibliographyLayout)
+    document_layout: DocumentLayout = field(default_factory=DocumentLayout)
     capabilities: StyleCapabilities = field(default_factory=StyleCapabilities)
     edition: str = ""
     source: str = ""
