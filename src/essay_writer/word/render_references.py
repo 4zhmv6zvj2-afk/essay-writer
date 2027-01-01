@@ -27,10 +27,10 @@ from essay_writer.citations.manual_citations import (
     render_cluster_with_manual,
     sort_and_merge_bibliography_rows,
 )
+from essay_writer.domain.text_norm import strip_control_and_bidi
 from essay_writer.student_voice import scrub_local_paths_preserving_urls, strip_word_labels
-from essay_writer.word.citation_fields import clean_text as _clean_text
-from essay_writer.word.citation_fields import is_seq as _is_seq
-from essay_writer.word.docx_primitives import strip_control_and_bidi
+from essay_writer.word.render_validate import clean_text as _clean_text
+from essay_writer.word.render_validate import is_seq as _is_seq
 
 _MD_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 
