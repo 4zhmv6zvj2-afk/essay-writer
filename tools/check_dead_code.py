@@ -38,35 +38,18 @@ def _load_file_sizes() -> ModuleType:
 _file_sizes = _load_file_sizes()
 
 ENTRY_POINT_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
-    {("src/essay_writer/server.py", "main")}
-)
-
-LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("src/decision_model/providers.py", "provider_priority_order"),
-        ("src/essay_writer/brief/assignment_gate.py", "cover_field_rows"),
-        ("src/essay_writer/brief/assignment_gate.py", "cover_lines_from_field_rows"),
-        ("src/essay_writer/brief/assignment_gate.py", "remember_registration"),
-        ("src/essay_writer/brief/brief_checks.py", "before_word"),
-        ("src/essay_writer/brief/diary.py", "section_word_plan"),
         ("src/essay_writer/citations/textutil.py", "same_author_initials"),
         ("src/essay_writer/decisions/audit_cache.py", "reset_audit_cache_for_tests"),
-        ("src/essay_writer/decisions/claim_audit.py", "audit_draft_claims"),
-        ("src/essay_writer/decisions/claim_audit.py", "audit_draft_claims_multimodal"),
-        ("src/essay_writer/diagnostics/debug_log.py", "essay_debug_wipe"),
-        ("src/essay_writer/diagnostics/debug_log.py", "traced"),
-        ("src/essay_writer/install/keys_dialog_win.py", "build_selftest_script"),
         ("src/essay_writer/install/python_bootstrap.py", "bootstrap"),
         ("src/essay_writer/install/python_bootstrap.py", "provision"),
         ("src/essay_writer/install/python_bootstrap.py", "venv_python"),
-        ("src/essay_writer/install/setup.py", "setup_prompt"),
         ("src/essay_writer/research/safe_url.py", "validate_url"),
-        ("src/essay_writer/runtime_data.py", "tip_sheet_text"),
-        ("src/essay_writer/server.py", "build_vnext_review_server"),
-        ("src/essay_writer/server.py", "build_vnext_server"),
-        ("src/essay_writer/workspace/durable.py", "is_lock_held"),
+        ("src/essay_writer/server.py", "main"),
     }
 )
+
+LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset()
 
 
 def _is_dunder(name: str) -> bool:

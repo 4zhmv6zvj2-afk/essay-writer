@@ -83,8 +83,7 @@ def test_live_repo_passes_strict_duplicates_and_dead_code_ratchets() -> None:
     assert len(dup_mod.LEGACY_DUPLICATE_GROUPS) <= 25
     assert dup_mod.check_duplicates(REPO, strict_no_stale=True) == []
 
-    assert dead_mod.LEGACY_UNUSED_SYMBOLS
-    assert len(dead_mod.LEGACY_UNUSED_SYMBOLS) <= 100
+    assert dead_mod.LEGACY_UNUSED_SYMBOLS == frozenset()
     assert dead_mod.check_dead_code(REPO, strict_no_stale=True) == []
 
 

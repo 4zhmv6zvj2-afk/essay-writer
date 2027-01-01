@@ -22,3 +22,13 @@ def tip_sheet_text() -> str:
 
 def handbook_text() -> str:
     return HANDBOOK.read_text(encoding="utf-8")
+
+
+__all__ = [
+    "HANDBOOK",
+    "HANDBOOK_NAME",
+    "TIP_SHEET",
+    "TIP_SHEET_NAME",
+    "handbook_text",
+    "tip_sheet_text",
+]

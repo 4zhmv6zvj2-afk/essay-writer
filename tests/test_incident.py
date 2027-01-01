@@ -13,12 +13,14 @@ from pathlib import Path
 import pytest
 
 from essay_writer.diagnostics import incident
-from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle, traced
+from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle
 from essay_writer.diagnostics.incident import (
     ALLOWED_MESSAGES,
     FILENAME,
+    call_frame,
     incident_path,
     note,
+    note_exception,
     rotated_path,
 )
 from essay_writer.server import main
@@ -87,7 +89,12 @@ def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypat
             raise RuntimeError(f"{ESSAY} {EMAIL} {SECRET}")
 
         with pytest.raises(RuntimeError, match="fisheries"):
-            traced("essay_health", handler)("MOD1004AA-1", "3")
+            with call_frame("essay_health", {"essay_id": "MOD1004AA-1", "stage": "3"}):
+                try:
+                    handler("MOD1004AA-1", "3")
+                except RuntimeError as exc:
+                    note_exception(exc)
+                    raise
         row = _rows()[-1]
         text = incident_path().read_text(encoding="utf-8")
         assert row["code"] == "unhandled"
@@ -111,7 +118,12 @@ def test_an_allowlisted_exception_message_is_kept(workspace) -> None:
         raise RuntimeError(message)
 
     with pytest.raises(RuntimeError, match="Windows"):
-        traced("essay_health", handler)()
+        with call_frame("essay_health", {}):
+            try:
+                handler()
+            except RuntimeError as exc:
+                note_exception(exc)
+                raise
     row = _rows()[-1]
     assert row["exc"] == "RuntimeError"
     assert row["code"] == "unhandled"
@@ -136,9 +148,11 @@ def test_the_same_code_is_one_line_per_call(workspace) -> None:
         )
         return {"ok": True, "kept": "answer"}
 
-    assert traced("essay_search", handler)()["kept"] == "answer"
+    with call_frame("essay_search", {}):
+        assert handler()["kept"] == "answer"
     assert len(_rows()) == 1
-    traced("essay_search", handler)()
+    with call_frame("essay_search", {}):
+        handler()
     assert len(_rows()) == 2
 
 
@@ -243,7 +257,12 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
             raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
 
         with pytest.raises(RuntimeError):
-            traced("essay_draft_render_word", handler)("MOD1004AA-1", "4")
+            with call_frame("essay_draft_render_word", {"essay_id": "MOD1004AA-1", "stage": "4"}):
+                try:
+                    handler("MOD1004AA-1", "4")
+                except RuntimeError as exc:
+                    note_exception(exc)
+                    raise
         state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
         state.parent.mkdir(parents=True)
         body = f'{{"look": "{ESSAY}"}}\n'.encode()

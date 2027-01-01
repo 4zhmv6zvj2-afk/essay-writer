@@ -40,6 +40,7 @@ from essay_writer.workspace.paths import (
 )
 
 FILENAME = "incident.jsonl"
+__all__ = ["note_exception"]
 ROTATED_NAME = "incident.jsonl.1"
 BUNDLE_NAME = "support.zip"
 DEFAULT_DOORS: tuple[str, ...] = (

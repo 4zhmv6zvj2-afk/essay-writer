@@ -48,14 +48,7 @@ from essay_writer.brief.brief_io import (
 )
 from essay_writer.brief.brief_io import BAND_RANK as BAND_RANK
 from essay_writer.brief.brief_io import clean_label_text as _clean_label_text
-from essay_writer.brief.cover_spec import (
-    CoverFieldRow,
-    ResolvedCoverSpec,
-    cover_field_rows_from_resolved,
-    cover_lines_from_record,
-    layout_spec,
-    resolve_cover_spec_from_record,
-)
+from essay_writer.brief.cover_spec import layout_spec
 from essay_writer.brief.referencing_detect import (
     detect_referencing_styles as detect_referencing_styles,
 )
@@ -82,7 +75,6 @@ from essay_writer.citations.textutil import (
 )
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.workspace.paths import SCHEME_NAMES, essay_dir, is_link, work_dir, workspace_root
-from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
 _SCHEME_HEAD = re.compile(
@@ -1430,85 +1422,6 @@ def confirmed_question(essay_id: str) -> str:
     if isinstance(question, str) and question.strip():
         return " ".join(question.split())
     return ""
-
-
-def sequence_registration(essay_id: str) -> str | None:
-    """The registration number stored once on this sequence. Nothing is invented."""
-    number = load_state(essay_id).get("registration_number")
-    if isinstance(number, str) and number.strip():
-        return number.strip()
-    return None
-
-
-def remember_registration(essay_id: str, number: object) -> str | None:
-    """Store the first non-empty number. A later call reuses that value."""
-
-    stored = sequence_registration(essay_id)
-    if stored:
-        return stored
-    if not isinstance(number, str) or not number.strip():
-        return None
-    cleaned = number.strip()
-    kept: list[str] = [cleaned]
-
-    def _store(state: dict[str, Any]) -> bool:
-        existing = state.get("registration_number")
-        if isinstance(existing, str) and existing.strip():
-            kept[0] = existing.strip()
-            return False
-        state["registration_number"] = cleaned
-        return True
-
-    update_state(essay_id, _store)
-    return kept[0]
-
-
-def resolve_cover_spec(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    *,
-    fallback_to_brief_spec: bool = True,
-) -> ResolvedCoverSpec:
-    """Resolve brief, assignment record, cover spec, and stored field values once."""
-    return resolve_cover_spec_from_record(
-        essay_id,
-        read_assignment(essay_id),
-        _brief_io.module_brief_text(essay_id),
-        pack,
-        report,
-        fallback_to_brief_spec=fallback_to_brief_spec,
-    )
-
-
-def cover_field_rows(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    *,
-    essay: bool,
-) -> list[CoverFieldRow]:
-    """Brief plus marking table -> ordered cover rows."""
-    return cover_field_rows_from_resolved(
-        resolve_cover_spec(essay_id, pack, report),
-        pack,
-        report,
-        essay=essay,
-    )
-
-
-def cover_lines_from_field_rows(
-    essay_id: str,
-    pack: dict[str, Any],
-    rows: list[CoverFieldRow],
-) -> list[str]:
-    """Print cover rows. Registration is ordered before counted words when stored."""
-    return cover_lines_from_record(
-        read_assignment(essay_id),
-        _brief_io.module_brief_text(essay_id),
-        pack,
-        rows,
-    )
 
 
 def layout_for(essay_id: str) -> dict[str, Any]:

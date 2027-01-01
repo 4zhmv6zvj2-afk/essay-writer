@@ -20,7 +20,7 @@ import pytest
 from docx import Document
 from helpers import docx_citation_fields, harvard_reference_entries, recorded_marker_draft
 
-from essay_writer.citations.textutil import count_words
+from essay_writer.citations.textutil import WORD
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.domain.ir import (
     EvidenceCatalog,
@@ -273,7 +273,7 @@ def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[s
 
 def _over(brief: str, text: str) -> bool:
     distinct = len(set(marker_ids(_replace_over_cap_cites(brief, text))))
-    cap = cap_for_words(count_words(text, exclude_citations=False))
+    cap = cap_for_words(len(WORD.findall(text)))
     return cap is not None and distinct > cap
 
 

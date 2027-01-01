@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Collection, Mapping, Sequence
-from typing import Any, Final
+from typing import Any
 
 from decision_model.oauth import (
     GoogleOAuthTokenCache as GoogleOAuthTokenCache,
@@ -39,13 +39,6 @@ from decision_model.types import (
     TransportError,
     TransportRequest,
     classify_http_status_detailed,
-)
-
-_PROVIDER_PRIORITY_ORDER: Final[tuple[str, ...]] = (
-    "google_ai_studio",
-    "typesafe",
-    "openrouter",
-    "google_cloud",
 )
 
 
@@ -592,11 +585,6 @@ def configured_providers(broker: CredentialBroker) -> tuple[str, ...]:
     if has_gcp:
         providers.append("google_cloud")
     return tuple(providers)
-
-
-def provider_priority_order() -> tuple[str, ...]:
-    """Return the default provider priority order."""
-    return _PROVIDER_PRIORITY_ORDER
 
 
 def post_decision_json(

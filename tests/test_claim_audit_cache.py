@@ -586,7 +586,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
-    res_claim_fb = claim_audit.audit_draft_claims(
+    res_claim_fb = claim_audit.audit_draft_grounding(
         "URB9701-1",
         manuscript,
         contract=contract,
@@ -594,23 +594,27 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=cold_dir,
         exclude_providers=("google_ai_studio",),
-    )
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    ).verdicts
     assert res_claim_fb == {claim_sid: "overclaims"}
     assert hosts_called == ["openrouter.ai"]
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
     render_calls.clear()
-    res_mm_fb = claim_audit.audit_draft_claims_multimodal(
+    res_mm_fb = claim_audit.audit_draft_grounding(
         "URB9701-1",
         mm_ms,
         contract=contract,
         evidence=mm_catalog,
         verified_pdf_paths=mm_pdf_paths,
-        page_index_maps=mm_idx_maps,
+        page_visual_metrics=mm_idx_maps,
         cache_dir=cold_dir,
         exclude_providers=("google_ai_studio",),
-    )
+        enable_visual_lane=True,
+        enable_text_lane=False,
+    ).verdicts
     assert res_mm_fb == {mm_sid: "overclaims"}
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
@@ -629,23 +633,27 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
     ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert claim_audit.audit_draft_claims(
+    assert claim_audit.audit_draft_grounding(
         "URB9701-1",
         manuscript,
         contract=contract,
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=warm_dir,
-    ) == {claim_sid: "supported"}
-    assert claim_audit.audit_draft_claims_multimodal(
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    ).verdicts == {claim_sid: "supported"}
+    assert claim_audit.audit_draft_grounding(
         "URB9701-1",
         mm_ms,
         contract=contract,
         evidence=mm_catalog,
         verified_pdf_paths=mm_pdf_paths,
-        page_index_maps=mm_idx_maps,
+        page_visual_metrics=mm_idx_maps,
         cache_dir=warm_dir,
-    ) == {mm_sid: "supported"}
+        enable_visual_lane=True,
+        enable_text_lane=False,
+    ).verdicts == {mm_sid: "supported"}
     assert (warm_dir / audit_cache.AUDIT_CACHE_FILENAME).is_file()
 
     hosts_called.clear()
@@ -659,7 +667,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=warm_dir,
         exclude_providers=("google_ai_studio",),
     ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert claim_audit.audit_draft_claims(
+    assert claim_audit.audit_draft_grounding(
         "URB9701-1",
         manuscript,
         contract=contract,
@@ -667,17 +675,21 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
         exclude_providers=("google_ai_studio",),
-    ) == {claim_sid: "supported"}
-    assert claim_audit.audit_draft_claims_multimodal(
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    ).verdicts == {claim_sid: "supported"}
+    assert claim_audit.audit_draft_grounding(
         "URB9701-1",
         mm_ms,
         contract=contract,
         evidence=mm_catalog,
         verified_pdf_paths=mm_pdf_paths,
-        page_index_maps=mm_idx_maps,
+        page_visual_metrics=mm_idx_maps,
         cache_dir=warm_dir,
         exclude_providers=("google_ai_studio",),
-    ) == {mm_sid: "supported"}
+        enable_visual_lane=True,
+        enable_text_lane=False,
+    ).verdicts == {mm_sid: "supported"}
     assert hosts_called == []
     assert render_calls == []
 
@@ -783,27 +795,31 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        claim_audit.audit_draft_claims(
+        claim_audit.audit_draft_grounding(
             "URB9701-1",
             manuscript,
             contract=contract,
             evidence=catalog,
             source_texts_by_id=texts,
             cache_dir=warm_dir,
-        )
-        is None
+            enable_visual_lane=False,
+            enable_text_lane=True,
+        ).verdicts
+        == {}
     )
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             "URB9701-1",
             mm_ms,
             contract=contract,
             evidence=mm_catalog,
             verified_pdf_paths=mm_pdf_paths,
-            page_index_maps=mm_idx_maps,
+            page_visual_metrics=mm_idx_maps,
             cache_dir=warm_dir,
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert hosts_called == []
     assert render_calls == []
@@ -824,27 +840,31 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        claim_audit.audit_draft_claims(
+        claim_audit.audit_draft_grounding(
             "URB9701-1",
             manuscript,
             contract=contract,
             evidence=catalog,
             source_texts_by_id=texts,
             cache_dir=warm_dir,
-        )
-        is None
+            enable_visual_lane=False,
+            enable_text_lane=True,
+        ).verdicts
+        == {}
     )
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             "URB9701-1",
             mm_ms,
             contract=contract,
             evidence=mm_catalog,
             verified_pdf_paths=mm_pdf_paths,
-            page_index_maps=mm_idx_maps,
+            page_visual_metrics=mm_idx_maps,
             cache_dir=warm_dir,
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert hosts_called == []
     assert render_calls == []

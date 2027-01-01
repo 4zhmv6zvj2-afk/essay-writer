@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer.brief import assignment_gate
 from essay_writer.citations import pdf_gaps
 from essay_writer.diagnostics import (
     debug_log,
@@ -34,7 +33,6 @@ from essay_writer.workspace import (
     setup_store,
     vnext_projects,
 )
-from essay_writer.workspace import state as workspace_state
 
 
 def test_file_lock_refuses_repo_checkout_and_symlinks_before_mkdir(tmp_path: Path) -> None:
@@ -80,11 +78,13 @@ def test_file_lock_reentrancy_keys_on_resolved_path_and_excludes_processes(tmp_p
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = os.pathsep.join(part for part in (src, existing) if part)
 
+    from helpers import is_lock_held
+
     with durable.file_lock(lock_a):
-        assert durable.is_lock_held(lock_a_alias)
+        assert is_lock_held(lock_a_alias)
         with durable.file_lock(lock_a_alias):
             with durable.file_lock(lock_b):
-                assert durable.is_lock_held(lock_b)
+                assert is_lock_held(lock_b)
         probe = subprocess.run(
             [
                 sys.executable,
@@ -120,7 +120,7 @@ def test_file_lock_reentrancy_keys_on_resolved_path_and_excludes_processes(tmp_p
             check=False,
         )
         assert probe.returncode == 0, probe.stderr
-    assert not durable.is_lock_held(lock_a)
+    assert not is_lock_held(lock_a)
 
 
 def test_sources_lock_and_record_empty_gather_preserve_entries(workspace: Path) -> None:
@@ -389,19 +389,6 @@ def test_paths_read_last_saved_handles_corrupt_utf8_and_adopt_legacy_is_0600(
     if sys.platform != "win32":
         assert stat.S_IMODE(dest_secret.stat().st_mode) == 0o600
     assert json.loads(dest_secret.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-123"}
-
-
-def test_remember_registration_holds_state_lock_and_preserves_siblings(
-    workspace: Path,
-) -> None:
-    seq = open_sequence()
-    workspace_state.update_state(seq, lambda st: st.setdefault("shelf", {}).update({"kept": "yes"}))
-    assert assignment_gate.remember_registration(seq, "REG-001") == "REG-001"
-    # Second call preserves first stored registration and sibling keys.
-    assert assignment_gate.remember_registration(seq, "REG-999") == "REG-001"
-    st = workspace_state.load_state(seq)
-    assert st["registration_number"] == "REG-001"
-    assert st["shelf"]["kept"] == "yes"
 
 
 def test_known_paths_rejects_intermediate_symlinks_and_internal_volumes(

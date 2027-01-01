@@ -7,13 +7,8 @@ Workshop names, one module code, and one deadline are not rules here.
 from __future__ import annotations
 
 import re
-from typing import Any
 
-from essay_writer.citations.textutil import (
-    section_word_band,
-    unmarked_labels,
-    word_band_from_brief_text,
-)
+from essay_writer.citations.textutil import unmarked_labels
 
 MAX_DIARY_ENTRIES = 100
 
@@ -282,100 +277,3 @@ def _split_list(blob: str) -> list[str]:
         if cleaned:
             names.append(cleaned)
     return names
-
-
-def section_word_plan(
-    text: str,
-    *,
-    names: list[str] | None = None,
-    part_count: int | None = None,
-) -> dict[str, Any]:
-    """Total band plus a length for each entry the brief names.
-
-    A length the brief does not state is a plan. It is not a brief rule
-    and it is not a mark band. A clash is shown and neither figure is dropped.
-    Names passed in are the assignment record. They are not parsed again.
-    """
-
-    total = word_band_from_brief_text(text)
-    section = section_word_band(text)
-    if names is None:
-        names = named_entries(text)
-    else:
-        names = [name.strip() for name in names if isinstance(name, str) and name.strip()]
-    names = names[:MAX_DIARY_ENTRIES]
-    if part_count is None:
-        count = len(names) if names else (entry_count(text) or 0)
-    else:
-        count = max(0, part_count)
-    count = min(count, MAX_DIARY_ENTRIES)
-    clash = None
-    plan_not_brief_rule = False
-    sections: list[dict[str, Any]] = []
-    if section and names:
-        for name in names:
-            sections.append({**section, "name": name, "from_brief": True, "named_by_brief": True})
-    elif section and count:
-        for index in range(count):
-            sections.append(
-                {
-                    **section,
-                    "name": f"Entry {index + 1}",
-                    "from_brief": True,
-                    "named_by_brief": False,
-                }
-            )
-    elif total and (names or count) and not section:
-        plan_not_brief_rule = True
-        labels = names or [f"Entry {index + 1}" for index in range(count)]
-        named_by_brief = bool(names)
-        limit = total.get("limit")
-        tolerance = total.get("tolerance", 0.10)
-        if isinstance(limit, int) and limit > 0 and labels:
-            base = limit // len(labels)
-            extra = limit - base * len(labels)
-            for index, name in enumerate(labels):
-                part = base + (extra if index == len(labels) - 1 else 0)
-                low = round(part * (1 - float(tolerance)))
-                high = round(part * (1 + float(tolerance)))
-                sections.append(
-                    {
-                        "name": name,
-                        "min": low,
-                        "max": high,
-                        "limit": part,
-                        "tolerance": tolerance,
-                        "from_brief": False,
-                        "named_by_brief": named_by_brief,
-                    }
-                )
-    if names and not sections:
-        for name in names:
-            sections.append({"name": name, "from_brief": True, "named_by_brief": True})
-    if section and total and sections:
-        per = section.get("limit")
-        whole = total.get("limit")
-        if isinstance(per, int) and isinstance(whole, int) and sections:
-            product = per * len(sections)
-            total_min = total.get("min")
-            total_max = total.get("max")
-            if (
-                isinstance(total_min, int)
-                and isinstance(total_max, int)
-                and not (total_min <= product <= total_max)
-            ):
-                clash = (
-                    "The per-entry lengths and the total do not add up. "
-                    "The entry length stays on the entry and the total stays on the whole body."
-                )
-    unnamed_note = None
-    if not names and count:
-        unnamed_note = "The brief did not name these parts."
-    return {
-        "total": total,
-        "sections": sections,
-        "plan_not_brief_rule": plan_not_brief_rule,
-        "clash": clash,
-        "named_by_brief": bool(names),
-        "unnamed_note": unnamed_note,
-    }

@@ -835,3 +835,10 @@ def json_url_response(
         merged_headers["content-type"] = "application/json"
     _ = url
     return safe_url.Response(status, merged_headers, json.dumps(payload).encode("utf-8"))
+
+
+def is_lock_held(lock_path: Path | str) -> bool:
+    """True when the current thread already holds ``durable.file_lock`` for ``lock_path``."""
+    from essay_writer.workspace import durable
+
+    return durable._lock_key(Path(lock_path)) in durable._held_locks()

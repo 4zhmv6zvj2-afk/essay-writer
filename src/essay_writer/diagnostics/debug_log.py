@@ -1,4 +1,4 @@
-"""Opt-in operator run-log export, wipe, support bundle, and call tracing.
+"""Opt-in operator run-log export, wipe, support bundle, and call logging.
 
 Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
 ``diagnostics/vnext_health.py`` with strictly downward dependencies.
@@ -6,11 +6,8 @@ Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
 
 from __future__ import annotations
 
-import functools
-import inspect
 import re
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -346,30 +343,20 @@ def note_call(
         return
 
 
-def _bound(
-    handler: Callable[..., object], args: tuple[object, ...], kwargs: dict[str, Any]
-) -> dict[str, Any]:
-    try:
-        bound = inspect.signature(handler).bind_partial(*args, **kwargs)
-    except TypeError:
-        return dict(kwargs)
-    return dict(bound.arguments)
-
-
-def traced(tool: str, handler: Callable[..., object]) -> Callable[..., object]:
-    """Call a mounted door and write one line. The original signature stays."""
-
-    @functools.wraps(handler)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        arguments = _bound(handler, args, kwargs)
-        with diagnostics_incident.call_frame(tool, arguments):
-            try:
-                result = handler(*args, **kwargs)
-            except Exception as exc:
-                note_call(tool, arguments, error=exc)
-                diagnostics_incident.note_exception(exc)
-                raise
-            note_call(tool, arguments, result=result)
-            return result
-
-    return wrapper
+__all__ = [
+    "CHAT_PASTE_CEILING",
+    "COLLIDING_EXPORT_REASON",
+    "EMPTY_EXPORT_REASON",
+    "EXPORT_FILENAME",
+    "FERRY_FILENAME",
+    "INCOMPLETE_EXPORT_REASON",
+    "SNAPSHOT_FILENAME",
+    "debug_log_wipe_speech",
+    "essay_debug_export",
+    "essay_debug_wipe",
+    "note_call",
+    "operator_log_paths",
+    "scrub",
+    "support_bundle",
+    "wipe_operator_log_files",
+]

@@ -13,7 +13,7 @@ import pytest
 from helpers import open_sequence, store_confirmed_question
 
 from essay_writer.diagnostics import debug_log, operator_event, redaction
-from essay_writer.diagnostics.debug_log import note_call, traced
+from essay_writer.diagnostics.debug_log import note_call
 from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
@@ -146,16 +146,7 @@ def test_secrets_are_redacted(workspace, monkeypatch):
         },
     )
 
-    def boom() -> None:
-        raise RuntimeError(f"saw {KEY} and {TOKEN}")
-
-    wrapped = traced("essay_health", boom)
-    try:
-        wrapped()
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("the door error should still surface")
+    note_call("essay_health", {}, error=RuntimeError(f"saw {KEY} and {TOKEN}"))
     text = _log(workspace).read_text(encoding="utf-8")
     assert KEY not in text
     assert EMAIL not in text
@@ -171,11 +162,10 @@ def _no_consecutive_duplicate_lines(text: str) -> None:
         assert left != right
 
 
-def test_traced_call_logs_once_without_consecutive_duplicate(workspace, monkeypatch):
-    """AC1. One traced call appends one prose line and one ML outcome, with no dupes."""
+def test_note_call_logs_once_without_consecutive_duplicate(workspace, monkeypatch):
+    """AC1. One note_call appends one prose line and one ML outcome, with no dupes."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    wrapped = traced("essay_system", lambda: essay_health())
-    wrapped()
+    note_call("essay_system", {}, result=essay_health())
     debug_text = _log(workspace).read_text(encoding="utf-8")
     prose = [
         line for line in debug_text.splitlines() if line.startswith("20") and " essay_" in line

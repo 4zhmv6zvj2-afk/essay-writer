@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from essay_writer.brief import brief_io as essay_brief_io
 from essay_writer.brief.brief_io import clean_label_text as _plain_brief
 from essay_writer.brief.layout_parser import parse_layout_spec
 from essay_writer.brief.programme import STUDENT_KEYS
 from essay_writer.citations.textutil import norm_space
-from essay_writer.workspace.paths import module_code, sequence_number
 
 NAME_KEYS = frozenset({"student_name", "student"})
 NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registration_number"})
@@ -231,11 +229,6 @@ _PROGRAMME_FIELD = re.compile(
     r"|(?:(?:degree|course)\s+)?program(?:me)?['\u2019]s\s+name"
     r"|partner\s+institution"
     r")$"
-)
-_BRIEF_PROGRAMME_LINE = re.compile(
-    r"(?im)^[ \t]*+(?:[-*•][ \t]++)?(?:\*\*)?(?:(?:degree|course)[ \t]++)?"
-    r"(?:program(?:me)?|degree(?:[ \t]++(?:title|name))?)(?:\*\*)?[ \t]*+"
-    r"(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n]++)$"
 )
 _BANDISH = re.compile(
     r"(?i)\b(?:thin|partial|sound|clear|exact|consistent|coherent|competent|"
@@ -787,22 +780,6 @@ def cover_stored_title(value: object) -> str:
     return text
 
 
-def stored_cover_title(pack: dict[str, Any], report: dict[str, Any]) -> str:
-    """A real title already on the pack or the report.
-
-    A placeholder such as Draft, a gate tip, the brief, and the question are
-    not a stored title. Nothing is invented.
-    """
-    for source in (pack, report):
-        raw_source: object = source
-        if not isinstance(raw_source, dict):
-            continue
-        found = cover_stored_title(source.get("title"))
-        if found:
-            return found
-    return ""
-
-
 def _without_programme_name(text: str) -> str:
     """Drop non-student name asks so the leftover word name is not a student name.
 
@@ -927,30 +904,6 @@ def cover_label_kept(phrase: str, values: list[str] | None = None) -> bool:
     return True
 
 
-def assignment_on_cover(
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    brief: str,
-) -> str:
-    """The assignment title the cover prints.
-
-    A pack title of Draft is the working file, not the assignment title.
-    The brief's own assignment-title line is used when the pack has none.
-    Nothing is invented.
-    """
-    for key in ("assessment", "title"):
-        raw_pack: object = pack
-        if not isinstance(raw_pack, dict):
-            break
-        found = cover_stored_title(pack.get(key))
-        if found:
-            return found
-    found = cover_stored_title(report.get("title"))
-    if found:
-        return found
-    return brief_title_line(brief)
-
-
 def brief_title_line(brief: object) -> str:
     if not isinstance(brief, str):
         return ""
@@ -981,333 +934,6 @@ def cover_residue_line(line: str, cover_lines: list[str] | None = None) -> bool:
     if len(text.split()) <= 24 and _FIELD_CUE.search(text) and _FIELD_CUE_WORTH.search(text):
         return True
     return False
-
-
-def title_page_extra_values(pack: dict[str, Any]) -> dict[str, str]:
-    """Values the pack supplies for asked title-page labels outside the known keys."""
-    raw = pack.get("title_page_fields")
-    if not isinstance(raw, dict):
-        return {}
-    kept: dict[str, str] = {}
-    for key, value in raw.items():
-        if not isinstance(key, str) or not isinstance(value, str):
-            continue
-        text = value.strip()
-        if text:
-            kept[key.casefold()] = text
-    return kept
-
-
-def custom_cover_value(label: str, pack: dict[str, Any]) -> str | None:
-    """Stored value for a brief-named cover label. Nothing is invented."""
-    key = label.casefold()
-    found = title_page_extra_values(pack).get(key)
-    if found:
-        return found
-    alias = key.replace(" ", "_")
-    if alias in {"title", "essay_title", "programme"}:
-        raw = pack.get("title" if alias == "essay_title" else alias)
-        if isinstance(raw, str) and raw.strip():
-            return raw.strip()
-    return None
-
-
-def _clean_str(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ""
-
-
-def _present_text(value: object) -> str:
-    """Stored cover text. Whitespace is empty and is not a registration number."""
-    if value in (None, "", False):
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    return str(value).strip()
-
-
-@dataclass(frozen=True)
-class CoverFieldRow:
-    """One cover row from the brief and marking table. Values are never invented."""
-
-    label: str
-    value: str
-    kind: Literal["asked", "house"]
-    key: str = ""
-
-
-@dataclass(frozen=True)
-class ResolvedCoverSpec:
-    """Resolved cover specification and field values for one assignment and pack."""
-
-    record: dict[str, Any]
-    brief: str
-    spec: dict[str, Any]
-    fields: tuple[str, ...]
-    stated_values: tuple[str, ...]
-    module_title: str
-    module_code: str
-    sequence_label: str
-    assignment_title: str
-    registration_number: str
-    student_name: str
-    counted_words: int | None
-    stated_words: int | None
-    custom_fields: tuple[tuple[str, str], ...]
-    programme: str = ""
-
-
-def resolve_cover_spec_from_record(
-    essay_id: str,
-    record: dict[str, Any],
-    brief: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    *,
-    fallback_to_brief_spec: bool = True,
-) -> ResolvedCoverSpec:
-    """Resolve cover spec and stored field values from an already-loaded assignment record."""
-    stored = record.get("title_page")
-    if fallback_to_brief_spec:
-        spec = (
-            stored if isinstance(stored, dict) and stored.get("fields") else title_page_spec(brief)
-        )
-    else:
-        spec = stored if isinstance(stored, dict) else {}
-
-    module_title = _clean_str(pack.get("module_title")) or module_title_from_brief(brief)
-    assignment_title = _clean_str(assignment_on_cover(pack, report, brief))
-    resolved_code = module_id_from_brief(brief) or module_code(essay_id)
-    code_str = str(resolved_code) if resolved_code else ""
-    sequence_label = essay_id if sequence_number(essay_id) is not None else code_str
-    registration_number = _present_text(pack.get("registration_number")) or _present_text(
-        pack.get("student_number")
-    )
-    student_name = _clean_str(pack.get("student_name"))
-
-    word_count = report.get("word_count") if isinstance(report, dict) else None
-    raw_counted = word_count.get("counted") if isinstance(word_count, dict) else None
-    counted_words = raw_counted if isinstance(raw_counted, int) else None
-    raw_stated = word_count.get("stated") if isinstance(word_count, dict) else None
-    stated_words = raw_stated if isinstance(raw_stated, int) else None
-
-    stated_list = stated_cover_values(brief)
-    custom: list[tuple[str, str]] = []
-    for label in spec.get("labels") or []:
-        if not isinstance(label, str):
-            continue
-        text = label.strip().rstrip(":").strip()
-        if not text:
-            continue
-        stored_value = custom_cover_value(text, pack)
-        if stored_value:
-            custom.append((text, stored_value))
-        elif cover_label_kept(text, stated_list):
-            custom.append((text, ""))
-
-    programme = _present_text(pack.get("programme")) or _present_text(record.get("programme"))
-    if not programme and brief:
-        prog_match = _BRIEF_PROGRAMME_LINE.search(brief)
-        if prog_match:
-            programme = prog_match.group(1).strip().strip("*").strip()
-
-    return ResolvedCoverSpec(
-        record=record,
-        brief=brief,
-        spec=spec,
-        fields=tuple(spec.get("fields") or ()),
-        stated_values=tuple(stated_list),
-        module_title=module_title,
-        module_code=code_str,
-        sequence_label=sequence_label,
-        assignment_title=assignment_title,
-        registration_number=registration_number,
-        student_name=student_name,
-        counted_words=counted_words,
-        stated_words=stated_words,
-        custom_fields=tuple(custom),
-        programme=programme,
-    )
-
-
-_EMPTY_COVER_LABELS = {
-    "module_title": "Module title:",
-    "module_code": "Module code:",
-    "assignment_title": "Assignment title:",
-    "name": "Name:",
-}
-
-
-def print_cover_row(row: CoverFieldRow) -> str:
-    """Format one cover row. A filled custom field is a bare value; empty is Label:."""
-    value, label, key = row.value, row.label, row.key
-    if key == "registration":
-        return f"Registration number: {value}" if value else "Registration number:"
-    if key == "programme" and row.kind == "asked":
-        if not value:
-            return "Programme:"
-        return value if value.casefold().startswith("programme:") else f"Programme: {value}"
-    if key == "word_count":
-        return f"Word count: {value}" if value else "Word count:"
-    if key == "stated_word_count":
-        return f"Stated word count: {value}"
-    if not value:
-        if key in _EMPTY_COVER_LABELS:
-            return _EMPTY_COVER_LABELS[key]
-        return f"{label}:" if label else ""
-    return value
-
-
-def _row_present(rows: list[CoverFieldRow], text: str) -> bool:
-    wanted = text.strip()
-    if not wanted:
-        return False
-    folded = wanted.casefold()
-    for row in rows:
-        line = print_cover_row(row)
-        if line.strip() == wanted or line.strip().casefold() == folded:
-            return True
-    return False
-
-
-def _put_stored_title_first(
-    rows: list[CoverFieldRow],
-    pack: dict[str, Any],
-    report: dict[str, Any],
-) -> list[CoverFieldRow]:
-    """A real stored title is the first visible line. A placeholder stays off."""
-    title = stored_cover_title(pack, report)
-    if not title:
-        return rows
-    kept = [row for row in rows if print_cover_row(row).strip() != title]
-    return [CoverFieldRow("", title, "house", "assignment_title"), *kept]
-
-
-def _looks_like_name_line(line: str, pack: dict[str, Any]) -> bool:
-    student = pack.get("student_name")
-    if isinstance(student, str) and student.strip() and student.strip() in line:
-        return True
-    return False
-
-
-def cover_field_rows_from_resolved(
-    resolved: ResolvedCoverSpec,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    *,
-    essay: bool,
-) -> list[CoverFieldRow]:
-    """Brief plus marking table → ordered cover rows from a resolved cover spec."""
-    spec = resolved.spec
-    record = resolved.record
-    rows: list[CoverFieldRow] = []
-
-    if spec.get("programme"):
-        rows.append(CoverFieldRow("Programme", resolved.programme, "asked", "programme"))
-
-    counted_str = str(resolved.counted_words) if resolved.counted_words is not None else ""
-    standard_rows = {
-        "module_title": ("Module title", resolved.module_title),
-        "module_code": ("Module code", resolved.module_code),
-        "assignment_title": ("Assignment title", resolved.assignment_title),
-        "word_count": ("Word count", counted_str),
-    }
-    for key in resolved.fields:
-        if key in standard_rows:
-            row_label, row_value = standard_rows[key]
-            rows.append(CoverFieldRow(row_label, row_value, "asked", key))
-        elif key == "registration" and spec.get("registration"):
-            rows.append(
-                CoverFieldRow(
-                    "Registration number", resolved.registration_number, "asked", "registration"
-                )
-            )
-        elif key == "name" and spec.get("name") == "required":
-            rows.append(CoverFieldRow("Name", resolved.student_name, "asked", "name"))
-
-    for label, value in resolved.custom_fields:
-        rows.append(CoverFieldRow(label, value, "asked", "custom"))
-
-    if spec.get("name") != "required":
-        rows = [
-            row
-            for row in rows
-            if row.key != "name" and not _looks_like_name_line(print_cover_row(row), pack)
-        ]
-
-    if not essay:
-        if record.get("lock") == "entries" or record.get("format") == "reflective diary":
-            if resolved.sequence_label and not _row_present(rows, resolved.sequence_label):
-                rows.append(CoverFieldRow("", resolved.sequence_label, "house", "sequence_id"))
-        return _put_stored_title_first(rows, pack, report)
-
-    if record.get("active") is True and record.get("mapped") is False:
-        return _put_stored_title_first(rows, pack, report)
-    lock = record.get("lock")
-
-    if lock in {None, "thesis", "purpose_and_scope"}:
-        if resolved.sequence_label and not _row_present(rows, resolved.sequence_label):
-            rows.append(CoverFieldRow("", resolved.sequence_label, "house", "sequence_id"))
-        if resolved.assignment_title and not _row_present(rows, resolved.assignment_title):
-            rows.append(CoverFieldRow("", resolved.assignment_title, "house", "assignment_title"))
-        if lock in {None, "purpose_and_scope"} and not any(row.key == "word_count" for row in rows):
-            rows.append(CoverFieldRow("Word count", counted_str, "house", "word_count"))
-
-    if resolved.stated_words is not None and not any(
-        row.key == "stated_word_count" for row in rows
-    ):
-        rows.append(
-            CoverFieldRow(
-                "Stated word count",
-                str(resolved.stated_words),
-                "house",
-                "stated_word_count",
-            )
-        )
-
-    return _put_stored_title_first(rows, pack, report)
-
-
-def cover_lines_from_record(
-    record: dict[str, Any],
-    brief: str,
-    pack: dict[str, Any],
-    rows: list[CoverFieldRow],
-) -> list[str]:
-    """Print cover rows. Registration is ordered before counted words when stored."""
-    stored = record.get("title_page")
-    spec = stored if isinstance(stored, dict) and stored.get("fields") else title_page_spec(brief)
-    lines = [print_cover_row(row) for row in rows]
-    lines = [line for line in lines if line]
-    if spec.get("name") != "required":
-        lines = [line for line in lines if not _looks_like_name_line(line, pack)]
-    return with_registration_line(lines, spec, pack)
-
-
-def registration_cover_line(spec: dict[str, Any], pack: dict[str, Any]) -> str | None:
-    """The registration line when the brief asks and a number is already stored."""
-    if not spec.get("registration"):
-        return None
-    number = pack.get("registration_number") or pack.get("student_number")
-    if number in (None, "", False):
-        return None
-    return f"Registration number: {number}"
-
-
-def with_registration_line(
-    lines: list[str],
-    spec: dict[str, Any],
-    pack: dict[str, Any],
-) -> list[str]:
-    """Put the stored registration on the one cover, before the counted words."""
-    line = registration_cover_line(spec, pack)
-    if line is None:
-        return lines
-    if any(item.startswith("Registration number:") for item in lines):
-        return lines
-    for index, item in enumerate(lines):
-        if item.startswith(("Word count:", "Counted words:")):
-            return lines[:index] + [line] + lines[index:]
-    return lines + [line]
 
 
 def layout_spec(text: str) -> dict[str, Any]:

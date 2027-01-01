@@ -10,7 +10,7 @@ import pytest
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.brief import assignment_gate, brief_checks, cover_spec
+from essay_writer.brief import assignment_gate, cover_spec
 from essay_writer.workspace import sequence_handoff
 from essay_writer.workspace.paths import (
     essay_dir,
@@ -251,37 +251,16 @@ def test_cover_spec_registration_and_justify_negative_and_positive_prose() -> No
     assert cover_spec.layout_spec("Pages: Arial 12, fully justified.").get("justify") is True
 
 
-def test_brief_contradictions_negative_and_positive_prose() -> None:
-    """P0-10b: Total|100% weight tables, negated APA/Harvard, and group+individual reflection do not clash."""
-    # Negative cases (zero contradictions)
-    weight_table = (
-        "Section weights:\n"
-        "| Section | Weight |\n"
-        "| --- | --- |\n"
-        "| Part A | 50% |\n"
-        "| Part B | 50% |\n"
-        "| Total | 100% |\n"
-    )
-    assert brief_checks.brief_contradictions(weight_table) == []
-    assert brief_checks.brief_contradictions("Use Harvard referencing, not APA.") == []
-    assert (
-        brief_checks.brief_contradictions("Harvard referencing is required; APA is not accepted.")
-        == []
-    )
-    assert (
-        brief_checks.brief_contradictions(
-            "This group assessment requires each member to reflect on individual contributions."
-        )
-        == []
-    )
+def test_referencing_style_negation_and_slash_conflict() -> None:
+    """Negated APA/Harvard directives stay non-conflicting while Harvard/APA flags a conflict."""
+    for negated in (
+        "Use Harvard referencing, not APA.",
+        "Harvard referencing is required; APA is not accepted.",
+    ):
+        det = assignment_gate.detect_referencing_styles(negated)
+        assert det["style_conflict"] is False, negated
+        assert det["supported_styles"] == ["harvard_ctr"]
 
-    # Positive cases (real contradictions still caught!)
-    assert brief_checks.brief_contradictions(
-        "Worth 50% of the module and also 100% of the module."
-    ) == ["The brief states both 50% and 100%."]
-    assert brief_checks.brief_contradictions("Use Harvard/APA referencing.") == [
-        'The brief names both Harvard and APA ("Harvard/APA" when written that way).'
-    ]
-    assert brief_checks.brief_contradictions(
-        "This assignment is a group assessment and it is also individual."
-    ) == ["The brief says the work is both a group assessment and individual."]
+    slash = assignment_gate.detect_referencing_styles("Use Harvard/APA referencing.")
+    assert slash["style_conflict"] is True
+    assert set(slash["supported_styles"]) >= {"harvard_ctr", "apa7"}

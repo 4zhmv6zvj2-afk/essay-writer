@@ -14,15 +14,13 @@ from helpers import open_sequence, pack
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    cover_field_rows,
-    cover_lines_from_field_rows,
     question_gap_line,
     study_defaults_allowed,
 )
 from essay_writer.brief.brief_checks import BRIEF_GENRE
 from essay_writer.brief.cover_spec import title_page_spec
-from essay_writer.brief.diary import section_word_plan
 from essay_writer.word.render import render_word
+from essay_writer.word.render_ooxml import render_cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 ESSAY_BRIEF = (
@@ -56,31 +54,23 @@ def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
     body["student_number"] = NUMBER
     body["title_page_fields"] = {"Student address": ADDRESS}
     body["sections"][0]["body"] = "This is an essay. How do chokepoints constrain the corridor?"
-    report = {
-        "title": body["title"],
-        "word_count": {"counted": 12},
-        "sections": body["sections"],
-        "figures": [],
-        "tables": [],
-        "sources": [],
-    }
-    rows = cover_field_rows(seq, body, report, essay=False)
-    joined = "\n".join(cover_lines_from_field_rows(seq, body, rows))
+    req = dict(assignment_requirements(seq))
+    req["registration_number"] = NUMBER
+    req["title_page_fields"] = {"Student address": ADDRESS}
+    sections = [
+        {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in body["sections"]
+    ]
+    joined = "\n".join(render_cover_lines(body["title"], sections, req, 12))
     assert "Teaching partner" not in joined
     assert "Awarding university" not in joined
     assert "Undergraduate programme" not in joined
     assert "PROG01" not in joined
     assert ADDRESS in joined
     assert f"Registration number: {NUMBER}" in joined
-    req = dict(assignment_requirements(seq))
-    req["registration_number"] = NUMBER
-    req["title_page_fields"] = {"Student address": ADDRESS}
     raw = render_word(
         {
             "title": body["title"],
-            "sections": [
-                {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in body["sections"]
-            ],
+            "sections": sections,
         },
         [],
         req,
@@ -101,7 +91,6 @@ def test_ac4_silent_mar_names_gaps_without_study_table_fill(workspace):
         assert record["format"] is None
         assert record["question"] is None
         assert study_defaults_allowed(seq) is False
-        assert section_word_plan(_silent_brief(module), names=[], part_count=0)["sections"] == []
         assert module in BRIEF_GENRE
         assert BRIEF_GENRE[module].get("genre")
         studied_sections = BRIEF_GENRE[module].get("default_section_headings") or []

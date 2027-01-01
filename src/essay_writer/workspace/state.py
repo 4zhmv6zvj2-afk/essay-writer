@@ -355,3 +355,14 @@ def research_index(
             if isinstance(source, dict) and source.get("locator"):
                 allowed[source["locator"]] = source
     return allowed, digests
+
+
+__all__ = [
+    "guard_damaged_records",
+    "load_state",
+    "research_index",
+    "save_state",
+    "state_lock",
+    "update_state",
+    "write_staged_state",
+]

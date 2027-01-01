@@ -6,11 +6,13 @@ AC2: RPT5001AA-style diary cover prints the brief assignment title when the pack
 
 from helpers import pack
 
-from essay_writer.brief.assignment_gate import (
-    cover_field_rows,
-    cover_lines_from_field_rows,
+from essay_writer.brief.cover_spec import (
+    brief_title_line,
+    cover_stored_title,
+    gate_tip_cover_title,
+    title_page_spec,
 )
-from essay_writer.brief.cover_spec import assignment_on_cover, gate_tip_cover_title
+from essay_writer.word.render_ooxml import render_cover_lines
 
 MODULE = "RPT5001AA"
 SEQ = f"{MODULE}-1"
@@ -45,35 +47,22 @@ def test_gate_tip_phrases_are_not_cover_assignment_titles():
     """AC1. Gate and genre tip lines are rejected for the cover assignment title."""
     for tip in _GATE_TIPS:
         assert gate_tip_cover_title(tip) is True
-        assert (
-            assignment_on_cover({"title": tip, "assessment": tip}, {"title": tip}, BRIEF)
-            == ASSIGNMENT
-        )
+        assert cover_stored_title(tip) == ""
+    assert brief_title_line(BRIEF) == ASSIGNMENT
 
 
-def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monkeypatch):
-    """AC2. Diary cover prints the brief assignment title when pack/report hold a gate tip."""
-    saved = {
-        "essay_id": SEQ,
-        "title": "How to score high: 70+.",
-        "assessment": "Draft",
-        "referencing": "harvard",
+def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip():
+    """AC2. Diary cover prints the brief assignment title when the title holds a gate tip."""
+    sections = [
+        {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in pack(SEQ)["sections"]
+    ]
+    req = {
+        "assignment_title": brief_title_line(BRIEF),
+        "module": MODULE,
         "module_title": "The Challenge Module",
-        "conclusion": "noted",
-        "sections": pack(SEQ)["sections"],
+        "title_page": title_page_spec(BRIEF),
     }
-    report = {"title": "How to score high: 70+.", "word_count": {"counted": 42}}
-    monkeypatch.setattr(
-        "essay_writer.brief.brief_io.module_brief_text",
-        lambda _essay_id: BRIEF,
-    )
-    rows = cover_field_rows(SEQ, saved, report, essay=False)
-    lines = cover_lines_from_field_rows(SEQ, saved, rows)
+    lines = render_cover_lines("How to score high: 70+.", sections, req, 42)
     assert ASSIGNMENT in lines
     assert not any(gate_tip_cover_title(line) for line in lines)
     assert lines.count(ASSIGNMENT) == 1
-    diary = cover_lines_from_field_rows(
-        SEQ, saved, cover_field_rows(SEQ, saved, report, essay=False)
-    )
-    assert ASSIGNMENT in diary
-    assert not any(gate_tip_cover_title(line) for line in diary)

@@ -891,14 +891,16 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         return _resp({"answers": ans})
 
     _stub_openrouter_decision_url(monkeypatch, fake_claim_post)
-    claim_res = claim_audit.audit_draft_claims(
+    claim_res = claim_audit.audit_draft_grounding(
         "URB9300-1",
         manuscript,
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=tmp_path / "claim_year",
-    )
-    assert claim_res is not None
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    ).verdicts
+    assert claim_res
     assert len(claim_envelopes) == 2
     claim_raw = json.dumps(claim_envelopes, ensure_ascii=False)
     for hostile in hostile_years:

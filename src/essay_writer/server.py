@@ -9,6 +9,8 @@ from typing import Any
 
 from essay_writer import __version__
 
+__all__ = ["build_vnext_review_server", "build_vnext_server", "first_run_request", "main"]
+
 _FIRST_RUN_FLAGS = frozenset(
     {
         "--install-upload",

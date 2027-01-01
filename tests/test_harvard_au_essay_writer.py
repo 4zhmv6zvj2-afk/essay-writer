@@ -13,7 +13,6 @@ from essay_writer.brief.assignment_gate import (
     detect_referencing_styles,
     referencing_style_notice,
 )
-from essay_writer.brief.brief_checks import brief_contradictions
 from essay_writer.brief.programme import referencing_record
 from essay_writer.citations.annotation_prose import prose_issues
 from essay_writer.citations.camp_cite_adapter import (
@@ -339,7 +338,7 @@ class TestGuardedBriefDetection:
         det = detect_referencing_styles(brief)
         assert det["supported_styles"] == ["apa7"]
         assert det["choice_required"] is False
-        assert brief_contradictions(brief) == []
+        assert det["style_conflict"] is False
 
     @pytest.mark.parametrize(
         "brief",
@@ -355,7 +354,7 @@ class TestGuardedBriefDetection:
         det = detect_referencing_styles(brief)
         assert det["supported_styles"] == ["apa7"]
         assert det["choice_required"] is False
-        assert brief_contradictions(brief) == []
+        assert det["style_conflict"] is False
 
     def test_aglc_is_unsupported_never_harvard_au(self) -> None:
         brief = "UNSW Sydney Law\nReferencing: Use AGLC4 referencing.\n"
@@ -1072,7 +1071,7 @@ class TestBriefDetectionAndComplexityRegressions:
         )
         det = detect_referencing_styles(brief)
         assert det["supported_styles"] == ["harvard_ctr"]
-        assert brief_contradictions(brief) == []
+        assert det["style_conflict"] is False
 
     @pytest.mark.parametrize(
         "brief",
@@ -1421,14 +1420,13 @@ class TestEssayWriterAuditRegressions:
             == "harvard_au"
         )
 
-        # Trailing negation aligned in both detect_referencing_styles and brief_contradictions
         neg_briefs = (
             "Use APA 7th referencing. Harvard (UNSW) referencing style is not accepted.",
             "Use APA 7th referencing. Harvard (Australian / UNSW) must not be used.",
             "Use Australian Harvard. APA 7th referencing style should not be used.",
         )
         for nb in neg_briefs:
-            assert brief_contradictions(nb) == [], nb
+            assert detect_referencing_styles(nb)["style_conflict"] is False, nb
         assert detect_referencing_styles(neg_briefs[0])["supported_styles"] == ["apa7"]
         assert detect_referencing_styles(neg_briefs[1])["supported_styles"] == ["apa7"]
         assert detect_referencing_styles(neg_briefs[2])["supported_styles"] == ["harvard_au"]

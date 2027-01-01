@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer.brief import brief_checks, cover_spec
 from essay_writer.citations import annotation_prose, pdf_metadata
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.diagnostics import operator_event
@@ -157,17 +156,6 @@ def test_research_batch_refuse_and_min_sources_reply_parsing() -> None:
         "Second question",
     ]
     assert min_sources._reply_strings(123) == []
-
-
-def test_brief_checks_topic_words_and_simulation() -> None:
-    """brief_checks extracts topic words and detects simulation briefs."""
-    topics = brief_checks._topic_words(
-        "Learning outcomes require analysing maritime decarbonisation."
-    )
-    assert "maritime" in topics and "decarbonisation" in topics
-    assert "learning" not in topics
-    assert brief_checks.simulation_in_brief("Discuss the simulation events in week 4.") is True
-    assert brief_checks.simulation_in_brief("Evaluate port strategy.") is False
 
 
 def test_uncovered_citation_markers_annotation_prose_and_cite_open_author_normalization() -> None:
@@ -391,13 +379,27 @@ def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.Mon
 
 
 def test_cover_spec_registration_line() -> None:
-    """cover_spec emits a registration line only when requested and supplied."""
-    assert (
-        cover_spec.registration_cover_line({"registration": False}, {"student_number": "123"})
-        is None
+    """render_cover_lines emits a registration line only when requested and supplied."""
+    from essay_writer.word.render_ooxml import render_cover_lines
+
+    no_reg = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": False}, "student_number": "123"},
+        100,
     )
-    assert cover_spec.registration_cover_line({"registration": True}, {}) is None
-    assert (
-        cover_spec.registration_cover_line({"registration": True}, {"student_number": "998877"})
-        == "Registration number: 998877"
+    assert not any("Registration number:" in line for line in no_reg)
+    missing_val = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": True}},
+        100,
     )
+    assert not any("Registration number:" in line for line in missing_val)
+    with_val = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": True}, "student_number": "998877"},
+        100,
+    )
+    assert "Registration number: 998877" in with_val

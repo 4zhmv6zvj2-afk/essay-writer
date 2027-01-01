@@ -436,8 +436,6 @@ function New-EwConsensusPlanForm {
 }
 """
 
-_PS_WINFORMS_HELPERS = _PS_PICKER_HELPER + _PS_INPUT_HELPER + _PS_CONSENSUS_PLAN_HELPER
-
 
 def _ps_single_quote(text: str) -> str:
     """Format a static string safely as a PowerShell single-quoted literal."""
@@ -518,69 +516,6 @@ def build_consensus_plan_script() -> str:
         + "    $form.Dispose()\n"
         + "}\n"
     )
-
-
-def build_selftest_script() -> str:
-    """Build a headless self-test script exercising the real WinForms builders without ShowDialog."""
-    items_ps = _picker_items_literal({"openalex": True})
-    lines: list[str] = [
-        _PS_PREAMBLE,
-        _PS_LOAD_WINFORMS,
-        _PS_WINFORMS_HELPERS,
-        f"$items = {items_ps}",
-        "$out = [ordered]@{ status = 'ok' }",
-        "$p1 = New-EwPickerForm -Items $items",
-        "try {",
-        "    if ($p1.AutoScaleMode -ne [System.Windows.Forms.AutoScaleMode]::Dpi) { throw 'bad AutoScaleMode' }",
-        "    if (-not $p1.TopMost) { throw 'TopMost must be true' }",
-        "    if ($p1.StartPosition -ne [System.Windows.Forms.FormStartPosition]::CenterScreen) { throw 'bad StartPosition' }",
-        "    $p1.Tag.ListBox.SetItemChecked(0, $true)",
-        "    & $p1.Tag.OnSave $p1",
-        "    $out['picker_single'] = $p1.Tag.Result",
-        "} finally { $p1.Dispose() }",
-        "$p2 = New-EwPickerForm -Items $items",
-        "try {",
-        "    $p2.Tag.ListBox.SetItemChecked(0, $true)",
-        "    $p2.Tag.ListBox.SetItemChecked(2, $true)",
-        "    & $p2.Tag.OnSave $p2",
-        "    $out['picker_multi'] = $p2.Tag.Result",
-        "} finally { $p2.Dispose() }",
-        "$p3 = New-EwPickerForm -Items $items",
-        "try {",
-        "    & $p3.Tag.OnCancel $p3",
-        "    $out['picker_cancel'] = $p3.Tag.Result",
-        "} finally { $p3.Dispose() }",
-    ]
-    for choice_id, _label in PICKER_ITEMS:
-        title, prompt, use_mask = _INPUT_SPECS[choice_id]
-        mask_ps = "$true" if use_mask else "$false"
-        sample_val = "student@example.org" if choice_id == "unpaywall" else "selftest-placeholder"
-        lines.extend(
-            [
-                f"$useMask = {mask_ps}",
-                f"$f_{choice_id} = New-EwInputForm -Title {_ps_single_quote(title)} "
-                f"-Prompt {_ps_single_quote(prompt)} -useMask $useMask",
-                "try {",
-                f"    $f_{choice_id}.Tag.InputBox.Text = {_ps_single_quote(sample_val)}",
-                f"    & $f_{choice_id}.Tag.OnSave $f_{choice_id}",
-                f"    $out['input_{choice_id}'] = [ordered]@{{ "
-                f"masked = [bool]$f_{choice_id}.Tag.InputBox.UseSystemPasswordChar; "
-                f"result = $f_{choice_id}.Tag.Result }}",
-                f"}} finally {{ $f_{choice_id}.Dispose() }}",
-            ]
-        )
-    lines.extend(
-        [
-            "$pf = New-EwConsensusPlanForm",
-            "try { & $pf.Tag.OnFree $pf; $out['plan_free'] = $pf.Tag.Result } finally { $pf.Dispose() }",
-            "$pp = New-EwConsensusPlanForm",
-            "try { & $pp.Tag.OnPaid $pp; $out['plan_paid'] = $pp.Tag.Result } finally { $pp.Dispose() }",
-            "$pc = New-EwConsensusPlanForm",
-            "try { & $pc.Tag.OnCancel $pc; $out['plan_cancel'] = $pc.Tag.Result } finally { $pc.Dispose() }",
-            "Emit-EwJson $out",
-        ]
-    )
-    return "\n".join(lines) + "\n"
 
 
 def resolve_powershell_exe() -> Path:

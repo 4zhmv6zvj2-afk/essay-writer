@@ -182,9 +182,6 @@ def test_textutil_author_matching_and_word_counting() -> None:
     assert textutil.same_author_initials("Smith, J.", "Jones, J.") is False
     assert textutil.same_author_initials("Smith, J.", "Smith") is True
 
-    assert textutil.count_words("Alpha beta [@S1].", exclude_citations=True) == 2
-    assert textutil.count_words("Alpha beta [@S1].", exclude_citations=False) == 3
-
 
 def test_workspace_files_png_encoding_and_pdf_target_confinement(workspace: Path) -> None:
     """files._encode_png handles all bitmap modes and _resolve_pdf_target enforces confinement."""
@@ -262,25 +259,15 @@ def test_workspace_files_png_encoding_and_pdf_target_confinement(workspace: Path
         assert target is not None and stem
 
 
-def test_debug_log_helpers_traced_wrapper_and_export(
+def test_debug_log_helpers_support_bundle_and_export(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """debug_log helpers wrap exceptions, write support bundles, and export sequence logs."""
+    """debug_log helpers write support bundles and export sequence logs."""
     del workspace
     from essay_writer.diagnostics import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
-
-    _ok = debug_log.traced("essay_system", lambda x: {"ok": True, "x": x})
-    assert _ok(7)["x"] == 7
-
-    def _boom(x: int) -> dict[str, object]:
-        raise RuntimeError(f"boom {x}")
-
-    wrapped_boom = debug_log.traced("essay_system", _boom)
-    with pytest.raises(RuntimeError, match="boom 1"):
-        wrapped_boom(1)
 
     bundle = debug_log.support_bundle()
     assert bundle["ok"] is True and bundle["wrote"] is True

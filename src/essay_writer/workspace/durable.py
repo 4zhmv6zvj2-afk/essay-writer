@@ -514,11 +514,6 @@ def _lock_key(path: Path) -> str:
     return os.path.normcase(resolved)
 
 
-def is_lock_held(lock_path: Path | str) -> bool:
-    """True when the current thread already holds ``file_lock`` for ``lock_path``."""
-    return _lock_key(Path(lock_path)) in _held_locks()
-
-
 _OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
 _WIN32_ALLOWED_HOME_JUNCTION_NAMES = frozenset({"documents", "desktop", "downloads", "appdata"})
 _ONEDRIVE_ENV_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
