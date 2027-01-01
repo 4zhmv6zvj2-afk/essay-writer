@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -68,7 +68,6 @@ from essay_writer.word.document_layout import (
     style_visual_table,
 )
 from essay_writer.word.docx_primitives import (
-    HASH_HEADING,
     WORD_TITLE_LIMIT,
     WORD_TITLE_SPARE,
     EmptyFooter,
@@ -78,6 +77,13 @@ from essay_writer.word.docx_primitives import (
     hanging_paragraph,
     heading_parts,
     strip_control_and_bidi,
+)
+from essay_writer.word.markdown_runs import (
+    ParagraphKind,
+    classify_paragraph_block,
+    create_block_paragraph,
+    emit_markdown_runs,
+    parse_markdown_segments,
 )
 from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
 from essay_writer.word.render_references import (
@@ -105,8 +111,6 @@ from essay_writer.word.render_references import (
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
-_BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
-_RULE_ONLY = re.compile(r"^[-*•\s]+$")
 _NARRATIVE_YEAR_START = re.compile(
     r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=$|\s|,|;|:)",
     re.IGNORECASE,
@@ -295,16 +299,6 @@ def _preserve_runs_after_strip(
     return (TextRun(stripped_visible),)
 
 
-def _bullet_item_text(text: str) -> str | None:
-    match = _BULLET_LINE.match(text)
-    if match is None:
-        return None
-    item = match.group(1)
-    if _RULE_ONLY.fullmatch(item):
-        return None
-    return item
-
-
 def validate_table_grid(
     raw_headers: object,
     raw_rows: object,
@@ -435,7 +429,7 @@ class _RenderedCitation:
 @dataclass(frozen=True)
 class _RenderParagraph:
     surface_text: str
-    kind: Literal["body", "bullet", "heading", "empty"]
+    kind: ParagraphKind
     heading_level: int
     surface_scan: MarkerScan
 
@@ -611,35 +605,39 @@ def _render_surface_text(
     duplicate_keys: frozenset[str],
     exclude_citations: bool,
 ) -> str:
-    if not scan.spans:
-        return text
-    out = text
-    for span in reversed(scan.spans):
+    citation_spans = [(span.start, span.end) for span in scan.spans]
+    segments = parse_markdown_segments(text, citation_spans=citation_spans)
+    parts: list[str] = []
+    for seg in segments:
+        if seg.span_index is None:
+            parts.append(seg.text)
+            continue
+        span = scan.spans[seg.span_index]
         if exclude_citations:
-            replacement = " "
-        else:
-            if any(
-                item.source_id in duplicate_keys
-                or item.source_id not in by_lookup
-                or id_map.get(item.source_id, item.source_id)
-                in partitioned.refused_without_manual_ids
-                for item in span.items
-            ):
-                continue
-            occ = span_occurrence_ids.get((id(span), span.start), "occ-wc")
-            cluster = marker_span_to_cluster(
-                span,
-                occurrence_id=occ,
-                position_index=0,
-                id_map=id_map,
-            )
-            rendered = _render_cluster_scrubbed(cluster, partitioned)
-            full_org_name = _sole_org_name_for_cluster(cluster, plan)
-            replacement = _strip_redundant_narrative_author(
-                span, rendered.inline_text, text[: span.start], full_org_name=full_org_name
-            )
-        out = out[: span.start] + replacement + out[span.end :]
-    return out
+            parts.append(" ")
+            continue
+        if any(
+            item.source_id in duplicate_keys
+            or item.source_id not in by_lookup
+            or id_map.get(item.source_id, item.source_id) in partitioned.refused_without_manual_ids
+            for item in span.items
+        ):
+            parts.append(seg.text)
+            continue
+        occ = span_occurrence_ids.get((id(span), span.start), "occ-wc")
+        cluster = marker_span_to_cluster(
+            span,
+            occurrence_id=occ,
+            position_index=0,
+            id_map=id_map,
+        )
+        rendered = _render_cluster_scrubbed(cluster, partitioned)
+        full_org_name = _sole_org_name_for_cluster(cluster, plan)
+        replacement = _strip_redundant_narrative_author(
+            span, rendered.inline_text, "".join(parts), full_org_name=full_org_name
+        )
+        parts.append(replacement)
+    return "".join(parts)
 
 
 def _prepare_render_draft(
@@ -715,7 +713,7 @@ def _prepare_render_draft(
             int,
             str,
             MarkerScan,
-            list[tuple[str, Literal["body", "bullet", "heading", "empty"], int, MarkerScan]],
+            list[tuple[str, ParagraphKind, int, MarkerScan]],
             str,
             list[MarkerScan],
         ]
@@ -755,9 +753,7 @@ def _prepare_render_draft(
             heading_surface = ""
             heading_surface_scan = MarkerScan("", (), ())
 
-        para_specs: list[
-            tuple[str, Literal["body", "bullet", "heading", "empty"], int, MarkerScan]
-        ] = []
+        para_specs: list[tuple[str, ParagraphKind, int, MarkerScan]] = []
         for raw_para in sec["paragraphs"]:
             raw_scan = parse_markers(raw_para)
             _collect_scan(raw_scan)
@@ -768,22 +764,11 @@ def _prepare_render_draft(
             if not cleaned_para.strip():
                 para_specs.append(("", "empty", 0, MarkerScan("", (), ())))
                 continue
-            if HASH_HEADING.match(cleaned_para.strip()):
-                p_level, p_htext = heading_parts(cleaned_para)
-                surf_scan = parse_markers(p_htext)
-                _collect_post_surface_scan(raw_scan, surf_scan)
-                para_specs.append((p_htext, "heading", p_level, surf_scan))
-                continue
-            bullet = _bullet_item_text(cleaned_para)
-            if bullet is not None:
-                surf_scan = parse_markers(bullet)
-                _collect_post_surface_scan(raw_scan, surf_scan)
-                para_specs.append((bullet, "bullet", 0, surf_scan))
-                continue
-            surf_scan = raw_scan if cleaned_para == raw_para else parse_markers(cleaned_para)
+            kind, surface_text, p_level = classify_paragraph_block(cleaned_para)
+            surf_scan = raw_scan if surface_text == raw_para else parse_markers(surface_text)
             if surf_scan is not raw_scan:
                 _collect_post_surface_scan(raw_scan, surf_scan)
-            para_specs.append((cleaned_para, "body", 0, surf_scan))
+            para_specs.append((surface_text, kind, p_level, surf_scan))
 
         sec_visual_scans = _scan_visual_chunks(visuals_by_sec_idx.get(sec_idx, ()))
         staged_sections.append(
@@ -939,6 +924,48 @@ def _validate_table_grid_strict(
     return clean_headers, clean_rows
 
 
+def _quote_field_arg(raw: str) -> str:
+    return strip_control_and_bidi(raw).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _append_citation_field(
+    para: Any,
+    citation: _RenderedCitation,
+    *,
+    bold: bool,
+    italic: bool,
+) -> None:
+    items = citation.field_items
+    parts = [f'CITATION "{_quote_field_arg(items[0][0])}" \\p "{_quote_field_arg(items[0][1])}"']
+    parts.extend(
+        f'\\m "{_quote_field_arg(sid)}" \\p "{_quote_field_arg(pg)}"' for sid, pg in items[1:]
+    )
+    for kind, node in (
+        ("begin", None),
+        (None, " " + " ".join(parts) + " "),
+        ("separate", None),
+    ):
+        el = OxmlElement("w:fldChar" if kind else "w:instrText")
+        el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+        if kind == "begin":
+            el.set(qn("w:fldLock"), "true")
+        if node is not None:
+            el.text = node
+        para.add_run()._r.append(el)
+    for run_spec in citation.inline_runs:
+        add_styled_run(
+            para,
+            run_spec.text,
+            bold=bold or run_spec.bold,
+            italic=italic or run_spec.italic,
+            superscript=run_spec.superscript,
+            small_caps=run_spec.small_caps,
+        )
+    end_el = OxmlElement("w:fldChar")
+    end_el.set(qn("w:fldCharType"), "end")
+    para.add_run()._r.append(end_el)
+
+
 def _render_span_text(
     para: Any,
     text: str,
@@ -952,54 +979,28 @@ def _render_span_text(
     if active_scan.broken:
         if strict_markers:
             raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
-        add_styled_run(para, text, bold=bold)
+        emit_markdown_runs(para, text, bold=bold)
         return
 
-    def _quote(raw: str) -> str:
-        return strip_control_and_bidi(raw).replace("\\", "\\\\").replace('"', '\\"')
-
-    cursor = 0
-    for span in active_scan.spans:
-        if span.start > cursor:
-            add_styled_run(para, text[cursor : span.start], bold=bold)
+    citation_spans = [(span.start, span.end) for span in active_scan.spans]
+    segments = parse_markdown_segments(text, citation_spans=citation_spans)
+    preceding_plain: list[str] = []
+    for seg in segments:
+        if seg.span_index is None:
+            add_styled_run(para, seg.text, bold=bold or seg.bold, italic=seg.italic)
+            preceding_plain.append(seg.text)
+            continue
+        span = active_scan.spans[seg.span_index]
         try:
-            citation = prepared.render_span(span, preceding_text=text[: span.start])
+            citation = prepared.render_span(span, preceding_text="".join(preceding_plain))
         except ValueError:
             if strict_markers:
                 raise
-            add_styled_run(para, text[span.start : span.end], bold=bold)
-            cursor = span.end
+            add_styled_run(para, seg.text, bold=bold or seg.bold, italic=seg.italic)
+            preceding_plain.append(seg.text)
             continue
-        items = citation.field_items
-        parts = [f'CITATION "{_quote(items[0][0])}" \\p "{_quote(items[0][1])}"']
-        parts.extend(f'\\m "{_quote(sid)}" \\p "{_quote(pg)}"' for sid, pg in items[1:])
-        for kind, node in (
-            ("begin", None),
-            (None, " " + " ".join(parts) + " "),
-            ("separate", None),
-        ):
-            el = OxmlElement("w:fldChar" if kind else "w:instrText")
-            el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
-            if kind == "begin":
-                el.set(qn("w:fldLock"), "true")
-            if node is not None:
-                el.text = node
-            para.add_run()._r.append(el)
-        for run_spec in citation.inline_runs:
-            add_styled_run(
-                para,
-                run_spec.text,
-                bold=bold or run_spec.bold,
-                italic=run_spec.italic,
-                superscript=run_spec.superscript,
-                small_caps=run_spec.small_caps,
-            )
-        end_el = OxmlElement("w:fldChar")
-        end_el.set(qn("w:fldCharType"), "end")
-        para.add_run()._r.append(end_el)
-        cursor = span.end
-    if cursor < len(text):
-        add_styled_run(para, text[cursor:], bold=bold)
+        _append_citation_field(para, citation, bold=bold or seg.bold, italic=seg.italic)
+        preceding_plain.append(citation.visible)
 
 
 def _render_visual_table(
@@ -1037,7 +1038,7 @@ def _render_visual_table(
                     strict_markers=strict_markers,
                 )
             else:
-                add_styled_run(para, cleaned, bold=bold)
+                emit_markdown_runs(para, cleaned, bold=bold)
 
     row_offset = 0
     if headers:
@@ -1429,7 +1430,7 @@ def render_word_document(
                 cover_break.apply(sl_para)
                 sl_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 sl_para.paragraph_format.line_spacing = line_spacing
-                add_styled_run(sl_para, sl_text)
+                emit_markdown_runs(sl_para, sl_text)
 
     for sec_idx, sec in enumerate(prepared.sections):
         if sec.heading_surface.strip():
@@ -1446,35 +1447,14 @@ def render_word_document(
         for para_block in sec.paragraphs:
             if para_block.kind == "empty":
                 continue
-            if para_block.kind == "heading":
-                hpara = document.add_heading("", level=para_block.heading_level)
-                cover_break.apply(hpara)
-                hpara.paragraph_format.line_spacing = line_spacing
-                _render_span_text(
-                    hpara,
-                    para_block.surface_text,
-                    prepared,
-                    scan=para_block.surface_scan,
-                    strict_markers=strict_body_markers,
-                )
-                continue
-            if para_block.kind == "bullet":
-                bpara = document.add_paragraph(style="List Bullet")
-                cover_break.apply(bpara)
-                bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                bpara.paragraph_format.line_spacing = line_spacing
-                _render_span_text(
-                    bpara,
-                    para_block.surface_text,
-                    prepared,
-                    scan=para_block.surface_scan,
-                    strict_markers=strict_body_markers,
-                )
-                continue
-            para = document.add_paragraph()
-            cover_break.apply(para)
-            para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
-            para.paragraph_format.line_spacing = line_spacing
+            para = create_block_paragraph(
+                document,
+                para_block.kind,
+                heading_level=para_block.heading_level,
+                line_spacing=line_spacing,
+                justify=justify,
+                cover_break=cover_break,
+            )
             _render_span_text(
                 para,
                 para_block.surface_text,
