@@ -50,11 +50,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_convert_match.py", "match_item_to_references"): 65,
     ("src/camp_cite/casing.py", "_is_protected_segment"): 22,
     ("src/camp_cite/casing.py", "to_title_case"): 35,
-    ("src/camp_cite/coerce.py", "contributor_from_mapping"): 45,
-    ("src/camp_cite/coerce.py", "contributor_to_dict"): 46,
-    ("src/camp_cite/coerce.py", "mapping_to_source_card"): 43,
-    ("src/camp_cite/coerce.py", "parse_partial_date"): 46,
-    ("src/camp_cite/coerce.py", "source_card_to_mapping"): 49,
     ("src/camp_cite/docx_io.py", "_apply_span_replacements_to_paragraph"): 38,
     ("src/camp_cite/docx_io.py", "_expand_multiline_reference_paragraph"): 22,
     ("src/camp_cite/docx_io.py", "_extract_paragraph.<locals>._walk"): 30,
@@ -418,8 +413,6 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
 
 LEGACY_LONG_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_convert_detect.py", "detect_source_style_and_check_mixing"): 132,
-    ("src/camp_cite/coerce.py", "mapping_to_source_card"): 91,
-    ("src/camp_cite/coerce.py", "source_card_to_mapping"): 88,
     ("src/camp_cite/docx_io.py", "_apply_span_replacements_to_paragraph"): 93,
     ("src/camp_cite/docx_io.py", "convert_docx_copy"): 141,
     ("src/camp_cite/styles/_parse_common.py", "_parse_single_parenthetical_segment"): 91,
