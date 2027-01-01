@@ -1,937 +1,112 @@
 """Single canonical coercion and normalization layer for Camp Cite SourceCards.
 
-Leaf module inside ``camp_cite`` (imports only stdlib, ``model``, and ``names``)
-so style plugins, ``engine``, and external adapters all share one source-type
-alias map, one jurisdiction/handle/text sanitizer, and lossless bidirectional
-``SourceCard <-> Mapping`` conversion.
+Leaf facade inside ``camp_cite`` delegating date coercion, contributor coercion,
+scalar sanitization, and declarative bidirectional field descriptors to focused
+sibling modules while preserving backward-compatible public exports.
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping, Sequence
-from dataclasses import replace
-from typing import Any, Final
+from collections.abc import Mapping
+from typing import Any
 
-from camp_cite._coerce_ctr import (
-    apply_card_id_output_fields,
-    apply_extended_and_ctr_fields,
-    extract_ctr_optional_fields,
-    join_non_dropping_particle,
-    parse_contributor_string,
-    split_author_string_parts,
-    strip_author_editor_role,
-    strip_non_dropping_particle,
+from camp_cite._coerce_contributors import (
+    apply_org_abbreviation,
+    coerce_role_group,
+    contributor_from_mapping,
+    contributor_from_string,
+    contributor_to_dict,
+    contributors_from_raw,
+    dedupe_contributors,
+    write_author_group,
+    write_role_group,
 )
-from camp_cite._coerce_ctr import (
-    collapse_trailing_redundant_dots as _collapse_trailing_redundant_dots,
+from camp_cite._coerce_ctr import normalize_container_title
+from camp_cite._coerce_dates import (
+    coerce_accessed_date,
+    coerce_partial_date,
+    coerce_published_date,
+    parse_partial_date,
+    partial_date_to_dict,
 )
-from camp_cite._coerce_ctr import (
-    normalize_container_title as normalize_container_title,
+from camp_cite._coerce_fields import (
+    apply_date_fields,
+    apply_provenance_and_extra,
+    apply_source_type_fields,
+    apply_title_fields,
+    decode_descriptor_fields,
+    encode_descriptor_fields,
+    extract_field_provenance,
+    extract_title_fields,
+    extract_user_extra,
+    resolve_source_id,
+    resolve_source_type_fields,
 )
-from camp_cite._coerce_provenance import (
-    decode_safe_html_entities as _decode_safe_html_entities,
+from camp_cite._coerce_provenance import extract_legacy_extra
+from camp_cite._coerce_scalars import (
+    CARD_TYPE_TO_CSL,
+    FORBIDDEN_CONTROL_RANGE,
+    JURISDICTION_ALIASES,
+    MAX_CONTRIBUTOR_COUNT,
+    MAX_DATE_FIELD_LEN,
+    MAX_DESCRIPTOR_COUNT,
+    MAX_DESCRIPTOR_LEN,
+    MAX_EXTRA_KEYS,
+    MAX_FREE_TEXT_LEN,
+    MAX_HANDLE_LEN,
+    MAX_PROVENANCE_KEYS,
+    SOURCE_TYPE_ALIASES,
+    clean_bib_text,
+    clean_scalar,
+    normalize_descriptors,
+    normalize_handle,
+    normalize_jurisdiction,
+    normalize_source_type,
+    sanitize_text_field,
+    strip_control_and_bidi,
 )
-from camp_cite._coerce_provenance import (
-    extract_legacy_extra,
-    is_placeholder_value,
-    normalize_source_origin,
-    strip_placeholder_text,
-)
-from camp_cite._coerce_provenance import (
-    strip_html_tags as _strip_html_tags,
-)
-from camp_cite.model import (
-    Contributor,
-    FieldProvenance,
-    PartialDate,
-    SourceCard,
-    SourceType,
-    TitleCasing,
-)
-from camp_cite.names import (
-    ET_AL_TAIL,
-    is_organisation_name,
-    split_given_suffix,
-)
+from camp_cite.model import SourceCard
 
-FORBIDDEN_CONTROL_RANGE: Final[str] = (
-    r"\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e-\u200f"
-    r"\u2028-\u202e\u2060-\u206f\ud800-\udfff\ufeff\ufff9-\ufffb\ufffe\uffff"
-    r"\U000e0000-\U000e0fff"
-)
-_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    rf"[\x00-\x08\x0b\x0c\x0e-\x1f{FORBIDDEN_CONTROL_RANGE}]"
-)
-_WHITESPACE_RUN_RE: Final[re.Pattern[str]] = re.compile(r"[\t\r\n \xa0]++")
-_INITIAL_DOT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![^\s.\-])([^\W\d_])\.(?=[\s.\-]|[^\W\d_]|$)"
-)
-MAX_FREE_TEXT_LEN: Final[int] = 1000
-MAX_DESCRIPTOR_COUNT: Final[int] = 8
-MAX_DESCRIPTOR_LEN: Final[int] = 120
-MAX_HANDLE_LEN: Final[int] = 120
-MAX_CONTRIBUTOR_COUNT: Final[int] = 200
-MAX_EXTRA_KEYS: Final[int] = 32
-MAX_PROVENANCE_KEYS: Final[int] = 48
-MAX_DATE_FIELD_LEN: Final[int] = 80
-
-_MONTH_NAMES: Final[tuple[str, ...]] = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
-_ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_ISO_YM_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})$")
-_ISO_YMD_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(?:(\d{2})-)?(\d{2})$"
-)
-_ISO_YM_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{4})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(\d{2})$"
-)
-_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(\d{1,4})$",
-    re.IGNORECASE,
-)
-_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
-    re.IGNORECASE,
-)
-_CIRCA_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^ca\.\s*+(\d{1,4})\b", re.IGNORECASE)
-_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})\b")
-_CONJUNCTION_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\s)\s++(?:and|&)\s++",
-    re.IGNORECASE,
-)
-
-SOURCE_TYPE_ALIASES: Final[dict[str, SourceType]] = {
-    "journal_article": SourceType.JOURNAL_ARTICLE,
-    "journal-article": SourceType.JOURNAL_ARTICLE,
-    "article-journal": SourceType.JOURNAL_ARTICLE,
-    "journal": SourceType.JOURNAL_ARTICLE,
-    "article": SourceType.JOURNAL_ARTICLE,
-    "book": SourceType.BOOK,
-    "classic": SourceType.BOOK,
-    "monograph": SourceType.BOOK,
-    "edited-book": SourceType.BOOK,
-    "edited_book": SourceType.BOOK,
-    "reference-book": SourceType.BOOK,
-    "reference_book": SourceType.BOOK,
-    "book_chapter": SourceType.BOOK_CHAPTER,
-    "book-chapter": SourceType.BOOK_CHAPTER,
-    "chapter": SourceType.BOOK_CHAPTER,
-    "incollection": SourceType.BOOK_CHAPTER,
-    "book-section": SourceType.BOOK_CHAPTER,
-    "book_section": SourceType.BOOK_CHAPTER,
-    "report": SourceType.REPORT,
-    "report-component": SourceType.REPORT,
-    "report_component": SourceType.REPORT,
-    "working-paper": SourceType.REPORT,
-    "working_paper": SourceType.REPORT,
-    "thesis": SourceType.THESIS,
-    "dissertation": SourceType.THESIS,
-    # CSL "post" and "post-weblog" stay WEBPAGE, never SOCIAL_MEDIA.
-    "webpage": SourceType.WEBPAGE,
-    "website": SourceType.WEBPAGE,
-    "post": SourceType.WEBPAGE,
-    "post-weblog": SourceType.WEBPAGE,
-    "post_weblog": SourceType.WEBPAGE,
-    "blog": SourceType.WEBPAGE,
-    "blog_post": SourceType.WEBPAGE,
-    "blog-post": SourceType.WEBPAGE,
-    "weblog": SourceType.WEBPAGE,
-    "news_article": SourceType.NEWS_ARTICLE,
-    "news-article": SourceType.NEWS_ARTICLE,
-    "article-newspaper": SourceType.NEWS_ARTICLE,
-    "newspaper": SourceType.NEWS_ARTICLE,
-    "article-magazine": SourceType.NEWS_ARTICLE,
-    "magazine": SourceType.NEWS_ARTICLE,
-    "preprint": SourceType.PREPRINT,
-    "posted-content": SourceType.PREPRINT,
-    "posted_content": SourceType.PREPRINT,
-    "manuscript": SourceType.PREPRINT,
-    "conference_paper": SourceType.CONFERENCE_PAPER,
-    "conference-paper": SourceType.CONFERENCE_PAPER,
-    "paper-conference": SourceType.CONFERENCE_PAPER,
-    "paper_conference": SourceType.CONFERENCE_PAPER,
-    "proceedings-article": SourceType.CONFERENCE_PAPER,
-    "proceedings_article": SourceType.CONFERENCE_PAPER,
-    "conference_presentation": SourceType.CONFERENCE_PAPER,
-    "conference-presentation": SourceType.CONFERENCE_PAPER,
-    "conference": SourceType.CONFERENCE_PAPER,
-    "presentation": SourceType.CONFERENCE_PAPER,
-    "poster": SourceType.CONFERENCE_PAPER,
-    "keynote": SourceType.CONFERENCE_PAPER,
-    "speech": SourceType.CONFERENCE_PAPER,
-    "dataset": SourceType.DATASET,
-    "data_set": SourceType.DATASET,
-    "data-set": SourceType.DATASET,
-    "data": SourceType.DATASET,
-    "software": SourceType.SOFTWARE,
-    "computer_program": SourceType.SOFTWARE,
-    "computer-program": SourceType.SOFTWARE,
-    "computer_software": SourceType.SOFTWARE,
-    "computer-software": SourceType.SOFTWARE,
-    "mobile_app": SourceType.SOFTWARE,
-    "mobile-app": SourceType.SOFTWARE,
-    "app": SourceType.SOFTWARE,
-    "ai": SourceType.SOFTWARE,
-    "llm": SourceType.SOFTWARE,
-    "generative_ai": SourceType.SOFTWARE,
-    "generative-ai": SourceType.SOFTWARE,
-    "social_media": SourceType.SOCIAL_MEDIA,
-    "social-media": SourceType.SOCIAL_MEDIA,
-    "social": SourceType.SOCIAL_MEDIA,
-    "social_post": SourceType.SOCIAL_MEDIA,
-    "social-post": SourceType.SOCIAL_MEDIA,
-    "tweet": SourceType.SOCIAL_MEDIA,
-    "x_post": SourceType.SOCIAL_MEDIA,
-    "x-post": SourceType.SOCIAL_MEDIA,
-    "legislation": SourceType.LEGISLATION,
-    "statute": SourceType.LEGISLATION,
-    "act": SourceType.LEGISLATION,
-    "bill": SourceType.LEGISLATION,
-    "ordinance": SourceType.LEGISLATION,
-    "regulation": SourceType.LEGISLATION,
-    "treaty": SourceType.LEGISLATION,
-    "case_law": SourceType.CASE_LAW,
-    "case-law": SourceType.CASE_LAW,
-    "legal_case": SourceType.CASE_LAW,
-    "legal-case": SourceType.CASE_LAW,
-    "case": SourceType.CASE_LAW,
-    "court_case": SourceType.CASE_LAW,
-    "court-case": SourceType.CASE_LAW,
-    "standard": SourceType.STANDARD,
-    "technical_standard": SourceType.STANDARD,
-    "technical-standard": SourceType.STANDARD,
-    "iso_standard": SourceType.STANDARD,
-    "iso-standard": SourceType.STANDARD,
-    "audiovisual": SourceType.AUDIOVISUAL,
-    "motion_picture": SourceType.AUDIOVISUAL,
-    "motion-picture": SourceType.AUDIOVISUAL,
-    "film": SourceType.AUDIOVISUAL,
-    "movie": SourceType.AUDIOVISUAL,
-    "video": SourceType.AUDIOVISUAL,
-    "broadcast": SourceType.AUDIOVISUAL,
-    "podcast": SourceType.AUDIOVISUAL,
-    "tv_episode": SourceType.AUDIOVISUAL,
-    "tv-episode": SourceType.AUDIOVISUAL,
-    "tv_programme": SourceType.AUDIOVISUAL,
-    "tv-programme": SourceType.AUDIOVISUAL,
-    "webinar": SourceType.AUDIOVISUAL,
-    "other": SourceType.OTHER,
-    "": SourceType.OTHER,
-}
-
-CARD_TYPE_TO_CSL: Final[dict[SourceType, str]] = {
-    SourceType.JOURNAL_ARTICLE: "article-journal",
-    SourceType.BOOK: "book",
-    SourceType.BOOK_CHAPTER: "chapter",
-    SourceType.REPORT: "report",
-    SourceType.THESIS: "thesis",
-    SourceType.WEBPAGE: "webpage",
-    SourceType.NEWS_ARTICLE: "article-newspaper",
-    SourceType.PREPRINT: "preprint",
-    SourceType.CONFERENCE_PAPER: "conference_paper",
-    SourceType.DATASET: "dataset",
-    SourceType.SOFTWARE: "software",
-    SourceType.SOCIAL_MEDIA: "social_media",
-    SourceType.LEGISLATION: "legislation",
-    SourceType.CASE_LAW: "case_law",
-    SourceType.STANDARD: "standard",
-    SourceType.AUDIOVISUAL: "audiovisual",
-    SourceType.OTHER: "",
-}
-
-JURISDICTION_ALIASES: Final[dict[str, str]] = {
-    "uk": "UK",
-    "u.k.": "UK",
-    "gb": "UK",
-    "gbr": "UK",
-    "united kingdom": "UK",
-    "great britain": "UK",
-    "england and wales": "UK",
-    "hk": "HK",
-    "hkg": "HK",
-    "hong kong": "HK",
-    "hong kong sar": "HK",
-    "hksar": "HK",
-    "cn": "CN",
-    "chn": "CN",
-    "prc": "CN",
-    "p.r.c.": "CN",
-    "china": "CN",
-    "people's republic of china": "CN",
-    "au": "AU",
-    "aus": "AU",
-    "australia": "AU",
-    "cth": "AU",
-    "commonwealth of australia": "AU",
-    "us": "US",
-    "usa": "US",
-    "u.s.": "US",
-    "u.s.a.": "US",
-    "united states": "US",
-    "united states of america": "US",
-    "eu": "EU",
-    "e.u.": "EU",
-    "european union": "EU",
-}
-
-
-def clean_scalar(value: object) -> str:
-    """Return a trimmed string for scalar str/int values, or empty string otherwise."""
-    if isinstance(value, bool) or value is None:
-        return ""
-    if isinstance(value, int):
-        return str(value).strip()
-    if isinstance(value, str):
-        return value.strip()
-    return ""
-
-
-def _normalize_given_for_dedupe(given: str) -> str:
-    folded = _collapse_trailing_redundant_dots(given).casefold()
-    return (
-        " ".join(_INITIAL_DOT_RE.sub(r"\1 ", folded).split()).replace(" -", "-") if folded else ""
-    )
-
-
-def strip_control_and_bidi(value: str) -> str:
-    """Strip ASCII control and Unicode bidi characters while preserving spacing."""
-    if not value:
-        return ""
-    return _CONTROL_AND_BIDI_RE.sub("", value)
-
-
-def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
-    """Strip control/bidi characters and HTML markup, decode entities, collapse spaces, and bound length."""
-    if not value:
-        return ""
-    cleaned = _CONTROL_AND_BIDI_RE.sub("", value)
-    if "<" in cleaned:
-        cleaned = _strip_html_tags(cleaned)
-    if "&" in cleaned:
-        cleaned = _decode_safe_html_entities(cleaned)
-        cleaned = _CONTROL_AND_BIDI_RE.sub("", cleaned)
-    cleaned = _WHITESPACE_RUN_RE.sub(" ", cleaned).strip()
-    if max_len > 0 and len(cleaned) > max_len:
-        cleaned = cleaned[:max_len].rstrip()
-    return cleaned
-
-
-def _clean_bib_text(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
-    return strip_placeholder_text(sanitize_text_field(value, max_len=max_len))
-
-
-def normalize_source_type(raw_type: SourceType | str) -> SourceType:
-    """Resolve any canonical, CSL, or human alias into a ``SourceType`` enum."""
-    if isinstance(raw_type, SourceType):
-        return raw_type
-    key = clean_scalar(raw_type).casefold().replace(" ", "_")
-    if key in SOURCE_TYPE_ALIASES:
-        return SOURCE_TYPE_ALIASES[key]
-    dashed = key.replace("_", "-")
-    if dashed in SOURCE_TYPE_ALIASES:
-        return SOURCE_TYPE_ALIASES[dashed]
-    return SourceType.OTHER
-
-
-def normalize_jurisdiction(raw: str) -> str:
-    """Normalize known jurisdiction codes/aliases while preserving custom labels verbatim."""
-    cleaned = sanitize_text_field(raw, max_len=80)
-    if not cleaned:
-        return ""
-    return JURISDICTION_ALIASES.get(cleaned.casefold(), cleaned)
-
-
-def normalize_handle(raw: str) -> str:
-    """Normalize a social-media handle without double ``@`` while preserving ``u/``, ``r/``, and screen names."""
-    cleaned = sanitize_text_field(raw, max_len=MAX_HANDLE_LEN)
-    if not cleaned:
-        return ""
-    if cleaned.startswith("[") and cleaned.endswith("]"):
-        cleaned = cleaned[1:-1].strip()
-    if not cleaned:
-        return ""
-    low = cleaned.casefold()
-    if low.startswith(("u/", "r/")):
-        return cleaned
-    if " " in cleaned and not cleaned.startswith("@"):
-        return cleaned
-    stripped = cleaned.lstrip("@").strip()
-    if not stripped:
-        return ""
-    if stripped.casefold().startswith(("u/", "r/")):
-        return stripped
-    return f"@{stripped}"
-
-
-def normalize_descriptors(raw: object) -> tuple[str, ...]:
-    """Coerce optional stacked media descriptors into a bounded, cleaned tuple."""
-    if raw is None:
-        return ()
-    if isinstance(raw, str):
-        item = sanitize_text_field(raw, max_len=MAX_DESCRIPTOR_LEN).strip("[]").strip()
-        return (item,) if item else ()
-    if not isinstance(raw, Sequence) or isinstance(raw, bytes):
-        return ()
-    out: list[str] = []
-    seen: set[str] = set()
-    for entry in raw:
-        if len(out) >= MAX_DESCRIPTOR_COUNT:
-            break
-        text = sanitize_text_field(clean_scalar(entry), max_len=MAX_DESCRIPTOR_LEN)
-        text = text.strip("[]").strip()
-        if not text:
-            continue
-        folded = text.casefold()
-        if folded not in seen:
-            seen.add(folded)
-            out.append(text)
-    return tuple(out)
-
-
-def _is_truthy_flag(value: object) -> bool:
-    if value is True:
-        return True
-    if isinstance(value, str):
-        return value.strip().casefold() == "true"
-    return False
-
-
-def parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
-    """Parse ISO dates, date ranges, circa years, and date statuses into ``PartialDate``."""
-    pub = _clean_bib_text(raw_pub, max_len=MAX_DATE_FIELD_LEN)
-    yr = _clean_bib_text(raw_year, max_len=MAX_DATE_FIELD_LEN)
-    if not pub and not yr:
-        return None
-    target = pub or yr
-    ymd_range = _ISO_YMD_RANGE_RE.fullmatch(target)
-    if ymd_range is not None:
-        y1, m1, d1 = int(ymd_range.group(1)), int(ymd_range.group(2)), int(ymd_range.group(3))
-        y2 = int(ymd_range.group(4)) if ymd_range.group(4) is not None else y1
-        m2 = int(ymd_range.group(5)) if ymd_range.group(5) is not None else m1
-        d2 = int(ymd_range.group(6))
-        if 1 <= m1 <= 12 and 1 <= d1 <= 31 and 1 <= m2 <= 12 and 1 <= d2 <= 31:
-            return PartialDate(
-                year=y1,
-                month=m1,
-                day=d1,
-                end_year=y2,
-                end_month=m2,
-                end_day=d2,
-                status="published",
-                raw=target,
-            )
-    ym_range = _ISO_YM_RANGE_RE.fullmatch(target)
-    if ym_range is not None:
-        y1, m1 = int(ym_range.group(1)), int(ym_range.group(2))
-        y2 = int(ym_range.group(3)) if ym_range.group(3) is not None else y1
-        m2 = int(ym_range.group(4))
-        if 1 <= m1 <= 12 and 1 <= m2 <= 12:
-            return PartialDate(
-                year=y1,
-                month=m1,
-                end_year=y2,
-                end_month=m2,
-                status="published",
-                raw=target,
-            )
-    ymd = _ISO_YMD_RE.fullmatch(pub)
-    if ymd is not None:
-        month, day = int(ymd.group(2)), int(ymd.group(3))
-        if 1 <= month <= 12 and 1 <= day <= 31:
-            return PartialDate(
-                year=int(ymd.group(1)), month=month, day=day, status="published", raw=pub
-            )
-    ym = _ISO_YM_RE.fullmatch(pub)
-    if ym is not None:
-        month = int(ym.group(2))
-        if 1 <= month <= 12:
-            return PartialDate(year=int(ym.group(1)), month=month, status="published", raw=pub)
-    yr_range = _YEAR_RANGE_RE.fullmatch(yr or pub)
-    if yr_range is not None:
-        raw_r = yr or pub
-        y1_s, y2_s = yr_range.group(1), yr_range.group(2)
-        y1, y2 = int(y1_s), int(y2_s)
-        if y2 >= y1 and (len(y1_s) < 4 or len(y2_s) == 4):
-            return PartialDate(
-                year=y1,
-                end_year=y2,
-                circa=raw_r.casefold().startswith("ca."),
-                status="published",
-                raw=raw_r,
-            )
-    ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(yr or pub)
-    if ongoing is not None:
-        raw_r = yr or pub
-        y1 = int(ongoing.group(1))
-        tail = ongoing.group(2).lower()
-        is_circa = raw_r.casefold().startswith("ca.")
-        prefix = "ca. " if is_circa else ""
-        return PartialDate(
-            year=y1,
-            circa=is_circa,
-            status="published",
-            raw=f"{prefix}{y1}\u2013{tail}",
-        )
-    circa_m = _CIRCA_YEAR_RE.match(yr or pub)
-    if circa_m is not None:
-        return PartialDate(
-            year=int(circa_m.group(1)),
-            circa=True,
-            status="published",
-            raw=pub or yr,
-        )
-    lowered = (yr or pub).casefold()
-    if lowered in {"no date", "n.d.", "n.d", "nd"}:
-        return PartialDate(status="no_date", raw=yr or pub)
-    if lowered == "in press":
-        return PartialDate(status="in_press", raw=yr or pub)
-    if lowered == "forthcoming":
-        return PartialDate(status="forthcoming", raw=yr or pub)
-    if lowered == "advance online":
-        return PartialDate(status="advance_online", raw=yr or pub)
-    m = _YEAR_PREFIX_RE.match(yr or pub)
-    if m is not None:
-        return PartialDate(year=int(m.group(1)), status="published", raw=pub or yr)
-    return PartialDate(status="published", raw=pub or yr)
-
-
-def coerce_partial_date(raw_val: object) -> PartialDate | None:
-    """Coerce a ``PartialDate``, dict, or string into a ``PartialDate`` (or ``None``)."""
-    if raw_val is None:
-        return None
-    if isinstance(raw_val, PartialDate):
-        return raw_val
-    if isinstance(raw_val, Mapping):
-
-        def _opt_int(k: str) -> int | None:
-            v = raw_val.get(k)
-            return v if isinstance(v, int) and not isinstance(v, bool) else None
-
-        status_val = clean_scalar(raw_val.get("status")) or "published"
-        if status_val not in {"published", "in_press", "forthcoming", "advance_online", "no_date"}:
-            status_val = "published"
-        return PartialDate(
-            year=_opt_int("year"),
-            month=_opt_int("month"),
-            day=_opt_int("day"),
-            end_year=_opt_int("end_year"),
-            end_month=_opt_int("end_month"),
-            end_day=_opt_int("end_day"),
-            season=sanitize_text_field(
-                clean_scalar(raw_val.get("season")), max_len=MAX_DATE_FIELD_LEN
-            )
-            or None,
-            status=status_val,  # type: ignore[arg-type]
-            circa=raw_val.get("circa") is True,
-            raw=sanitize_text_field(clean_scalar(raw_val.get("raw")), max_len=MAX_DATE_FIELD_LEN),
-        )
-    text = clean_scalar(raw_val)
-    return parse_partial_date("", text) if text else None
-
-
-def partial_date_to_dict(date: PartialDate) -> dict[str, Any]:
-    """Serialize a ``PartialDate`` losslessly into a plain dict."""
-    out: dict[str, Any] = {}
-    if date.year is not None:
-        out["year"] = date.year
-    if date.month is not None:
-        out["month"] = date.month
-    if date.day is not None:
-        out["day"] = date.day
-    if date.end_year is not None:
-        out["end_year"] = date.end_year
-    if date.end_month is not None:
-        out["end_month"] = date.end_month
-    if date.end_day is not None:
-        out["end_day"] = date.end_day
-    if date.season is not None:
-        out["season"] = date.season
-    if date.status != "published":
-        out["status"] = date.status
-    if date.circa:
-        out["circa"] = True
-    if date.raw:
-        out["raw"] = date.raw
-    return out
-
-
-def _partial_date_year_and_published(date: PartialDate | None) -> tuple[str, str]:
-    if date is None or date.status == "no_date":
-        return ("", "")
-    if date.status == "in_press":
-        return ("in press", "")
-    if date.status == "forthcoming":
-        return ("forthcoming", "")
-    ongoing_raw = _ONGOING_YEAR_RANGE_RE.fullmatch(date.raw.strip()) if date.raw.strip() else None
-    if ongoing_raw is not None:
-        prefix = "ca. " if date.circa else ""
-        return (f"{prefix}{int(ongoing_raw.group(1))}\u2013{ongoing_raw.group(2).lower()}", "")
-    year_str = str(date.year) if date.year is not None else date.raw.strip()
-    if date.year is not None and date.month is not None and date.day is not None:
-        if 1 <= date.month <= 12 and 1 <= date.day <= 31:
-            return (year_str, f"{date.year:04d}-{date.month:02d}-{date.day:02d}")
-    if date.raw.strip() and date.raw.strip() != year_str:
-        return (year_str, date.raw.strip())
-    return (year_str, "")
-
-
-def _partial_date_accessed(date: PartialDate | None) -> str:
-    if date is None:
-        return ""
-    if date.raw.strip():
-        return date.raw.strip()
-    if date.year is not None and date.month is not None and date.day is not None:
-        if 1 <= date.month <= 12 and 1 <= date.day <= 31:
-            return f"{date.day} {_MONTH_NAMES[date.month - 1]} {date.year}"
-    if date.year is not None and date.month is not None and 1 <= date.month <= 12:
-        return f"{_MONTH_NAMES[date.month - 1]} {date.year}"
-    if date.year is not None:
-        return str(date.year)
-    return ""
-
-
-def contributor_to_dict(contributor: Contributor, *, include_role: bool = False) -> dict[str, Any]:
-    """Serialize a ``Contributor`` into a Harvard-compatible, lossless dict."""
-    if contributor.is_organisation:
-        label = contributor.literal.strip() or contributor.family.strip()
-        if not label:
-            return {}
-        out: dict[str, Any] = {"organisation": label, "is_organisation": True}
-        if contributor.family.strip():
-            out["family"] = contributor.family.strip()
-        if contributor.literal.strip():
-            out["literal"] = contributor.literal.strip()
-        if contributor.organisation_abbreviation:
-            out["organisation_abbreviation"] = contributor.organisation_abbreviation
-        if contributor.parent_organisation:
-            out["parent_organisation"] = contributor.parent_organisation
-        if include_role or (contributor.role and contributor.role != "author"):
-            out["role"] = contributor.role
-        return out
-
-    if contributor.is_mononym or contributor.static_ordering:
-        label = (
-            contributor.literal.strip()
-            or f"{contributor.family} {contributor.given}".strip()
-            or contributor.family.strip()
-        )
-        if not label:
-            return {}
-        out = {"family": label}
-        if contributor.family.strip() and contributor.family.strip() != label:
-            out["raw_family"] = contributor.family.strip()
-        if contributor.given.strip():
-            out["given"] = contributor.given.strip()
-        if contributor.literal.strip():
-            out["literal"] = contributor.literal.strip()
-        if contributor.is_mononym:
-            out["is_mononym"] = True
-        if contributor.static_ordering:
-            out["static_ordering"] = True
-        if contributor.suffix.strip():
-            out["suffix"] = contributor.suffix.strip()
-        if include_role or (contributor.role and contributor.role != "author"):
-            out["role"] = contributor.role
-        return out
-
-    raw_family = contributor.family.strip()
-    ndp = contributor.non_dropping_particle.strip()
-    display_family = join_non_dropping_particle(ndp, raw_family) if ndp else raw_family
-    raw_given = contributor.given.strip()
-    dp = contributor.dropping_particle.strip()
-    display_given = f"{raw_given} {dp}".strip() if (dp and raw_given) else raw_given
-    if not display_family and not display_given and contributor.literal.strip():
-        out = {"family": contributor.literal.strip(), "literal": contributor.literal.strip()}
-        if include_role or (contributor.role and contributor.role != "author"):
-            out["role"] = contributor.role
-        return out
-
-    out = {}
-    if display_family:
-        out["family"] = display_family
-    if ndp:
-        out["non_dropping_particle"] = ndp
-        if raw_family != display_family:
-            out["raw_family"] = raw_family
-    if display_given:
-        out["given"] = display_given
-    if dp:
-        out["dropping_particle"] = dp
-        if raw_given != display_given:
-            out["raw_given"] = raw_given
-    if contributor.suffix.strip():
-        out["suffix"] = contributor.suffix.strip()
-    if contributor.literal.strip():
-        out["literal"] = contributor.literal.strip()
-    if include_role or (contributor.role and contributor.role != "author"):
-        out["role"] = contributor.role
-    return out
-
-
-def contributor_from_string(text: str, *, is_org: bool, role: str) -> Contributor:
-    """Parse one plain-text contributor name into a ``Contributor``."""
-    return parse_contributor_string(
-        sanitize_text_field(text, max_len=240),
-        is_org=is_org,
-        role=role,
-    )
-
-
-def contributor_from_mapping(
-    item: Mapping[str, Any], *, role: str
-) -> tuple[Contributor | None, bool]:
-    """Coerce a contributor dict (CSL, Harvard, or ``{"name": ..., "role": ...}``) into ``Contributor``."""
-    et_al = item.get("et_al") is True
-    eff_role = sanitize_text_field(clean_scalar(item.get("role")), max_len=60) or role
-
-    if (
-        "name" in item
-        and not item.get("family")
-        and not item.get("organisation")
-        and not item.get("organization")
-        and not item.get("literal")
-    ):
-        name_text = _clean_bib_text(clean_scalar(item.get("name")), max_len=240)
-        if not name_text:
-            return None, et_al
-        is_org_flag = item.get("is_organisation") is True or item.get("is_organization") is True
-        return contributor_from_string(name_text, is_org=is_org_flag, role=eff_role), et_al
-
-    org_abbr = (
-        _clean_bib_text(clean_scalar(item.get("organisation_abbreviation")), max_len=40)
-        or _clean_bib_text(clean_scalar(item.get("organization_abbreviation")), max_len=40)
-        or None
-    )
-    parent_org = (
-        _clean_bib_text(clean_scalar(item.get("parent_organisation")), max_len=240)
-        or _clean_bib_text(clean_scalar(item.get("parent_organization")), max_len=240)
-        or None
-    )
-    non_dropping = _clean_bib_text(clean_scalar(item.get("non_dropping_particle")), max_len=40)
-    dropping = _clean_bib_text(clean_scalar(item.get("dropping_particle")), max_len=40)
-    literal = _clean_bib_text(clean_scalar(item.get("literal")), max_len=240)
-    is_org_flag = item.get("is_organisation") is True or item.get("is_organization") is True
-    is_mononym = item.get("is_mononym") is True
-    static_ordering = item.get("static_ordering") is True
-
-    org = item.get("organisation") or item.get("organization")
-    if (isinstance(org, str) and org.strip()) or is_org_flag:
-        label = (
-            _clean_bib_text(org, max_len=240)
-            if isinstance(org, str) and org.strip()
-            else literal or _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
-        )
-        if not label:
-            return None, et_al
-        raw_fam = _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
-        if "is_organisation" in item:
-            fam_val = raw_fam
-            lit_val = literal
-        else:
-            fam_val = raw_fam or label
-            lit_val = literal or label
-        return (
-            Contributor(
-                family=fam_val,
-                literal=lit_val,
-                is_organisation=True,
-                organisation_abbreviation=org_abbr,
-                parent_organisation=parent_org,
-                role=eff_role,
-            ),
-            et_al,
-        )
-
-    raw_family = _clean_bib_text(clean_scalar(item.get("raw_family")), max_len=240)
-    family = raw_family or _clean_bib_text(clean_scalar(item.get("family")), max_len=240)
-    if non_dropping and not raw_family:
-        family = strip_non_dropping_particle(non_dropping, family)
-    raw_given = _clean_bib_text(clean_scalar(item.get("raw_given")), max_len=240)
-    given = raw_given or _clean_bib_text(clean_scalar(item.get("given")), max_len=240)
-    if dropping and not raw_given and given.endswith(" " + dropping):
-        given = given[: -(len(dropping) + 1)].strip()
-    suffix = sanitize_text_field(clean_scalar(item.get("suffix")), max_len=40)
-    if given and not suffix:
-        given, suffix = split_given_suffix(given)
-    if not family and not given and not literal:
-        return None, et_al
-    if (is_mononym or static_ordering) and not raw_family and literal and family == literal:
-        family = literal if is_mononym else family
-    return (
-        Contributor(
-            family=family or (literal if is_mononym else ""),
-            given=_collapse_trailing_redundant_dots(given),
-            non_dropping_particle=non_dropping,
-            dropping_particle=dropping,
-            suffix=suffix,
-            literal=literal,
-            is_mononym=is_mononym,
-            static_ordering=static_ordering,
-            role=eff_role,
-        ),
-        et_al,
-    )
-
-
-def _contributors_from_sequence(
-    raw_list: Sequence[Any],
-    *,
-    role: str,
-) -> tuple[tuple[Contributor, ...], bool]:
-    contributors: list[Contributor] = []
-    has_et_al = False
-    for item in raw_list:
-        if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
-            break
-        if isinstance(item, Contributor):
-            contributors.append(item)
-        elif isinstance(item, Mapping):
-            contrib, et = contributor_from_mapping(item, role=role)
-            has_et_al = has_et_al or et
-            if contrib is not None:
-                contributors.append(contrib)
-        elif isinstance(item, str) and item.strip():
-            chunk = item.strip()
-            if ET_AL_TAIL.search(chunk):
-                has_et_al = True
-                chunk = ET_AL_TAIL.sub("", chunk).strip()
-            if chunk and not is_placeholder_value(chunk):
-                contributors.append(contributor_from_string(chunk, is_org=False, role=role))
-    return tuple(contributors), has_et_al
-
-
-def contributors_from_raw(
-    raw_list: object,
-    raw_str: object,
-    *,
-    is_org: bool,
-    role: str,
-) -> tuple[tuple[Contributor, ...], bool]:
-    """Coerce a raw list/tuple or string of contributors into ``(contributors, has_et_al)``."""
-    if isinstance(seq := raw_list or raw_str, (list, tuple)) and seq:
-        return _contributors_from_sequence(seq, role=role)
-
-    contributors: list[Contributor] = []
-    has_et_al = False
-    text = strip_placeholder_text(clean_scalar(raw_str))
-    if not text:
-        return (), False
-    text, eff_role = strip_author_editor_role(text, role)
-    if is_org or is_organisation_name(text):
-        cleaned_org = _clean_bib_text(text, max_len=240)
-        if not cleaned_org:
-            return (), False
-        return (
-            (
-                Contributor(
-                    family=cleaned_org, literal=cleaned_org, is_organisation=True, role=eff_role
-                ),
-            ),
-            False,
-        )
-    if ET_AL_TAIL.search(text):
-        has_et_al = True
-        text = ET_AL_TAIL.sub("", text).strip()
-    if not text or is_placeholder_value(text):
-        return (), has_et_al
-    parts = split_author_string_parts(text, _CONJUNCTION_SPLIT_RE)
-    for part in parts[:MAX_CONTRIBUTOR_COUNT]:
-        if not is_placeholder_value(part):
-            contributors.append(contributor_from_string(part, is_org=False, role=eff_role))
-    return tuple(contributors), has_et_al
-
-
-_CARD_STR_OUTPUT_FIELDS: Final[tuple[tuple[str, str], ...]] = (
-    ("language", "language"),
-    ("original_title", "original_title"),
-    ("short_title", "short_title"),
-    ("container_title", "container"),
-    ("container_title_short", "container_title_short"),
-    ("container_title_short_scheme", "container_title_short_scheme"),
-    ("collection_title", "collection_title"),
-    ("volume_title", "volume_title"),
-    ("volume", "volume"),
-    ("issue", "issue"),
-    ("supplement", "supplement"),
-    ("pages", "pages"),
-    ("article_number", "article_number"),
-    ("edition", "edition"),
-    ("publisher", "publisher"),
-    ("publisher_place", "place"),
-    ("institution", "institution"),
-    ("genre", "genre"),
-    ("report_number", "number"),
-    ("version", "version"),
-    ("archive", "archive"),
-    ("archive_id", "archive_id"),
-    ("conference_name", "conference_name"),
-    ("conference_location", "conference_location"),
-)
-_CARD_ID_OUTPUT_FIELDS: Final[tuple[str, ...]] = (
-    "doi",
-    "url",
-    "isbn",
-    "issn",
-    "pmid",
-    "pmcid",
-    "arxiv_id",
-)
-
-
-def _write_role_group(
-    out: dict[str, Any],
-    card: SourceCard,
-    legacy_key: str,
-    single_key: str,
-    plural_key: str,
-    contributors: tuple[Contributor, ...],
-) -> None:
-    legacy = card.extra.get(legacy_key)
-    if legacy is not None:
-        if legacy:
-            out[single_key] = legacy
-    elif contributors and (dicts := [e for c in contributors if (e := contributor_to_dict(c))]):
-        out[plural_key] = dicts
+__all__ = [
+    "CARD_TYPE_TO_CSL",
+    "FORBIDDEN_CONTROL_RANGE",
+    "JURISDICTION_ALIASES",
+    "MAX_CONTRIBUTOR_COUNT",
+    "MAX_DATE_FIELD_LEN",
+    "MAX_DESCRIPTOR_COUNT",
+    "MAX_DESCRIPTOR_LEN",
+    "MAX_EXTRA_KEYS",
+    "MAX_FREE_TEXT_LEN",
+    "MAX_HANDLE_LEN",
+    "MAX_PROVENANCE_KEYS",
+    "SOURCE_TYPE_ALIASES",
+    "clean_scalar",
+    "coerce_partial_date",
+    "contributor_from_mapping",
+    "contributor_from_string",
+    "contributor_to_dict",
+    "contributors_from_raw",
+    "dedupe_contributors",
+    "mapping_to_source_card",
+    "normalize_container_title",
+    "normalize_descriptors",
+    "normalize_handle",
+    "normalize_jurisdiction",
+    "normalize_source_type",
+    "parse_partial_date",
+    "partial_date_to_dict",
+    "sanitize_text_field",
+    "source_card_to_mapping",
+    "strip_control_and_bidi",
+]
 
 
 def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     """Project a ``SourceCard`` into a Harvard-compatible, lossless mapping dict."""
     out: dict[str, Any] = {"source_id": card.source_id}
-
-    legacy_author = card.extra.get("legacy_author")
-    if legacy_author is not None:
-        if legacy_author:
-            out["author"] = legacy_author
-    elif card.authors:
-        author_dicts = [
-            entry for contrib in card.authors if (entry := contributor_to_dict(contrib))
-        ]
-        if card.has_et_al and author_dicts:
-            author_dicts[-1] = {**author_dicts[-1], "et_al": True}
-        if author_dicts:
-            out["authors"] = author_dicts
-            if len(card.authors) == 1 and card.authors[0].is_organisation:
-                out["organisation"] = True
-    if card.extra.get("legacy_organisation") == "true":
-        out["organisation"] = True
-
-    _write_role_group(out, card, "legacy_editor", "editor", "editors", card.editors)
-    _write_role_group(out, card, "legacy_translator", "translator", "translators", card.translators)
-
+    write_author_group(out, card)
+    write_role_group(out, card, "legacy_editor", "editor", "editors", card.editors)
+    write_role_group(out, card, "legacy_translator", "translator", "translators", card.translators)
     if card.other_contributors:
         other_dicts = [
             entry
@@ -940,154 +115,12 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
         ]
         if other_dicts:
             out["other_contributors"] = other_dicts
-
-    legacy_year = card.extra.get("legacy_year")
-    legacy_pub_date = card.extra.get("legacy_published_date")
-    year_str, pub_date = _partial_date_year_and_published(card.published_date)
-    if legacy_year is not None:
-        if legacy_year:
-            out["year"] = legacy_year
-    elif year_str:
-        out["year"] = year_str
-    if legacy_pub_date is not None:
-        if legacy_pub_date:
-            out["published_date"] = legacy_pub_date
-    elif pub_date:
-        out["published_date"] = pub_date
-    if card.published_date is not None:
-        out["published_date_struct"] = partial_date_to_dict(card.published_date)
-
-    accessed = _partial_date_accessed(card.accessed_date)
-    if accessed:
-        out["accessed"] = accessed
-    if card.accessed_date is not None:
-        out["accessed_date_struct"] = partial_date_to_dict(card.accessed_date)
-    if card.original_date is not None:
-        out["original_date"] = partial_date_to_dict(card.original_date)
-    if card.conference_date is not None:
-        out["conference_date"] = partial_date_to_dict(card.conference_date)
-    if card.is_dynamic_web:
-        out["is_dynamic_web"] = True
-
-    title = card.title.strip()
-    subtitle = card.subtitle.strip()
-    if title and subtitle:
-        sep = " " if title[-1] in ":?!" else ": "
-        out["title"] = f"{title}{sep}{subtitle}"
-        out["raw_title"] = title
-        out["subtitle"] = subtitle
-    else:
-        if title:
-            out["title"] = title
-        if subtitle:
-            out["subtitle"] = subtitle
-    for attr, key in _CARD_STR_OUTPUT_FIELDS:
-        if val := getattr(card, attr).strip():
-            out[key] = val
-    if card.title_casing != "raw":
-        out["title_casing"] = card.title_casing
-
-    apply_extended_and_ctr_fields(card, out)
-
-    apply_card_id_output_fields(card, out, _CARD_ID_OUTPUT_FIELDS, strip_control_and_bidi)
-    if card.retracted:
-        out["retracted"] = True
-    if card.retraction_doi and (
-        cleaned_ret := sanitize_text_field(card.retraction_doi, max_len=240)
-    ):
-        out["retraction_doi"] = cleaned_ret
-
-    if card.field_provenance:
-        out["field_provenance"] = {str(k): str(v) for k, v in card.field_provenance.items()}
-
-    legacy_locator = card.extra.get("legacy_locator")
-    if legacy_locator:
-        out["locator"] = legacy_locator
-    if card.extra:
-        non_legacy_extra = {
-            k: v
-            for k, v in card.extra.items()
-            if k
-            not in {
-                "legacy_author",
-                "legacy_organisation",
-                "legacy_editor",
-                "legacy_translator",
-                "legacy_year",
-                "legacy_published_date",
-                "legacy_locator",
-            }
-        }
-        if non_legacy_extra:
-            out["extra"] = non_legacy_extra
-
-    stype = normalize_source_type(card.source_type)
-    raw_type = card.raw_source_type.strip()
-    if stype != SourceType.OTHER:
-        out["source_type"] = stype.value
-    if raw_type:
-        out["raw_source_type"] = raw_type
-        out["type"] = raw_type
-    elif mapped_type := CARD_TYPE_TO_CSL.get(stype, ""):
-        out["type"] = mapped_type
+    apply_date_fields(card, out)
+    apply_title_fields(card, out)
+    encode_descriptor_fields(card, out)
+    apply_provenance_and_extra(card, out)
+    apply_source_type_fields(card, out)
     return out
-
-
-def _apply_org_abbreviation(
-    authors: tuple[Contributor, ...],
-    org_abbreviation: str,
-) -> tuple[Contributor, ...]:
-    abbr = sanitize_text_field(org_abbreviation, max_len=40)
-    if not abbr or len(authors) != 1:
-        return authors
-    sole = authors[0]
-    if not sole.is_organisation or sole.organisation_abbreviation:
-        return authors
-    literal_name = sole.literal.strip() or sole.family.strip()
-    if not literal_name:
-        return authors
-    updated = replace(
-        sole,
-        family=literal_name,
-        given="",
-        literal=literal_name,
-        is_organisation=True,
-        organisation_abbreviation=abbr,
-    )
-    return (updated,)
-
-
-def dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contributor, ...]:
-    """Deduplicate contributors across case and initial-punctuation variants, preserving order."""
-    if len(contributors) <= 1:
-        return contributors
-    seen: set[tuple[object, ...]] = set()
-    out: list[Contributor] = []
-    for c in contributors:
-        key = (
-            c.is_organisation,
-            c.is_mononym,
-            c.static_ordering,
-            c.family.strip().casefold(),
-            _normalize_given_for_dedupe(c.given),
-            c.non_dropping_particle.strip().casefold(),
-            c.dropping_particle.strip().casefold(),
-            c.suffix.strip().casefold(),
-            c.literal.strip().casefold(),
-            c.role.strip().casefold(),
-        )
-        if key not in seen:
-            seen.add(key)
-            out.append(c)
-    return contributors if len(out) == len(contributors) else tuple(out)
-
-
-def _coerce_role_group(
-    raw_list: object, raw_str: object, *, is_org: bool, role: str
-) -> tuple[tuple[Contributor, ...], bool, bool]:
-    parsed, has_et_al = contributors_from_raw(raw_list, raw_str, is_org=is_org, role=role)
-    deduped = dedupe_contributors(parsed)
-    return deduped, has_et_al, len(deduped) < len(parsed)
 
 
 def mapping_to_source_card(
@@ -1096,147 +129,31 @@ def mapping_to_source_card(
     source_id: str | None = None,
 ) -> SourceCard:
     """Convert any Camp Cite, Harvard, or Essay Writer mapping dict into a rich ``SourceCard``."""
-    sid = source_id or ""
-    if not sid:
-        for key in ("source_id", "id", "short_id"):
-            ident = clean_scalar(source.get(key))
-            if ident:
-                sid = ident
-                break
-
+    sid = resolve_source_id(source, explicit_id=source_id)
     is_org = source.get("organisation") is True or source.get("organization") is True
     raw_authors = source.get("authors")
     has_structured_authors = isinstance(raw_authors, (list, tuple)) and bool(raw_authors)
-    authors, has_et_al, authors_deduped = _coerce_role_group(
+    authors, has_et_al, authors_deduped = coerce_role_group(
         raw_authors, source.get("author"), is_org=is_org, role="author"
     )
     org_abbr = clean_scalar(source.get("organisation_abbreviation")) or clean_scalar(
         source.get("organization_abbreviation")
     )
     if org_abbr:
-        authors = _apply_org_abbreviation(authors, org_abbr)
-    editors, _, editors_deduped = _coerce_role_group(
+        authors = apply_org_abbreviation(authors, org_abbr)
+    editors, _, editors_deduped = coerce_role_group(
         source.get("editors"), source.get("editor"), is_org=False, role="editor"
     )
-    translators, _, translators_deduped = _coerce_role_group(
+    translators, _, translators_deduped = coerce_role_group(
         source.get("translators"), source.get("translator"), is_org=False, role="translator"
     )
-    other_contributors, _, _ = _coerce_role_group(
+    other_contributors, _, _ = coerce_role_group(
         source.get("other_contributors"), None, is_org=False, role="contributor"
     )
 
-    raw_source_type_explicit = clean_scalar(source.get("raw_source_type"))
-    raw_type_field = clean_scalar(source.get("type"))
-    raw_source_type_field = clean_scalar(source.get("source_type"))
-    effective_type_str = raw_source_type_field or raw_type_field
-    source_type = normalize_source_type(effective_type_str)
-    if raw_source_type_explicit:
-        raw_source_type = raw_source_type_explicit.casefold()
-    elif raw_source_type_field:
-        raw_source_type = (
-            raw_source_type_field.casefold()
-            if raw_source_type_field.casefold() != source_type.value
-            else ""
-        )
-    elif raw_type_field:
-        raw_source_type = raw_type_field.casefold()
-    else:
-        raw_source_type = ""
-
-    pub_date: PartialDate | None
-    if isinstance(source.get("published_date_struct"), (PartialDate, Mapping)):
-        pub_date = coerce_partial_date(source.get("published_date_struct"))
-    else:
-        raw_pub_obj = source.get("published_date") or source.get("date")
-        raw_year = clean_scalar(source.get("year"))
-        if isinstance(raw_pub_obj, (PartialDate, Mapping)):
-            pub_date = coerce_partial_date(raw_pub_obj)
-        else:
-            raw_pub_str = clean_scalar(raw_pub_obj)
-            pub_date = (
-                parse_partial_date(raw_year, raw_pub_str) if (raw_year or raw_pub_str) else None
-            )
-
-    accessed_date: PartialDate | None = None
-    if isinstance(source.get("accessed_date_struct"), (PartialDate, Mapping)):
-        accessed_date = coerce_partial_date(source.get("accessed_date_struct"))
-    elif isinstance(source.get("accessed_date"), (PartialDate, Mapping)):
-        accessed_date = coerce_partial_date(source.get("accessed_date"))
-    else:
-        accessed_raw = _clean_bib_text(
-            clean_scalar(source.get("accessed")) or clean_scalar(source.get("accessed_date")),
-            max_len=MAX_DATE_FIELD_LEN,
-        )
-        if accessed_raw:
-            iso_acc = _ISO_YMD_RE.fullmatch(accessed_raw)
-            if iso_acc is not None:
-                m_val, d_val = int(iso_acc.group(2)), int(iso_acc.group(3))
-                if 1 <= m_val <= 12 and 1 <= d_val <= 31:
-                    accessed_date = PartialDate(
-                        year=int(iso_acc.group(1)),
-                        month=m_val,
-                        day=d_val,
-                        raw=accessed_raw,
-                    )
-                else:
-                    accessed_date = PartialDate(raw=accessed_raw)
-            else:
-                accessed_date = PartialDate(raw=accessed_raw)
-
-    original_date = coerce_partial_date(source.get("original_date"))
-    conference_date = coerce_partial_date(source.get("conference_date"))
-
-    container = ""
-    for alias in ("container", "container_title", "journal", "book_title"):
-        val = normalize_container_title(_clean_bib_text(clean_scalar(source.get(alias))))
-        if val:
-            container = val
-            break
-    place = _clean_bib_text(
-        clean_scalar(source.get("publisher_place")) or clean_scalar(source.get("place")),
-        max_len=240,
-    )
-    report_number = _clean_bib_text(
-        clean_scalar(source.get("report_number")) or clean_scalar(source.get("number")),
-        max_len=240,
-    )
-
-    raw_title = _clean_bib_text(clean_scalar(source.get("raw_title")))
-    title = raw_title or _clean_bib_text(clean_scalar(source.get("title")))
-    subtitle = _clean_bib_text(clean_scalar(source.get("subtitle")))
-
-    raw_casing = clean_scalar(source.get("title_casing"))
-    title_casing: TitleCasing = (
-        raw_casing  # type: ignore[assignment]
-        if raw_casing in {"raw", "sentence", "title"}
-        else "raw"
-    )
-
-    raw_prov = source.get("field_provenance")
-    prov_map: dict[str, FieldProvenance | str] = {}
-    if isinstance(raw_prov, Mapping):
-        for k, v in raw_prov.items():
-            if len(prov_map) >= MAX_PROVENANCE_KEYS:
-                break
-            key_str = sanitize_text_field(str(k), max_len=80)
-            if not key_str:
-                continue
-            prov_map[key_str] = (
-                v if isinstance(v, FieldProvenance) else sanitize_text_field(str(v), max_len=120)
-            )
-
-    extra: dict[str, str] = {}
-    raw_extra = source.get("extra")
-    if isinstance(raw_extra, Mapping):
-        user_extra_count = 0
-        for k, v in raw_extra.items():
-            key_str = sanitize_text_field(str(k), max_len=80)
-            if not key_str or key_str.startswith("legacy_"):
-                continue
-            if user_extra_count >= MAX_EXTRA_KEYS:
-                break
-            extra[key_str] = sanitize_text_field(str(v), max_len=MAX_FREE_TEXT_LEN)
-            user_extra_count += 1
+    source_type, raw_source_type = resolve_source_type_fields(source)
+    title, subtitle, title_casing = extract_title_fields(source)
+    extra = extract_user_extra(source)
     extract_legacy_extra(
         source,
         has_structured_authors=has_structured_authors,
@@ -1246,7 +163,7 @@ def mapping_to_source_card(
         translators_deduped=translators_deduped,
         extra=extra,
         clean_scalar_fn=clean_scalar,
-        clean_bib_fn=_clean_bib_text,
+        clean_bib_fn=clean_bib_text,
         max_free_len=MAX_FREE_TEXT_LEN,
         max_date_len=MAX_DATE_FIELD_LEN,
     )
@@ -1255,75 +172,19 @@ def mapping_to_source_card(
         source_id=sid,
         source_type=source_type,
         raw_source_type=raw_source_type,
-        language=_clean_bib_text(clean_scalar(source.get("language")), max_len=40),
         authors=authors,
         editors=editors,
         translators=translators,
         other_contributors=other_contributors,
         has_et_al=has_et_al,
-        published_date=pub_date,
-        accessed_date=accessed_date,
-        original_date=original_date,
-        is_dynamic_web=source.get("is_dynamic_web") is True,
+        published_date=coerce_published_date(source),
+        accessed_date=coerce_accessed_date(source),
+        original_date=coerce_partial_date(source.get("original_date")),
+        conference_date=coerce_partial_date(source.get("conference_date")),
         title=title,
         subtitle=subtitle,
-        original_title=_clean_bib_text(clean_scalar(source.get("original_title"))),
-        short_title=_clean_bib_text(clean_scalar(source.get("short_title")), max_len=240),
-        container_title=container,
-        container_title_short=_clean_bib_text(
-            clean_scalar(source.get("container_title_short")), max_len=240
-        ),
-        container_title_short_scheme=_clean_bib_text(
-            clean_scalar(source.get("container_title_short_scheme")), max_len=80
-        ),
-        collection_title=_clean_bib_text(clean_scalar(source.get("collection_title"))),
-        volume_title=_clean_bib_text(clean_scalar(source.get("volume_title"))),
         title_casing=title_casing,
-        volume=_clean_bib_text(clean_scalar(source.get("volume")), max_len=80),
-        issue=_clean_bib_text(clean_scalar(source.get("issue")), max_len=80),
-        supplement=_clean_bib_text(clean_scalar(source.get("supplement")), max_len=80),
-        pages=_clean_bib_text(clean_scalar(source.get("pages")), max_len=80),
-        article_number=_clean_bib_text(clean_scalar(source.get("article_number")), max_len=80),
-        edition=_clean_bib_text(clean_scalar(source.get("edition")), max_len=80),
-        publisher=_clean_bib_text(clean_scalar(source.get("publisher")), max_len=300),
-        publisher_place=place,
-        institution=_clean_bib_text(clean_scalar(source.get("institution")), max_len=300),
-        genre=_clean_bib_text(clean_scalar(source.get("genre")), max_len=120),
-        report_number=report_number,
-        version=_clean_bib_text(clean_scalar(source.get("version")), max_len=120),
-        archive=_clean_bib_text(clean_scalar(source.get("archive")), max_len=240),
-        archive_id=_clean_bib_text(clean_scalar(source.get("archive_id")), max_len=120),
-        conference_name=_clean_bib_text(clean_scalar(source.get("conference_name")), max_len=300),
-        conference_location=_clean_bib_text(
-            clean_scalar(source.get("conference_location")), max_len=240
-        ),
-        conference_date=conference_date,
-        handle=normalize_handle(strip_placeholder_text(clean_scalar(source.get("handle")))),
-        descriptors=normalize_descriptors(source.get("descriptors")),
-        translated_title=_clean_bib_text(clean_scalar(source.get("translated_title"))),
-        part_label=_clean_bib_text(clean_scalar(source.get("part_label")), max_len=160),
-        jurisdiction=normalize_jurisdiction(
-            strip_placeholder_text(clean_scalar(source.get("jurisdiction")))
-        ),
-        legal_citation=_clean_bib_text(clean_scalar(source.get("legal_citation")), max_len=300),
-        court=_clean_bib_text(clean_scalar(source.get("court")), max_len=240),
-        **extract_ctr_optional_fields(
-            source,
-            clean_scalar_fn=clean_scalar,
-            sanitize_fn=_clean_bib_text,
-            is_truthy_fn=_is_truthy_flag,
-        ),
-        doi=strip_placeholder_text(clean_scalar(source.get("doi")).strip(" "))[:240],
-        url=strip_placeholder_text(clean_scalar(source.get("url")).strip(" "))[:500],
-        isbn=_clean_bib_text(clean_scalar(source.get("isbn")), max_len=80),
-        issn=_clean_bib_text(clean_scalar(source.get("issn")), max_len=80),
-        pmid=_clean_bib_text(clean_scalar(source.get("pmid")), max_len=80),
-        pmcid=_clean_bib_text(clean_scalar(source.get("pmcid")), max_len=80),
-        arxiv_id=_clean_bib_text(clean_scalar(source.get("arxiv_id")), max_len=80),
-        retracted=_is_truthy_flag(source.get("retracted")),
-        retraction_doi=_clean_bib_text(clean_scalar(source.get("retraction_doi")), max_len=240)
-        or None,
-        source_origin=normalize_source_origin(source.get("source_origin")),
-        field_provenance=prov_map,
+        field_provenance=extract_field_provenance(source),
         extra=extra,
+        **decode_descriptor_fields(source),
     )
