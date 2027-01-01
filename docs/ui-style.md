@@ -19,7 +19,7 @@ All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer
   - **Typography:** `--ui-font-serif` (local-name lookup only with zero `@font-face` or `url()`), `--ui-font-mono` (citation keys and IDs).
   - **Prussian accent:** `--ui-accent` (solid primary button, active tab underline), `--ui-accent-hover`, `--ui-accent-on`.
   - **Ochre attention (`--ui-flag`, `--ui-flag-bg`):** Reviewer and Decision Model "needs revision" feedback uses a `2px` `--ui-flag` left rule on the normal canvas rather than pink/red alert boxes.
-  - **Inline highlights & elevation:** `--ui-cite-bg` (inline citation tint), `--ui-select-bg` (flat selection fill and `1.2s` jump-to-draft flash — replaces all glowing halos and double outlines), `--ui-diff-del-*` / `--ui-diff-ins-*`, and `--ui-shadow-pop` (popovers and drawers only).
+  - **Inline highlights & elevation:** `--ui-cite-bg` (inline citation tint), `--ui-select-bg` (flat selection fill and `1.2s` jump-to-draft flash — replaces all glowing halos and double outlines), `--ui-diff-del-*` / `--ui-diff-ins-*`, and `--ui-shadow-pop` (floating surfaces: popovers, menus, drawers, and toasts).
 - **Status semantics (dot + plain text, not rainbow pills):**
   - **Success** (`--ui-*-success`): solid dot (`●`) for verified, cited, facts checked, ready.
   - **Info / Current** (`--ui-*-info`, `--ui-accent`): hollow accent ring (`○`) for current version, drafting, in progress.
@@ -57,12 +57,12 @@ All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer
 ## Surfaces, depth & shape
 
 - **Flat by default:** define hierarchy with hairline dividers (`1px solid var(--ui-border-secondary)`), whitespace, and subtle surface shifts (`--ui-bg-primary` vs `--ui-bg-secondary`), never cards inside cards and never glowing outlines.
-- **Elevation only where floating:** `#version-popover`, `.proof-panel-card`, `.draft-ask-drawer`, and `#toast` use `--ui-shadow-pop`.
+- **Elevation only where floating:** `#version-popover`, `.proof-panel-card`, `.draft-ask-drawer`, `.ws-word-menu`, `.draft-more-menu`, and `#toast` use `--ui-shadow-pop`.
 - **Border radii:** `4px` for inline citation tints and compact tags; `6px` for buttons, inputs, segmented controls, and notices; `8px` for popovers, drawers, and toasts.
 
 ## Interaction, accessibility & motion
 
-- **Focus rings:** every interactive control uses `outline: 2px solid var(--ui-ring-primary); outline-offset: 2px;` on `:focus-visible` only (no box-shadow rings).
+- **Focus rings:** every interactive control uses `outline: 2px solid var(--ui-ring-primary); outline-offset: 2px;` on `:focus-visible` only (no box-shadow rings); `.tab-btn:focus-visible` uses `outline-offset: -2px`.
 - **Motion:** `120ms ease-out` transitions for popovers and hover states, a single `400ms` spin on refresh, a `1.2s` `--ui-select-bg` flash on jump-to-draft, and subtle active-edge dash flow (`@keyframes flowDash`, `1.8s linear infinite`) opted in via `@media (prefers-reduced-motion: no-preference)`. All transitions and animations collapse under `@media (prefers-reduced-motion: reduce)`.
 - **ARIA:** `role="tablist"` / `role="tab"` with roving `tabindex` and arrow-key navigation, `role="menu"` / `role="menuitemradio"` / `role="menuitem"` with arrow-key navigation and `Escape` focus restoration in the version picker, `aria-live="polite"` on notices, toasts, and `#sr-live`, and `aria-hidden="true"` on decorative SVGs and dots.
 
