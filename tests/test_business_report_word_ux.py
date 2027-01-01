@@ -241,12 +241,20 @@ def test_render_word_bullet_lists_and_non_bullet_preservation() -> None:
     headings = [p for p in doc.paragraphs if p.style.name == "Heading 2"]
     assert [h.text for h in headings] == ["Subheading stays heading"]
 
-    normal_texts = [p.text for p in doc.paragraphs if p.style.name == "Normal"]
+    normal_paras = [p for p in doc.paragraphs if p.style.name == "Normal"]
+    normal_texts = [p.text for p in normal_paras]
     assert "Management should prioritise three actions:" in normal_texts
     assert "---" in normal_texts
     assert "- - -" in normal_texts
     assert "-5% margin decline is ordinary prose." in normal_texts
-    assert "*Emphasis* at the start stays ordinary prose." in normal_texts
+    assert "Emphasis at the start stays ordinary prose." in normal_texts
+    emphasis_para = next(
+        p for p in normal_paras if p.text == "Emphasis at the start stays ordinary prose."
+    )
+    assert [(r.text, r.italic) for r in emphasis_para.runs if r.text] == [
+        ("Emphasis", True),
+        (" at the start stays ordinary prose.", None),
+    ]
 
 
 @pytest.mark.parametrize(
