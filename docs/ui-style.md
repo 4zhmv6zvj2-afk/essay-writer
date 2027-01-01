@@ -48,7 +48,7 @@ All colours go through `--ui-*` tokens. The pinned host-overridable tokens defer
 - **Body:** `--ui-font-sans` (system sans stack), `14px` base, `1.43` line-height, antialiased. Weights **400 / 500 / 600 only** (no `700`).
 - **Scale & hierarchy:**
   - Essay title (`.essay-title`): `20px / 28px`, `600`, tight tracking (`-0.01em`).
-  - Draft prose (`.draft-para-prose`) and review quotes (`.attention-quote`): `--ui-font-serif`, `15px–16px`.
+  - Draft prose (`.draft-para-prose`) and review quotes (`.attention-quote`): `--ui-font-serif`; `.draft-para-prose` is `17px / 28px` and `.attention-quote` is `15px`.
   - Section & panel titles (`.detail-title`, `.card-title`): `15px`, `600`.
   - Section labels (`.section-label`, `.usage-sublabel`): `13px`, `500`, sentence case, `--ui-text-secondary` (no uppercase headers).
   - Metadata & secondary lines: `13px`, `--ui-text-tertiary` (separate inline tokens with CSS gap, commas, or em dashes rather than `U+00B7` middle dots).
