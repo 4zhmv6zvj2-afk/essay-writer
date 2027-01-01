@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.28.0 - 2027-01-02
+
+- **Streamlined 2-stop student workflow and atomic plan approval** (PR #926): immediate plain-language Phase 1 brief summary (continuing straight into research unless ambiguous), silent Phase 1 voice check, merged Stop 1 confirmation with Micro Writing Sheet as the recommended default and a 1-click `skip_writing_sheet=true` atomic fast path on `essay_research(action="approve_plan")`, and removal of the redundant post-compile finish popup.
+- **Plan-aligned Writing Sheet guide paragraphs and rewrite hints** (PR #923, PR #924): added persisted guide paragraphs (~70–120 words per body section) across SQLite storage, MCP (`save_claim_graph` `section_guides`, `essay_ui_writing_sheet`), Word `writing-sheet.docx`, and the Companion UI Writing Sheet tab with rewrite-in-own-words hints.
+- **Full Writing Sheet section goals and headings** (PR #922): removed premature truncation on Writing Sheet headings and goals in the Companion UI.
+- **Deterministic Word `.docx` test stability** (PR #925): compared ordered `.docx` archive part digests to prevent 2-second ZIP timestamp flakes.
+
 ## 0.27.0 - 2027-01-01
 
 - **Style-driven Word `.docx` layout, brief precedence, locked citation fields, and academic tables** (PR #919): added style-owned `DocumentLayout` defaults (`apa7`: US Letter, 1 in margins, Arial 11pt, 2.0 line spacing, APA 7 heading levels; `harvard_ctr` and `harvard_au`: A4, 2.54 cm margins, Arial 12pt, 1.5 line spacing, tiered left headings) overridden cleanly by explicit assignment brief `page_layout`/`references_layout`, moved body typography into `styles.xml` with zero redundant inline run overrides, locked Word `CITATION` fields (`w:fldLock="true"`), applied `pageBreakBefore` cover latching, switched tables to horizontal academic rules, and fixed footer `PAGE` field rendering.
