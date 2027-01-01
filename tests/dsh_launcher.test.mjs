@@ -755,14 +755,19 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
   try {
     const home = path.join(dir, "home");
     const pkgRoot = await createFakePkgRoot(dir);
-    const basePyHome = path.join(dir, "dsh-python", "bin");
-    const basePy = path.join(basePyHome, "python3");
     await mkdir(home, { mode: 0o700 });
-    await mkdir(basePyHome, { recursive: true });
-    await writeFile(basePy, "#!/bin/sh\n", { mode: 0o755 });
 
     const runtimeRoot = path.join(home, ".essay-writer", "dsh-runtime");
+    await mkdir(path.join(home, ".essay-writer"), { recursive: true, mode: 0o700 });
     await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
+    const pyRoot = path.join(runtimeRoot, "python");
+    const basePyDir = path.join(pyRoot, "cpython-3.12.14-macos-aarch64-none");
+    const basePyHome = path.join(basePyDir, "bin");
+    const basePy = path.join(basePyHome, "python3");
+    await mkdir(pyRoot, { mode: 0o700 });
+    await mkdir(basePyDir, { mode: 0o700 });
+    await mkdir(basePyHome, { mode: 0o700 });
+    await writeFile(basePy, "#!/bin/sh\n", { mode: 0o755 });
     const vOld0 = path.join(runtimeRoot, "v0.9.0");
     const vOld1 = path.join(runtimeRoot, "v1.0.0");
     const vOld2 = path.join(runtimeRoot, "v1.1.0");
@@ -961,10 +966,12 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
 
     // Self-healing fast path: if base Python vanishes (dangling symlink), launcher re-bootstraps cleanly!
     await rm(basePy);
-    // Restore basePy at a new path for the re-bootstrap probe.
-    const basePy2Home = path.join(dir, "dsh-python-v2", "bin");
+    // Restore basePy at a new private managed path for the re-bootstrap probe.
+    const basePy2Dir = path.join(pyRoot, "cpython-3.12.15-macos-aarch64-none");
+    const basePy2Home = path.join(basePy2Dir, "bin");
     const basePy2 = path.join(basePy2Home, "python3");
-    await mkdir(basePy2Home, { recursive: true });
+    await mkdir(basePy2Dir, { mode: 0o700 });
+    await mkdir(basePy2Home, { mode: 0o700 });
     await writeFile(basePy2, "#!/bin/sh\n", { mode: 0o755 });
 
     spawnCalls.length = 0;
@@ -3284,6 +3291,236 @@ test("prefetchCampCiteCli is fail-soft on offline/errors, never writes stdout, a
     assert.deepEqual(stdoutChunks, [], "prefetchCampCiteCli must never write to stdout");
   } finally {
     process.stdout.write = origStdoutWrite;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("bootstrapAndLaunch prefers private Python on uv-supported platforms and falls back to system Python only on opt-out or unsupported hosts", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-priv-first-"));
+  try {
+    const pkgRoot = await createFakePkgRoot(dir);
+
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({ platform: "darwin", arch: "arm64", env: {} }),
+      true,
+    );
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({ platform: "win32", arch: "x64", env: {} }),
+      true,
+    );
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({
+        platform: "linux",
+        arch: "x64",
+        env: {},
+        detectMusl: () => false,
+      }),
+      true,
+    );
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({
+        platform: "darwin",
+        arch: "arm64",
+        env: { ESSAY_WRITER_DSH_NO_UV_DOWNLOAD: "1" },
+      }),
+      false,
+    );
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({ platform: "darwin", arch: "x64", env: {} }),
+      false,
+    );
+    assert.equal(
+      await launcher.canAutoProvisionPrivatePython({
+        platform: "linux",
+        arch: "x64",
+        env: {},
+        detectMusl: () => true,
+      }),
+      false,
+    );
+
+    const noSysCands = await launcher.discoverPythonCandidates({
+      platform: "darwin",
+      homeDir: path.join(dir, "empty-home"),
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+      includeSystem: false,
+    });
+    assert.equal(
+      noSysCands.some((c) => c.source === "system"),
+      false,
+      "includeSystem: false must exclude all system Python candidates",
+    );
+
+    const makeInstallSpawn = (basePy, basePyHome, onProbe) => (cmd, args) => {
+      if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+        onProbe?.(cmd);
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ version: [3, 12, 9], executable: basePy }) + "\n",
+        });
+      }
+      if (args.includes("venv")) {
+        const venvDir = args[args.length - 1];
+        const venvBin = path.join(venvDir, "bin");
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => true;
+        mkdir(venvBin, { recursive: true })
+          .then(() => symlink(basePy, path.join(venvBin, "python")))
+          .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${basePyHome}\n`, "utf8"))
+          .then(() => child.emit("close", 0, null));
+        return child;
+      }
+      if (args.includes("pip")) {
+        if (args.includes("--no-deps")) {
+          const consoleScript = path.join(path.dirname(cmd), "essay-writer");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          writeFile(consoleScript, "#!/bin/sh\n", { mode: 0o755 }).then(() =>
+            child.emit("close", 0, null),
+          );
+          return child;
+        }
+        return makeFakeChild({ code: 0 });
+      }
+      if (args.includes("-c") && args[args.length - 1].includes("cryptography.hazmat.bindings._rust")) {
+        return makeFakeChild({ code: 0 });
+      }
+      if (args.includes("essay_writer")) {
+        return makeFakeChild({ code: 0 });
+      }
+      return makeFakeChild({ code: 1 });
+    };
+
+    // 1. Supported platform (darwin/arm64) with no private Python skips system Python and provisions private Python.
+    const home1 = path.join(dir, "home-supported");
+    const privPyHome1 = path.join(dir, "priv-py-1", "bin");
+    const privPy1 = path.join(privPyHome1, "python3");
+    await mkdir(home1, { mode: 0o700 });
+    await mkdir(privPyHome1, { recursive: true });
+    await writeFile(privPy1, "#!/bin/sh\n", { mode: 0o755 });
+    let provisioned1 = 0;
+    /** @type {string[]} */
+    const probed1 = [];
+    const code1 = await launcher.bootstrapAndLaunch({
+      argv: [],
+      pkgRoot,
+      homeDir: home1,
+      platform: "darwin",
+      arch: "arm64",
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+      provisionPythonImpl: async () => {
+        provisioned1 += 1;
+        return {
+          command: privPy1,
+          prefixArgs: [],
+          executable: privPy1,
+          version: [3, 12, 9],
+          source: "managed",
+        };
+      },
+      fetchImpl: /** @type {any} */ (async () =>
+        new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 })),
+      spawnImpl: /** @type {any} */ (makeInstallSpawn(privPy1, privPyHome1, (c) => probed1.push(c))),
+      stderrWrite: () => {},
+    });
+    assert.equal(code1, 0);
+    assert.equal(provisioned1, 1);
+    assert.deepEqual(probed1, [], "must not probe system Python when private provisioning is available");
+
+    // 2. Supported platform with existing private Python reuses it without calling provisionPythonImpl.
+    const home2 = path.join(dir, "home-existing-priv");
+    const managedDir2 = path.join(
+      home2,
+      ".essay-writer",
+      "dsh-runtime",
+      "python",
+      "cpython-3.12.9-macos-aarch64-none",
+    );
+    const managedBin2 = path.join(managedDir2, "bin");
+    const managedPy2 = path.join(managedBin2, "python3");
+    await mkdir(home2, { mode: 0o700 });
+    await mkdir(path.join(home2, ".essay-writer"), { mode: 0o700 });
+    await mkdir(path.join(home2, ".essay-writer", "dsh-runtime"), { mode: 0o700 });
+    await mkdir(path.join(home2, ".essay-writer", "dsh-runtime", "python"), { mode: 0o700 });
+    await mkdir(managedDir2, { mode: 0o700 });
+    await mkdir(managedBin2, { mode: 0o700 });
+    await writeFile(managedPy2, "#!/bin/sh\n", { mode: 0o755 });
+    let provisioned2 = 0;
+    const code2 = await launcher.bootstrapAndLaunch({
+      argv: [],
+      pkgRoot,
+      homeDir: home2,
+      platform: "darwin",
+      arch: "arm64",
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+      provisionPythonImpl: async () => {
+        provisioned2 += 1;
+        throw new Error("must not provision when managed private Python already exists");
+      },
+      fetchImpl: /** @type {any} */ (async () =>
+        new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 })),
+      spawnImpl: /** @type {any} */ (makeInstallSpawn(managedPy2, managedBin2)),
+      stderrWrite: () => {},
+    });
+    assert.equal(code2, 0);
+    assert.equal(provisioned2, 0);
+
+    // 3. Opt-out (ESSAY_WRITER_DSH_NO_UV_DOWNLOAD=1) and musl Linux fall back to system Python.
+    for (const fallbackCase of [
+      {
+        name: "opt-out",
+        platform: "darwin",
+        arch: "arm64",
+        env: { ESSAY_WRITER_DSH_NO_UV_DOWNLOAD: "1" },
+        detectMusl: undefined,
+      },
+      {
+        name: "musl-linux",
+        platform: "linux",
+        arch: "x64",
+        env: {},
+        detectMusl: () => true,
+      },
+    ]) {
+      const fbHome = path.join(dir, `home-${fallbackCase.name}`);
+      const sysPyHome = path.join(dir, `sys-py-${fallbackCase.name}`, "bin");
+      const sysPy = path.join(sysPyHome, "python3");
+      await mkdir(fbHome, { mode: 0o700 });
+      await mkdir(sysPyHome, { recursive: true });
+      await writeFile(sysPy, "#!/bin/sh\n", { mode: 0o755 });
+      let fbProvisioned = 0;
+      /** @type {string[]} */
+      const fbProbed = [];
+      const fbCode = await launcher.bootstrapAndLaunch({
+        argv: [],
+        pkgRoot,
+        homeDir: fbHome,
+        platform: fallbackCase.platform,
+        arch: fallbackCase.arch,
+        execPath: path.join(dir, "app", "Electron"),
+        env: fallbackCase.env,
+        detectMusl: fallbackCase.detectMusl,
+        provisionPythonImpl: async () => {
+          fbProvisioned += 1;
+          throw new Error(`must not provision for ${fallbackCase.name}`);
+        },
+        fetchImpl: /** @type {any} */ (async () =>
+          new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 })),
+        spawnImpl: /** @type {any} */ (makeInstallSpawn(sysPy, sysPyHome, (c) => fbProbed.push(c))),
+        stderrWrite: () => {},
+      });
+      assert.equal(fbCode, 0, `${fallbackCase.name} should succeed via system Python`);
+      assert.equal(fbProvisioned, 0, `${fallbackCase.name} must not call provisionPythonImpl`);
+      assert.ok(fbProbed.length >= 1, `${fallbackCase.name} must probe system Python`);
+    }
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
