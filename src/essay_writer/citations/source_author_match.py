@@ -104,7 +104,7 @@ def _person_in_gathered_text(given: list[str], surname: str, collapsed_text: str
 
 
 def multi_author_in_gathered_text(claimed: str, collapsed_text: str) -> bool:
-    people = parse_personal_authors(claimed)
+    people = _parse_personal_authors(claimed)
     if not people:
         return False
     return all(
@@ -151,7 +151,7 @@ def _split_dual_natural_person(family: str, given: str) -> list[tuple[list[str],
     return pair
 
 
-def parse_personal_authors(raw: str) -> list[tuple[list[str], str]] | None:
+def _parse_personal_authors(raw: str) -> list[tuple[list[str], str]] | None:
     text = raw.strip()
     if not text:
         return None
@@ -198,8 +198,8 @@ def reconcilable_personal_author(claimed: str, remembered: str) -> bool:
     """True when claimed and remembered name the same personal authors in order
     with exact (case-insensitive, accent-aware) surnames and compatible
     given-name/initial abbreviations or expansions."""
-    left = parse_personal_authors(claimed)
-    right = parse_personal_authors(remembered)
+    left = _parse_personal_authors(claimed)
+    right = _parse_personal_authors(remembered)
     if left is None or right is None or len(left) != len(right):
         return False
     for (left_given, left_surname), (right_given, right_surname) in zip(left, right, strict=True):

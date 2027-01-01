@@ -539,7 +539,6 @@ def test_gather_source_intake_and_origin_refusals(workspace):
     assert issues[0]["code"] == "not-in-sources"
     assert "locator must start with uploads/, Essay-writer/, or kb1/" in issues[0]["reason"]
 
-    # Integer year converts cleanly via _as_text while boolean is ignored as absent.
     kept_int, issues_int = gather_source(
         seq,
         {
@@ -568,8 +567,6 @@ def test_gather_source_id_conflicts_and_short_id_rules(workspace):
     loc_a = f"uploads/{ESSAY}/a.md"
     loc_b = f"uploads/{ESSAY}/b.md"
 
-    # Saved sources.json written without short_id on loc_b rejects supplied short_id,
-    # and saved id conflict on another locator is refused.
     (work_dir(seq) / "sources.json").write_text(
         json.dumps(
             {
@@ -603,7 +600,6 @@ def test_gather_source_id_conflicts_and_short_id_rules(workspace):
         }
     ]
 
-    # Without sources.json, an id already owned by another locator in gathered research state is refused.
     (work_dir(seq) / "sources.json").unlink()
     for depth in ("summary", "full"):
         state = load_state(seq)
@@ -625,7 +621,6 @@ def test_gather_source_id_conflicts_and_short_id_rules(workspace):
                 "reason": "sources[0] id 'src-gathered' belongs to another gathered source.",
             }
         ]
-        # Re-gathering the owner locator with its own id succeeds.
         kept_owner, owner_issues = gather_source(
             seq,
             {"id": "src-gathered", "origin": "upload", "locator": loc_a},
@@ -645,7 +640,6 @@ def test_gather_source_article_number_doi_author_and_bv_publisher(workspace):
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True, exist_ok=True)
 
-    # Opened PDF with article number: matching or omitted keeps it; invented article number refuses.
     pdf_art = folder / "article-num.pdf"
     pdf_art.write_bytes(
         _pdf(
@@ -689,7 +683,6 @@ def test_gather_source_article_number_doi_author_and_bv_publisher(workspace):
     assert bad_art_issues and bad_art_issues[0]["code"] == "not-in-sources"
     assert "article number '999999' is not in the gathered text." in bad_art_issues[0]["reason"]
 
-    # Lookup pages holding an article number promote to article_number when raw supplies matching pages.
     md_art = folder / "lookup-art.md"
     md_art.write_text("Smith, J. (2023) Maritime article.\n", encoding="utf-8")
     md_art_loc = f"uploads/{ESSAY}/lookup-art.md"
@@ -724,7 +717,6 @@ def test_gather_source_article_number_doi_author_and_bv_publisher(workspace):
     assert kept_lart["article_number"] == "e104567"
     assert kept_lart["field_sources"]["article_number"] == "lookup"
 
-    # Verified DOI lookup author reconciles matching personal author and refuses mismatch.
     doi_md = folder / "doi-author.md"
     doi_md.write_text(
         "Corridor resilience analysis.\nDOI: 10.1016/j.marpol.2023.105001\n",
@@ -794,7 +786,6 @@ def test_gather_sources_and_check_claims_edge_cases(workspace):
         [{"code": "not-in-sources", "reason": "sources must be a list"}],
     )
 
-    # Duplicate unsupplied-id sources deduplicate silently; duplicate supplied ids refuse.
     kept_dedup, dedup_issues = gather_sources(
         seq,
         [
@@ -815,7 +806,6 @@ def test_gather_sources_and_check_claims_edge_cases(workspace):
     assert len(kept_dup) == 1
     assert dup_issues == [{"code": "not-in-sources", "reason": "duplicate source id src-dup"}]
 
-    # check_claims input-shape and page/origin edge cases.
     src = {"id": "src-1", "origin": "upload", "locator": loc}
     assert check_claims([src], None, {loc: text}, seq) == []
     assert check_claims([src], "not-a-list", {loc: text}, seq) == [
@@ -857,7 +847,6 @@ def test_gather_sources_and_check_claims_edge_cases(workspace):
         }
     ]
 
-    # _ungathered_reason branches via check_claims: short locator, bad origin, brief/kb1 mismatch.
     ungathered_cases = [
         ({"id": "short", "origin": "upload", "locator": "uploads"}, "has no gathered locator."),
         (
