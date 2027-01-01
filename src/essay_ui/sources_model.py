@@ -2,303 +2,93 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final, Literal, Protocol
+from typing import Any
 
 from essay_ui._model_helpers import (
-    as_mapping as _as_mapping,
-)
-from essay_ui._model_helpers import (
-    as_seq as _as_seq,
-)
-from essay_ui._model_helpers import (
-    clean_archive_reason,
-    clean_int,
-    dataclass_to_dict,
+    as_mapping,
+    as_seq,
+    clean_opt_str,
+    clean_str,
+    clean_str_tuple,
+    has_float_value,
     normalize_ui_language,
-)
-from essay_ui._model_helpers import (
-    clean_opt_str as _opt_str,
-)
-from essay_ui._model_helpers import (
-    clean_str as _str,
-)
-from essay_ui._model_helpers import (
-    clean_str_tuple as _str_tuple,
-)
-from essay_ui._model_helpers import (
-    has_float_value as _has_any_float,
-)
-from essay_ui._model_helpers import short_hex_sha as _short_hex_sha
-from essay_ui._sources_card_codec import (
-    AUDIT_STAGE_ORDER as _AUDIT_STAGE_ORDER,
+    short_hex_sha,
 )
 from essay_ui._sources_card_codec import (
-    STYLE_LABELS as _STYLE_LABELS,
+    STYLE_LABELS,
+    SourceCitationDiagnostic,
+    SourceManualCitation,
+    citation_meta_for,
+    coerce_title_casing,
+    title_casing_advisories_for,
 )
-from essay_ui._sources_card_codec import (
-    SourceCitationDiagnostic as SourceCitationDiagnostic,
+from essay_ui._sources_codec import (
+    coerce_ai_use_declaration,
+    coerce_decision_ai_audit,
+    coerce_nonneg_int,
+    coerce_pdf_page_index_map,
+    coerce_pos_int,
+    coerce_project,
+    coerce_source_decision_verdicts,
+    parse_sources_view_fields,
+    validate_pdf_file_uri,
 )
-from essay_ui._sources_card_codec import (
-    SourceManualCitation as SourceManualCitation,
+from essay_ui._sources_types import (
+    SOURCES_VIEW_SCHEMA_VERSION,
+    DecisionAuditLane,
+    DecisionAuditSummary,
+    EssayProjectOption,
+    SourceCardView,
+    SourceDecisionVerdicts,
+    SourceDraftCitation,
+    SourceReviewNote,
+    SourcesCounts,
+    SourceStatus,
+    SourceUsageClaim,
+    SourceUsageSection,
+    SourceVerificationStatus,
+    SupportsToDict,
 )
-from essay_ui._sources_card_codec import (
-    citation_meta_for as _citation_meta_for,
-)
-from essay_ui._sources_card_codec import (
-    coerce_ai_use_declaration as _coerce_ai_use_declaration_impl,
-)
-from essay_ui._sources_card_codec import (
-    coerce_decision_verdict_counts as _coerce_decision_verdict_counts,
-)
-from essay_ui._sources_card_codec import (
-    coerce_title_casing as _coerce_title_casing,
-)
-from essay_ui._sources_card_codec import (
-    parse_source_card_fields as _parse_source_card_fields,
-)
-from essay_ui._sources_card_codec import (
-    title_casing_advisories_for as _title_casing_advisories_for,
+from essay_ui._sources_usage import (
+    MAX_DRAFT_CITATION_CHARS,
+    MAX_DRAFT_CITATIONS_PER_SOURCE,
+    attach_backing_quotes,
+    collect_draft_usage,
+    collect_planned_claims,
+    collect_review_notes,
+    compute_verification_status,
+    short_citation,
+    source_sort_key,
 )
 from essay_ui.activity_model import ActivityViewPayload
-from essay_ui.activity_text import (
-    has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
-)
-from essay_ui.activity_text import (
-    strip_control_and_bidi as _strip_control_and_bidi,
-)
-from essay_ui.activity_text import (
-    validate_local_file_uri,
-)
 
-SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
+_has_any_float = has_float_value
 
-SourceStatus = Literal["cited", "planned", "unused"]
-SourceVerificationStatus = Literal[
-    "reviewed_supported",
-    "review_no_flags",
-    "review_flagged",
-    "review_outdated",
-    "unreviewed",
+__all__ = [
+    "MAX_DRAFT_CITATIONS_PER_SOURCE",
+    "MAX_DRAFT_CITATION_CHARS",
+    "SOURCES_VIEW_SCHEMA_VERSION",
+    "DecisionAuditLane",
+    "DecisionAuditSummary",
+    "EssayProjectOption",
+    "SourceCardView",
+    "SourceCitationDiagnostic",
+    "SourceDecisionVerdicts",
+    "SourceDraftCitation",
+    "SourceManualCitation",
+    "SourceReviewNote",
+    "SourceStatus",
+    "SourceUsageClaim",
+    "SourceUsageSection",
+    "SourceVerificationStatus",
+    "SourcesCounts",
+    "SourcesViewPayload",
+    "SupportsToDict",
+    "build_sources_view",
 ]
-
-MAX_DRAFT_CITATIONS_PER_SOURCE: Final[int] = 12
-MAX_DRAFT_CITATION_CHARS: Final[int] = 400
-
-_SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d{0,9})\Z")
-_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
-_CORP_AUTHOR_WORD_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:organi[sz]ation|association|institute|institution|university|college|department|"
-    r"ministry|commission|committee|council|agency|authority|bureau|board|foundation|"
-    r"society|federation|cent(?:er|re)|hospital|bank|fund|group|office|services?|administration|"
-    r"parliament|government|congress|senate|court|academy|consortium|network|coalition|"
-    r"alliance|program(?:me)?|project|trust|union|corporation|corp\.?|inc\.?|ltd\.?|llc|plc|"
-    r"gmbh|press|panel|treasury|reserve|nations|statistics|audit|ombudsman|regulator|"
-    r"inspectorate|executive|assembly|secretariat|directorate|library|museum|observatory|"
-    r"laborator(?:y|ies)|clinic|school|faculty|nhs|who|oecd|unesco|unicef|imf|cdc|fda|"
-    r"epa|ipcc|nice|ons|defra|ofcom|ofsted|hmrc)\b",
-    re.IGNORECASE,
-)
-_KNOWN_ORGS: Final[frozenset[str]] = frozenset(
-    {
-        "amnesty international",
-        "chatham house",
-        "world bank",
-        "the world bank",
-        "world bank group",
-    }
-)
-_CORP_CONNECTOR_TOKENS: Final[frozenset[str]] = frozenset(
-    {"of", "for", "the", "and", "&", "on", "in", "at", "by", "to"}
-)
-_HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
-
-_MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
-_MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
-_MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
-_MAX_PDF_PAGE_LABEL_CHARS: Final[int] = 32
-
-
-class SupportsToDict(Protocol):
-    """Duck-typed protocol for IR models exposing ``to_dict()``."""
-
-    def to_dict(self) -> Mapping[str, Any]: ...
-
-
-@dataclass(frozen=True)
-class EssayProjectOption:
-    essay_id: str
-    module: str
-    title: str
-    phase: str
-    version_archived: bool
-    status_label: str
-    read_only: bool
-    version_archived_reason: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourceUsageClaim:
-    claim_id: str
-    section_id: str
-    section_heading: str
-    rhetorical_move: str
-    claim_text: str
-    page: str | None
-    quote_or_fact: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourceUsageSection:
-    section_id: str
-    heading: str
-    pages: tuple[str, ...]
-    citation_count: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourceDraftCitation:
-    section_id: str
-    section_heading: str
-    sentence_id: str | None
-    text: str
-    page: str | None
-    kind: Literal["sentence", "visual"] = "sentence"
-    backing_quote: str = ""
-    backing_page: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourceReviewNote:
-    section_id: str
-    sentence_id: str | None
-    severity: str
-    essay_claim: str
-    source_says: str
-    suggested_fix: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourceDecisionVerdicts:
-    supported: int = 0
-    overclaims: int = 0
-    contradicted: int = 0
-    not_addressed: int = 0
-    uncertain: int = 0
-
-    @property
-    def total(self) -> int:
-        return (
-            self.supported
-            + self.overclaims
-            + self.contradicted
-            + self.not_addressed
-            + self.uncertain
-        )
-
-    def to_dict(self) -> dict[str, int]:
-        return {
-            "supported": self.supported,
-            "overclaims": self.overclaims,
-            "contradicted": self.contradicted,
-            "not_addressed": self.not_addressed,
-            "uncertain": self.uncertain,
-            "total": self.total,
-        }
-
-
-@dataclass(frozen=True)
-class SourceCardView:
-    source_id: str
-    status: SourceStatus
-    retracted: bool
-    missing_pdf: bool
-    pdf_file_uri: str | None
-    title: str
-    authors: tuple[str, ...]
-    year: str
-    short_citation: str
-    doi: str | None
-    journal: str | None
-    locator: str
-    formatted_reference: str
-    key_findings: tuple[str, ...]
-    planned_claims: tuple[SourceUsageClaim, ...]
-    draft_sections: tuple[SourceUsageSection, ...]
-    review_notes: tuple[SourceReviewNote, ...]
-    quotes: tuple[str, ...]
-    printed_pages: tuple[str, ...]
-    draft_citations: tuple[SourceDraftCitation, ...] = ()
-    verification_status: SourceVerificationStatus | None = None
-    decision_verdicts: SourceDecisionVerdicts | None = None
-    translated_title: str = ""
-    summary_localized: str = ""
-    pdf_page_index_map: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
-    pdf_total_pages: int | None = None
-    title_casing: str = "raw"
-    title_casing_advisories: tuple[str, ...] = ()
-    citation_style_id: str = ""
-    citation_section_rule_id: str = ""
-    citation_verdict: str = ""
-    source_origin: str = ""
-    missing_fields: tuple[str, ...] = ()
-    citation_diagnostics: tuple[SourceCitationDiagnostic, ...] = ()
-    manual_citation: SourceManualCitation | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class SourcesCounts:
-    total: int
-    cited: int
-    planned: int
-    unused: int
-    retracted: int
-    missing_pdf: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class DecisionAuditLane:
-    stage: str
-    provider: str
-    model: str
-    prompt_version: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
-
-
-@dataclass(frozen=True)
-class DecisionAuditSummary:
-    lanes: tuple[DecisionAuditLane, ...] = ()
-    fallback_hop_count: int = 0
-    fallback_to_local_count: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return dataclass_to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -368,589 +158,176 @@ class SourcesViewPayload:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> SourcesViewPayload:
         """Parse a serialized ``SourcesViewPayload`` mapping, defaulting optional fields."""
-        raw_projects = _as_seq(raw.get("projects"))
-        projects = tuple(opt for item in raw_projects if (opt := _coerce_project(item)) is not None)
-        raw_counts = _as_mapping(raw.get("counts")) or {}
-        counts = SourcesCounts(
-            total=_coerce_nonneg_int(raw_counts.get("total")) or 0,
-            cited=_coerce_nonneg_int(raw_counts.get("cited")) or 0,
-            planned=_coerce_nonneg_int(raw_counts.get("planned")) or 0,
-            unused=_coerce_nonneg_int(raw_counts.get("unused")) or 0,
-            retracted=_coerce_nonneg_int(raw_counts.get("retracted")) or 0,
-            missing_pdf=_coerce_nonneg_int(raw_counts.get("missing_pdf")) or 0,
-        )
-        raw_passed = raw.get("review_passed")
-        review_passed = raw_passed if isinstance(raw_passed, bool) else None
-        raw_scope = _str(raw.get("trash_scope")).strip()
-        trash_scope = raw_scope if raw_scope in {"module", "version"} else ""
-        raw_trash_sha = _str(raw.get("trash_state_sha256")).strip().lower()
-        trash_sha = (
-            raw_trash_sha
-            if len(raw_trash_sha) == 64 and all(ch in _HEX_DIGITS for ch in raw_trash_sha)
-            else ""
-        )
-        can_trash = bool(raw.get("can_trash_archived", False)) and bool(trash_scope and trash_sha)
-        raw_sources = _as_seq(raw.get("sources"))
-        empty_page_map: Mapping[str, int] = MappingProxyType({})
-        sources_out = tuple(
-            SourceCardView(**parsed)
-            for item in raw_sources
-            if (
-                parsed := _parse_source_card_fields(
-                    item,
-                    coerce_pos_int=_coerce_pos_int,
-                    coerce_page_map=_coerce_pdf_page_index_map,
-                    validate_pdf_uri=_validate_pdf_file_uri,
-                    empty_page_map=empty_page_map,
-                )
-            )
-            is not None
-        )
-        return cls(
-            schema_version=_coerce_nonneg_int(raw.get("schema_version"))
-            or SOURCES_VIEW_SCHEMA_VERSION,
-            active_essay_id=_opt_str(raw.get("active_essay_id")),
-            essay_title=_str(raw.get("essay_title")).strip(),
-            essay_question=_str(raw.get("essay_question")).strip(),
-            phase=_str(raw.get("phase")).strip(),
-            referencing_style=_str(raw.get("referencing_style"), "harvard_ctr").strip()
-            or "harvard_ctr",
-            referencing_style_label=_str(raw.get("referencing_style_label")).strip(),
-            read_only=bool(raw.get("read_only", False)),
-            review_passed=review_passed,
-            review_is_current=bool(raw.get("review_is_current", False)),
-            projects=projects,
-            counts=counts,
-            sources=sources_out,
-            empty_reason=_opt_str(raw.get("empty_reason")),
-            manuscript_revision=_coerce_nonneg_int(raw.get("manuscript_revision")),
-            manuscript_sha_short=_short_hex_sha(raw.get("manuscript_sha_short")),
-            review_sha_short=_short_hex_sha(raw.get("review_sha_short")),
-            ui_language=normalize_ui_language(raw.get("ui_language", "en")),
-            can_trash_archived=can_trash,
-            trash_scope=trash_scope if can_trash else "",
-            trash_state_sha256=trash_sha if can_trash else "",
-            ai_use_declaration=_coerce_ai_use_declaration(raw.get("ai_use_declaration")),
-        )
+        return cls(**parse_sources_view_fields(raw))
 
 
-def _validate_pdf_file_uri(raw: object) -> str | None:
-    return validate_local_file_uri(raw, suffix=".pdf")
+@dataclass(frozen=True)
+class _CardBuildContext:
+    draft_by_id: Mapping[str, tuple[SourceUsageSection, ...]]
+    planned_by_id: Mapping[str, tuple[SourceUsageClaim, ...]]
+    review_by_id: Mapping[str, tuple[SourceReviewNote, ...]]
+    draft_citations_by_id: Mapping[str, tuple[SourceDraftCitation, ...]]
+    refs_map: Mapping[str, str]
+    short_map: Mapping[str, str]
+    uris_map: Mapping[str, str | None]
+    page_maps: Mapping[str, Mapping[str, int]]
+    total_pages_map: Mapping[str, int | None]
+    verdicts_map: Mapping[str, SourceDecisionVerdicts | Mapping[str, Any]]
+    missing_set: frozenset[str]
+    title_casing_advisories_by_id: Mapping[str, Sequence[str]] | None
+    citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None
+    review_passed: bool | None
+    review_is_current: bool
+    use_localized: bool
 
 
-def _is_obvious_corporate_author(cleaned: str) -> bool:
-    tokens = cleaned.split()
-    if not tokens:
-        return False
-    if cleaned.casefold() in _KNOWN_ORGS:
-        return True
-    letters = [ch for ch in cleaned if ch.isalpha()]
-    if len(letters) >= 2 and all(ch.isupper() for ch in letters):
-        return True
-    if _CORP_AUTHOR_WORD_RE.search(cleaned) is not None:
-        return True
-    if len(tokens) >= 3 and any(tok.casefold() in _CORP_CONNECTOR_TOKENS for tok in tokens[1:-1]):
-        return True
-    return False
-
-
-def _author_surname(author: str) -> str:
-    cleaned = " ".join(author.split()).strip().rstrip(",").strip()
-    if not cleaned:
-        return ""
-    if _is_obvious_corporate_author(cleaned):
-        return cleaned
-    if "," in cleaned:
-        return cleaned.split(",", 1)[0].strip()
-    parts = cleaned.split()
-    return parts[-1] if parts else cleaned
-
-
-def _short_citation(source_id: str, authors: tuple[str, ...], year: str) -> str:
-    surnames = [s for s in (_author_surname(a) for a in authors) if s]
-    year_text = year.strip() or "n.d."
-    if not surnames:
-        return f"{source_id} ({year_text})"
-    if len(surnames) == 1:
-        lead = surnames[0]
-    elif len(surnames) == 2:
-        lead = f"{surnames[0]} & {surnames[1]}"
-    else:
-        lead = f"{surnames[0]} et al."
-    return f"{lead} ({year_text})"
-
-
-def _source_sort_key(source_id: str) -> tuple[int, int, str]:
-    match = _SOURCE_ID_NUM_RE.match(source_id)
-    if match:
-        return (0, int(match.group(1)), source_id)
-    return (1, 0, source_id)
-
-
-def _coerce_project(
-    item: EssayProjectOption | SupportsToDict | Mapping[str, Any],
-) -> EssayProjectOption | None:
-    m = _as_mapping(item)
-    if m is None:
-        return None
-    essay_id = _str(m.get("essay_id")).strip()
-    if not essay_id:
-        return None
-    return EssayProjectOption(
-        essay_id=essay_id,
-        module=_str(m.get("module")).strip(),
-        title=_str(m.get("title")).strip(),
-        phase=_str(m.get("phase")).strip(),
-        version_archived=bool(m.get("version_archived", False)),
-        status_label=_str(m.get("status_label")).strip(),
-        read_only=bool(m.get("read_only", False)),
-        version_archived_reason=clean_archive_reason(m.get("version_archived_reason")),
-    )
-
-
-def _bound_citation_text(raw: str) -> str:
-    collapsed = " ".join(raw.split())
-    if len(collapsed) > MAX_DRAFT_CITATION_CHARS:
-        return f"{collapsed[: MAX_DRAFT_CITATION_CHARS - 1]}…"
-    return collapsed
-
-
-def _collect_draft_usage(
+def _resolve_essay_header(
+    *,
+    contract_map: Mapping[str, Any] | None,
     manuscript_map: Mapping[str, Any] | None,
-) -> tuple[
-    dict[str, tuple[SourceUsageSection, ...]],
-    dict[str, str],
-    dict[str, tuple[SourceDraftCitation, ...]],
-]:
-    if manuscript_map is None:
-        return {}, {}, {}
-
-    section_headings: dict[str, str] = {}
-    # source_id -> section_id -> (heading, pages_list, pages_seen, counter)
-    per_source: dict[str, dict[str, tuple[str, list[str], set[str], list[int]]]] = {}
-    citations_by_source: dict[str, list[SourceDraftCitation]] = {}
-
-    def _record(source_id: str, sec_id: str, heading: str, page: str | None) -> None:
-        sec_map = per_source.setdefault(source_id, {})
-        entry = sec_map.get(sec_id)
-        if entry is None:
-            pages: list[str] = []
-            seen: set[str] = set()
-            counter = [0]
-            entry = (heading, pages, seen, counter)
-            sec_map[sec_id] = entry
-        _, pages, seen, counter = entry
-        counter[0] += 1
-        if page is not None and page not in seen:
-            seen.add(page)
-            pages.append(page)
-
-    def _append_citation(
-        source_id: str,
-        sec_id: str,
-        heading: str,
-        sentence_id: str | None,
-        text: str,
-        pages: list[str],
-        kind: Literal["sentence", "visual"],
-    ) -> None:
-        if not text:
-            return
-        bucket = citations_by_source.setdefault(source_id, [])
-        if len(bucket) >= MAX_DRAFT_CITATIONS_PER_SOURCE:
-            return
-        joined_pages = ", ".join(pages) if pages else None
-        bucket.append(
-            SourceDraftCitation(
-                section_id=sec_id,
-                section_heading=heading,
-                sentence_id=sentence_id,
-                text=text,
-                page=joined_pages,
-                kind=kind,
-            )
-        )
-
-    def _record_page_order(pages_by_sid: dict[str, list[str]], sid: str, page: str | None) -> None:
-        sid_pages = pages_by_sid.setdefault(sid, [])
-        if page is not None and page not in sid_pages:
-            sid_pages.append(page)
-
-    for raw_sec in _as_seq(manuscript_map.get("sections")):
-        sec = _as_mapping(raw_sec)
-        if sec is None:
-            continue
-        sec_id = _str(sec.get("section_id")).strip()
-        heading = _str(sec.get("heading")).strip()
-        if sec_id:
-            section_headings[sec_id] = heading
-
-        for raw_para in _as_seq(sec.get("paragraphs")):
-            for raw_unit in _as_seq(raw_para):
-                unit = _as_mapping(raw_unit)
-                if unit is None:
-                    continue
-                locked_ids: set[str] = set()
-                unit_pages_by_sid: dict[str, list[str]] = {}
-                for raw_anchor in _as_seq(unit.get("locked_citations")):
-                    anchor = _as_mapping(raw_anchor)
-                    if anchor is None:
-                        continue
-                    sid = _str(anchor.get("source_id")).strip()
-                    if sid:
-                        page = _opt_str(anchor.get("page"))
-                        locked_ids.add(sid)
-                        _record(sid, sec_id, heading, page)
-                        _record_page_order(unit_pages_by_sid, sid, page)
-                text = _str(unit.get("text"))
-                for match in _MARKER_RE.finditer(text):
-                    sid = match.group(1)
-                    if sid not in locked_ids:
-                        _record(sid, sec_id, heading, None)
-                        _record_page_order(unit_pages_by_sid, sid, None)
-                cleaned_text = _bound_citation_text(text)
-                if cleaned_text:
-                    unit_id = _opt_str(unit.get("sentence_id"))
-                    for sid, sid_pages in unit_pages_by_sid.items():
-                        _append_citation(
-                            sid, sec_id, heading, unit_id, cleaned_text, sid_pages, "sentence"
-                        )
-
-        for raw_visual in _as_seq(sec.get("visuals")):
-            visual = _as_mapping(raw_visual)
-            if visual is None:
-                continue
-            label_ids: set[str] = set()
-            visual_pages_by_sid: dict[str, list[str]] = {}
-            for raw_anchor in _as_seq(visual.get("label_citations")):
-                anchor = _as_mapping(raw_anchor)
-                if anchor is None:
-                    continue
-                sid = _str(anchor.get("source_id")).strip()
-                if sid:
-                    page = _opt_str(anchor.get("page"))
-                    label_ids.add(sid)
-                    _record(sid, sec_id, heading, page)
-                    _record_page_order(visual_pages_by_sid, sid, page)
-            caption = _str(visual.get("caption"))
-            label = _str(visual.get("label"))
-            source_note = _str(visual.get("source_note"))
-            visual_text = " ".join((label, caption, source_note))
-            for match in _MARKER_RE.finditer(visual_text):
-                sid = match.group(1)
-                if sid not in label_ids:
-                    _record(sid, sec_id, heading, None)
-                    _record_page_order(visual_pages_by_sid, sid, None)
-            chosen_raw = next(
-                (part for part in (caption, label, source_note) if part.strip()),
-                "",
-            )
-            cleaned_visual = _bound_citation_text(chosen_raw)
-            if cleaned_visual:
-                visual_id = _opt_str(visual.get("visual_id"))
-                for sid, sid_pages in visual_pages_by_sid.items():
-                    _append_citation(
-                        sid, sec_id, heading, visual_id, cleaned_visual, sid_pages, "visual"
-                    )
-
-    result: dict[str, tuple[SourceUsageSection, ...]] = {}
-    for sid, sec_map in per_source.items():
-        result[sid] = tuple(
-            SourceUsageSection(
-                section_id=sec_id,
-                heading=heading,
-                pages=tuple(pages),
-                citation_count=counter[0],
-            )
-            for sec_id, (heading, pages, _seen, counter) in sec_map.items()
-        )
-    citations_tuple_map = {sid: tuple(items) for sid, items in citations_by_source.items()}
-    return result, section_headings, citations_tuple_map
+    project_options: tuple[EssayProjectOption, ...],
+    active_id: str | None,
+    referencing_style: str | None,
+    referencing_style_label: str | None,
+    use_localized: bool,
+) -> tuple[str, str, str, str]:
+    active_project = next((p for p in project_options if p.essay_id == active_id), None)
+    loc_title = ""
+    loc_question = ""
+    if use_localized and contract_map is not None:
+        loc_title = clean_str(contract_map.get("title_localized")).strip()
+        loc_question = clean_str(contract_map.get("question_localized")).strip()
+    ms_title = clean_str(manuscript_map.get("title")).strip() if manuscript_map is not None else ""
+    project_title = active_project.title if active_project is not None else ""
+    essay_title = loc_title or ms_title or project_title
+    contract_question = (
+        clean_str(contract_map.get("question")).strip() if contract_map is not None else ""
+    )
+    essay_question = loc_question or contract_question
+    contract_style = (
+        clean_str(contract_map.get("referencing_style")).strip() if contract_map is not None else ""
+    )
+    resolved_style = clean_str(referencing_style).strip() or contract_style or "harvard_ctr"
+    resolved_style_label = clean_str(referencing_style_label).strip() or STYLE_LABELS.get(
+        resolved_style, resolved_style
+    )
+    return essay_title, essay_question, resolved_style, resolved_style_label
 
 
-def _compute_verification_status(
-    *,
-    status: SourceStatus,
-    review_notes: tuple[SourceReviewNote, ...],
-    review_passed: bool | None,
-    review_is_current: bool,
-) -> SourceVerificationStatus | None:
-    if review_notes:
-        return "review_flagged"
-    if status != "cited":
-        return None
-    if review_passed is None:
-        return "unreviewed"
-    if not review_is_current:
-        return "review_outdated"
-    if review_passed:
-        return "reviewed_supported"
-    return "review_no_flags"
-
-
-def _collect_planned_claims(
-    claim_graph_map: Mapping[str, Any] | None,
-    section_headings: Mapping[str, str],
-    *,
-    use_localized: bool = False,
-) -> dict[str, tuple[SourceUsageClaim, ...]]:
-    if claim_graph_map is None:
-        return {}
-
-    per_source: dict[str, list[SourceUsageClaim]] = {}
-    for raw_node in _as_seq(claim_graph_map.get("nodes")):
-        node = _as_mapping(raw_node)
-        if node is None:
-            continue
-        claim_id = _str(node.get("claim_id")).strip()
-        sec_id = _str(node.get("section_id")).strip()
-        loc_heading = _str(node.get("heading_localized")).strip() if use_localized else ""
-        heading = loc_heading or section_headings.get(sec_id, "")
-        move = _str(node.get("rhetorical_move")).strip()
-        loc_claim = _str(node.get("claim_text_localized")).strip() if use_localized else ""
-        claim_text = loc_claim or _str(node.get("claim_text")).strip()
-        for raw_ref in _as_seq(node.get("evidence_refs")):
-            ref = _as_mapping(raw_ref)
-            if ref is None:
-                continue
-            sid = _str(ref.get("source_id")).strip()
-            if not sid:
-                continue
-            per_source.setdefault(sid, []).append(
-                SourceUsageClaim(
-                    claim_id=claim_id,
-                    section_id=sec_id,
-                    section_heading=heading,
-                    rhetorical_move=move,
-                    claim_text=claim_text,
-                    page=_opt_str(ref.get("page")),
-                    quote_or_fact=_str(ref.get("quote_or_fact")).strip(),
-                )
-            )
-    return {sid: tuple(items) for sid, items in per_source.items()}
-
-
-def _collect_review_notes(
+def _resolve_review_freshness(
     verdict_map: Mapping[str, Any] | None,
-) -> dict[str, tuple[SourceReviewNote, ...]]:
-    if verdict_map is None:
-        return {}
-
-    per_source: dict[str, list[SourceReviewNote]] = {}
-    for raw_note in _as_seq(verdict_map.get("claim_support_notes")):
-        note = _as_mapping(raw_note)
-        if note is None or _str(note.get("severity")).strip() == "supported":
-            continue
-        sid = _str(note.get("source_id")).strip()
-        if not sid:
-            continue
-        per_source.setdefault(sid, []).append(
-            SourceReviewNote(
-                section_id=_str(note.get("section_id")).strip(),
-                sentence_id=_opt_str(note.get("sentence_id")),
-                severity=_str(note.get("severity"), "advisory").strip() or "advisory",
-                essay_claim=_str(note.get("essay_claim")).strip(),
-                source_says=_str(note.get("source_says")).strip(),
-                suggested_fix=_str(note.get("suggested_fix")).strip(),
-            )
-        )
-    return {sid: tuple(items) for sid, items in per_source.items()}
+    manuscript_map: Mapping[str, Any] | None,
+) -> tuple[bool | None, bool, str, str]:
+    verdict_passed_raw = verdict_map.get("passed") if verdict_map is not None else None
+    review_passed = verdict_passed_raw if isinstance(verdict_passed_raw, bool) else None
+    raw_vsha = verdict_map.get("ir_sha256") if verdict_map is not None else None
+    raw_msha = manuscript_map.get("ir_sha256") if manuscript_map is not None else None
+    verdict_sha = raw_vsha.strip() if isinstance(raw_vsha, str) else ""
+    manuscript_sha = raw_msha.strip() if isinstance(raw_msha, str) else ""
+    review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
+    return review_passed, review_is_current, verdict_sha, manuscript_sha
 
 
-def _split_pages(raw: str | None) -> tuple[str, ...]:
-    if not raw:
-        return ()
-    return tuple(token for part in raw.split(",") if (token := part.strip()))
-
-
-def _match_planned_claim_backing(
-    cit: SourceDraftCitation,
+def _source_status(
+    draft_sections: tuple[SourceUsageSection, ...],
     planned_claims: tuple[SourceUsageClaim, ...],
-) -> tuple[str, str | None]:
-    with_backing = [c for c in planned_claims if c.quote_or_fact.strip()]
-    if not with_backing:
-        return "", None
-    in_section = [c for c in with_backing if cit.section_id and c.section_id == cit.section_id]
-    cit_pages = _split_pages(cit.page)
-    if cit_pages:
-        cit_page_set = set(cit_pages)
-        for claim in in_section:
-            if cit_page_set.intersection(_split_pages(claim.page)):
-                return claim.quote_or_fact.strip(), claim.page
-        if len(in_section) == 1 and not _split_pages(in_section[0].page):
-            return in_section[0].quote_or_fact.strip(), in_section[0].page
-        if not in_section:
-            by_page = [
-                claim
-                for claim in with_backing
-                if cit_page_set.intersection(_split_pages(claim.page))
-            ]
-            if len(by_page) == 1:
-                return by_page[0].quote_or_fact.strip(), by_page[0].page
-        return "", None
-    if len(in_section) == 1:
-        return in_section[0].quote_or_fact.strip(), in_section[0].page
-    return "", None
+) -> SourceStatus:
+    if draft_sections:
+        return "cited"
+    if planned_claims:
+        return "planned"
+    return "unused"
 
 
-def _clean_audit_token(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    if _has_forbidden_control_or_bidi(raw):
-        return ""
-    cleaned = raw.strip()
-    if len(cleaned) > _MAX_AUDIT_TOKEN_CHARS:
-        return cleaned[:_MAX_AUDIT_TOKEN_CHARS]
-    return cleaned
-
-
-_AUDIT_STAGE_RANK: Final[dict[str, int]] = {
-    stage: idx for idx, stage in enumerate(_AUDIT_STAGE_ORDER)
-}
-
-
-def _normalize_audit_lane(
-    stage: object,
-    provider: object,
-    model: object,
-    prompt_version: object = "",
-) -> DecisionAuditLane | None:
-    if not isinstance(stage, str) or stage not in _AUDIT_STAGE_RANK:
+def _build_source_card(raw_rec: object, ctx: _CardBuildContext) -> SourceCardView | None:
+    rec = as_mapping(raw_rec)
+    if rec is None:
         return None
-    clean_provider = _clean_audit_token(provider)
-    clean_model = _clean_audit_token(model)
-    if not clean_provider or not clean_model:
+    sid = clean_str(rec.get("source_id")).strip()
+    if not sid:
         return None
-    clean_prompt = _clean_audit_token(prompt_version)
-    return DecisionAuditLane(
-        stage=stage,
-        provider=clean_provider,
-        model=clean_model,
-        prompt_version=clean_prompt,
+    authors = clean_str_tuple(rec.get("authors"))
+    year = clean_str(rec.get("year")).strip()
+    draft_sections = ctx.draft_by_id.get(sid, ())
+    planned_claims = ctx.planned_by_id.get(sid, ())
+    review_notes = ctx.review_by_id.get(sid, ())
+    draft_citations = attach_backing_quotes(ctx.draft_citations_by_id.get(sid, ()), planned_claims)
+    status = _source_status(draft_sections, planned_claims)
+    is_retracted = bool(rec.get("retracted", False))
+    is_missing = sid in ctx.missing_set
+    suppress_pages = is_missing or is_retracted
+    pdf_total_pages = None if suppress_pages else coerce_pos_int(ctx.total_pages_map.get(sid))
+    pdf_page_index_map: Mapping[str, int] = (
+        MappingProxyType({})
+        if suppress_pages
+        else coerce_pdf_page_index_map(ctx.page_maps.get(sid), total_pages=pdf_total_pages)
+    )
+    return SourceCardView(
+        source_id=sid,
+        status=status,
+        retracted=is_retracted,
+        missing_pdf=is_missing,
+        pdf_file_uri=None if is_missing else validate_pdf_file_uri(ctx.uris_map.get(sid)),
+        title=clean_str(rec.get("title")).strip(),
+        authors=authors,
+        year=year,
+        short_citation=clean_str(ctx.short_map.get(sid)).strip()
+        or short_citation(sid, authors, year),
+        doi=clean_opt_str(rec.get("doi")),
+        journal=clean_opt_str(rec.get("journal")),
+        locator=clean_str(rec.get("locator")).strip(),
+        formatted_reference=clean_str(ctx.refs_map.get(sid)).strip(),
+        key_findings=clean_str_tuple(rec.get("key_findings")),
+        planned_claims=planned_claims,
+        draft_sections=draft_sections,
+        review_notes=review_notes,
+        quotes=clean_str_tuple(rec.get("quotes")),
+        printed_pages=clean_str_tuple(rec.get("printed_pages")),
+        draft_citations=draft_citations,
+        verification_status=compute_verification_status(
+            status=status,
+            review_notes=review_notes,
+            review_passed=ctx.review_passed,
+            review_is_current=ctx.review_is_current,
+        ),
+        decision_verdicts=coerce_source_decision_verdicts(ctx.verdicts_map.get(sid)),
+        translated_title=clean_str(rec.get("translated_title")).strip()
+        if ctx.use_localized
+        else "",
+        summary_localized=clean_str(rec.get("summary_localized")).strip()
+        if ctx.use_localized
+        else "",
+        pdf_page_index_map=pdf_page_index_map,
+        pdf_total_pages=pdf_total_pages,
+        title_casing=coerce_title_casing(rec.get("title_casing")),
+        title_casing_advisories=title_casing_advisories_for(ctx.title_casing_advisories_by_id, sid),
+        **citation_meta_for(ctx.citation_meta_by_id, sid, fallback_origin=rec.get("source_origin")),
     )
 
 
-def _finalize_audit_summary(
-    raw_lanes: list[DecisionAuditLane],
-    hop_count: int,
-    local_count: int,
-) -> DecisionAuditSummary | None:
-    deduped: list[DecisionAuditLane] = []
-    seen: set[tuple[str, str, str, str]] = set()
-    for lane in raw_lanes:
-        key = (lane.stage, lane.provider, lane.model, lane.prompt_version)
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(lane)
-    deduped.sort(key=lambda lane: _AUDIT_STAGE_RANK[lane.stage])
-    safe_hop = max(0, hop_count)
-    safe_local = min(max(0, local_count), safe_hop)
-    if not deduped and safe_hop == 0:
-        return None
-    return DecisionAuditSummary(
-        lanes=tuple(deduped),
-        fallback_hop_count=safe_hop,
-        fallback_to_local_count=safe_local,
+def _summarize_counts(sources: tuple[SourceCardView, ...]) -> SourcesCounts:
+    return SourcesCounts(
+        total=len(sources),
+        cited=sum(1 for c in sources if c.status == "cited"),
+        planned=sum(1 for c in sources if c.status == "planned"),
+        unused=sum(1 for c in sources if c.status == "unused"),
+        retracted=sum(1 for c in sources if c.retracted),
+        missing_pdf=sum(1 for c in sources if c.missing_pdf),
     )
 
 
-def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
-    if raw is None or _has_any_float(raw):
+def _resolve_empty_reason(
+    sources: tuple[SourceCardView, ...],
+    active_id: str | None,
+    project_options: tuple[EssayProjectOption, ...],
+) -> str | None:
+    if sources:
         return None
-    if isinstance(raw, DecisionAuditSummary):
-        lanes_from_obj: list[DecisionAuditLane] = []
-        for entry in _as_seq(raw.lanes):
-            if not isinstance(entry, DecisionAuditLane):
-                continue
-            normalized = _normalize_audit_lane(
-                entry.stage,
-                entry.provider,
-                entry.model,
-                entry.prompt_version,
-            )
-            if normalized is not None:
-                lanes_from_obj.append(normalized)
-        hop_int = _coerce_nonneg_int(raw.fallback_hop_count)
-        local_int = _coerce_nonneg_int(raw.fallback_to_local_count)
-        return _finalize_audit_summary(
-            lanes_from_obj,
-            hop_int if hop_int is not None else 0,
-            local_int if local_int is not None else 0,
-        )
-    if not isinstance(raw, Mapping):
-        return None
-
-    lanes_out: list[DecisionAuditLane] = []
-    raw_lanes = raw.get("lanes")
-    if isinstance(raw_lanes, Mapping):
-        for stage in _AUDIT_STAGE_ORDER:
-            for item in _as_seq(raw_lanes.get(stage)):
-                if not isinstance(item, Mapping):
-                    continue
-                normalized = _normalize_audit_lane(
-                    stage,
-                    item.get("provider"),
-                    item.get("model"),
-                    item.get("prompt_version"),
-                )
-                if normalized is not None:
-                    lanes_out.append(normalized)
-
-    hop_count = 0
-    local_count = 0
-    for hop in _as_seq(raw.get("fallback_hops")):
-        if not isinstance(hop, Mapping):
-            continue
-        hop_count += 1
-        if hop.get("fallback_to_local") is True:
-            local_count += 1
-
-    return _finalize_audit_summary(lanes_out, hop_count, local_count)
-
-
-def _coerce_nonneg_int(raw: object) -> int | None:
-    return clean_int(raw)
-
-
-def _coerce_pos_int(raw: object, *, max_value: int = _MAX_PDF_PAGE_NUMBER) -> int | None:
-    return clean_int(raw, min_value=1, max_value=max_value)
-
-
-def _coerce_pdf_page_index_map(
-    raw: object,
-    *,
-    total_pages: int | None = None,
-) -> Mapping[str, int]:
-    if not isinstance(raw, Mapping) or _has_any_float(raw):
-        return MappingProxyType({})
-    out: dict[str, int] = {}
-    for raw_key, raw_val in raw.items():
-        if not isinstance(raw_key, str):
-            continue
-        label = _strip_control_and_bidi(raw_key).strip()
-        if not label or len(label) > _MAX_PDF_PAGE_LABEL_CHARS:
-            continue
-        page_num = _coerce_pos_int(raw_val)
-        if page_num is None:
-            continue
-        if total_pages is not None and page_num > total_pages:
-            continue
-        out[label] = page_num
-        if len(out) >= _MAX_PDF_PAGE_INDEX_ENTRIES:
-            break
-    return MappingProxyType(out)
-
-
-def _coerce_ai_use_declaration(raw: object) -> dict[str, Any] | None:
-    return _coerce_ai_use_declaration_impl(raw, coerce_nonneg_int=_coerce_nonneg_int)
-
-
-def _coerce_source_decision_verdicts(raw: object) -> SourceDecisionVerdicts | None:
-    if raw is None or _has_any_float(raw) or not isinstance(raw, (SourceDecisionVerdicts, Mapping)):
-        return None
-    counts = _coerce_decision_verdict_counts(raw, coerce_nonneg_int=_coerce_nonneg_int)
-    return SourceDecisionVerdicts(*counts) if counts is not None else None
+    if active_id is None and not project_options:
+        return "No essay projects found yet."
+    if active_id is None:
+        return "Select an essay project to view its sources."
+    return "No verified sources have been saved for this essay yet."
 
 
 def build_sources_view(
@@ -984,222 +361,90 @@ def build_sources_view(
     citation_meta_by_id: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
-    contract_map = _as_mapping(contract)
-    evidence_map = _as_mapping(evidence)
-    claim_graph_map = _as_mapping(claim_graph)
-    manuscript_map = _as_mapping(manuscript)
-    verdict_map = _as_mapping(review_verdict)
+    if isinstance(missing_pdf_ids, (str, bytes)):
+        raise TypeError("missing_pdf_ids must be a collection of source ID strings, not str/bytes")
 
-    project_options = tuple(opt for item in projects if (opt := _coerce_project(item)) is not None)
+    contract_map = as_mapping(contract)
+    evidence_map = as_mapping(evidence)
+    manuscript_map = as_mapping(manuscript)
+    verdict_map = as_mapping(review_verdict)
+    project_options = tuple(opt for item in projects if (opt := coerce_project(item)) is not None)
     active_id = (
         active_essay_id.strip()
         if isinstance(active_essay_id, str) and active_essay_id.strip()
         else None
     )
-
     norm_lang = normalize_ui_language(ui_language)
     use_localized = norm_lang != "en"
-    active_project = next((p for p in project_options if p.essay_id == active_id), None)
-    loc_title = (
-        _str(contract_map.get("title_localized")).strip()
-        if use_localized and contract_map is not None
-        else ""
-    )
-    loc_question = (
-        _str(contract_map.get("question_localized")).strip()
-        if use_localized and contract_map is not None
-        else ""
-    )
-    essay_title = (
-        loc_title
-        or (_str(manuscript_map.get("title")).strip() if manuscript_map is not None else "")
-        or (active_project.title if active_project is not None else "")
-    )
-    essay_question = loc_question or (
-        _str(contract_map.get("question")).strip() if contract_map is not None else ""
-    )
-    resolved_style = (
-        _str(referencing_style).strip()
-        or (_str(contract_map.get("referencing_style")).strip() if contract_map is not None else "")
-        or "harvard_ctr"
-    )
-    resolved_style_label = _str(referencing_style_label).strip() or _STYLE_LABELS.get(
-        resolved_style, resolved_style
-    )
-    verdict_passed_raw = verdict_map.get("passed") if verdict_map is not None else None
-    review_passed: bool | None = (
-        verdict_passed_raw if isinstance(verdict_passed_raw, bool) else None
-    )
-    raw_vsha = verdict_map.get("ir_sha256") if verdict_map is not None else None
-    raw_msha = manuscript_map.get("ir_sha256") if manuscript_map is not None else None
-    verdict_sha = raw_vsha.strip() if isinstance(raw_vsha, str) else ""
-    manuscript_sha = raw_msha.strip() if isinstance(raw_msha, str) else ""
-    review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
 
-    draft_by_id, section_headings, draft_citations_by_id = _collect_draft_usage(manuscript_map)
-    planned_by_id = _collect_planned_claims(
-        claim_graph_map, section_headings, use_localized=use_localized
+    essay_title, essay_question, resolved_style, resolved_style_label = _resolve_essay_header(
+        contract_map=contract_map,
+        manuscript_map=manuscript_map,
+        project_options=project_options,
+        active_id=active_id,
+        referencing_style=referencing_style,
+        referencing_style_label=referencing_style_label,
+        use_localized=use_localized,
     )
-    review_by_id = _collect_review_notes(verdict_map)
-
-    if isinstance(missing_pdf_ids, (str, bytes)):
-        raise TypeError("missing_pdf_ids must be a collection of source ID strings, not str/bytes")
-
-    refs_map = formatted_references_by_id or {}
-    short_map = short_citations_by_id or {}
-    uris_map = pdf_file_uris_by_id or {}
-    page_maps = pdf_page_index_maps_by_id or {}
-    total_pages_map = pdf_total_pages_by_id or {}
-    verdicts_map = decision_verdicts_by_id or {}
-    missing_set = frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset()
-
-    raw_records = _as_seq(evidence_map.get("records")) if evidence_map is not None else ()
-    cards: list[SourceCardView] = []
-    for raw_rec in raw_records:
-        rec = _as_mapping(raw_rec)
-        if rec is None:
-            continue
-        sid = _str(rec.get("source_id")).strip()
-        if not sid:
-            continue
-        authors = _str_tuple(rec.get("authors"))
-        year = _str(rec.get("year")).strip()
-        draft_sections = draft_by_id.get(sid, ())
-        planned_claims = planned_by_id.get(sid, ())
-        review_notes = review_by_id.get(sid, ())
-        raw_draft_citations = draft_citations_by_id.get(sid, ())
-        draft_citations = tuple(
-            SourceDraftCitation(
-                section_id=cit.section_id,
-                section_heading=cit.section_heading,
-                sentence_id=cit.sentence_id,
-                text=cit.text,
-                page=cit.page,
-                kind=cit.kind,
-                backing_quote=backing_quote,
-                backing_page=backing_page,
-            )
-            for cit in raw_draft_citations
-            for backing_quote, backing_page in (_match_planned_claim_backing(cit, planned_claims),)
-        )
-        if draft_sections:
-            status: SourceStatus = "cited"
-        elif planned_claims:
-            status = "planned"
-        else:
-            status = "unused"
-        verification_status = _compute_verification_status(
-            status=status,
-            review_notes=review_notes,
-            review_passed=review_passed,
-            review_is_current=review_is_current,
-        )
-        decision_verdicts = _coerce_source_decision_verdicts(verdicts_map.get(sid))
-        is_retracted = bool(rec.get("retracted", False))
-        is_missing = sid in missing_set
-        pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
-        pdf_total_pages = (
-            None if (is_missing or is_retracted) else _coerce_pos_int(total_pages_map.get(sid))
-        )
-        pdf_page_index_map = (
-            MappingProxyType({})
-            if (is_missing or is_retracted)
-            else _coerce_pdf_page_index_map(
-                page_maps.get(sid),
-                total_pages=pdf_total_pages,
-            )
-        )
-        cards.append(
-            SourceCardView(
-                source_id=sid,
-                status=status,
-                retracted=is_retracted,
-                missing_pdf=is_missing,
-                pdf_file_uri=pdf_uri,
-                title=_str(rec.get("title")).strip(),
-                authors=authors,
-                year=year,
-                short_citation=_str(short_map.get(sid)).strip()
-                or _short_citation(sid, authors, year),
-                doi=_opt_str(rec.get("doi")),
-                journal=_opt_str(rec.get("journal")),
-                locator=_str(rec.get("locator")).strip(),
-                formatted_reference=_str(refs_map.get(sid)).strip(),
-                key_findings=_str_tuple(rec.get("key_findings")),
-                planned_claims=planned_claims,
-                draft_sections=draft_sections,
-                review_notes=review_notes,
-                quotes=_str_tuple(rec.get("quotes")),
-                printed_pages=_str_tuple(rec.get("printed_pages")),
-                draft_citations=draft_citations,
-                verification_status=verification_status,
-                decision_verdicts=decision_verdicts,
-                translated_title=_str(rec.get("translated_title")).strip() if use_localized else "",
-                summary_localized=_str(rec.get("summary_localized")).strip()
-                if use_localized
-                else "",
-                pdf_page_index_map=pdf_page_index_map,
-                pdf_total_pages=pdf_total_pages,
-                title_casing=_coerce_title_casing(rec.get("title_casing")),
-                title_casing_advisories=_title_casing_advisories_for(
-                    title_casing_advisories_by_id, sid
-                ),
-                **_citation_meta_for(
-                    citation_meta_by_id, sid, fallback_origin=rec.get("source_origin")
-                ),
-            )
-        )
-
-    cards.sort(key=lambda c: _source_sort_key(c.source_id))
+    review_passed, review_is_current, verdict_sha, manuscript_sha = _resolve_review_freshness(
+        verdict_map, manuscript_map
+    )
+    draft_by_id, section_headings, draft_citations_by_id = collect_draft_usage(manuscript_map)
+    card_ctx = _CardBuildContext(
+        draft_by_id=draft_by_id,
+        planned_by_id=collect_planned_claims(
+            as_mapping(claim_graph), section_headings, use_localized=use_localized
+        ),
+        review_by_id=collect_review_notes(verdict_map),
+        draft_citations_by_id=draft_citations_by_id,
+        refs_map=formatted_references_by_id or {},
+        short_map=short_citations_by_id or {},
+        uris_map=pdf_file_uris_by_id or {},
+        page_maps=pdf_page_index_maps_by_id or {},
+        total_pages_map=pdf_total_pages_by_id or {},
+        verdicts_map=decision_verdicts_by_id or {},
+        missing_set=frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset(),
+        title_casing_advisories_by_id=title_casing_advisories_by_id,
+        citation_meta_by_id=citation_meta_by_id,
+        review_passed=review_passed,
+        review_is_current=review_is_current,
+        use_localized=use_localized,
+    )
+    raw_records = as_seq(evidence_map.get("records")) if evidence_map is not None else ()
+    cards = [
+        card
+        for raw_rec in raw_records
+        if (card := _build_source_card(raw_rec, card_ctx)) is not None
+    ]
+    cards.sort(key=lambda c: source_sort_key(c.source_id))
     sources_tuple = tuple(cards)
-    counts = SourcesCounts(
-        total=len(sources_tuple),
-        cited=sum(1 for c in sources_tuple if c.status == "cited"),
-        planned=sum(1 for c in sources_tuple if c.status == "planned"),
-        unused=sum(1 for c in sources_tuple if c.status == "unused"),
-        retracted=sum(1 for c in sources_tuple if c.retracted),
-        missing_pdf=sum(1 for c in sources_tuple if c.missing_pdf),
-    )
-
-    empty_reason: str | None = None
-    if not sources_tuple:
-        if active_id is None and not project_options:
-            empty_reason = "No essay projects found yet."
-        elif active_id is None:
-            empty_reason = "Select an essay project to view its sources."
-        else:
-            empty_reason = "No verified sources have been saved for this essay yet."
 
     manuscript_revision = (
-        _coerce_nonneg_int(manuscript_map.get("revision")) if manuscript_map is not None else None
+        coerce_nonneg_int(manuscript_map.get("revision")) if manuscript_map is not None else None
     )
-    manuscript_sha_short = _short_hex_sha(manuscript_sha)
-    review_sha_short = _short_hex_sha(verdict_sha)
-    audit_summary = _coerce_decision_ai_audit(decision_ai_audit)
-
     return SourcesViewPayload(
         schema_version=SOURCES_VIEW_SCHEMA_VERSION,
         active_essay_id=active_id,
         essay_title=essay_title,
         essay_question=essay_question,
-        phase=_str(phase).strip(),
+        phase=clean_str(phase).strip(),
         referencing_style=resolved_style,
         referencing_style_label=resolved_style_label,
         read_only=bool(read_only),
         review_passed=review_passed,
         review_is_current=review_is_current,
         projects=project_options,
-        counts=counts,
+        counts=_summarize_counts(sources_tuple),
         sources=sources_tuple,
-        empty_reason=empty_reason,
+        empty_reason=_resolve_empty_reason(sources_tuple, active_id, project_options),
         manuscript_revision=manuscript_revision,
-        manuscript_sha_short=manuscript_sha_short,
-        review_sha_short=review_sha_short,
-        decision_ai_audit=audit_summary,
+        manuscript_sha_short=short_hex_sha(manuscript_sha),
+        review_sha_short=short_hex_sha(verdict_sha),
+        decision_ai_audit=coerce_decision_ai_audit(decision_ai_audit),
         activity=activity,
         ui_language=norm_lang,
         can_trash_archived=bool(can_trash_archived),
         trash_scope=trash_scope if trash_scope in {"module", "version"} else "",
         trash_state_sha256=trash_state_sha256 if len(trash_state_sha256) == 64 else "",
-        ai_use_declaration=_coerce_ai_use_declaration(ai_use_declaration),
+        ai_use_declaration=coerce_ai_use_declaration(ai_use_declaration),
     )
