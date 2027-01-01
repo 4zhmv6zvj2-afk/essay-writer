@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, Any
 
 from docx.oxml.ns import qn
 
@@ -21,6 +21,8 @@ from essay_writer.word.docx_primitives import (
     paragraph_text,
     strip_control_and_bidi,
 )
+from essay_writer.word.render_validate import clean_text as clean_text
+from essay_writer.word.render_validate import is_seq as is_seq
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -81,14 +83,6 @@ _SAFE_CITATION_PAGE_RE = re.compile(
     rf"^{_LOCATOR_UNIT}(?:\s*,\s*{_LOCATOR_UNIT}){{0,8}}$",
     re.IGNORECASE,
 )
-
-
-def clean_text(val: object) -> str:
-    return str(val).strip() if isinstance(val, (int, str)) and not isinstance(val, bool) else ""
-
-
-def is_seq(value: object) -> TypeGuard[Sequence[Any]]:
-    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
 
 
 @dataclass(frozen=True)

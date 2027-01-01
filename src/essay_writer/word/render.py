@@ -9,1294 +9,106 @@ Zero imports from legacy 10-stage workflow modules (``stages.*``, ``tools``,
 from __future__ import annotations
 
 import io
-import re
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Inches, Pt
 
-from camp_cite import (
-    CitationCluster,
-    DocumentCitationPlan,
-    SourceCard,
-    StylePlugin,
-    TextRun,
-)
-from essay_writer.brief.cover_spec import cover_stored_title
-from essay_writer.citations.camp_cite_adapter import (
-    get_essay_style,
-    marker_span_to_cluster,
-    normalize_essay_style,
-    source_mapping_to_card,
-)
-from essay_writer.citations.manual_citations import PartitionedCitationPlan
-from essay_writer.citations.textutil import WORD, is_reference_heading
-from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
-from essay_writer.research.sources import is_retracted_source
-from essay_writer.student_voice import prose_for_surface, scrub_local_paths_preserving_urls
 from essay_writer.word.citation_fields import CitationFieldRead as CitationFieldRead
 from essay_writer.word.citation_fields import MatchedField as MatchedField
 from essay_writer.word.citation_fields import PlainCitation as PlainCitation
 from essay_writer.word.citation_fields import UnmatchedField as UnmatchedField
 from essay_writer.word.citation_fields import clean_text as _clean_text
 from essay_writer.word.citation_fields import (
-    find_plain_citations as _find_plain_citations,  # noqa: F401
+    find_plain_citations as _find_plain_citations,  # noqa: F401  # backward-compatible test/caller re-export
 )
 from essay_writer.word.citation_fields import (
-    format_citation_marker as _format_citation_marker,  # noqa: F401
+    format_citation_marker as _format_citation_marker,  # noqa: F401  # backward-compatible test/caller re-export
 )
 from essay_writer.word.citation_fields import is_seq as _is_seq
 from essay_writer.word.citation_fields import paragraph_segments as paragraph_segments
 from essay_writer.word.citation_fields import (
-    parse_citation_instruction as _parse_citation_instruction,  # noqa: F401
+    parse_citation_instruction as _parse_citation_instruction,  # noqa: F401  # backward-compatible test/caller re-export
 )
 from essay_writer.word.citation_fields import read_citation_fields as read_citation_fields
 from essay_writer.word.citation_fields import sanitize_citation_page as sanitize_citation_page
 from essay_writer.word.document_layout import (
     CoverBreakLatch,
-    ResolvedDocumentLayout,
     add_cover_paragraphs,
-    add_styled_run,
     apply_essay_document_layout,
     resolve_document_layout,
-    style_visual_table,
 )
 from essay_writer.word.docx_primitives import (
-    WORD_TITLE_LIMIT,
     WORD_TITLE_SPARE,
     EmptyFooter,
     document_title,
     drop_stale_styles_with_effects,
-    flat_title,
-    hanging_paragraph,
-    heading_parts,
-    strip_control_and_bidi,
 )
-from essay_writer.word.markdown_runs import (
-    ParagraphKind,
-    classify_paragraph_block,
-    create_block_paragraph,
-    emit_markdown_runs,
-    parse_markdown_segments,
+from essay_writer.word.markdown_runs import create_block_paragraph
+from essay_writer.word.ooxml_charts import ChartEmbedState
+from essay_writer.word.render_model import PreparedRender as PreparedRender
+from essay_writer.word.render_model import RenderedCitation as RenderedCitation
+from essay_writer.word.render_model import (
+    RenderedCitation as _RenderedCitation,  # noqa: F401  # backward-compatible test/caller re-export
 )
-from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
+from essay_writer.word.render_model import RenderParagraph as RenderParagraph
+from essay_writer.word.render_model import RenderSection as RenderSection
+from essay_writer.word.render_model import (
+    count_rendered_word_breakdown as count_rendered_word_breakdown,
+)
+from essay_writer.word.render_model import cover_without_opening as cover_without_opening
+from essay_writer.word.render_model import first_essay_paragraph as first_essay_paragraph
+from essay_writer.word.render_model import footer_has_page as footer_has_page
+from essay_writer.word.render_model import partition_visuals_by_section, resolve_exclude_citations
+from essay_writer.word.render_model import (
+    prepare_render_draft as _prepare_render_draft,  # noqa: F401  # backward-compatible test/caller re-export
+)
+from essay_writer.word.render_model import prepare_render_draft as prepare_render_draft
+from essay_writer.word.render_ooxml import render_cover_lines as render_cover_lines
+from essay_writer.word.render_ooxml import render_references_section as _render_references_section
+from essay_writer.word.render_ooxml import render_span_text as _render_span_text
+from essay_writer.word.render_ooxml import render_visual_block
 from essay_writer.word.render_references import (
     extract_manual_citations_opt as _extract_manual_citations_opt,
 )
 from essay_writer.word.render_references import (
-    extract_reference_lines as _extract_reference_lines,
+    style_explicit_reference_lines as _style_explicit_reference_lines,  # noqa: F401  # backward-compatible test/caller re-export
 )
-from essay_writer.word.render_references import (
-    index_render_sources as _index_render_sources,
-)
-from essay_writer.word.render_references import (
-    plan_render_citations as _plan_render_citations,
-)
-from essay_writer.word.render_references import (
-    render_cluster_scrubbed as _render_cluster_scrubbed,
-)
-from essay_writer.word.render_references import (
-    render_partitioned_bibliography_rows as _render_partitioned_bibliography_rows,
-)
-from essay_writer.word.render_references import (
-    style_explicit_reference_lines as _style_explicit_reference_lines,
-)
+from essay_writer.word.render_validate import validate_draft
+from essay_writer.word.render_validate import validate_table_grid as validate_table_grid
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
-_NARRATIVE_YEAR_START = re.compile(
-    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=$|\s|,|;|:)",
-    re.IGNORECASE,
-)
-_NARRATIVE_YEAR_TOKEN = re.compile(
-    r"(?i)(?:\b\d{4}[a-z]?|\bno\s++date(?:\s++[a-z])?|\bn\.d\.(?:-?[a-z])?|"
-    r"\bin\s++press(?:[-\s][a-z])?|\bforthcoming(?:[-\s][a-z])?)(?=\s*+(?:,|$))"
-)
-_INVERTED_LEAD_INITIALS_RE = re.compile(
-    r"^([^,&]+),\s*([A-Z](?:[.\s\-]*[A-Z]\.?){0,4})(?=\s*(?:&|and|et\s+al\.?|$))"
-)
-_LEADING_DOTTED_INITIALS_RE = re.compile(r"^((?:[A-Z]\.(?:-[A-Z]\.)?\s++)+)(.+)$")
-_POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
-_BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
 
-
-def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
-    if not candidate or len(prefix) < len(candidate):
-        return False
-    if prefix[-len(candidate) :].casefold() != candidate.casefold():
-        return False
-    boundary_pos = len(prefix) - len(candidate)
-    return boundary_pos == 0 or not prefix[boundary_pos - 1].isalnum()
-
-
-def _split_author_and_year_tail(part: str) -> tuple[str, str, bool] | None:
-    """Split a citation part like ``Smith, 2020, p. 12`` or ``Smith 2020, p. 12`` into ``(author, rest, had_comma)``."""
-    match = _NARRATIVE_YEAR_TOKEN.search(part)
-    if match is None or match.start() == 0:
-        return None
-    raw_prefix = part[: match.start()]
-    if not (raw_prefix[-1].isspace() or raw_prefix[-1] == ","):
-        return None
-    trimmed_prefix = raw_prefix.rstrip()
-    had_comma = trimmed_prefix.endswith(",")
-    author = trimmed_prefix.rstrip(",").rstrip()
-    rest = part[match.start() :].strip()
-    if not author or not rest or _NARRATIVE_YEAR_START.match(rest) is None:
-        return None
-    return author, rest, had_comma
-
-
-def _narrative_author_candidates(lead_author: str) -> list[str]:
-    """Generate narrative surface forms matching ``lead_author`` (inverted initials, '&'/'and', Oxford comma)."""
-    bases: list[str] = [lead_author]
-    inv_m = _INVERTED_LEAD_INITIALS_RE.match(lead_author)
-    if inv_m is not None:
-        surname_part = inv_m.group(1).strip()
-        inits_raw = inv_m.group(2).strip()
-        tail = lead_author[inv_m.end() :]
-        tokens = [ch for ch in inits_raw if ch.isalpha()]
-        if tokens and surname_part:
-            spaced = " ".join(tokens)
-            dotted = " ".join(f"{t}." for t in tokens)
-            stacked = "".join(tokens)
-            for form in (spaced, dotted, stacked):
-                bases.append(f"{form} {surname_part}{tail}")
-    dot_m = _LEADING_DOTTED_INITIALS_RE.match(lead_author)
-    if dot_m is not None:
-        undotted = dot_m.group(1).replace(".", "")
-        bases.append(f"{undotted}{dot_m.group(2)}")
-
-    candidates: list[str] = []
-    seen: set[str] = set()
-    for base in bases:
-        forms = [base]
-        if " & " in base:
-            forms.append(base.replace(" & ", " and "))
-            if ", " in base and ", & " not in base:
-                forms.append(base.replace(" & ", ", and "))
-            if ", & " in base:
-                forms.append(base.replace(", & ", " and "))
-        elif " and " in base and ", " in base and ", and " not in base:
-            forms.append(base.replace(" and ", ", and "))
-        for form in forms:
-            key = form.casefold()
-            if key not in seen:
-                seen.add(key)
-                candidates.append(form)
-    return candidates
-
-
-def _strip_redundant_narrative_author(
-    span: MarkerSpan,
-    visible: str,
-    preceding_text: str,
-    *,
-    full_org_name: str = "",
-) -> str:
-    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``.
-
-    Supports both comma-separated styles (CTR / APA 7th) and comma-free UNSW
-    Australian Harvard, including group abbreviations in both styles.
-    """
-    if (
-        span.form != "parenthetical"
-        or not preceding_text
-        or not preceding_text[-1].isspace()
-        or not (visible.startswith("(") and visible.endswith(")"))
-        or any(item.primary_author for item in span.items)
-    ):
-        return visible
-    parts = [part.strip() for part in visible[1:-1].split(";")]
-    if not parts:
-        return visible
-    lead_author = ""
-    had_comma = True
-    rests: list[str] = []
-    for part in parts:
-        split = _split_author_and_year_tail(part)
-        if split is None:
-            return visible
-        author, rest, part_comma = split
-        if not lead_author:
-            lead_author = author
-            had_comma = part_comma
-        elif author.casefold() != lead_author.casefold():
-            return visible
-        rests.append(rest)
-    prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
-    for cand in _narrative_author_candidates(lead_author):
-        if _ends_with_author_boundary(prefix, cand):
-            return "(" + "; ".join(rests) + ")"
-    abbr_match = _BRACKET_ORG_ABBR_TAIL.search(lead_author)
-    if abbr_match is not None:
-        base_author = lead_author[: abbr_match.start()].strip()
-        abbr = abbr_match.group(1)
-        if _ends_with_author_boundary(prefix, base_author):
-            joiner = ", " if had_comma else " "
-            return "(" + "; ".join(f"{abbr}{joiner}{r}" for r in rests) + ")"
-    if full_org_name and _ends_with_author_boundary(prefix, full_org_name):
-        return "(" + "; ".join(rests) + ")"
-    return visible
-
-
-def _preserve_runs_after_strip(
-    original_runs: tuple[TextRun, ...],
-    raw_visible: str,
-    stripped_visible: str,
-) -> tuple[TextRun, ...]:
-    """Slice ``original_runs`` so italic/bold spans survive redundant-author stripping."""
-    if not original_runs or not any(r.italic or r.bold for r in original_runs):
-        return (TextRun(stripped_visible),)
-    if stripped_visible == raw_visible:
-        return original_runs
-    # Build per-character style lookup from original_runs
-    char_styles: list[tuple[bool, bool, bool, bool]] = []
-    for run in original_runs:
-        style_key = (run.italic, run.bold, run.superscript, run.small_caps)
-        char_styles.extend([style_key] * len(run.text))
-    if len(char_styles) != len(raw_visible):
-        return (TextRun(stripped_visible),)
-
-    out: list[TextRun] = []
-    search_from = 0
-    if stripped_visible.startswith("(") and stripped_visible.endswith(")"):
-        out.append(TextRun("("))
-        inner_parts = stripped_visible[1:-1].split("; ")
-        for idx, part in enumerate(inner_parts):
-            if idx > 0:
-                out.append(TextRun("; "))
-            pos = raw_visible.find(part, search_from)
-            if pos >= 0:
-                for offset, ch in enumerate(part):
-                    it, bo, sup, sc = char_styles[pos + offset]
-                    if out and (
-                        out[-1].italic == it
-                        and out[-1].bold == bo
-                        and out[-1].superscript == sup
-                        and out[-1].small_caps == sc
-                    ):
-                        out[-1] = TextRun(
-                            out[-1].text + ch,
-                            italic=it,
-                            bold=bo,
-                            superscript=sup,
-                            small_caps=sc,
-                        )
-                    else:
-                        out.append(TextRun(ch, italic=it, bold=bo, superscript=sup, small_caps=sc))
-                search_from = pos + len(part)
-            else:
-                out.append(TextRun(part))
-        out.append(TextRun(")"))
-        return tuple(out)
-    return (TextRun(stripped_visible),)
-
-
-def validate_table_grid(
-    raw_headers: object,
-    raw_rows: object,
-    *,
-    allow_sequence: bool = False,
-    table_index: int | None = None,
-) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
-    """Validate optional structured table headers and rows."""
-    if raw_headers is None and raw_rows is None:
-        return None, None, None
-
-    def _is_container(value: object) -> bool:
-        if allow_sequence:
-            return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
-        return isinstance(value, list)
-
-    clean_headers: list[str] | None = None
-    if raw_headers is not None:
-        if (
-            not _is_container(raw_headers)
-            or not isinstance(raw_headers, Sequence)
-            or not raw_headers
-            or not all(isinstance(cell, str) for cell in raw_headers)
-            or not any(cell.strip() for cell in raw_headers)
-        ):
-            msg = (
-                f"tables[{table_index}].headers must be a non-empty list of text cells."
-                if table_index is not None
-                else "Draft table headers must be a non-empty list of text cells."
-            )
-            return None, None, msg
-        clean_headers = [cell.strip() for cell in raw_headers]
-    clean_rows: list[list[str]] | None = None
-    if raw_rows is not None:
-        if not _is_container(raw_rows) or not isinstance(raw_rows, Sequence) or not raw_rows:
-            msg = (
-                f"tables[{table_index}].rows must be a non-empty list of rows."
-                if table_index is not None
-                else "Draft table rows must be a non-empty list of rows."
-            )
-            return None, None, msg
-        expected_cols = len(clean_headers) if clean_headers is not None else None
-        clean_rows = []
-        for row_idx, row in enumerate(raw_rows):
-            if (
-                not _is_container(row)
-                or not isinstance(row, Sequence)
-                or not row
-                or not all(isinstance(cell, str) for cell in row)
-            ):
-                msg = (
-                    f"tables[{table_index}].rows[{row_idx}] must be a non-empty list of text cells."
-                    if table_index is not None
-                    else "Each draft table row must be a non-empty list of text cells."
-                )
-                return None, None, msg
-            if expected_cols is None:
-                expected_cols = len(row)
-            elif len(row) != expected_cols:
-                msg = (
-                    f"tables[{table_index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}."
-                    if table_index is not None
-                    else "Draft table rows must match the table column count."
-                )
-                return None, None, msg
-            clean_rows.append([cell.strip() for cell in row])
-    return clean_headers, clean_rows, None
-
-
-def footer_has_page(document: DocumentType) -> bool:
-    """True when the first section footer carries a Word PAGE field."""
-    xml = document.sections[0].footer._element.xml
-    return "PAGE" in xml and "instrText" in xml
-
-
-def first_essay_paragraph(sections: object) -> str:
-    """The paragraph the essay body starts with.
-
-    A short section heading is not that paragraph. A heading longer than
-    the Word title limit is the opening paragraph itself.
-    """
-    if not isinstance(sections, list):
-        return ""
-    for section in sections:
-        if not isinstance(section, dict):
-            continue
-        heading = flat_title(section.get("heading"))
-        if is_reference_heading(heading):
-            continue
-        if len(heading) > WORD_TITLE_LIMIT:
-            return heading
-        body = section.get("body")
-        if not isinstance(body, str):
-            continue
-        for line in body.splitlines():
-            flat = flat_title(line)
-            if flat:
-                return flat
-    return ""
-
-
-def cover_without_opening(lines: list[str], sections: object) -> list[str]:
-    """Leave the essay's first paragraph out of the cover.
-
-    That paragraph stays in the essay, once. A short cover line that is not
-    the same paragraph stays.
-    """
-    opening = first_essay_paragraph(sections)
-    if not opening:
-        return list(lines)
-    kept: list[str] = []
-    dropped = False
-    for line in lines:
-        if not dropped and flat_title(line) == opening:
-            dropped = True
-            continue
-        kept.append(line)
-    return kept
-
-
-@dataclass(frozen=True)
-class _RenderedCitation:
-    visible: str
-    inline_runs: tuple[TextRun, ...]
-    field_items: tuple[tuple[str, str], ...]
-
-
-@dataclass(frozen=True)
-class _RenderParagraph:
-    surface_text: str
-    kind: ParagraphKind
-    heading_level: int
-    surface_scan: MarkerScan
-
-
-@dataclass(frozen=True)
-class _RenderSection:
-    heading_level: int
-    heading_surface: str
-    heading_surface_scan: MarkerScan
-    paragraphs: tuple[_RenderParagraph, ...]
-    section_id: str = ""
-    word_count: int = 0
-
-
-@dataclass(frozen=True)
-class _PreparedRender:
-    sources: tuple[dict[str, Any], ...]
-    sections: tuple[_RenderSection, ...]
-    cited_ids: tuple[str, ...]
-    referencing_style: str
-    plugin: StylePlugin
-    plan: DocumentCitationPlan
-    partitioned: PartitionedCitationPlan
-    id_map: Mapping[str, str]
-    span_occurrence_ids: Mapping[tuple[int, int], str]
-    word_count: int
-    by_lookup: Mapping[str, dict[str, Any]]
-    duplicate_keys: frozenset[str]
-    render_error: str | None
-
-    def require_renderable(self) -> _PreparedRender:
-        if self.render_error is not None:
-            raise ValueError(self.render_error)
-        return self
-
-    def render_span(
-        self,
-        span: MarkerSpan,
-        *,
-        preceding_text: str = "",
-        occurrence_id: str | None = None,
-    ) -> _RenderedCitation:
-        items: list[tuple[str, str]] = []
-        for item in span.items:
-            if item.source_id in self.duplicate_keys:
-                raise ValueError(f"{item.source_id}: duplicate source id.")
-            src = self.by_lookup.get(item.source_id)
-            if src is None:
-                raise ValueError(f"{item.source_id}: that source is not on the list.")
-            if is_retracted_source(src):
-                raise ValueError(
-                    f"{item.source_id}: that source has been retracted and cannot be cited."
-                )
-            canon = _clean_text(src.get("source_id"))
-            if not canon:
-                raise ValueError(f"{item.source_id}: missing source id.")
-            items.append((canon, item.page))
-        occ = occurrence_id or self.span_occurrence_ids.get((id(span), span.start), "occ-ad-hoc")
-        cluster = marker_span_to_cluster(
-            span,
-            occurrence_id=occ,
-            position_index=0,
-            id_map=self.id_map,
-        )
-        rendered = _render_cluster_scrubbed(cluster, self.partitioned)
-        raw_visible = rendered.inline_text
-        full_org_name = _sole_org_name_for_cluster(cluster, self.plan)
-        visible = _strip_redundant_narrative_author(
-            span, raw_visible, preceding_text, full_org_name=full_org_name
-        )
-        if visible != raw_visible:
-            inline_runs = _preserve_runs_after_strip(rendered.inline_runs, raw_visible, visible)
-        else:
-            inline_runs = rendered.inline_runs or (TextRun(visible),)
-        return _RenderedCitation(visible=visible, inline_runs=inline_runs, field_items=tuple(items))
-
-    def listed_reference_ids(self) -> tuple[str, ...]:
-        omitted = {
-            _clean_text(row.get("source_id"))
-            for row in self.sources
-            if row.get("omit_reference") is True
-        }
-        return tuple(cid for cid in self.cited_ids if cid not in omitted)
-
-    def render_bibliography_rows(self) -> list[tuple[TextRun, ...]]:
-        omitted = {
-            _clean_text(row.get("source_id"))
-            for row in self.sources
-            if row.get("omit_reference") is True
-        }
-        return _render_partitioned_bibliography_rows(
-            self.partitioned, cited_ids=self.cited_ids, omitted_ids=omitted
-        )
-
-
-def _single_visual_text_chunks(visual: Mapping[str, Any]) -> list[str]:
-    chunks: list[str] = []
-    label = visual.get("label")
-    if isinstance(label, str) and label.strip():
-        chunks.append(label)
-    raw_headers = visual.get("headers")
-    if _is_seq(raw_headers):
-        chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
-    raw_rows = visual.get("rows")
-    if _is_seq(raw_rows):
-        for row in raw_rows:
-            if _is_seq(row):
-                chunks.extend(cell for cell in row if isinstance(cell, str))
-    for field in ("caption", "source_note"):
-        val = visual.get(field)
-        if isinstance(val, str) and val.strip():
-            chunks.append(val)
-    return chunks
-
-
-def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
-    chunks: list[str] = []
-    for visual in visuals:
-        raw_visual: object = visual
-        if not isinstance(raw_visual, Mapping):
-            continue
-        chunks.extend(_single_visual_text_chunks(visual))
-    return chunks
-
-
-def _partition_visuals_by_section(
-    sections: Sequence[Mapping[str, Any]],
-    visuals: Sequence[Mapping[str, Any]],
-) -> tuple[dict[int, list[Mapping[str, Any]]], list[Mapping[str, Any]]]:
-    sec_index_by_id: dict[str, int] = {}
-    for idx, sec in enumerate(sections):
-        raw_sid = sec.get("section_id")
-        if isinstance(raw_sid, str) and raw_sid.strip() and raw_sid.strip() not in sec_index_by_id:
-            sec_index_by_id[raw_sid.strip()] = idx
-    by_section: dict[int, list[Mapping[str, Any]]] = {}
-    trailing: list[Mapping[str, Any]] = []
-    for visual in visuals:
-        raw_target = visual.get("section_id")
-        if isinstance(raw_target, str) and raw_target.strip() in sec_index_by_id:
-            by_section.setdefault(sec_index_by_id[raw_target.strip()], []).append(visual)
-        else:
-            trailing.append(visual)
-    return by_section, trailing
-
-
-def _sole_org_name_for_cluster(cluster: CitationCluster, plan: DocumentCitationPlan) -> str:
-    if not cluster.items:
-        return ""
-    shared_name = ""
-    for item in cluster.items:
-        card = plan.cards.get(item.source_id)
-        if card is None or len(card.authors) != 1 or not card.authors[0].is_organisation:
-            return ""
-        name = (card.authors[0].literal or card.authors[0].family).strip()
-        if not name:
-            return ""
-        if not shared_name:
-            shared_name = name
-        elif name.casefold() != shared_name.casefold():
-            return ""
-    return shared_name
-
-
-def _render_surface_text(
-    text: str,
-    scan: MarkerScan,
-    *,
-    partitioned: PartitionedCitationPlan,
-    plan: DocumentCitationPlan,
-    id_map: Mapping[str, str],
-    span_occurrence_ids: Mapping[tuple[int, int], str],
-    by_lookup: Mapping[str, dict[str, Any]],
-    duplicate_keys: frozenset[str],
-    exclude_citations: bool,
-) -> str:
-    citation_spans = [(span.start, span.end) for span in scan.spans]
-    segments = parse_markdown_segments(text, citation_spans=citation_spans)
-    parts: list[str] = []
-    for seg in segments:
-        if seg.span_index is None:
-            parts.append(seg.text)
-            continue
-        span = scan.spans[seg.span_index]
-        if exclude_citations:
-            parts.append(" ")
-            continue
-        if any(
-            item.source_id in duplicate_keys
-            or item.source_id not in by_lookup
-            or id_map.get(item.source_id, item.source_id) in partitioned.refused_without_manual_ids
-            for item in span.items
-        ):
-            parts.append(seg.text)
-            continue
-        occ = span_occurrence_ids.get((id(span), span.start), "occ-wc")
-        cluster = marker_span_to_cluster(
-            span,
-            occurrence_id=occ,
-            position_index=0,
-            id_map=id_map,
-        )
-        rendered = _render_cluster_scrubbed(cluster, partitioned)
-        full_org_name = _sole_org_name_for_cluster(cluster, plan)
-        replacement = _strip_redundant_narrative_author(
-            span, rendered.inline_text, "".join(parts), full_org_name=full_org_name
-        )
-        parts.append(replacement)
-    return "".join(parts)
-
-
-def _prepare_render_draft(
-    sections: Sequence[Mapping[str, Any]],
-    *,
-    sources: Sequence[Mapping[str, Any]],
-    visuals: Sequence[Mapping[str, Any]],
-    exclude_citations: bool,
-    referencing_style: str = "harvard_ctr",
-    manual_citations: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
-) -> _PreparedRender:
-    canon_style = normalize_essay_style(referencing_style)
-    plugin = get_essay_style(canon_style)
-    prepared_sources, by_lookup, dups, source_error = _index_render_sources(sources)
-    render_error: str | None = source_error
-    id_map: dict[str, str] = {
-        key: _clean_text(src.get("source_id"))
-        for key, src in by_lookup.items()
-        if _clean_text(src.get("source_id"))
-    }
-
-    cited_ids: list[str] = []
-    seen_cited: set[str] = set()
-
-    def _collect_scan(scan: MarkerScan) -> None:
-        nonlocal render_error
-        if scan.broken and render_error is None:
-            render_error = f"Unreadable citation marker: {scan.broken[0]}"
-        for span in scan.spans:
-            for item in span.items:
-                if item.source_id in dups:
-                    if render_error is None:
-                        render_error = f"{item.source_id}: duplicate source id."
-                    continue
-                src = by_lookup.get(item.source_id)
-                if src is None:
-                    if render_error is None:
-                        render_error = f"{item.source_id}: that source is not on the list."
-                    continue
-                if is_retracted_source(src):
-                    if render_error is None:
-                        render_error = (
-                            f"{item.source_id}: that source has been retracted and cannot be cited."
-                        )
-                    continue
-                canon = _clean_text(src.get("source_id"))
-                if not canon:
-                    if render_error is None:
-                        render_error = f"{item.source_id}: missing source id."
-                    continue
-                if canon not in seen_cited:
-                    seen_cited.add(canon)
-                    cited_ids.append(canon)
-
-    def _scan_item_counts(scan: MarkerScan) -> Counter[tuple[str, str, str | None, str | None]]:
-        return Counter(
-            (item.source_id, item.page, item.primary_author, item.primary_year)
-            for span in scan.spans
-            for item in span.items
-        )
-
-    def _collect_post_surface_scan(raw_scan: MarkerScan, post_scan: MarkerScan) -> None:
-        nonlocal render_error
-        _collect_scan(post_scan)
-        raw_counts = _scan_item_counts(raw_scan)
-        post_counts = _scan_item_counts(post_scan)
-        if any(count > raw_counts.get(key, 0) for key, count in post_counts.items()):
-            if render_error is None:
-                render_error = "A citation marker appeared only after text sanitization."
-
-    staged_sections: list[
-        tuple[
-            int,
-            str,
-            MarkerScan,
-            list[tuple[str, ParagraphKind, int, MarkerScan]],
-            str,
-            list[MarkerScan],
-        ]
-    ] = []
-
-    visuals_by_sec_idx, trailing_visuals = _partition_visuals_by_section(sections, visuals)
-
-    def _scan_visual_chunks(vis_list: Sequence[Mapping[str, Any]]) -> list[MarkerScan]:
-        scans: list[MarkerScan] = []
-        for chunk in _visual_text_chunks(vis_list):
-            raw_chunk_scan = parse_markers(chunk)
-            _collect_scan(raw_chunk_scan)
-            cleaned_chunk = prose_for_surface(chunk, "word")
-            if cleaned_chunk != chunk:
-                surf_chunk_scan = parse_markers(cleaned_chunk)
-                _collect_post_surface_scan(raw_chunk_scan, surf_chunk_scan)
-                scans.append(surf_chunk_scan)
-            else:
-                scans.append(raw_chunk_scan)
-        return scans
-
-    for sec_idx, sec in enumerate(sections):
-        sec_id = _clean_text(sec.get("section_id"))
-        heading = str(sec["heading"])
-        heading_scan = parse_markers(heading)
-        _collect_scan(heading_scan)
-        if heading.strip():
-            h_level, h_text = heading_parts(heading)
-            heading_surface = prose_for_surface(h_text, "word")
-            heading_surface_scan = (
-                heading_scan if heading_surface == heading else parse_markers(heading_surface)
-            )
-            if heading_surface_scan is not heading_scan:
-                _collect_post_surface_scan(heading_scan, heading_surface_scan)
-        else:
-            h_level = 1
-            heading_surface = ""
-            heading_surface_scan = MarkerScan("", (), ())
-
-        para_specs: list[tuple[str, ParagraphKind, int, MarkerScan]] = []
-        for raw_para in sec["paragraphs"]:
-            raw_scan = parse_markers(raw_para)
-            _collect_scan(raw_scan)
-            if not raw_para.strip():
-                para_specs.append(("", "empty", 0, MarkerScan("", (), ())))
-                continue
-            cleaned_para = prose_for_surface(raw_para, "word")
-            if not cleaned_para.strip():
-                para_specs.append(("", "empty", 0, MarkerScan("", (), ())))
-                continue
-            kind, surface_text, p_level = classify_paragraph_block(cleaned_para)
-            surf_scan = raw_scan if surface_text == raw_para else parse_markers(surface_text)
-            if surf_scan is not raw_scan:
-                _collect_post_surface_scan(raw_scan, surf_scan)
-            para_specs.append((surface_text, kind, p_level, surf_scan))
-
-        sec_visual_scans = _scan_visual_chunks(visuals_by_sec_idx.get(sec_idx, ()))
-        staged_sections.append(
-            (h_level, heading_surface, heading_surface_scan, para_specs, sec_id, sec_visual_scans)
-        )
-
-    trailing_visual_scans = _scan_visual_chunks(trailing_visuals)
-
-    # Pass 1: Build universal SourceCards and ordered CitationClusters for two-pass planning.
-    cards: list[SourceCard] = []
-    seen_card_ids: set[str] = set()
-    for row in prepared_sources:
-        sid = _clean_text(row.get("source_id"))
-        if not sid or sid in seen_card_ids:
-            continue
-        seen_card_ids.add(sid)
-        cards.append(source_mapping_to_card(row, source_id=sid))
-
-    clusters: list[CitationCluster] = []
-    span_occurrence_ids: dict[tuple[int, int], str] = {}
-    occ_counter = 0
-
-    def _register_scan_clusters(scan: MarkerScan) -> None:
-        nonlocal occ_counter
-        for span in scan.spans:
-            if any(
-                item.source_id in dups
-                or item.source_id not in by_lookup
-                or _clean_text(by_lookup[item.source_id].get("source_id")) not in seen_card_ids
-                for item in span.items
-            ):
-                continue
-            occ_id = f"occ-{occ_counter}"
-            span_occurrence_ids[(id(span), span.start)] = occ_id
-            clusters.append(
-                marker_span_to_cluster(
-                    span,
-                    occurrence_id=occ_id,
-                    position_index=occ_counter,
-                    id_map=id_map,
-                )
-            )
-            occ_counter += 1
-
-    for _h_level, _h_surf, h_scan, para_specs, _sec_id, sec_vis_scans in staged_sections:
-        _register_scan_clusters(h_scan)
-        for _surf_text, kind, _p_level, surf_scan in para_specs:
-            if kind != "empty":
-                _register_scan_clusters(surf_scan)
-        for v_scan in sec_vis_scans:
-            _register_scan_clusters(v_scan)
-    for v_scan in trailing_visual_scans:
-        _register_scan_clusters(v_scan)
-
-    partitioned, plan, render_error = _plan_render_citations(
-        plugin,
-        cards,
-        clusters,
-        canon_style=canon_style,
-        cited_ids=cited_ids,
-        manual_citations=manual_citations,
-        render_error=render_error,
-    )
-    frozen_dups = frozenset(dups)
-
-    evaluated_sections: list[_RenderSection] = []
-    total_words = 0
-    for (
-        h_level,
-        heading_surface,
-        heading_surface_scan,
-        para_specs,
-        sec_id,
-        _sec_vis,
-    ) in staged_sections:
-        evaluated_paras: list[_RenderParagraph] = []
-        sec_words = 0
-        for surface_text, kind, p_level, surf_scan in para_specs:
-            if kind == "empty":
-                evaluated_paras.append(
-                    _RenderParagraph(
-                        surface_text="",
-                        kind="empty",
-                        heading_level=0,
-                        surface_scan=surf_scan,
-                    )
-                )
-                continue
-            rendered = _render_surface_text(
-                surface_text,
-                surf_scan,
-                partitioned=partitioned,
-                plan=plan,
-                id_map=id_map,
-                span_occurrence_ids=span_occurrence_ids,
-                by_lookup=by_lookup,
-                duplicate_keys=frozen_dups,
-                exclude_citations=exclude_citations,
-            )
-            if kind != "heading":
-                para_words = len(WORD.findall(rendered))
-                sec_words += para_words
-                total_words += para_words
-            evaluated_paras.append(
-                _RenderParagraph(
-                    surface_text=surface_text,
-                    kind=kind,
-                    heading_level=p_level,
-                    surface_scan=surf_scan,
-                )
-            )
-        evaluated_sections.append(
-            _RenderSection(
-                heading_level=h_level,
-                heading_surface=heading_surface,
-                heading_surface_scan=heading_surface_scan,
-                paragraphs=tuple(evaluated_paras),
-                section_id=sec_id,
-                word_count=sec_words,
-            )
-        )
-
-    return _PreparedRender(
-        sources=prepared_sources,
-        sections=tuple(evaluated_sections),
-        cited_ids=tuple(cited_ids),
-        referencing_style=canon_style,
-        plugin=plugin,
-        plan=plan,
-        partitioned=partitioned,
-        id_map=id_map,
-        span_occurrence_ids=span_occurrence_ids,
-        word_count=total_words,
-        by_lookup=by_lookup,
-        duplicate_keys=frozen_dups,
-        render_error=render_error,
-    )
-
-
-def _validate_table_grid_strict(
-    raw_headers: object,
-    raw_rows: object,
-    *,
-    strict: bool = True,
-) -> tuple[list[str] | None, list[list[str]] | None]:
-    clean_headers, clean_rows, error = validate_table_grid(
-        raw_headers, raw_rows, allow_sequence=True
-    )
-    if error is not None:
-        if strict:
-            raise ValueError(error)
-        return None, None
-    return clean_headers, clean_rows
-
-
-def _quote_field_arg(raw: str) -> str:
-    return strip_control_and_bidi(raw).replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _append_citation_field(
-    para: Any,
-    citation: _RenderedCitation,
-    *,
-    bold: bool,
-    italic: bool,
-) -> None:
-    items = citation.field_items
-    parts = [f'CITATION "{_quote_field_arg(items[0][0])}" \\p "{_quote_field_arg(items[0][1])}"']
-    parts.extend(
-        f'\\m "{_quote_field_arg(sid)}" \\p "{_quote_field_arg(pg)}"' for sid, pg in items[1:]
-    )
-    for kind, node in (
-        ("begin", None),
-        (None, " " + " ".join(parts) + " "),
-        ("separate", None),
-    ):
-        el = OxmlElement("w:fldChar" if kind else "w:instrText")
-        el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
-        if kind == "begin":
-            el.set(qn("w:fldLock"), "true")
-        if node is not None:
-            el.text = node
-        para.add_run()._r.append(el)
-    for run_spec in citation.inline_runs:
-        add_styled_run(
-            para,
-            run_spec.text,
-            bold=bold or run_spec.bold,
-            italic=italic or run_spec.italic,
-            superscript=run_spec.superscript,
-            small_caps=run_spec.small_caps,
-        )
-    end_el = OxmlElement("w:fldChar")
-    end_el.set(qn("w:fldCharType"), "end")
-    para.add_run()._r.append(end_el)
-
-
-def _render_span_text(
-    para: Any,
-    text: str,
-    prepared: _PreparedRender,
-    *,
-    bold: bool = False,
-    scan: MarkerScan | None = None,
-    strict_markers: bool = True,
-) -> None:
-    active_scan = scan if scan is not None else parse_markers(text)
-    if active_scan.broken:
-        if strict_markers:
-            raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
-        emit_markdown_runs(para, text, bold=bold)
-        return
-
-    citation_spans = [(span.start, span.end) for span in active_scan.spans]
-    segments = parse_markdown_segments(text, citation_spans=citation_spans)
-    preceding_plain: list[str] = []
-    for seg in segments:
-        if seg.span_index is None:
-            add_styled_run(para, seg.text, bold=bold or seg.bold, italic=seg.italic)
-            preceding_plain.append(seg.text)
-            continue
-        span = active_scan.spans[seg.span_index]
-        try:
-            citation = prepared.render_span(span, preceding_text="".join(preceding_plain))
-        except ValueError:
-            if strict_markers:
-                raise
-            add_styled_run(para, seg.text, bold=bold or seg.bold, italic=seg.italic)
-            preceding_plain.append(seg.text)
-            continue
-        _append_citation_field(para, citation, bold=bold or seg.bold, italic=seg.italic)
-        preceding_plain.append(citation.visible)
-
-
-def _render_visual_table(
-    document: DocumentType,
-    headers: Sequence[str] | None,
-    rows: Sequence[Sequence[str]] | None,
-    layout: ResolvedDocumentLayout,
-    *,
-    prepared: _PreparedRender | None = None,
-    strict_markers: bool = True,
-) -> None:
-    """Render a styled python-docx table with optional bold header row and cell citation support."""
-    cols = len(headers or (rows[0] if rows else ()))
-    total_rows = (1 if headers else 0) + (len(rows) if rows else 0)
-    if cols <= 0 or total_rows <= 0:
-        return
-    table = document.add_table(rows=total_rows, cols=cols)
-    style_visual_table(document, table, layout, has_header=bool(headers))
-
-    def _fill_row(doc_row: Any, values: Sequence[str], *, bold: bool) -> None:
-        for col_idx, raw_value in enumerate(values[:cols]):
-            cell = doc_row.cells[col_idx]
-            para = cell.paragraphs[0]
-            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            para.paragraph_format.line_spacing = 1.15
-            cleaned = strip_control_and_bidi(prose_for_surface(raw_value, "word"))
-            if not cleaned:
-                continue
-            if prepared is not None:
-                _render_span_text(
-                    para,
-                    cleaned,
-                    prepared,
-                    bold=bold,
-                    strict_markers=strict_markers,
-                )
-            else:
-                emit_markdown_runs(para, cleaned, bold=bold)
-
-    row_offset = 0
-    if headers:
-        _fill_row(table.rows[0], headers, bold=True)
-        row_offset = 1
-    if rows:
-        for idx, data_row in enumerate(rows):
-            _fill_row(table.rows[row_offset + idx], data_row, bold=False)
-
-
-def _validate_draft(
-    draft: object,
-    *,
-    strict_visuals: bool = True,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
-    if not isinstance(draft, Mapping):
-        raise ValueError("The draft record is not readable.")
-    title, raw_sec = draft.get("title"), draft.get("sections")
-    if not isinstance(title, str) or not _is_seq(raw_sec):
-        raise ValueError("The draft record is not readable.")
-    sections: list[dict[str, Any]] = []
-    for sec in raw_sec:
-        if not isinstance(sec, Mapping) or not isinstance(sec.get("heading"), str):
-            raise ValueError("The draft record is not readable.")
-        paras = sec.get("paragraphs")
-        if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
-            raise ValueError("The draft record is not readable.")
-        sec_entry: dict[str, Any] = {"heading": sec["heading"], "paragraphs": list(paras)}
-        sec_id = _clean_text(sec.get("section_id"))
-        if sec_id:
-            sec_entry["section_id"] = sec_id
-        sections.append(sec_entry)
-    visuals: list[dict[str, Any]] = []
-    for kind in ("figures", "tables"):
-        raw = draft.get(kind)
-        if raw is None:
-            continue
-        if not _is_seq(raw):
-            raise ValueError(f"Draft {kind} must be a sequence.")
-        visual_kind = "figure" if kind == "figures" else "table"
-        for item in raw:
-            if not isinstance(item, Mapping):
-                raise ValueError(f"Draft {kind} entries must be objects.")
-            label = _clean_text(item.get("label"))
-            if not label or not isinstance(item.get("label"), str):
-                raise ValueError(f"Draft {kind} entry is invalid.")
-            entry: dict[str, Any] = {"kind": visual_kind, "label": label}
-            for opt_key in (
-                "section_id",
-                "source_line",
-                "x_label",
-                "y_label",
-                "caption",
-                "source_note",
-            ):
-                val = item.get(opt_key)
-                if isinstance(val, str) and val.strip():
-                    entry[opt_key] = val.strip()
-            raw_chart_type = item.get("chart_type")
-            if isinstance(raw_chart_type, str) and raw_chart_type.strip():
-                ct = raw_chart_type.strip()
-                if ct not in ("bar", "column", "line"):
-                    raise ValueError(f"Unsupported chart_type: {ct!r}")
-                if visual_kind != "figure":
-                    raise ValueError(f"chart_type {ct!r} is only valid on figures.")
-                entry["chart_type"] = ct
-            if item.get("headers") is not None or item.get("rows") is not None:
-                headers, rows = _validate_table_grid_strict(
-                    item.get("headers"), item.get("rows"), strict=strict_visuals
-                )
-                if headers is not None:
-                    entry["headers"] = headers
-                if rows is not None:
-                    entry["rows"] = rows
-            visuals.append(entry)
-    return title.strip(), sections, visuals
-
-
-def render_cover_lines(
+def _resolve_cover_lines(
     title: str,
     sections: Sequence[Mapping[str, Any]],
-    req: Mapping[str, Any],
+    requirements: Mapping[str, Any],
     counted: int,
 ) -> list[str]:
-    """Cover lines from requirements: title, programme, module, and counted words (never a student name)."""
-    alts = (
-        cover_stored_title(req.get(k)) or _clean_text(req.get(k))
-        for k in ("title", "assignment_title", "question")
-    )
-    resolved = cover_stored_title(title) or next((v for v in alts if v), "") or _clean_text(title)
-    programme_raw = _clean_text(req.get("programme"))
-    programme = (
-        programme_raw
-        if not programme_raw or programme_raw.casefold().startswith("programme:")
-        else f"Programme: {programme_raw}"
-    )
-    mod_base = _clean_text(req.get("module")) or _clean_text(req.get("module_code"))
-    mod_title = _clean_text(req.get("module_title"))
-    if mod_base and mod_title and mod_title.casefold() not in mod_base.casefold():
-        mod = f"{mod_base} {mod_title}"
-    else:
-        mod = mod_base or mod_title
-    candidates = [item for item in dict.fromkeys((resolved, programme, mod)) if item]
-    tp = req.get("title_page")
-    if isinstance(tp, Mapping) and tp.get("registration"):
-        reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
-        if reg:
-            candidates.append(f"Registration number: {reg}")
-    if isinstance(tp, Mapping) and tp.get("name") == "required":
-        candidates.append("Name:")
-    if isinstance(tp, Mapping):
-        raw_fields = req.get("title_page_fields")
-        if isinstance(raw_fields, Mapping):
-            by_lower = {
-                str(k).strip().casefold(): _clean_text(v)
-                for k, v in raw_fields.items()
-                if isinstance(k, str)
-            }
-            for label in tp.get("labels") or ():
-                if not isinstance(label, str) or not label.strip():
-                    continue
-                val = by_lower.get(label.strip().rstrip(":").strip().casefold())
-                if val and val not in candidates:
-                    candidates.append(val)
-    candidates.append(f"Word count: {counted}")
-    sec_dicts = [
-        {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
-        for s in sections
-    ]
-    return cover_without_opening(candidates, sec_dicts)
-
-
-def _render_references_section(
-    document: DocumentType,
-    prepared: _PreparedRender,
-    draft: Mapping[str, Any],
-    requirements: Mapping[str, Any],
-    *,
-    resolved_layout: ResolvedDocumentLayout,
-    cover_break: CoverBreakLatch,
-) -> None:
-    """Emit References from explicit markdown, cited markers, or marker-less fallback references.
-
-    Respects the Layout Boundary: explicit brief overrides in ``references_layout`` or
-    ``page_layout`` always win over the style plugin's ``BibliographyLayout`` defaults.
-    """
-    explicit_markdown = _extract_reference_lines(
-        draft.get("references_markdown")
-    ) or _extract_reference_lines(requirements.get("references_markdown"))
-    listed_ids = prepared.listed_reference_ids()
-    run_rows: list[tuple[TextRun, ...]] = []
-    if explicit_markdown:
-        run_rows.extend(_style_explicit_reference_lines(explicit_markdown, prepared))
-    elif listed_ids:
-        run_rows.extend(prepared.render_bibliography_rows())
-    elif not prepared.cited_ids:
-        fallback_lines = _extract_reference_lines(requirements.get("fallback_references"))
-        if fallback_lines:
-            run_rows.extend(_style_explicit_reference_lines(fallback_lines, prepared))
-    if not run_rows and requirements.get("include_empty_references_heading") is not True:
-        return
-
-    bib_layout = prepared.plugin.metadata.bibliography_layout
-    raw_ref_layout = requirements.get("references_layout")
-    ref_layout = raw_ref_layout if isinstance(raw_ref_layout, Mapping) else {}
-
-    if ref_layout.get("line_spacing") is not None:
-        line_spacing = float(ref_layout["line_spacing"])
-    else:
-        line_spacing = resolved_layout.line_spacing
-
-    heading_align_raw = str(
-        ref_layout.get("heading_alignment") or bib_layout.heading_alignment
-    ).casefold()
-    if heading_align_raw == "center":
-        heading_align = WD_ALIGN_PARAGRAPH.CENTER
-    elif heading_align_raw == "right":
-        heading_align = WD_ALIGN_PARAGRAPH.RIGHT
-    else:
-        heading_align = WD_ALIGN_PARAGRAPH.LEFT
-
-    heading_bold = (
-        bool(ref_layout["heading_bold"])
-        if "heading_bold" in ref_layout
-        else bool(bib_layout.heading_bold)
-    )
-    page_break_before = (
-        bool(ref_layout["page_break_before"])
-        if "page_break_before" in ref_layout
-        else bool(bib_layout.page_break_before)
-    )
-    hanging_indent_in = (
-        float(ref_layout["hanging_indent_inches"])
-        if ref_layout.get("hanging_indent_inches") is not None
-        else float(bib_layout.hanging_indent_inches)
-    )
-    if ref_layout.get("space_after_pt") is not None:
-        space_after_pt = max(0.0, float(ref_layout["space_after_pt"]))
-    else:
-        space_after_pt = max(0.0, float(bib_layout.space_after_pt))
-
-    ref_h = document.add_heading(prepared.plugin.metadata.default_heading or "References", level=1)
-    cover_break.apply(ref_h)
-    ref_h.alignment = heading_align
-    ref_h.paragraph_format.line_spacing = line_spacing
-    if page_break_before:
-        ref_h.paragraph_format.page_break_before = True
-    if not heading_bold:
-        for run in ref_h.runs:
-            run.bold = False
-    for runs in run_rows:
-        cleaned_runs = [
-            (piece, run_spec)
-            for run_spec in runs
-            if (piece := scrub_local_paths_preserving_urls(strip_control_and_bidi(run_spec.text)))
+    explicit_cover = requirements.get("cover_lines")
+    if _is_seq(explicit_cover):
+        sec_dicts = [
+            {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+            for s in sections
         ]
-        if not cleaned_runs:
-            continue
-        para = hanging_paragraph(document)
-        para.paragraph_format.line_spacing = line_spacing
-        para.paragraph_format.left_indent = Inches(hanging_indent_in)
-        para.paragraph_format.first_line_indent = Inches(-hanging_indent_in)
-        para.paragraph_format.space_after = Pt(space_after_pt)
-        for piece, run_spec in cleaned_runs:
-            add_styled_run(
-                para,
-                piece,
-                bold=run_spec.bold,
-                italic=run_spec.italic,
-                superscript=run_spec.superscript,
-                small_caps=run_spec.small_caps,
-            )
+        return cover_without_opening([str(item) for item in explicit_cover], sec_dicts)
+    return render_cover_lines(title, sections, requirements, counted)
 
 
-def count_rendered_word_breakdown(
-    draft: Mapping[str, Any],
-    sources: Sequence[Mapping[str, Any]],
-    requirements: Mapping[str, Any] | None = None,
-) -> tuple[int, dict[str, int]]:
-    """Compute rendered body word count and per-section breakdown for ``draft``."""
-    req = requirements if isinstance(requirements, Mapping) else {}
-    _title, sections, visuals = _validate_draft(draft, strict_visuals=False)
-    excl = req.get("exclude_in_text_citations")
-    if not isinstance(excl, bool):
-        band = req.get("word_band")
-        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
-    raw_style = req.get("referencing_style") or draft.get("referencing_style") or "harvard_ctr"
-    prepared = _prepare_render_draft(
-        sections,
-        sources=sources,
-        visuals=visuals,
-        exclude_citations=excl is True,
-        referencing_style=str(raw_style),
-        manual_citations=_extract_manual_citations_opt(req),
-    )
-    return prepared.word_count, {
-        sec.section_id: sec.word_count for sec in prepared.sections if sec.section_id
-    }
+def _resolve_document_title(
+    title: str,
+    sections: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> str:
+    explicit_title = requirements.get("document_title")
+    if isinstance(explicit_title, str) and explicit_title.strip():
+        return explicit_title
+    first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
+    q_txt = _clean_text(requirements.get("question"))
+    mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(requirements.get("module"))
+    return document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
 
 
 def render_word_document(
@@ -1310,21 +122,16 @@ def render_word_document(
     """Build an essay .docx in memory and return ``(docx_bytes, counted_words)``."""
     if not isinstance(requirements, Mapping):
         raise ValueError("Requirements must be an object.")
-    title, sections, visuals = _validate_draft(draft)
-
-    excl = requirements.get("exclude_in_text_citations")
-    if not isinstance(excl, bool):
-        band = requirements.get("word_band")
-        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
+    title, sections, visuals = validate_draft(draft)
 
     raw_style = (
         requirements.get("referencing_style") or draft.get("referencing_style") or "harvard_ctr"
     )
-    prepared = _prepare_render_draft(
+    prepared = prepare_render_draft(
         sections,
         sources=sources,
         visuals=visuals,
-        exclude_citations=excl is True,
+        exclude_citations=resolve_exclude_citations(requirements),
         referencing_style=str(raw_style),
         manual_citations=_extract_manual_citations_opt(requirements),
     )
@@ -1337,106 +144,24 @@ def render_word_document(
         prepared.plugin.metadata.document_layout,
         raw_layout if isinstance(raw_layout, Mapping) else None,
     )
-    line_spacing = resolved_layout.line_spacing
-    justify = resolved_layout.justify
-
-    explicit_cover = requirements.get("cover_lines")
-    if _is_seq(explicit_cover):
-        sec_dicts = [
-            {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
-            for s in sections
-        ]
-        cover = cover_without_opening([str(item) for item in explicit_cover], sec_dicts)
-    else:
-        cover = render_cover_lines(title, sections, requirements, counted)
+    cover = _resolve_cover_lines(title, sections, requirements, counted)
     document = Document()
     apply_essay_document_layout(document, resolved_layout, different_first_page=bool(cover))
     if not (footer_check or footer_has_page)(document):
         raise EmptyFooter()
 
-    explicit_title = requirements.get("document_title")
-    if isinstance(explicit_title, str) and explicit_title.strip():
-        doc_t = explicit_title
-    else:
-        first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
-        q_txt = _clean_text(requirements.get("question"))
-        mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(
-            requirements.get("module")
-        )
-        doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
-    document.core_properties.title = doc_t
+    document.core_properties.title = _resolve_document_title(title, sections, requirements)
     add_cover_paragraphs(document, cover, resolved_layout)
     cover_break = CoverBreakLatch(bool(cover))
 
-    visuals_by_sec_idx, trailing_visuals = _partition_visuals_by_section(sections, visuals)
+    visuals_by_sec_idx, trailing_visuals = partition_visuals_by_section(sections, visuals)
     chart_state = ChartEmbedState()
-
-    def _render_one_visual(visual: Mapping[str, Any]) -> None:
-        label_text = strip_control_and_bidi(prose_for_surface(str(visual["label"]), "word"))
-        if label_text and label_text.strip():
-            vpara = document.add_paragraph()
-            cover_break.apply(vpara)
-            vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            vpara.paragraph_format.line_spacing = line_spacing
-            vpara.paragraph_format.keep_with_next = True
-            _render_span_text(
-                vpara,
-                label_text,
-                prepared,
-                bold=True,
-                strict_markers=True,
-            )
-        chart_type = visual.get("chart_type")
-        if visual.get("kind") == "figure" and chart_type in ("column", "bar", "line"):
-            add_native_chart(
-                document,
-                chart_type=chart_type,
-                headers=visual.get("headers") or (),
-                rows=visual.get("rows") or (),
-                x_label=str(visual.get("x_label") or ""),
-                y_label=str(visual.get("y_label") or ""),
-                alt_text=str(visual["label"]),
-                state=chart_state,
-            )
-        elif visual.get("headers") is not None or visual.get("rows") is not None:
-            _render_visual_table(
-                document,
-                visual.get("headers"),
-                visual.get("rows"),
-                resolved_layout,
-                prepared=prepared,
-                strict_markers=True,
-            )
-        if visual.get("caption"):
-            cap_text = strip_control_and_bidi(prose_for_surface(str(visual["caption"]), "word"))
-            if cap_text and cap_text.strip():
-                cpara = document.add_paragraph()
-                cover_break.apply(cpara)
-                cpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                cpara.paragraph_format.line_spacing = line_spacing
-                _render_span_text(cpara, cap_text, prepared, strict_markers=True)
-        if visual.get("source_note"):
-            sn_text = strip_control_and_bidi(prose_for_surface(str(visual["source_note"]), "word"))
-            if sn_text and sn_text.strip():
-                sn_para = document.add_paragraph()
-                cover_break.apply(sn_para)
-                sn_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                sn_para.paragraph_format.line_spacing = line_spacing
-                _render_span_text(sn_para, sn_text, prepared, strict_markers=True)
-        elif visual.get("source_line"):
-            sl_text = strip_control_and_bidi(prose_for_surface(str(visual["source_line"]), "word"))
-            if sl_text and sl_text.strip():
-                sl_para = document.add_paragraph()
-                cover_break.apply(sl_para)
-                sl_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                sl_para.paragraph_format.line_spacing = line_spacing
-                emit_markdown_runs(sl_para, sl_text)
 
     for sec_idx, sec in enumerate(prepared.sections):
         if sec.heading_surface.strip():
             hpara = document.add_heading("", level=sec.heading_level)
             cover_break.apply(hpara)
-            hpara.paragraph_format.line_spacing = line_spacing
+            hpara.paragraph_format.line_spacing = resolved_layout.line_spacing
             _render_span_text(
                 hpara,
                 sec.heading_surface,
@@ -1451,8 +176,8 @@ def render_word_document(
                 document,
                 para_block.kind,
                 heading_level=para_block.heading_level,
-                line_spacing=line_spacing,
-                justify=justify,
+                line_spacing=resolved_layout.line_spacing,
+                justify=resolved_layout.justify,
                 cover_break=cover_break,
             )
             _render_span_text(
@@ -1463,10 +188,24 @@ def render_word_document(
                 strict_markers=strict_body_markers,
             )
         for visual in visuals_by_sec_idx.get(sec_idx, ()):
-            _render_one_visual(visual)
+            render_visual_block(
+                document,
+                visual,
+                prepared=prepared,
+                resolved_layout=resolved_layout,
+                cover_break=cover_break,
+                chart_state=chart_state,
+            )
 
     for visual in trailing_visuals:
-        _render_one_visual(visual)
+        render_visual_block(
+            document,
+            visual,
+            prepared=prepared,
+            resolved_layout=resolved_layout,
+            cover_break=cover_break,
+            chart_state=chart_state,
+        )
 
     _render_references_section(
         document,
