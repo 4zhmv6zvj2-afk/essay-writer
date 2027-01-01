@@ -26,6 +26,7 @@ _VALID_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skip
 MAX_EXCERPT_CHARS: Final[int] = 500
 MAX_SUMMARY_CHARS: Final[int] = 400
 MAX_GOAL_CHARS: Final[int] = 4_000
+MAX_GUIDE_PARAGRAPH_CHARS: Final[int] = 4_000
 MAX_HEADING_CHARS: Final[int] = 600
 MAX_TITLE_CHARS: Final[int] = 600
 MAX_CITATION_CHARS: Final[int] = 120
@@ -96,6 +97,29 @@ def _clean_single_line(raw: object, *, max_chars: int) -> str:
     return sanitize_student_text(raw, max_chars=max_chars)
 
 
+def _sanitize_guide_paragraph(raw: object, *, max_chars: int = MAX_GUIDE_PARAGRAPH_CHARS) -> str:
+    if not isinstance(raw, str):
+        return ""
+    bounded = raw[: max(max_chars * 4, 16_384)].replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs: list[str] = []
+    previous_blank = False
+    for raw_line in bounded.split("\n"):
+        cleaned = sanitize_student_text(raw_line, max_chars=max_chars)
+        if not cleaned:
+            if paragraphs and not previous_blank:
+                paragraphs.append("")
+                previous_blank = True
+            continue
+        paragraphs.append(cleaned)
+        previous_blank = False
+    while paragraphs and not paragraphs[-1]:
+        paragraphs.pop()
+    result = "\n".join(paragraphs)
+    if len(result) > max_chars:
+        return result[:max_chars].rstrip()
+    return result
+
+
 def _clean_optional_page(raw: object) -> str | None:
     return clean_id(raw, max_chars=MAX_PAGE_CHARS).rstrip() or None
 
@@ -128,6 +152,8 @@ class WritingSheetPoint:
     note_text: str
     word_count: int
     heading_subtitle: str = ""
+    guide_paragraph: str = ""
+    guide_is_fallback: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +162,8 @@ class WritingSheetPoint:
             "heading_subtitle": self.heading_subtitle,
             "target_words": self.target_words,
             "goal": self.goal,
+            "guide_paragraph": self.guide_paragraph,
+            "guide_is_fallback": self.guide_is_fallback,
             "sources": [src.to_dict() for src in self.sources],
             "note_text": self.note_text,
             "word_count": self.word_count,
@@ -203,6 +231,10 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
         else 0
     )
     goal = _clean_single_line(m.get("goal"), max_chars=MAX_GOAL_CHARS)
+    guide_paragraph = _sanitize_guide_paragraph(
+        m.get("guide_paragraph"), max_chars=MAX_GUIDE_PARAGRAPH_CHARS
+    )
+    guide_is_fallback = bool(m.get("guide_is_fallback", False)) if guide_paragraph else False
     sources_out: list[WritingSheetSourceRef] = []
     seen_sids: set[str] = set()
     for raw_src in as_seq(m.get("sources")):
@@ -223,6 +255,8 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
         sources=tuple(sources_out),
         note_text=note_text,
         word_count=count_note_words(note_text),
+        guide_paragraph=guide_paragraph,
+        guide_is_fallback=guide_is_fallback,
     )
 
 

@@ -38,10 +38,10 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import stage_pending_action
 from essay_writer.mcp.draft_writing_sheet import (
-    default_writing_sheet_sections,
     has_inline_writing_sheet_args,
     parse_seed_notes_from_args,
     require_plan_approved_for_sheet,
+    resolve_writing_sheet_create_sections,
     stage_writing_sheet_import,
     stage_writing_sheet_skip,
 )
@@ -95,12 +95,7 @@ def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
     title_arg = optional_str(ctx.args, "title") or (
         contract.question if contract is not None else ctx.seq_id
     )
-    raw_sections = ctx.args.get("sections")
-    sections_arg = (
-        raw_sections
-        if isinstance(raw_sections, list)
-        else default_writing_sheet_sections(ctx.store)
-    )
+    sections_arg = resolve_writing_sheet_create_sections(ctx.store, ctx.args.get("sections"))
     wt_arg = word_target if isinstance(word_target, (int, str)) else None
     voice_hint = optional_str(ctx.args, "voice_hint")
     copy_to_documents = coerce_bool(ctx.args.get("copy_to_documents"), default=True)

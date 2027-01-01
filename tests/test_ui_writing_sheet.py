@@ -2241,3 +2241,395 @@ function runScenario(canMessage) {
     assert proc.returncode == 0, (
         f"Tab 3 Writing Sheet Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
     )
+
+
+def test_writing_sheet_guides_store_round_trip_bounds_import_and_fresh_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    assert store.load_writing_sheet_guides() == {}
+
+    saved = store.save_writing_sheet_guides(
+        {
+            "impacts": "Peak\x00 pricing\u202e cut traffic.\n\nRevenues funded buses.\x07",
+            "equity": "Rebates shield low-income riders.\r\nSecond line.\x85",
+            "blank_entry": "   \u200f  ",
+            "": "missing id",
+        },
+        actor="assistant",
+    )
+    assert saved == {
+        "impacts": "Peak pricing cut traffic.\n\nRevenues funded buses.",
+        "equity": "Rebates shield low-income riders.\nSecond line.",
+    }
+    assert store.load_writing_sheet_guides() == saved
+
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_file.read_bytes()
+    ro_store = SequenceStore.open_readonly("URB7010-1")
+    assert ro_store.load_writing_sheet_guides() == saved
+    assert db_file.read_bytes() == before_bytes
+
+    oversized_input = {f"sec_{idx}": f"Guide {idx} " + ("g" * 4_500) for idx in range(16)}
+    oversized_input["s" * 160] = "Too long section id"
+    bounded = store.save_writing_sheet_guides(oversized_input, actor="assistant")
+    assert len(bounded) == 12
+    assert all(len(k) <= 128 for k in bounded)
+    assert all(len(v) <= 4_000 for v in bounded.values())
+
+    store.save_writing_sheet_guides(
+        {"impacts": "Keep through import.", "equity": "Keep through clone."},
+        actor="assistant",
+    )
+    imported_db = tmp_path / "imported-sequence.db"
+    imported_db.write_bytes(db_file.read_bytes())
+    sanitize_imported_sequence_db(imported_db, "URB7010-1", remapped=False)
+    imported_store = SequenceStore("URB7010-1", db_path=imported_db)
+    assert imported_store.load_writing_sheet_guides() == {
+        "impacts": "Keep through import.",
+        "equity": "Keep through clone.",
+    }
+
+    staging_dir = seq_folder.parent / ".2.partial"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged_db = staging_dir / SEQUENCE_DB_NAME
+    staged_db.write_bytes(db_file.read_bytes())
+    child_store = SequenceStore("URB7010-2", db_path=staged_db)
+    child_store.reset_for_roll_forward(
+        "URB7010-2",
+        target_stage=2,
+        parent_id="URB7010-1",
+        fresh_start=True,
+    )
+    assert child_store.load_writing_sheet_guides() == {}
+    assert child_store.load_contract() is not None
+    assert child_store.load_evidence() is not None
+
+    assert store.save_writing_sheet_guides({}, actor="assistant") == {}
+    assert store.load_writing_sheet_guides() == {}
+    assert store.get_meta("writing_sheet_guides") is None
+
+    for malformed in ("{broken", "[]"):
+        store.set_meta("writing_sheet_guides", malformed)
+        assert store.load_writing_sheet_guides() == {}
+
+
+def test_save_claim_graph_persists_filters_prunes_and_surfaces_section_guides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=False)
+
+    nodes_payload = [
+        {
+            "claim_id": "C1",
+            "section_id": "impacts",
+            "claim_text": "Peak pricing lowers rush-hour congestion by 12 percent.",
+            "rhetorical_move": "argument",
+            "evidence_refs": [
+                {
+                    "source_id": "S1",
+                    "page": "14",
+                    "quote_or_fact": "Transit pricing reduced peak congestion by twelve percent.",
+                }
+            ],
+        },
+        {
+            "claim_id": "C2",
+            "section_id": "equity",
+            "claim_text": "Equity rebates shield lower-income commuters from fees.",
+            "rhetorical_move": "synthesis",
+            "evidence_refs": [
+                {
+                    "source_id": "S2",
+                    "page": "22",
+                    "quote_or_fact": "Equity rebates offset commuter costs in lower-income wards.",
+                }
+            ],
+        },
+    ]
+
+    res_dict = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Targeted transit pricing works best with equity rebates.",
+            "nodes": nodes_payload,
+            "section_guides": {
+                "impacts": "Peak-hour charges curb congestion by 12 percent (@S1, p. 14), easing central road delays.",
+                "equity": "Targeted fare rebates cushion low-income riders against regressive toll burdens (@S2, p. 22).",
+                "nonexistent_section": "Should be ignored because it is not in the claim graph.",
+            },
+        },
+    )
+    assert res_dict.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "Peak-hour charges curb congestion by 12 percent (@S1, p. 14), easing central road delays.",
+        "equity": "Targeted fare rebates cushion low-income riders against regressive toll burdens (@S2, p. 22).",
+    }
+
+    res_list = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Targeted transit pricing works best with equity rebates.",
+            "nodes": nodes_payload,
+            "section_guides": [
+                {
+                    "section_id": "impacts",
+                    "guide_paragraph": "List-form guide for impacts grounded in @S1.",
+                },
+                {"section_id": "equity", "guide": "List-form alias guide for equity using @S2."},
+                {"section_id": "unknown", "text": "Ignored unknown section."},
+            ],
+        },
+    )
+    assert res_list.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "List-form guide for impacts grounded in @S1.",
+        "equity": "List-form alias guide for equity using @S2.",
+    }
+
+    store.approve_plan(actor="student")
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    points_by_id = {pt["section_id"]: pt for pt in loaded.structured_content["data"]["points"]}
+    assert points_by_id["impacts"]["guide_paragraph"] == (
+        "List-form guide for impacts grounded in @S1."
+    )
+    assert points_by_id["impacts"]["guide_is_fallback"] is False
+    assert points_by_id["equity"]["guide_paragraph"] == (
+        "List-form alias guide for equity using @S2."
+    )
+    assert points_by_id["equity"]["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": (
+                "Peak charges lowered delays (@S1, p. 14); notes drafted from "
+                "/Users/alice/private/paper.pdf."
+            ),
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
+    redacted_load = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert redacted_load.is_error is False
+    assert redacted_load.structured_content is not None
+    redacted_impacts = next(
+        pt
+        for pt in redacted_load.structured_content["data"]["points"]
+        if pt["section_id"] == "impacts"
+    )
+    assert "Peak charges lowered delays" in redacted_impacts["guide_paragraph"]
+    assert "/Users/alice/private/paper.pdf" not in redacted_impacts["guide_paragraph"]
+    assert redacted_impacts["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": "List-form guide for impacts grounded in @S1.",
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
+
+    res_pruned = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+        },
+    )
+    assert res_pruned.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "List-form guide for impacts grounded in @S1.",
+    }
+
+    res_text_alias = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+            "section_guides": [
+                {"section_id": "impacts", "text": "Text-alias impacts guide (@S1)."}
+            ],
+        },
+    )
+    assert res_text_alias.is_error is False
+    assert store.load_writing_sheet_guides() == {"impacts": "Text-alias impacts guide (@S1)."}
+
+    res_cleared = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+            "section_guides": {},
+        },
+    )
+    assert res_cleared.is_error is False
+    assert store.load_writing_sheet_guides() == {}
+
+
+def test_older_essay_without_saved_guides_synthesizes_plan_and_evidence_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, seq_folder = _seed_project("URB7010-1", approve_plan=True)
+    assert store.load_writing_sheet_guides() == {}
+
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_file.read_bytes()
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    assert db_file.read_bytes() == before_bytes
+
+    points = loaded.structured_content["data"]["points"]
+    assert points
+    impacts = next(pt for pt in points if pt["section_id"] == "impacts")
+    assert impacts["guide_is_fallback"] is True
+    assert impacts["goal"] in impacts["guide_paragraph"]
+    assert "twelve percent" in impacts["guide_paragraph"].lower()
+    assert "Smith (2023" in impacts["guide_paragraph"]
+
+    from essay_writer.engine.ui_writing_sheet_guides import resolve_section_guide_paragraph
+
+    assert resolve_section_guide_paragraph(
+        section_id="empty", saved_guides={}, goal="", sources=()
+    ) == ("", False)
+
+
+def test_writing_sheet_create_persists_explicit_guides_and_uses_saved_guides_in_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    explicit = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": "URB7010-1",
+            "copy_to_documents": False,
+            "sections": [
+                {
+                    "heading": "Impacts",
+                    "goal": "Discuss congestion reduction.",
+                    "guide_paragraph": "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14).",
+                },
+                {
+                    "heading": "Equity",
+                    "goal": "Discuss rebate fairness.",
+                    "draft_paragraph": "Rebates shield lower-income households from peak fares (@S2, p. 22).",
+                },
+            ],
+        },
+    )
+    assert explicit.is_error is False
+    assert explicit.structured_content is not None
+    created_path = Path(explicit.structured_content["data"]["result"]["file_path"])
+    assert created_path.is_file()
+
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14).",
+        "equity": "Rebates shield lower-income households from peak fares (@S2, p. 22).",
+    }
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    pts = {pt["section_id"]: pt for pt in loaded.structured_content["data"]["points"]}
+    assert pts["impacts"]["guide_paragraph"] == (
+        "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14)."
+    )
+    assert pts["impacts"]["guide_is_fallback"] is False
+    assert pts["equity"]["guide_paragraph"] == (
+        "Rebates shield lower-income households from peak fares (@S2, p. 22)."
+    )
+    assert pts["equity"]["guide_is_fallback"] is False
+
+    default_res = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": "URB7010-1",
+            "copy_to_documents": False,
+        },
+    )
+    assert default_res.is_error is False
+    assert default_res.structured_content is not None
+    default_docx = Path(default_res.structured_content["data"]["result"]["file_path"])
+    from essay_writer.word.docx_primitives import open_docx_safe
+
+    doc_text = "\n".join(p.text for p in open_docx_safe(default_docx).paragraphs)
+    assert "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14)." in doc_text
+    assert "Rebates shield lower-income households from peak fares (@S2, p. 22)." in doc_text
+
+
+def test_build_writing_sheet_view_guide_paragraph_defaults_sanitization_and_bounds() -> None:
+    legacy_payload = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        points=(
+            {
+                "section_id": "sec_1",
+                "heading": "Policy Impacts",
+                "target_words": 400,
+                "goal": "Explain peak toll outcomes.",
+                "sources": [],
+                "note_text": "",
+            },
+        ),
+    )
+    legacy_pt = legacy_payload.points[0]
+    assert legacy_pt.guide_paragraph == ""
+    assert legacy_pt.guide_is_fallback is False
+    legacy_dict = legacy_pt.to_dict()
+    assert legacy_dict["guide_paragraph"] == ""
+    assert legacy_dict["guide_is_fallback"] is False
+
+    sanitized_payload = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        points=(
+            WritingSheetPoint(
+                section_id="sec_2",
+                heading="Equity",
+                target_words=400,
+                goal="Assess commuter equity.",
+                sources=(),
+                note_text="",
+                word_count=0,
+                guide_paragraph="First\x00 paragraph\u202e from sequence.db.\n\nSecond paragraph "
+                + ("w" * 4_500),
+                guide_is_fallback=True,
+            ),
+        ),
+    )
+    pt2 = sanitized_payload.points[0]
+    assert pt2.guide_is_fallback is True
+    assert "\x00" not in pt2.guide_paragraph
+    assert "\u202e" not in pt2.guide_paragraph
+    assert "sequence.db" not in pt2.guide_paragraph
+    assert "\n\n" in pt2.guide_paragraph
+    assert len(pt2.guide_paragraph) <= 4_000
