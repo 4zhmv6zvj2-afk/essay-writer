@@ -104,6 +104,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = [
   "E", "F", "I", "UP", "B", "S",
+  "PGH003", "PGH004",
   "RUF006", "RUF012", "RUF013", "RUF015", "RUF019", "RUF021", "RUF043", "RUF046", "RUF059", "RUF100",
   "SIM109", "SIM110", "SIM113", "SIM118",
 ]
