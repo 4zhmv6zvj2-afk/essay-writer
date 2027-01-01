@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any, Final
 
 from camp_cite.coerce import (
@@ -55,6 +56,7 @@ _G33_PROMPT_WRAPPER_RE: Final[re.Pattern[str]] = re.compile(
     r"^AI-generated\s++text(?:\s++by\s++[^'\u2018]{1,80})?\s++with\s++prompt\s++['\u2018](.+)['\u2019]\s*+$",
     re.IGNORECASE,
 )
+_LEADING_ASCII_PAREN_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^\(([0-9]{4})\)\s++(\S.*)$")
 
 
 def _strip_outer_single_quotes(text: str) -> str:
@@ -149,7 +151,22 @@ def _populate_record_locator_and_event(record: dict[str, Any], card: SourceCard)
         record["inTextOnly"] = True
 
 
-def _resolve_record_identifier(card: SourceCard, stype: SourceType) -> str:
+def _effective_encoded_year(encoded_date: Mapping[str, Any]) -> int | None:
+    date_obj = encoded_date.get("date")
+    if isinstance(date_obj, Mapping):
+        year = date_obj.get("year")
+        if isinstance(year, int) and not isinstance(year, bool):
+            return year
+    return None
+
+
+def _resolve_record_identifier(
+    card: SourceCard,
+    stype: SourceType,
+    *,
+    section: str = "",
+    effective_year: int | None = None,
+) -> str:
     if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
         raw_identifier = card.legal_citation or card.report_number or card.archive_id
     elif stype == SourceType.STANDARD:
@@ -163,6 +180,10 @@ def _resolve_record_identifier(card: SourceCard, stype: SourceType) -> str:
         and clean_field_text(card.title).casefold().startswith(identifier.casefold())
     ):
         return ""
+    if section == "G10.13b" and effective_year is not None:
+        match = _LEADING_ASCII_PAREN_YEAR_RE.fullmatch(identifier)
+        if match is not None and int(match.group(1)) == effective_year:
+            return match.group(2)
     return identifier
 
 
@@ -208,7 +229,12 @@ def _populate_record_metadata(
         if stype == SourceType.THESIS
         else (card.publisher or card.institution)
     )
-    identifier = _resolve_record_identifier(card, stype)
+    identifier = _resolve_record_identifier(
+        card,
+        stype,
+        section=section,
+        effective_year=_effective_encoded_year(record["date"]),
+    )
     jurisdiction = clean_field_text(card.jurisdiction)
     if section == "G10.5" and jurisdiction.upper() == "UK":
         jurisdiction = ""

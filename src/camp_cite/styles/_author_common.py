@@ -14,6 +14,48 @@ _HYPHEN_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[-\u2010\u2011\u2012\u20
 _DOT_SPACE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[.\s]++")
 _STACKED_ALL_CAPS_INITIALS_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,5}$")
 _ASCII_VOWELS: Final[frozenset[str]] = frozenset("AEIOU")
+_CJK_HAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ebef]++$"
+)
+
+
+def split_cjk_han_full_name(
+    contributor: Contributor,
+    *,
+    clean_fn: Callable[[str], str] = _clean_str,
+) -> str | None:
+    """Return ``family + given`` for split CJK Han personal names, else ``None``."""
+    if (
+        contributor.is_organisation
+        or contributor.is_mononym
+        or contributor.static_ordering
+        or clean_fn(contributor.non_dropping_particle)
+        or clean_fn(contributor.dropping_particle)
+        or clean_fn(contributor.suffix)
+    ):
+        return None
+    family = "".join(clean_fn(contributor.family).split())
+    given = "".join(clean_fn(contributor.given).split())
+    if not family or not given:
+        return None
+    if _CJK_HAN_RE.fullmatch(family) is None or _CJK_HAN_RE.fullmatch(given) is None:
+        return None
+    return f"{family}{given}"
+
+
+def probe_creator_sort_key(
+    contributor: Contributor,
+    *,
+    initials_fn: Callable[[str], str],
+    fold_fn: Callable[[str], str],
+) -> tuple[str, str]:
+    """Return a ``(surname, initials)`` probe sort key aligned with Lean wire encoding."""
+    if (cjk_name := split_cjk_han_full_name(contributor)) is not None:
+        return (fold_fn(cjk_name), "")
+    return (
+        fold_fn(contributor.literal or contributor.family),
+        fold_fn(initials_fn(contributor.given)) if not contributor.is_organisation else "",
+    )
 
 
 def strip_leading_article(text: str) -> str:
