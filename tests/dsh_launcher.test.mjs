@@ -3531,19 +3531,10 @@ test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName w
     const home = path.join(dir, "home");
     await mkdir(home, { mode: 0o700 });
 
-    const desktopVersion = "0.26.0";
-    const desktopWheelBytes = new TextEncoder().encode("PK\x03\x04fake-essay-writer-wheel-0.26.0");
-    const desktopWheelSha256 = launcher.sha256Hex(desktopWheelBytes);
-    const desktopWheelFilename = `essay_writer-${desktopVersion}-py3-none-any.whl`;
-    const desktopWheelUrl = `https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v${desktopVersion}/${desktopWheelFilename}`;
-    const pkgRoot = await createFakePkgRoot(dir, {
-      manifest: {
-        version: desktopVersion,
-        wheel_filename: desktopWheelFilename,
-        wheel_sha256: desktopWheelSha256,
-        wheel_url: desktopWheelUrl,
-      },
-    });
+    const desktopVersion = SYNTHETIC_VERSION;
+    const desktopWheelBytes = SYNTHETIC_WHEEL_BYTES;
+    const desktopWheelUrl = SYNTHETIC_WHEEL_URL;
+    const pkgRoot = await createFakePkgRoot(dir);
 
     const desktopSegments = [".essay-writer", "desktop-runtime"];
     const versionDirName = `v${desktopVersion}-darwin-arm64`;
@@ -3558,11 +3549,11 @@ test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName w
     await writeFile(managedPy, "#!/bin/sh\n", { mode: 0o755 });
 
     const oldVersions = [
-      ["v0.22.0-darwin-arm64", 1_000],
-      ["v0.23.0-darwin-arm64", 2_000],
-      ["v0.24.0-darwin-arm64", 3_000],
-      ["v0.25.0-darwin-arm64", 4_000],
-      ["v0.25.1-darwin-arm64", 5_000],
+      ["v1.0.0-darwin-arm64", 1_000],
+      ["v1.0.1-darwin-arm64", 2_000],
+      ["v1.1.0-darwin-arm64", 3_000],
+      ["v1.2.0-darwin-arm64", 4_000],
+      ["v1.2.1-darwin-arm64", 5_000],
     ];
     for (const [name, ts] of oldVersions) {
       const p = path.join(desktopRoot, name);
@@ -3630,7 +3621,7 @@ test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName w
       arch: "arm64",
       runtimeDirSegments: desktopSegments,
       versionDirName,
-      preserveDirNames: new Set(["v0.24.0-darwin-arm64", versionDirName]),
+      preserveDirNames: new Set(["v1.1.0-darwin-arm64", versionDirName]),
       env: {},
       fetchImpl: /** @type {any} */ (async (url) => {
         fetchCount += 1;
@@ -3663,13 +3654,13 @@ test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName w
       "isolated desktop-runtime install must not create dsh-runtime",
     );
 
-    // Retention check: current + preserved v0.24.0 + 2 newest unpinned (v0.25.1, v0.25.0) kept; older removed.
+    // Retention check: current + preserved v1.1.0 + 2 newest unpinned (v1.2.1, v1.2.0) kept; older removed.
     assert.equal((await lstat(expectedVenvDir)).isDirectory(), true);
-    assert.equal((await lstat(path.join(desktopRoot, "v0.24.0-darwin-arm64"))).isDirectory(), true);
-    assert.equal((await lstat(path.join(desktopRoot, "v0.25.1-darwin-arm64"))).isDirectory(), true);
-    assert.equal((await lstat(path.join(desktopRoot, "v0.25.0-darwin-arm64"))).isDirectory(), true);
-    await assert.rejects(() => lstat(path.join(desktopRoot, "v0.22.0-darwin-arm64")), { code: "ENOENT" });
-    await assert.rejects(() => lstat(path.join(desktopRoot, "v0.23.0-darwin-arm64")), { code: "ENOENT" });
+    assert.equal((await lstat(path.join(desktopRoot, "v1.1.0-darwin-arm64"))).isDirectory(), true);
+    assert.equal((await lstat(path.join(desktopRoot, "v1.2.1-darwin-arm64"))).isDirectory(), true);
+    assert.equal((await lstat(path.join(desktopRoot, "v1.2.0-darwin-arm64"))).isDirectory(), true);
+    await assert.rejects(() => lstat(path.join(desktopRoot, "v1.0.0-darwin-arm64")), { code: "ENOENT" });
+    await assert.rejects(() => lstat(path.join(desktopRoot, "v1.0.1-darwin-arm64")), { code: "ENOENT" });
 
     // Fast-path reuse returns installed: false with zero fetch or spawn calls.
     spawnCalls.length = 0;
@@ -3680,7 +3671,7 @@ test("installRuntimeOnly provisions isolated runtimeDirSegments/versionDirName w
       arch: "arm64",
       runtimeDirSegments: desktopSegments,
       versionDirName,
-      preserveDirNames: ["v0.24.0-darwin-arm64"],
+      preserveDirNames: ["v1.1.0-darwin-arm64"],
       env: {},
       fetchImpl: /** @type {any} */ (() => {
         throw new Error("fast path must not fetch");
