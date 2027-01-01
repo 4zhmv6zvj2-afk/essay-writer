@@ -55,6 +55,9 @@ from essay_writer.word.writing_sheet_extract import (
     normalize_fullwidth_source_markers,
 )
 from essay_writer.word.writing_sheet_sanitize import (
+    clean_writing_sheet_multiline as _clean_multiline,
+)
+from essay_writer.word.writing_sheet_sanitize import (
     clean_writing_sheet_text as _clean_text,
 )
 from essay_writer.workspace.confirm import (
@@ -267,6 +270,26 @@ def _add_top_instructions(
     )
 
 
+def _add_guide_line(
+    document: DocumentType,
+    text: str,
+    *,
+    size: int = 9,
+    bold: bool = False,
+    space_after: float = 1,
+) -> Any:
+    return _add_box_paragraph(
+        document,
+        text,
+        fill=_GUIDE_FILL,
+        border_color=_GUIDE_BORDER,
+        size=size,
+        bold=bold,
+        italic=True,
+        space_after=space_after,
+    )
+
+
 def _normalize_sections(sections: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     if not sections:
         raise ValueError("At least one section is required to build a writing sheet.")
@@ -283,6 +306,9 @@ def _normalize_sections(sections: Sequence[Mapping[str, Any]]) -> list[dict[str,
             section.get("word_target") or section.get("target_words") or section.get("words")
         )
         goal = _clean_text(section.get("goal") or section.get("summary") or section.get("guide"))
+        guide_paragraph = _clean_multiline(
+            section.get("guide_paragraph") or section.get("draft_paragraph")
+        )
         bullets = _coerce_lines(
             section.get("bullets")
             or section.get("points")
@@ -300,6 +326,7 @@ def _normalize_sections(sections: Sequence[Mapping[str, Any]]) -> list[dict[str,
                 "heading": heading,
                 "target": target,
                 "goal": goal,
+                "guide_paragraph": guide_paragraph,
                 "bullets": bullets,
                 "facts": facts,
                 "sources": sources,
@@ -336,79 +363,25 @@ def _build_writing_sheet_document(
         heading_para.paragraph_format.space_before = Pt(6)
         heading_para.paragraph_format.space_after = Pt(2)
 
-        _add_box_paragraph(
-            document,
-            GUIDE_START_MARKER,
-            fill=_GUIDE_FILL,
-            border_color=_GUIDE_BORDER,
-            size=8,
-            bold=True,
-            italic=True,
-        )
+        _add_guide_line(document, GUIDE_START_MARKER, size=8, bold=True)
         if section["target"]:
-            _add_box_paragraph(
-                document,
-                f"Target: {section['target']}",
-                fill=_GUIDE_FILL,
-                border_color=_GUIDE_BORDER,
-                size=9,
-                italic=True,
-            )
+            _add_guide_line(document, f"Target: {section['target']}")
         if section["goal"]:
-            _add_box_paragraph(
-                document,
-                section["goal"],
-                fill=_GUIDE_FILL,
-                border_color=_GUIDE_BORDER,
-                size=9,
-                italic=True,
-            )
+            _add_guide_line(document, section["goal"])
+        if section["guide_paragraph"]:
+            _add_guide_line(document, "Guide paragraph (rewrite in your own words):", bold=True)
+            for para_line in section["guide_paragraph"].split("\n"):
+                if para_line.strip():
+                    _add_guide_line(document, para_line.strip())
         for bullet in section["bullets"]:
-            _add_box_paragraph(
-                document,
-                f"- {bullet}",
-                fill=_GUIDE_FILL,
-                border_color=_GUIDE_BORDER,
-                size=9,
-                italic=True,
-            )
+            _add_guide_line(document, f"- {bullet}")
         if section["facts"]:
-            _add_box_paragraph(
-                document,
-                "Verified facts & quotes:",
-                fill=_GUIDE_FILL,
-                border_color=_GUIDE_BORDER,
-                size=9,
-                bold=True,
-                italic=True,
-            )
+            _add_guide_line(document, "Verified facts & quotes:", bold=True)
             for fact in section["facts"]:
-                _add_box_paragraph(
-                    document,
-                    f"- {fact}",
-                    fill=_GUIDE_FILL,
-                    border_color=_GUIDE_BORDER,
-                    size=9,
-                    italic=True,
-                )
+                _add_guide_line(document, f"- {fact}")
         if section["sources"]:
-            _add_box_paragraph(
-                document,
-                f"Sources: {', '.join(section['sources'])}",
-                fill=_GUIDE_FILL,
-                border_color=_GUIDE_BORDER,
-                size=9,
-                italic=True,
-            )
-        _add_box_paragraph(
-            document,
-            GUIDE_END_MARKER,
-            fill=_GUIDE_FILL,
-            border_color=_GUIDE_BORDER,
-            size=8,
-            italic=True,
-            space_after=2,
-        )
+            _add_guide_line(document, f"Sources: {', '.join(section['sources'])}")
+        _add_guide_line(document, GUIDE_END_MARKER, size=8, space_after=2)
 
         label_para = paragraph(document, DRAFT_LABEL, size=10, bold=True, clean=False)
         if label_para is not None:

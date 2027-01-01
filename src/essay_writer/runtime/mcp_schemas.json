@@ -882,6 +882,13 @@
               "additionalProperties": true
             },
             "description": "List of section claim nodes for save_claim_graph or lint_claim_graph when claim_graph is omitted."
+          },
+          "section_guides": {
+            "type": [
+              "object",
+              "array"
+            ],
+            "description": "Optional plan-aligned Writing Sheet guide paragraphs (~70-120 words per body section grounded in planned claims and @S# findings) for save_claim_graph, as a {section_id: guide_text} object or a list of {section_id, guide_paragraph} objects."
           }
         },
         "additionalProperties": false
@@ -1113,7 +1120,7 @@
           },
           "sections": {
             "type": "array",
-            "description": "Optional list of section definitions for writing_sheet_create or inline section content for writing_sheet_import."
+            "description": "Optional list of section definitions (including optional guide_paragraph) for writing_sheet_create or inline section content for writing_sheet_import."
           },
           "source_path": {
             "type": "string",

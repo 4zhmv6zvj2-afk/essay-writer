@@ -993,6 +993,12 @@
         "report_number": {
           "type": "string"
         },
+        "section_guides": {
+          "type": [
+            "array",
+            "object"
+          ]
+        },
         "seed_dois": {
           "type": "array"
         },

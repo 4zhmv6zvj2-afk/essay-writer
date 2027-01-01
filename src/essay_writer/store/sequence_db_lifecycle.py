@@ -168,6 +168,7 @@ class SequenceLifecycleMixin(_ops.StoreSessionBase):
                     _codecs.PLAN_APPROVED_META_KEY,
                     _codecs.DRAFTING_REOPEN_REQUIRED_META_KEY,
                     _codecs.WRITING_SHEET_STATUS_META_KEY,
+                    _codecs.WRITING_SHEET_GUIDES_META_KEY,
                 )
                 conn.execute("DELETE FROM claim_graphs")
                 conn.execute("DELETE FROM manuscript_revisions")

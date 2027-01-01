@@ -2241,3 +2241,716 @@ function runScenario(canMessage) {
     assert proc.returncode == 0, (
         f"Tab 3 Writing Sheet Wave 2B check failed:\n{proc.stderr}\n{proc.stdout}"
     )
+
+
+def test_writing_sheet_guides_store_round_trip_bounds_import_and_fresh_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    assert store.load_writing_sheet_guides() == {}
+
+    saved = store.save_writing_sheet_guides(
+        {
+            "impacts": "Peak\x00 pricing\u202e cut traffic.\n\nRevenues funded buses.\x07",
+            "equity": "Rebates shield low-income riders.\r\nSecond line.\x85",
+            "blank_entry": "   \u200f  ",
+            "": "missing id",
+        },
+        actor="assistant",
+    )
+    assert saved == {
+        "impacts": "Peak pricing cut traffic.\n\nRevenues funded buses.",
+        "equity": "Rebates shield low-income riders.\nSecond line.",
+    }
+    assert store.load_writing_sheet_guides() == saved
+
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_file.read_bytes()
+    ro_store = SequenceStore.open_readonly("URB7010-1")
+    assert ro_store.load_writing_sheet_guides() == saved
+    assert db_file.read_bytes() == before_bytes
+
+    oversized_input = {f"sec_{idx}": f"Guide {idx} " + ("g" * 4_500) for idx in range(16)}
+    oversized_input["s" * 160] = "Too long section id"
+    bounded = store.save_writing_sheet_guides(oversized_input, actor="assistant")
+    assert len(bounded) == 12
+    assert all(len(k) <= 128 for k in bounded)
+    assert all(len(v) <= 4_000 for v in bounded.values())
+
+    store.save_writing_sheet_guides(
+        {"impacts": "Keep through import.", "equity": "Keep through clone."},
+        actor="assistant",
+    )
+    imported_db = tmp_path / "imported-sequence.db"
+    imported_db.write_bytes(db_file.read_bytes())
+    sanitize_imported_sequence_db(imported_db, "URB7010-1", remapped=False)
+    imported_store = SequenceStore("URB7010-1", db_path=imported_db)
+    assert imported_store.load_writing_sheet_guides() == {
+        "impacts": "Keep through import.",
+        "equity": "Keep through clone.",
+    }
+
+    staging_dir = seq_folder.parent / ".2.partial"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged_db = staging_dir / SEQUENCE_DB_NAME
+    staged_db.write_bytes(db_file.read_bytes())
+    child_store = SequenceStore("URB7010-2", db_path=staged_db)
+    child_store.reset_for_roll_forward(
+        "URB7010-2",
+        target_stage=2,
+        parent_id="URB7010-1",
+        fresh_start=True,
+    )
+    assert child_store.load_writing_sheet_guides() == {}
+    assert child_store.load_contract() is not None
+    assert child_store.load_evidence() is not None
+
+    assert store.save_writing_sheet_guides({}, actor="assistant") == {}
+    assert store.load_writing_sheet_guides() == {}
+    assert store.get_meta("writing_sheet_guides") is None
+
+    for malformed in ("{broken", "[]"):
+        store.set_meta("writing_sheet_guides", malformed)
+        assert store.load_writing_sheet_guides() == {}
+
+
+def test_save_claim_graph_persists_filters_prunes_and_surfaces_section_guides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=False)
+
+    nodes_payload = [
+        {
+            "claim_id": "C1",
+            "section_id": "impacts",
+            "claim_text": "Peak pricing lowers rush-hour congestion by 12 percent.",
+            "rhetorical_move": "argument",
+            "evidence_refs": [
+                {
+                    "source_id": "S1",
+                    "page": "14",
+                    "quote_or_fact": "Transit pricing reduced peak congestion by twelve percent.",
+                }
+            ],
+        },
+        {
+            "claim_id": "C2",
+            "section_id": "equity",
+            "claim_text": "Equity rebates shield lower-income commuters from fees.",
+            "rhetorical_move": "synthesis",
+            "evidence_refs": [
+                {
+                    "source_id": "S2",
+                    "page": "22",
+                    "quote_or_fact": "Equity rebates offset commuter costs in lower-income wards.",
+                }
+            ],
+        },
+    ]
+
+    res_dict = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Targeted transit pricing works best with equity rebates.",
+            "nodes": nodes_payload,
+            "section_guides": {
+                "impacts": "Peak-hour charges curb congestion by 12 percent (@S1, p. 14), easing central road delays.",
+                "equity": "Targeted fare rebates cushion low-income riders against regressive toll burdens (@S2, p. 22).",
+                "nonexistent_section": "Should be ignored because it is not in the claim graph.",
+            },
+        },
+    )
+    assert res_dict.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "Peak-hour charges curb congestion by 12 percent (@S1, p. 14), easing central road delays.",
+        "equity": "Targeted fare rebates cushion low-income riders against regressive toll burdens (@S2, p. 22).",
+    }
+
+    res_list = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Targeted transit pricing works best with equity rebates.",
+            "nodes": nodes_payload,
+            "section_guides": [
+                {
+                    "section_id": "impacts",
+                    "guide_paragraph": "List-form guide for impacts grounded in @S1.",
+                },
+                {"section_id": "equity", "guide": "List-form alias guide for equity using @S2."},
+                {"section_id": "unknown", "text": "Ignored unknown section."},
+            ],
+        },
+    )
+    assert res_list.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "List-form guide for impacts grounded in @S1.",
+        "equity": "List-form alias guide for equity using @S2.",
+    }
+
+    store.approve_plan(actor="student")
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    points_by_id = {pt["section_id"]: pt for pt in loaded.structured_content["data"]["points"]}
+    assert points_by_id["impacts"]["guide_paragraph"] == (
+        "List-form guide for impacts grounded in @S1."
+    )
+    assert points_by_id["impacts"]["guide_is_fallback"] is False
+    assert points_by_id["equity"]["guide_paragraph"] == (
+        "List-form alias guide for equity using @S2."
+    )
+    assert points_by_id["equity"]["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": (
+                "Peak charges lowered delays (@S1, p. 14); notes drafted from "
+                "/Users/alice/private/paper.pdf."
+            ),
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
+    redacted_load = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert redacted_load.is_error is False
+    assert redacted_load.structured_content is not None
+    redacted_impacts = next(
+        pt
+        for pt in redacted_load.structured_content["data"]["points"]
+        if pt["section_id"] == "impacts"
+    )
+    assert "Peak charges lowered delays" in redacted_impacts["guide_paragraph"]
+    assert "/Users/alice/private/paper.pdf" not in redacted_impacts["guide_paragraph"]
+    assert redacted_impacts["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": "List-form guide for impacts grounded in @S1.",
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
+
+    res_pruned = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+        },
+    )
+    assert res_pruned.is_error is False
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "List-form guide for impacts grounded in @S1.",
+    }
+
+    res_text_alias = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+            "section_guides": [
+                {"section_id": "impacts", "text": "Text-alias impacts guide (@S1)."}
+            ],
+        },
+    )
+    assert res_text_alias.is_error is False
+    assert store.load_writing_sheet_guides() == {"impacts": "Text-alias impacts guide (@S1)."}
+
+    res_cleared = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Focused congestion pricing analysis.",
+            "nodes": [nodes_payload[0]],
+            "section_guides": {},
+        },
+    )
+    assert res_cleared.is_error is False
+    assert store.load_writing_sheet_guides() == {}
+
+
+def test_older_essay_without_saved_guides_synthesizes_plan_and_evidence_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, seq_folder = _seed_project("URB7010-1", approve_plan=True)
+    assert store.load_writing_sheet_guides() == {}
+
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_file.read_bytes()
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    assert db_file.read_bytes() == before_bytes
+
+    points = loaded.structured_content["data"]["points"]
+    assert points
+    impacts = next(pt for pt in points if pt["section_id"] == "impacts")
+    assert impacts["guide_is_fallback"] is True
+    assert impacts["goal"] in impacts["guide_paragraph"]
+    assert "twelve percent" in impacts["guide_paragraph"].lower()
+    assert "Smith (2023" in impacts["guide_paragraph"]
+
+    from essay_writer.engine.ui_writing_sheet_guides import resolve_section_guide_paragraph
+
+    assert resolve_section_guide_paragraph(
+        section_id="empty", saved_guides={}, goal="", sources=()
+    ) == ("", False)
+
+
+def test_writing_sheet_create_persists_explicit_guides_and_uses_saved_guides_in_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    explicit = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": "URB7010-1",
+            "copy_to_documents": False,
+            "sections": [
+                {
+                    "heading": "Impacts",
+                    "goal": "Discuss congestion reduction.",
+                    "guide_paragraph": "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14).",
+                },
+                {
+                    "heading": "Equity",
+                    "goal": "Discuss rebate fairness.",
+                    "draft_paragraph": "Rebates shield lower-income households from peak fares (@S2, p. 22).",
+                },
+            ],
+        },
+    )
+    assert explicit.is_error is False
+    assert explicit.structured_content is not None
+    created_path = Path(explicit.structured_content["data"]["result"]["file_path"])
+    assert created_path.is_file()
+
+    assert store.load_writing_sheet_guides() == {
+        "impacts": "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14).",
+        "equity": "Rebates shield lower-income households from peak fares (@S2, p. 22).",
+    }
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    pts = {pt["section_id"]: pt for pt in loaded.structured_content["data"]["points"]}
+    assert pts["impacts"]["guide_paragraph"] == (
+        "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14)."
+    )
+    assert pts["impacts"]["guide_is_fallback"] is False
+    assert pts["equity"]["guide_paragraph"] == (
+        "Rebates shield lower-income households from peak fares (@S2, p. 22)."
+    )
+    assert pts["equity"]["guide_is_fallback"] is False
+
+    default_res = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": "URB7010-1",
+            "copy_to_documents": False,
+        },
+    )
+    assert default_res.is_error is False
+    assert default_res.structured_content is not None
+    default_docx = Path(default_res.structured_content["data"]["result"]["file_path"])
+    from essay_writer.word.docx_primitives import open_docx_safe
+
+    doc_text = "\n".join(p.text for p in open_docx_safe(default_docx).paragraphs)
+    assert "Peak tolls cut rush-hour congestion by 12 percent (@S1, p. 14)." in doc_text
+    assert "Rebates shield lower-income households from peak fares (@S2, p. 22)." in doc_text
+
+
+def test_build_writing_sheet_view_guide_paragraph_defaults_sanitization_and_bounds() -> None:
+    legacy_payload = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        points=(
+            {
+                "section_id": "sec_1",
+                "heading": "Policy Impacts",
+                "target_words": 400,
+                "goal": "Explain peak toll outcomes.",
+                "sources": [],
+                "note_text": "",
+            },
+        ),
+    )
+    legacy_pt = legacy_payload.points[0]
+    assert legacy_pt.guide_paragraph == ""
+    assert legacy_pt.guide_is_fallback is False
+    legacy_dict = legacy_pt.to_dict()
+    assert legacy_dict["guide_paragraph"] == ""
+    assert legacy_dict["guide_is_fallback"] is False
+
+    sanitized_payload = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        points=(
+            WritingSheetPoint(
+                section_id="sec_2",
+                heading="Equity",
+                target_words=400,
+                goal="Assess commuter equity.",
+                sources=(),
+                note_text="",
+                word_count=0,
+                guide_paragraph="First\x00 paragraph\u202e from sequence.db.\n\nSecond paragraph "
+                + ("w" * 4_500),
+                guide_is_fallback=True,
+            ),
+        ),
+    )
+    pt2 = sanitized_payload.points[0]
+    assert pt2.guide_is_fallback is True
+    assert "\x00" not in pt2.guide_paragraph
+    assert "\u202e" not in pt2.guide_paragraph
+    assert "sequence.db" not in pt2.guide_paragraph
+    assert "\n\n" in pt2.guide_paragraph
+    assert len(pt2.guide_paragraph) <= 4_000
+
+
+def test_writing_sheet_guide_paragraph_and_similarity_hint_ui(tmp_path: Path) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    repo = Path(__file__).resolve().parents[1]
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+    for selector in (
+        ".ws-intro-hint",
+        ".ws-guide-block",
+        ".ws-guide-label",
+        ".ws-note-prompt",
+        ".ws-similarity-hint",
+    ):
+        assert selector in css, f"Missing Writing Sheet Slice 2 CSS selector: {selector}"
+
+    decoded_html = re.sub(
+        r"\\u([0-9a-fA-F]{4})",
+        lambda m: chr(int(m.group(1), 16)),
+        html,
+    )
+    for expected_copy in (
+        "Guide paragraph (following your plan)",
+        "Plan guide (from your approved plan)",
+        "Rewrite in your own words (rough wording is fine — citations are formatted for you)",
+        "Very close to the guide paragraph — try rephrasing in your own words so it sounds naturally like you.",
+        "參考段落（按大綱擬定）",
+        "参考段落（按大纲拟定）",
+    ):
+        assert expected_copy in decoded_html, f"Missing Writing Sheet Slice 2 copy: {expected_copy}"
+
+    node_bin = shutil.which("node")
+    esbuild_dir = repo / "ui" / "sources" / "node_modules" / "esbuild"
+    if node_bin is None or not esbuild_dir.exists():
+        return
+
+    outdir = tmp_path / "ws_slice2_bundle"
+    script = f"""
+const assert = require("node:assert/strict");
+const esbuild = require({str(esbuild_dir)!r});
+esbuild.buildSync({{
+  entryPoints: [
+    {str(repo / "ui" / "sources" / "src" / "i18n.ts")!r},
+    {str(repo / "ui" / "sources" / "src" / "writing_sheet.ts")!r},
+  ],
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  outdir: {str(outdir)!r},
+  outExtension: {{ ".js": ".cjs" }},
+  logLevel: "silent",
+}});
+const ws = require({str(outdir / "writing_sheet.cjs")!r});
+
+class FakeNode {{
+  constructor(tag, text = "") {{
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this.textContent = text;
+    this.children = [];
+    this.attrs = new Map();
+    this.dataset = {{}};
+    this.listeners = new Map();
+    this.disabled = false;
+    this.hidden = false;
+    this.type = "";
+    this.value = "";
+    this.rows = 0;
+    this.title = "";
+    this.placeholder = "";
+    this.htmlFor = "";
+  }}
+  appendChild(child) {{ this.children.push(child); return child; }}
+  setAttribute(k, v) {{
+    const sv = String(v);
+    this.attrs.set(k, sv);
+    if (k === "id") this.id = sv;
+    if (k === "for") this.htmlFor = sv;
+  }}
+  getAttribute(k) {{
+    if (k === "id" && this.id) return this.id;
+    if (k === "for" && this.htmlFor) return this.htmlFor;
+    return this.attrs.get(k) ?? null;
+  }}
+  addEventListener(type, fn) {{
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }}
+  dispatch(type) {{
+    for (const fn of this.listeners.get(type) || []) fn({{ type, target: this }});
+  }}
+  findAll(pred, acc = []) {{
+    if (pred(this)) acc.push(this);
+    for (const c of this.children) if (c instanceof FakeNode) c.findAll(pred, acc);
+    return acc;
+  }}
+}}
+global.document = {{
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode("#text", text),
+}};
+
+const parsed = ws.parseWritingSheetPayload({{
+  schema_version: 1,
+  ui_language: "en",
+  active_essay_id: "URB7010-1",
+  essay_title: "Urban Policy",
+  phase: "MICRO_SHEET_AND_DRAFTING",
+  read_only: false,
+  plan_approved: true,
+  can_edit: true,
+  writing_sheet_status: "pending",
+  recommended_points: 2,
+  target_words: 1200,
+  has_draft: false,
+  saved_note_count: 0,
+  total_note_words: 0,
+  empty_reason: null,
+  points: [
+    {{
+      section_id: "sec-1",
+      heading: "Cooling",
+      heading_subtitle: "",
+      target_words: 600,
+      goal: "Fallback goal.",
+      guide_paragraph: "First\\u202e para.\\n\\nSecond para (@S1, p. 12).",
+      guide_is_fallback: false,
+      sources: [],
+      note_text: "",
+      word_count: 0,
+    }},
+    {{
+      section_id: "sec-2",
+      heading: "Legacy",
+      heading_subtitle: "",
+      target_words: 600,
+      goal: "Legacy goal only.",
+      sources: [],
+      note_text: "",
+      word_count: 0,
+    }},
+  ],
+}});
+assert.ok(parsed);
+assert.equal(parsed.points[0].guide_paragraph, "First para.\\n\\nSecond para (@S1, p. 12).");
+assert.equal(parsed.points[0].guide_is_fallback, false);
+assert.equal(parsed.points[1].guide_paragraph, "");
+assert.equal(parsed.points[1].guide_is_fallback, false);
+
+const enGuide =
+  "Urban tree canopy expansion substantially lowers peak afternoon street temperatures along shaded commercial corridors (@S1, p. 12), while asphalt heat retention limits vegetation-only approaches.";
+assert.equal(ws.isNearlyIdenticalToGuide(enGuide, enGuide), true);
+assert.equal(
+  ws.isNearlyIdenticalToGuide(
+    "Urban tree canopy expansion substantially lowers peak afternoon street temperatures along shaded commercial corridors [@S1, p. 12], while asphalt heat retention limits vegetation-only approaches.",
+    enGuide,
+  ),
+  true,
+);
+assert.equal(
+  ws.isNearlyIdenticalToGuide(
+    "Planting more trees along busy retail lanes clearly cools afternoon sidewalks, yet dark road surfaces stay warm at night so cities must combine green shade with reflective pavements.",
+    enGuide,
+  ),
+  false,
+);
+assert.equal(
+  ws.isNearlyIdenticalToGuide("Urban tree canopy expansion lowers peak temperatures.", enGuide),
+  false,
+);
+assert.equal(
+  ws.isNearlyIdenticalToGuide("Short guide copy here.", "Short guide copy here."),
+  false,
+);
+
+const cjkGuide =
+  "城市街道樹冠擴展能夠在下午高溫時段顯著降低商業主幹道的路面溫度（@S1, p. 12），但瀝青夜間蓄熱限制了單一植樹方案的降溫幅度。";
+assert.equal(ws.isNearlyIdenticalToGuide(cjkGuide, cjkGuide), true);
+assert.equal(
+  ws.isNearlyIdenticalToGuide(
+    "在繁忙街道種植更多樹木確實有助於緩和午後熱浪，不過夜間路面散熱緩慢，因此政策上仍需搭配冷路面與社區養護預算。",
+    cjkGuide,
+  ),
+  false,
+);
+
+const renderPayload = {{
+  ...parsed,
+  points: [
+    {{
+      section_id: "sec-1",
+      heading: "Cooling Measures",
+      heading_subtitle: "",
+      target_words: 600,
+      goal: "Discuss urban cooling.",
+      guide_paragraph: enGuide + "\\n\\nSecond paragraph on equitable maintenance budgets across lower-income wards.",
+      guide_is_fallback: false,
+      sources: [
+        {{
+          source_id: "S1",
+          short_citation: "Smith (2024)",
+          title: "Urban Cooling",
+          page: "12",
+          excerpt: "Cools streets.",
+          summary: "",
+        }},
+      ],
+      note_text: "",
+      word_count: 0,
+    }},
+    {{
+      section_id: "sec-2",
+      heading: "Transit Policy",
+      heading_subtitle: "",
+      target_words: 600,
+      goal: "Discuss rail corridors and car trips.",
+      guide_paragraph: "Plan-derived fallback summary of rail corridors and car trips.",
+      guide_is_fallback: true,
+      sources: [],
+      note_text: "",
+      word_count: 0,
+    }},
+  ],
+}};
+
+const baseOpts = {{
+  lang: "en",
+  payload: renderPayload,
+  draftNotes: new Map(),
+  saveState: "idle",
+  savedAtMs: null,
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: true,
+  skipConfirmOpen: false,
+  wordMenuOpen: false,
+  createChevron: () => new FakeNode("svg"),
+  onNoteInput: () => {{}},
+  onRetrySave: () => {{}},
+  onJumpToSource: () => {{}},
+  onToggleWordMenu: () => {{}},
+  onWordAction: () => {{}},
+  onToggleSkipConfirm: () => {{}},
+  onConfirmSkip: () => {{}},
+  onSaveAndDraft: () => {{}},
+}};
+
+const rendered = ws.renderWritingSheetTab(baseOpts);
+assert.equal(rendered.root.children[0].className, "ws-meta-bar");
+assert.equal(rendered.root.children[1].className, "ws-intro-hint");
+assert.ok(rendered.root.children[1].textContent.includes("Rewrite it in your own words"));
+
+const sections = rendered.root.findAll((n) => n.className === "ws-point");
+assert.equal(sections.length, 2);
+
+const block1 = sections[0].findAll((n) => n.className === "ws-guide-block")[0];
+assert.ok(block1);
+assert.equal(
+  block1.findAll((n) => n.className === "ws-guide-label")[0].textContent,
+  "Guide paragraph (following your plan)",
+);
+const paras1 = block1.findAll((n) => n.className === "ws-point-goal");
+assert.equal(paras1.length, 2);
+assert.ok(paras1[1].textContent.includes("equitable maintenance budgets"));
+assert.equal(block1.findAll((n) => n.className === "ws-source-links").length, 1);
+
+const block2 = sections[1].findAll((n) => n.className === "ws-guide-block")[0];
+assert.equal(
+  block2.findAll((n) => n.className === "ws-guide-label")[0].textContent,
+  "Plan guide (from your approved plan)",
+);
+
+const label1 = sections[0].findAll((n) => n.className === "ws-note-prompt")[0];
+const ta1 = sections[0].findAll((n) => n.className === "ws-textarea")[0];
+assert.ok(label1 && ta1);
+assert.equal(label1.tagName, "LABEL");
+assert.equal(ta1.id, "ws-note-0");
+assert.equal(label1.getAttribute("for"), "ws-note-0");
+assert.equal(ta1.placeholder, "Rewrite the guide paragraph above in your own words…");
+assert.equal(ta1.getAttribute("aria-label"), "Notes for Cooling Measures");
+
+const hint1 = sections[0].findAll((n) => n.className === "ws-similarity-hint")[0];
+assert.ok(hint1);
+assert.equal(hint1.getAttribute("role"), "status");
+assert.equal(hint1.getAttribute("aria-live"), "polite");
+assert.equal(hint1.hidden, true);
+
+const saveBtn = rendered.root.findAll((n) => n.className === "btn btn-primary")[0];
+assert.equal(saveBtn.disabled, false);
+
+ta1.value = enGuide;
+ta1.dispatch("input");
+assert.equal(hint1.hidden, false);
+assert.equal(saveBtn.disabled, false);
+
+ta1.value = "My own view is that street trees cool retail lanes while cool pavements tackle nighttime heat.";
+ta1.dispatch("input");
+assert.equal(hint1.hidden, true);
+
+const roRendered = ws.renderWritingSheetTab({{
+  ...baseOpts,
+  payload: {{ ...renderPayload, read_only: true, can_edit: false }},
+}});
+assert.equal(roRendered.root.findAll((n) => n.className === "ws-intro-hint").length, 0);
+assert.equal(roRendered.root.findAll((n) => n.className === "ws-note-prompt").length, 0);
+assert.equal(roRendered.root.findAll((n) => n.className === "ws-similarity-hint").length, 0);
+assert.equal(roRendered.root.findAll((n) => n.className === "ws-guide-block").length, 2);
+const roTa = roRendered.root.findAll((n) => n.className === "ws-textarea")[0];
+assert.equal(roTa.disabled, true);
+assert.equal(roTa.getAttribute("aria-label"), "Notes for Cooling Measures");
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Slice 2 Node WS check failed:\n{proc.stderr}\n{proc.stdout}"

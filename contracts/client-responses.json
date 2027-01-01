@@ -835,6 +835,8 @@
         "heading_subtitle": { "type": "string" },
         "target_words": { "type": "integer" },
         "goal": { "type": "string" },
+        "guide_paragraph": { "type": "string" },
+        "guide_is_fallback": { "type": "boolean" },
         "sources": {
           "type": "array",
           "items": { "$ref": "#/$defs/WritingSheetSourceRef" }
