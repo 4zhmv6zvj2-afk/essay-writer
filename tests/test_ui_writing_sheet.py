@@ -271,7 +271,9 @@ def test_build_writing_sheet_view_sanitizes_and_counts_en_and_cjk() -> None:
     assert "\u202e" not in payload.essay_title
     pt = payload.points[0]
     assert "\x07" not in pt.heading
-    assert len(pt.goal) <= 280
+    assert "\u200f" not in pt.goal
+    assert pt.goal == "Goal " + ("x" * 400)
+    assert not pt.goal.endswith("…")
     assert len(pt.sources[0].excerpt) <= 500
     assert "\x00" not in pt.note_text
     assert "\u202e" not in pt.note_text
@@ -279,6 +281,151 @@ def test_build_writing_sheet_view_sanitizes_and_counts_en_and_cjk() -> None:
     # "My", "point", "line", "1" (4) + "第二行筆記" (5 CJK chars) = 9
     assert pt.word_count == 9
     assert payload.total_note_words == 9
+
+    oversized = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        points=(
+            WritingSheetPoint(
+                section_id="sec_overflow",
+                heading="Q " + ("h" * 800),
+                target_words=500,
+                goal="Instruction " + ("g" * 4_500),
+                sources=(),
+                note_text="",
+                word_count=0,
+            ),
+        ),
+    )
+    assert len(oversized.points[0].heading) <= 600
+    assert len(oversized.points[0].goal) <= 4_000
+
+
+def test_writing_sheet_preserves_full_multi_claim_goal_and_long_question_heading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store = SequenceStore("URB7010-1")
+    store.initialize()
+
+    long_heading = (
+        "Question 1: Critically evaluate how urban tree canopy expansion and peak-hour "
+        "congestion pricing interact to reduce afternoon street-level heat exposure and "
+        "commuter emissions across lower-income metropolitan wards?"
+    )
+    assert len(long_heading) > 180
+
+    claim_one = (
+        "Explain how dense street-tree canopy lowers peak afternoon surface temperatures "
+        "along commercial arterial corridors compared with unshaded asphalt streets."
+    )
+    claim_two = (
+        "Assess why nocturnal heat retention in impervious road surfaces limits vegetation-only "
+        "cooling programmes and motivates complementary cool-pavement and transit measures."
+    )
+    claim_three = (
+        "Evaluate how targeted commuter fare rebates and maintenance budgets determine whether "
+        "lower-income households capture equitable benefits from combined climate policies."
+    )
+    assert len(f"{claim_one} {claim_two} {claim_three}") > 450
+
+    claim_zh_one = "分析高密度街道樹冠如何降低商業主幹道於下午高峰時段的路面溫度，並與缺乏遮蔭的柏油路面作出比較，說明微氣候降溫機制的實際幅度。"
+    claim_zh_two = "評估不透水瀝青路面於夜間釋放蓄熱的現象為何限制單純植樹方案的成效，並探討結合冷路面與公共交通政策以補救夜間熱島效應的必要性。"
+    claim_zh_three = "討論針對低收入通勤者的車費回贈安排與長期養護預算，如何決定綜合氣候政策能否在基層社區實現公平的降溫與減排效益。"
+    assert len(f"{claim_zh_one} {claim_zh_two} {claim_zh_three}") > 150
+
+    contract = _make_contract(
+        target_words=2000,
+        required_headings=(long_heading, "Conclusion"),
+        question=long_heading,
+    )
+    store.save_contract(contract)
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Cooling and Transit Equity",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/smith2024.pdf",
+                    quotes=("Shaded corridors reduced peak heat across dense wards.",),
+                    printed_pages=("14",),
+                ),
+            )
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Integrated canopy and pricing policies outperform isolated measures.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec_1",
+                    claim_text=claim_one,
+                    claim_text_localized=claim_zh_one,
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="14",
+                            quote_or_fact="Shaded corridors reduced peak heat across dense wards.",
+                        ),
+                    ),
+                ),
+                ClaimNode(
+                    claim_id="C2",
+                    section_id="sec_1",
+                    claim_text=claim_two,
+                    claim_text_localized=claim_zh_two,
+                    rhetorical_move="counter_evidence",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="14",
+                            quote_or_fact="Shaded corridors reduced peak heat across dense wards.",
+                        ),
+                    ),
+                ),
+                ClaimNode(
+                    claim_id="C3",
+                    section_id="sec_1",
+                    claim_text=claim_three,
+                    claim_text_localized=claim_zh_three,
+                    rhetorical_move="synthesis",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="14",
+                            quote_or_fact="Shaded corridors reduced peak heat across dense wards.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+
+    loaded_en = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded_en.is_error is False
+    assert loaded_en.structured_content is not None
+    pt_en = loaded_en.structured_content["data"]["points"][0]
+    assert pt_en["heading"] == long_heading
+    assert not pt_en["heading"].endswith("…")
+    assert pt_en["goal"] == f"{claim_one} {claim_two} {claim_three}"
+    assert not pt_en["goal"].endswith("…")
+
+    save_ui_language("zh-HK")
+    loaded_hk = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded_hk.is_error is False
+    assert loaded_hk.structured_content is not None
+    pt_hk = loaded_hk.structured_content["data"]["points"][0]
+    assert pt_hk["goal"] == f"{claim_zh_one} {claim_zh_two} {claim_zh_three}"
+    assert not pt_hk["goal"].endswith("…")
 
 
 def test_build_writing_sheet_view_language_and_empty_states() -> None:

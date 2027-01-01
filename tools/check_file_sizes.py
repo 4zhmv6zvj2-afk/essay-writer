@@ -70,7 +70,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/ui_delete_archived.py": 855,
     "src/essay_writer/engine/ui_draft.py": 986,
     "src/essay_writer/engine/ui_sources.py": 742,
-    "src/essay_writer/engine/ui_writing_sheet.py": 660,
+    "src/essay_writer/engine/ui_writing_sheet.py": 653,
     "src/essay_writer/install/dsh_plugin/bundle.py": 599,
     "src/essay_writer/install/first_run_install.py": 960,
     "src/essay_writer/install/keys_dialog_win.py": 706,
