@@ -437,6 +437,48 @@ def test_blockquote_renders_plain_academic_half_inch_indent_with_citations_and_e
     assert read_back.unmatched == ()
 
 
+def test_blockquote_negative_context_guards_keep_ordinary_prose_unindented(
+    tmp_path: Path,
+) -> None:
+    draft = {
+        "title": "Non-Blockquote Angle Brackets",
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "Findings",
+                "paragraphs": [
+                    "Efficiency > 90% and p > 0.05 stay ordinary body prose.",
+                    "Values > baseline remain unindented.",
+                    ">",
+                    ">   ",
+                    ">>>",
+                ],
+            }
+        ],
+    }
+    data = render_word(
+        draft,
+        _sample_sources(),
+        {"module": "BUS7001AA", "referencing_style": "harvard_ctr"},
+    )
+    _assert_valid_ooxml(tmp_path, "blockquote_negative_guards.docx", data)
+    doc = Document(io.BytesIO(data))
+
+    heading_idx = next(i for i, p in enumerate(doc.paragraphs) if p.style.name == "Heading 1")
+    body_paras = doc.paragraphs[heading_idx + 1 :]
+    assert [p.text for p in body_paras] == [
+        "Efficiency > 90% and p > 0.05 stay ordinary body prose.",
+        "Values > baseline remain unindented.",
+        ">",
+        ">",
+        ">>>",
+    ]
+    for para in body_paras:
+        assert para.style.name == "Normal"
+        assert para.paragraph_format.left_indent is None
+        assert para._p.find(f"{qn('w:pPr')}/{qn('w:ind')}") is None
+
+
 def test_numbered_list_renders_list_number_style_with_citations_and_emphasis_and_guards(
     tmp_path: Path,
 ) -> None:
