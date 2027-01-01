@@ -1609,11 +1609,10 @@ def test_sanitize_popup_line_and_delete_popup_body_strip_ansi_cf_bidi_and_tags()
 def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.mcp.tx_durability import _was_db_action_applied
+    from essay_writer.mcp.tx_durability import restore_pending_tx_if_recoverable
 
     root = setup_workspace(tmp_path, monkeypatch)
 
-    # (a) Staged pending_tx confirm with skip_writing_sheet=True unlocks drafting in one step.
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7095", number=1)
     res_stage = dispatch_writer_tool(
         "essay_research",
@@ -1649,7 +1648,6 @@ def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
         is False
     )
 
-    # (b) Live MCP Form Elicitation: decline leaves both unapproved and pending; confirm unlocks both.
     seq_id2, _f2, store2, _c2, _g2 = _seed_project(root, module="URB7095", number=2)
     caps = {"elicitation": {"form": {}}}
 
@@ -1695,7 +1693,6 @@ def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
 
     anyio.run(_run_elicit)
 
-    # (c) Stale staged approve_plan(skip_writing_sheet=True) refuses and leaves BOTH unapproved & pending.
     seq_id3, _f3, store3, contract3, graph3 = _seed_project(root, module="URB7095", number=3)
     res_stale_stage1 = dispatch_writer_tool(
         "essay_research",
@@ -1757,7 +1754,6 @@ def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
     assert store3.is_plan_approved() is False
     assert store3.get_writing_sheet_status() == "pending"
 
-    # (d) Crash recovery: _was_db_action_applied requires both plan approval AND non-pending sheet when skip_writing_sheet=True.
     skip_pending = PendingAction(
         tx_id="tx-recover-skip",
         action="approve_plan",
@@ -1770,6 +1766,10 @@ def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
     store3.approve_plan(actor="student", skip_writing_sheet=False)
     assert store3.is_plan_approved() is True
     assert store3.get_writing_sheet_status() == "pending"
-    assert _was_db_action_applied(store3, skip_pending) is False
+    restore_pending_tx_if_recoverable(store3, [skip_pending], RuntimeError("transient"))
+    assert store3.load_pending_tx("tx-recover-skip") is not None
+
+    store3.discard_pending_tx("tx-recover-skip")
     store3.set_writing_sheet_status("skipped", actor="student")
-    assert _was_db_action_applied(store3, skip_pending) is True
+    restore_pending_tx_if_recoverable(store3, [skip_pending], RuntimeError("transient"))
+    assert store3.load_pending_tx("tx-recover-skip") is None

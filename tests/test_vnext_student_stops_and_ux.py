@@ -1044,11 +1044,6 @@ def test_wrapped_vnext_actions_have_no_legacy_preview_fingerprint_confirm_traps(
     assert store.load_latest_manuscript().ir_sha256 == rev1.ir_sha256  # type: ignore[union-attr]
 
 
-# ---------------------------------------------------------------------------
-# 7. Option A atomic skip_writing_sheet on approve_plan
-# ---------------------------------------------------------------------------
-
-
 def test_stop1_approve_plan_skip_writing_sheet_atomically_unlocks_drafting_and_keeps_gate4(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1056,6 +1051,8 @@ def test_stop1_approve_plan_skip_writing_sheet_atomically_unlocks_drafting_and_k
     seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
         root, module="URB7060", number=1
     )
+    store.set_meta("drafting_reopen_required", "1")
+    assert store.is_drafting_reopen_required() is True
 
     res_approve = dispatch_writer_tool(
         "essay_research",
@@ -1069,10 +1066,19 @@ def test_stop1_approve_plan_skip_writing_sheet_atomically_unlocks_drafting_and_k
     assert "drafting is unlocked" in res_approve.structured_content["summary"].casefold()
     assert store.is_plan_approved() is True
     assert store.get_writing_sheet_status() == "skipped"
+    assert store.is_drafting_reopen_required() is False
 
     event_types = [ev["event_type"] for ev in store.list_provenance()]
     assert "plan_approved" in event_types
-    assert "writing_sheet_skipped" in event_types
+    assert event_types.count("writing_sheet_skipped") == 1
+
+    res_reapprove_skipped = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "skip_writing_sheet": True},
+    )
+    assert res_reapprove_skipped.is_error is False, res_reapprove_skipped
+    assert store.get_writing_sheet_status() == "skipped"
+    assert [ev["event_type"] for ev in store.list_provenance()].count("writing_sheet_skipped") == 1
 
     res_slice = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": seq_id})
     assert res_slice.is_error is False, res_slice
@@ -1098,7 +1104,6 @@ def test_stop1_approve_plan_skip_writing_sheet_atomically_unlocks_drafting_and_k
     assert "stylometry-rlhf-crutches" in advisory_codes
     assert "stylometry-nominalization-cluster" in advisory_codes
 
-    # Default approve_plan (omitted or False) preserves existing pending behavior.
     seq_id2, _f2, store2, _c2, _g2 = _seed_contract_evidence_plan(root, module="URB7060", number=2)
     res_default = dispatch_writer_tool(
         "essay_research",
@@ -1147,7 +1152,6 @@ def test_approve_plan_skip_writing_sheet_preserves_already_imported_notes(
     imported_ms = store.load_latest_manuscript()
     assert imported_ms is not None and len(imported_ms.seed_notes) == 1
 
-    # Editing contract invalidates plan_approved while preserving imported writing sheet notes.
     edited_contract = AssignmentContract(
         brief_sha256=contract.brief_sha256,
         rubric_sha256=contract.rubric_sha256,
@@ -1163,7 +1167,6 @@ def test_approve_plan_skip_writing_sheet_preserves_already_imported_notes(
     assert store.is_plan_approved() is False
     assert store.get_writing_sheet_status() == "imported"
 
-    # Re-approving with skip_writing_sheet=True must NEVER overwrite imported notes.
     res_reapprove = dispatch_writer_tool(
         "essay_research",
         {"action": "approve_plan", "essay_id": seq_id, "skip_writing_sheet": True},
@@ -1178,7 +1181,6 @@ def test_approve_plan_skip_writing_sheet_preserves_already_imported_notes(
     assert after_ms is not None and len(after_ms.seed_notes) == 1
     assert not any(ev["event_type"] == "writing_sheet_skipped" for ev in store.list_provenance())
 
-    # Legacy DB state: meta key missing but latest manuscript has seed_notes -> still preserved!
     with store.open_connection() as conn:
         conn.execute("DELETE FROM meta WHERE key = 'writing_sheet_status'")
     edited_graph = ClaimGraph(
