@@ -1,9 +1,10 @@
-"""Read/write engine projection and sentence editing for the Draft tab.
+"""Read/write imperative shell and sentence editing for the Draft tab.
 
 Strictly free of MCP, server, and ``sqlite3`` imports: reads go through
-``engine.ui_access.read_readonly_sequence``, and writes validate essay IDs,
-symlinks/junctions, archive state, citation-lock integrity, and optimistic
-concurrency (``expected_ir_sha256``) atomically inside
+``engine.ui_access.read_readonly_sequence``, pure view projection lives in
+``engine.ui_draft_projection``, and writes validate essay IDs, symlinks or
+junctions, archive state, citation-lock integrity, and optimistic concurrency
+(``expected_ir_sha256``) atomically inside
 ``SequenceStore.save_manuscript_if_hash_matches``.
 """
 
@@ -11,67 +12,40 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from essay_ui import (
-    DraftCitationRef,
-    DraftFilterMode,
-    DraftParagraphView,
-    DraftReviewState,
-    DraftSectionSummary,
-    DraftSentenceNote,
-    DraftSentenceView,
-    DraftViewPayload,
-    build_draft_view,
-)
 from essay_writer.citations.writer_markers import (
-    MarkerItem,
-    MarkerSpan,
     check_writer_text,
     has_markers,
     parse_markers,
 )
 from essay_writer.decisions.provenance_summary import summarize_decision_check_details
-from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
-    CitationAnchor,
     ClaimGraph,
     EvidenceCatalog,
-    EvidenceRecord,
     ManuscriptIR,
     ReviewVerdict,
     RevisionDiff,
     SectionIR,
     SentenceUnit,
 )
-from essay_writer.domain.manuscript_codec import (
-    extract_citation_anchors,
-    strip_citation_markers,
-)
-from essay_writer.domain.review_enforcement import actionable_claim_support_notes
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
-from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_access import (
     has_forbidden_single_line_chars,
-    project_title,
     read_readonly_sequence,
     resolve_draft_approved,
     select_project,
-    strip_forbidden_unicode_chars,
     strip_invisible_format_chars,
 )
-from essay_writer.engine.ui_draft_guard import (
-    MAX_ID_CHARS as MAX_ID_CHARS,
-)
-from essay_writer.engine.ui_draft_guard import (
-    DraftActionError as DraftActionError,
-)
+from essay_writer.engine.ui_draft_guard import MAX_ID_CHARS as MAX_ID_CHARS
+from essay_writer.engine.ui_draft_guard import DraftActionError as DraftActionError
 from essay_writer.engine.ui_draft_guard import (
     draft_err,
     require_draft_id,
@@ -79,51 +53,33 @@ from essay_writer.engine.ui_draft_guard import (
     require_manuscript_matching_sha,
     save_draft_manuscript_checked,
 )
-from essay_writer.engine.ui_draft_guard import (
-    validate_writable_essay as validate_writable_essay,
-)
+from essay_writer.engine.ui_draft_guard import validate_writable_essay as validate_writable_essay
 from essay_writer.engine.ui_draft_markers import (
-    build_citation_formatter,
     reattach_locked_markers,
-    render_span_text,
-    resolve_citation_pdf_page,
     verify_reattached_citations,
 )
+from essay_writer.engine.ui_draft_notes import collect_manuscript_spans
+from essay_writer.engine.ui_draft_projection import MAX_FILTERED_SENTENCES as MAX_FILTERED_SENTENCES
+from essay_writer.engine.ui_draft_projection import (
+    DraftProjectionInput,
+    PdfPageMapLoader,
+    build_empty_draft_state,
+    project_draft_state,
+)
+from essay_writer.engine.ui_draft_projection import DraftState as DraftState
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.ui_language import load_ui_language
 
-MAX_FILTERED_SENTENCES: Final[int] = 120
 MAX_QUERY_CHARS: Final[int] = 200
 MAX_SENTENCE_TEXT_CHARS: Final[int] = 4_000
 MAX_ADVISORIES: Final[int] = 5
-_MAX_EXCERPT_CHARS: Final[int] = 500
 
 # Reject raw/forged citation markers while allowing ordinary email addresses.
 _INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"\[@|(?<![A-Za-z0-9._%+-])@S(?![A-Za-z])|(?<![A-Za-z0-9._%+-])@S\s*\d+|"
     r"(?<![A-Za-z0-9._%+-])@[A-Za-z]+\d+(?![A-Za-z0-9.-]*\.[A-Za-z]{2,})"
 )
-_SPACE_BEFORE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"\s+([,.;:!?。，；：！？])")
-
-_DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
-    "contradicted": ("Conflicts with source", "blocker"),
-    "not_addressed": ("Not covered in source", "blocker"),
-    "overclaims": ("Goes beyond source", "advisory"),
-    "uncertain": ("Needs a closer look", "advisory"),
-}
-
-
-@dataclass(frozen=True)
-class DraftState:
-    """Projected Draft tab state plus concise summary metadata."""
-
-    payload: DraftViewPayload
-    payload_dict: dict[str, Any]
-    summary: str
-    active_essay_id: str | None
-    phase: str
-    gate_warnings: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,190 +115,6 @@ def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
     return scrub_ui_text(text, allow_multiline_ws=allow_multiline_ws)
 
 
-def _record_excerpt(rec: EvidenceRecord | None, *, truncate_first: bool = False) -> str:
-    if rec is None:
-        return ""
-    candidates = rec.quotes or rec.key_findings
-    raw = candidates[0].strip() if candidates else ""
-    if truncate_first:
-        if len(raw) > _MAX_EXCERPT_CHARS:
-            raw = f"{raw[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
-        return scrub_opt(raw)
-    excerpt = scrub_opt(raw)
-    if len(excerpt) > _MAX_EXCERPT_CHARS:
-        return f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
-    return excerpt
-
-
-def _collect_manuscript_spans(manuscript: ManuscriptIR) -> list[MarkerSpan]:
-    return [
-        span
-        for sec in manuscript.sections
-        for para in sec.paragraphs
-        for sent in para
-        for span in parse_markers(sent.text).spans
-    ]
-
-
-def _clean_prose_text(
-    raw_text: str,
-    *,
-    render_narrative: Callable[[MarkerSpan], str] | None = None,
-) -> str:
-    if render_narrative is not None and "@S" in raw_text:
-        scan = parse_markers(raw_text)
-        if scan.spans:
-            pieces: list[str] = []
-            cursor = 0
-            for span in scan.spans:
-                if span.start > cursor:
-                    pieces.append(raw_text[cursor : span.start])
-                if span.form == "narrative":
-                    pieces.append(render_narrative(span))
-                else:
-                    pieces.append(" ")
-                cursor = span.end
-            if cursor < len(raw_text):
-                pieces.append(raw_text[cursor:])
-            collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", "".join(pieces))
-            return " ".join(collapsed.split()).strip()
-    stripped = strip_citation_markers(raw_text)
-    collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", stripped)
-    return " ".join(collapsed.split()).strip()
-
-
-def _resolve_citation_pdf_page(
-    source_id: str,
-    page: str | None,
-    *,
-    pdf_page_maps_by_id: Mapping[str, Mapping[str, int]],
-    pdf_total_pages_by_id: Mapping[str, int],
-) -> tuple[int | None, int | None]:
-    return resolve_citation_pdf_page(
-        source_id,
-        page,
-        pdf_page_maps_by_id=pdf_page_maps_by_id,
-        pdf_total_pages_by_id=pdf_total_pages_by_id,
-        strip_forbidden_fn=strip_forbidden_unicode_chars,
-    )
-
-
-def _format_sentence_citations(
-    sent: SentenceUnit,
-    *,
-    plugin: Any,
-    plan: Any,
-    records_by_id: Mapping[str, EvidenceRecord],
-    use_localized: bool,
-    span_offset: int,
-    pdf_page_maps_by_id: Mapping[str, Mapping[str, int]] | None = None,
-    pdf_total_pages_by_id: Mapping[str, int] | None = None,
-) -> tuple[str, str, tuple[DraftCitationRef, ...], int]:
-    """Return ``(display_text, citation_summary, citations, next_span_offset)``."""
-    raw_text = sent.text
-    scan = parse_markers(raw_text)
-    rendered_by_span: list[str] = []
-    if scan.spans:
-        pieces: list[str] = []
-        cursor = 0
-        for span in scan.spans:
-            if span.start > cursor:
-                pieces.append(raw_text[cursor : span.start])
-            rendered = render_span_text(
-                span,
-                pos_index=span_offset,
-                plugin=plugin,
-                plan=plan,
-                records_by_id=records_by_id,
-            )
-            span_offset += 1
-            rendered_by_span.append(rendered)
-            pieces.append(rendered)
-            cursor = span.end
-        if cursor < len(raw_text):
-            pieces.append(raw_text[cursor:])
-        display_text = " ".join("".join(pieces).split()).strip()
-        display_text = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", display_text)
-    else:
-        display_text = " ".join(raw_text.split()).strip()
-
-    anchors: Sequence[CitationAnchor] = (
-        sent.locked_citations if sent.locked_citations else extract_citation_anchors(raw_text)
-    )
-    citations: list[DraftCitationRef] = []
-    formatted_seen: list[str] = []
-    seen_summary: set[str] = set()
-    for anchor in anchors:
-        rec = records_by_id.get(anchor.source_id)
-        item_span = MarkerSpan(
-            0,
-            0,
-            "parenthetical",
-            (
-                MarkerItem(
-                    anchor.source_id,
-                    anchor.page or "",
-                    primary_author=anchor.primary_author or "",
-                    primary_year=anchor.primary_year or "",
-                ),
-            ),
-            anchor.raw_marker or f"[@{anchor.source_id}]",
-        )
-        formatted = render_span_text(
-            item_span,
-            pos_index=span_offset,
-            plugin=plugin,
-            plan=plan,
-            records_by_id=records_by_id,
-        )
-        span_offset += 1
-        if formatted and formatted not in seen_summary:
-            seen_summary.add(formatted)
-            formatted_seen.append(formatted)
-        title = ""
-        summary = ""
-        if rec is not None:
-            raw_title = (
-                rec.translated_title
-                if use_localized and rec.translated_title.strip()
-                else rec.title
-            )
-            title = scrub_opt(raw_title)
-            summary = (
-                scrub_opt(rec.summary_localized.strip())
-                if use_localized and rec.summary_localized.strip()
-                else ""
-            )
-        excerpt = _record_excerpt(rec)
-        pdf_page_index, pdf_total_pages = _resolve_citation_pdf_page(
-            anchor.source_id,
-            anchor.page,
-            pdf_page_maps_by_id=pdf_page_maps_by_id or {},
-            pdf_total_pages_by_id=pdf_total_pages_by_id or {},
-        )
-        citations.append(
-            DraftCitationRef(
-                source_id=anchor.source_id,
-                formatted=scrub_opt(formatted),
-                page=scrub_opt(anchor.page) if anchor.page else None,
-                title=title,
-                summary=summary,
-                excerpt=excerpt,
-                pdf_page_index=pdf_page_index,
-                pdf_total_pages=pdf_total_pages,
-            )
-        )
-
-    if not formatted_seen and rendered_by_span:
-        for r in rendered_by_span:
-            if r and r not in seen_summary:
-                seen_summary.add(r)
-                formatted_seen.append(r)
-
-    cleaned_display = scrub_opt(display_text, allow_multiline_ws=False)
-    return cleaned_display, "; ".join(formatted_seen), tuple(citations), span_offset
-
-
 def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
     def _read(ro_store: SequenceStore) -> DraftSnapshot:
         snap = load_sequence_snapshot(ro_store, include_profile=False)
@@ -366,128 +138,6 @@ def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
     return read_readonly_sequence(seq_id, db_file, _read)
 
 
-def _attach_exact_hash_notes(
-    manuscript: ManuscriptIR,
-    verdict: ReviewVerdict | None,
-    decision_details: Mapping[str, Any] | None,
-    records_by_id: Mapping[str, EvidenceRecord],
-) -> tuple[dict[tuple[str, str], list[DraftSentenceNote]], int, int]:
-    """Attach Reviewer (AI) and Decision Model notes strictly matching ``manuscript.ir_sha256``."""
-    notes_by_key: dict[tuple[str, str], list[DraftSentenceNote]] = {}
-    reviewer_count = 0
-    decision_count = 0
-
-    first_sent_by_sec: dict[str, str] = {}
-    actual_sents_by_sec: dict[str, set[str]] = {}
-    sent_texts_by_sec: dict[str, list[tuple[str, str]]] = {}
-    first_drafted_target: tuple[str, str] | None = None
-    for sec in manuscript.sections:
-        entries: list[tuple[str, str]] = []
-        sent_ids: set[str] = set()
-        for para in sec.paragraphs:
-            for sent in para:
-                entries.append((sent.sentence_id, sent.text))
-                sent_ids.add(sent.sentence_id)
-        if entries:
-            first_sent_by_sec[sec.section_id] = entries[0][0]
-            actual_sents_by_sec[sec.section_id] = sent_ids
-            sent_texts_by_sec[sec.section_id] = entries
-            if first_drafted_target is None:
-                first_drafted_target = (sec.section_id, entries[0][0])
-
-    def _resolve_target(
-        sec_id: str, sent_id: str | None, excerpt: str = ""
-    ) -> tuple[str, str] | None:
-        if sent_id and sent_id in actual_sents_by_sec.get(sec_id, ()):
-            return (sec_id, sent_id)
-        sec_entries = sent_texts_by_sec.get(sec_id, [])
-        if sec_entries:
-            if excerpt.strip():
-                needle = excerpt.strip().casefold()
-                for candidate_id, candidate_text in sec_entries:
-                    if needle in candidate_text.casefold():
-                        return (sec_id, candidate_id)
-            return (sec_id, first_sent_by_sec[sec_id])
-        return first_drafted_target
-
-    if verdict is not None and verdict.ir_sha256 == manuscript.ir_sha256:
-        for cs_note in actionable_claim_support_notes(verdict.claim_support_notes):
-            target = _resolve_target(cs_note.section_id, cs_note.sentence_id, cs_note.essay_claim)
-            if target is None:
-                continue
-            note = DraftSentenceNote(
-                source_kind="reviewer",
-                severity="blocker" if cs_note.severity == "blocker" else "advisory",
-                label="Claim support note",
-                detail=scrub_opt(cs_note.essay_claim),
-                source_says=scrub_opt(cs_note.source_says),
-                suggested_fix=scrub_opt(cs_note.suggested_fix),
-                source_id=cs_note.source_id,
-            )
-            notes_by_key.setdefault(target, []).append(note)
-            reviewer_count += 1
-
-        for ticket in verdict.revision_tickets:
-            if ticket.status != "open":
-                continue
-            target = _resolve_target(ticket.section_id, ticket.sentence_id, ticket.excerpt)
-            if target is None:
-                continue
-            note = DraftSentenceNote(
-                source_kind="reviewer",
-                severity="blocker",
-                label="Revision needed",
-                detail=scrub_opt(ticket.reason),
-                source_says="",
-                suggested_fix=scrub_opt(ticket.suggested_action),
-                source_id=None,
-            )
-            notes_by_key.setdefault(target, []).append(note)
-            reviewer_count += 1
-
-    if isinstance(decision_details, Mapping):
-        raw_draft = decision_details.get("draft_items")
-        if isinstance(raw_draft, (list, tuple)):
-            for entry in raw_draft:
-                if not isinstance(entry, Mapping):
-                    continue
-                v_label = str(entry.get("verdict", "")).strip().lower()
-                if not v_label or v_label == "supported":
-                    continue
-                sec_id = str(entry.get("section_id", "")).strip()
-                sent_id = str(entry.get("sentence_id", "")).strip()
-                if not sec_id or not sent_id:
-                    continue
-                label, sev_str = _DECISION_LABELS.get(v_label, ("Needs a closer look", "advisory"))
-                raw_sids = entry.get("source_ids")
-                first_sid = (
-                    next((s.strip() for s in raw_sids if isinstance(s, str) and s.strip()), None)
-                    if isinstance(raw_sids, (list, tuple))
-                    else None
-                )
-                rec = records_by_id.get(first_sid) if first_sid else None
-                detail_text = ""
-                if first_sid:
-                    short_cite = short_citation_for_record(rec, first_sid)
-                    detail_text = f"Checked against {short_cite}."
-                note = DraftSentenceNote(
-                    source_kind="decision_model",
-                    severity="blocker" if sev_str == "blocker" else "advisory",
-                    label=label,
-                    detail=scrub_opt(detail_text),
-                    source_says=_record_excerpt(rec, truncate_first=True),
-                    suggested_fix="",
-                    source_id=first_sid,
-                )
-                target = _resolve_target(sec_id, sent_id)
-                if target is None:
-                    continue
-                notes_by_key.setdefault(target, []).append(note)
-                decision_count += 1
-
-    return notes_by_key, reviewer_count, decision_count
-
-
 def _check_query_param(
     raw: object,
     max_len: int,
@@ -503,37 +153,6 @@ def _check_query_param(
     return raw.strip()
 
 
-def _empty_draft_state(
-    *,
-    active_essay_id: str | None = None,
-    essay_title: str = "",
-    essay_title_subtitle: str = "",
-    referencing_style: str = "",
-    phase: str = "",
-    read_only: bool = False,
-    advisories: Sequence[str] = (),
-    summary: str = "No draft is available yet.",
-) -> DraftState:
-    ui_lang = load_ui_language()
-    payload = build_draft_view(
-        active_essay_id=active_essay_id,
-        essay_title=scrub_opt(essay_title),
-        essay_title_subtitle=scrub_opt(essay_title_subtitle),
-        referencing_style=referencing_style,
-        phase=phase,
-        ui_language=ui_lang,
-        read_only=read_only,
-        advisories=advisories,
-    )
-    return DraftState(
-        payload=payload,
-        payload_dict=payload.to_dict(),
-        summary=summary,
-        active_essay_id=payload.active_essay_id,
-        phase=payload.phase,
-    )
-
-
 def load_draft_state(
     essay_id: str | None = None,
     *,
@@ -545,325 +164,97 @@ def load_draft_state(
     """Load the on-demand single-section (or filtered cross-section) Draft tab state."""
     _projects, selected, missing_reason = select_project(essay_id)
     if selected is None:
-        return _empty_draft_state(
+        return build_empty_draft_state(
             active_essay_id=None,
+            ui_language=load_ui_language(),
             summary=missing_reason or "No essay projects found yet.",
+            scrub_text=scrub_opt,
         )
 
     seq_id = selected.option.essay_id
     try:
         snapshot = _read_snapshot(seq_id, selected.db_file)
     except (OSError, ValueError):
-        return _empty_draft_state(
+        return build_empty_draft_state(
             active_essay_id=None,
+            ui_language=load_ui_language(),
             read_only=True,
             summary=f"Could not read saved data for {seq_id}.",
+            scrub_text=scrub_opt,
         )
 
-    contract = snapshot.contract
-    evidence = snapshot.evidence
-    claim_graph = snapshot.claim_graph
     manuscript = snapshot.manuscript
     read_only = bool(selected.is_effectively_archived or snapshot.version_archived)
     ui_lang = load_ui_language()
-    use_localized = ui_lang.strip().lower() not in {"", "en"}
-    referencing_style = contract.referencing_style if contract is not None else "harvard_ctr"
 
-    english_title = project_title(manuscript, contract)
-    loc_title = (
-        contract.title_localized.strip()
-        if use_localized and contract is not None and contract.title_localized.strip()
-        else ""
-    )
-    essay_title = loc_title or english_title
-    essay_title_subtitle = english_title if loc_title and loc_title != english_title else ""
+    clean_query = ""
+    raw_section_id: str | None = None
+    decision_details: Mapping[str, Any] | None = None
+    if manuscript is not None and manuscript.sections:
+        clean_query = _check_query_param(
+            query or "",
+            MAX_QUERY_CHARS,
+            f"Search text must be under {MAX_QUERY_CHARS} characters.",
+            "Search text contains invalid control characters.",
+            "Shorten your search text and try again.",
+            "Enter plain search text and try again.",
+        )
+        raw_section_id = (
+            _check_query_param(
+                section_id,
+                MAX_ID_CHARS,
+                "Section ID was invalid or too long.",
+                "Section ID contains invalid control characters.",
+                "Refresh the Draft tab and try again.",
+            )
+            or None
+            if section_id is not None
+            else None
+        )
+        try:
+            decision_details = summarize_decision_check_details(
+                selected.db_file.parent,
+                ir_sha256=manuscript.ir_sha256,
+            )
+        except (OSError, ValueError, RecursionError):
+            decision_details = None
 
-    if manuscript is None or not manuscript.sections:
-        return _empty_draft_state(
-            active_essay_id=seq_id,
-            essay_title=essay_title,
-            essay_title_subtitle=essay_title_subtitle,
-            referencing_style=referencing_style,
+    load_pdf_maps: PdfPageMapLoader | None = None
+    if snapshot.evidence is not None:
+        evidence_ref = snapshot.evidence
+
+        def _load_pdf_maps(
+            source_ids: set[str],
+        ) -> tuple[Mapping[str, Mapping[str, int]], Mapping[str, int]]:
+            return load_verified_pdf_ui_page_maps(
+                seq_id,
+                evidence_ref,
+                only_source_ids=source_ids,
+            )
+
+        load_pdf_maps = _load_pdf_maps
+
+    return project_draft_state(
+        DraftProjectionInput(
+            essay_id=seq_id,
+            manuscript=manuscript,
+            contract=snapshot.contract,
+            evidence=snapshot.evidence,
+            claim_graph=snapshot.claim_graph,
+            verdict=snapshot.verdict,
+            decision_details=decision_details,
+            draft_approved=snapshot.draft_approved,
             phase=snapshot.phase,
             read_only=read_only,
+            ui_language=ui_lang,
+            section_id=raw_section_id,
+            flagged_only=flagged_only,
+            query=clean_query,
             advisories=advisories,
-            summary=f"No drafted sections exist yet for {seq_id}.",
+            manual_citations=snapshot.manual_citations,
+            load_pdf_page_maps=load_pdf_maps,
+            scrub_text=scrub_opt,
         )
-
-    try:
-        decision_details = summarize_decision_check_details(
-            selected.db_file.parent,
-            ir_sha256=manuscript.ir_sha256,
-        )
-    except (OSError, ValueError, RecursionError):
-        decision_details = None
-
-    records_by_id: dict[str, EvidenceRecord] = (
-        {rec.source_id: rec for rec in evidence.records} if evidence is not None else {}
-    )
-    notes_by_key, reviewer_note_count, decision_note_count = _attach_exact_hash_notes(
-        manuscript,
-        snapshot.verdict,
-        decision_details,
-        records_by_id,
-    )
-    total_note_count = reviewer_note_count + decision_note_count
-
-    loc_headings: dict[str, str] = {}
-    if use_localized and claim_graph is not None:
-        for node in claim_graph.nodes:
-            if node.section_id and node.heading_localized.strip():
-                loc_headings.setdefault(node.section_id, node.heading_localized.strip())
-
-    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
-    total_word_count, section_word_counts = count_manuscript_word_breakdown(
-        manuscript,
-        evidence=evidence,
-        referencing_style=referencing_style,
-        exclude_in_text_citations=exclude_cites,
-        manual_citations=snapshot.manual_citations,
-    )
-    section_summaries: list[DraftSectionSummary] = []
-    sec_index_map: dict[str, int] = {}
-    sec_display_heading_map: dict[str, str] = {}
-    note_count_by_sec: dict[str, int] = {}
-    for (n_sec_id, _n_sent_id), n_list in notes_by_key.items():
-        note_count_by_sec[n_sec_id] = note_count_by_sec.get(n_sec_id, 0) + len(n_list)
-
-    for idx, sec in enumerate(manuscript.sections, start=1):
-        eng_heading = sec.heading.strip() or sec.section_id
-        loc_heading = loc_headings.get(sec.section_id, "")
-        display_heading = loc_heading or eng_heading
-        heading_subtitle = eng_heading if loc_heading and loc_heading != eng_heading else ""
-        wc = section_word_counts.get(sec.section_id, 0)
-        sec_index_map[sec.section_id] = idx
-        sec_display_heading_map[sec.section_id] = scrub_opt(display_heading) or sec.section_id
-        section_summaries.append(
-            DraftSectionSummary(
-                section_id=sec.section_id,
-                index=idx,
-                heading=scrub_opt(display_heading) or sec.section_id,
-                heading_subtitle=scrub_opt(heading_subtitle),
-                word_count=wc,
-                note_count=note_count_by_sec.get(sec.section_id, 0),
-                drafted=any(bool(p) for p in sec.paragraphs),
-            )
-        )
-
-    # Validate raw bounds BEFORE stripping or scanning.
-    clean_query = _check_query_param(
-        query or "",
-        MAX_QUERY_CHARS,
-        f"Search text must be under {MAX_QUERY_CHARS} characters.",
-        "Search text contains invalid control characters.",
-        "Shorten your search text and try again.",
-        "Enter plain search text and try again.",
-    )
-    raw_section_id = (
-        _check_query_param(
-            section_id,
-            MAX_ID_CHARS,
-            "Section ID was invalid or too long.",
-            "Section ID contains invalid control characters.",
-            "Refresh the Draft tab and try again.",
-        )
-        or None
-        if section_id is not None
-        else None
-    )
-
-    filter_mode: DraftFilterMode
-    if clean_query:
-        filter_mode = "search"
-    elif flagged_only:
-        filter_mode = "flagged"
-    else:
-        filter_mode = "section"
-
-    chosen_sec: SectionIR | None = None
-    if raw_section_id:
-        chosen_sec = next((s for s in manuscript.sections if s.section_id == raw_section_id), None)
-    if chosen_sec is None:
-        chosen_sec = next(
-            (s for s in manuscript.sections if any(bool(p) for p in s.paragraphs)),
-            manuscript.sections[0],
-        )
-    selected_section_id = chosen_sec.section_id
-    selected_section_word_count = section_word_counts.get(selected_section_id, 0)
-
-    selected_rows: list[
-        tuple[SectionIR, int, int, SentenceUnit, tuple[DraftSentenceNote, ...]]
-    ] = []
-    truncated = False
-
-    if filter_mode == "section":
-        for p_idx, para in enumerate(chosen_sec.paragraphs, start=1):
-            for s_idx, sent in enumerate(para, start=1):
-                s_notes = tuple(notes_by_key.get((chosen_sec.section_id, sent.sentence_id), ()))
-                selected_rows.append((chosen_sec, p_idx, s_idx, sent, s_notes))
-    else:
-        q_folded = clean_query.casefold()
-        for sec in manuscript.sections:
-            for p_idx, para in enumerate(sec.paragraphs, start=1):
-                for s_idx, sent in enumerate(para, start=1):
-                    s_notes = tuple(notes_by_key.get((sec.section_id, sent.sentence_id), ()))
-                    if flagged_only and not s_notes:
-                        continue
-                    if q_folded:
-                        prose_folded = _clean_prose_text(sent.text).casefold()
-                        raw_folded = sent.text.casefold()
-                        if q_folded not in prose_folded and q_folded not in raw_folded:
-                            continue
-                    if len(selected_rows) >= MAX_FILTERED_SENTENCES:
-                        truncated = True
-                        break
-                    selected_rows.append((sec, p_idx, s_idx, sent, s_notes))
-                if truncated:
-                    break
-            if truncated:
-                break
-
-    plugin, plan, records_by_id = build_citation_formatter(
-        referencing_style,
-        evidence,
-        _collect_manuscript_spans(manuscript),
-        manual_citations=snapshot.manual_citations,
-    )
-
-    paged_source_ids: set[str] = set()
-    for _sec, _p_idx, _s_idx, sent, _s_notes in selected_rows:
-        row_anchors = (
-            sent.locked_citations if sent.locked_citations else extract_citation_anchors(sent.text)
-        )
-        for anchor in row_anchors:
-            if anchor.source_id and anchor.page and anchor.page.strip():
-                paged_source_ids.add(anchor.source_id)
-    if paged_source_ids and evidence is not None:
-        pdf_page_maps_by_id, pdf_total_pages_by_id = load_verified_pdf_ui_page_maps(
-            seq_id,
-            evidence,
-            only_source_ids=paged_source_ids,
-        )
-    else:
-        pdf_page_maps_by_id, pdf_total_pages_by_id = {}, {}
-
-    paragraphs_out: list[DraftParagraphView] = []
-    current_key: tuple[str, int] | None = None
-    current_sents: list[DraftSentenceView] = []
-    span_offset = 0
-
-    def _flush_para() -> None:
-        if current_key is not None and current_sents:
-            sec_id_k, p_idx_k = current_key
-            paragraphs_out.append(
-                DraftParagraphView(
-                    section_id=sec_id_k,
-                    section_index=sec_index_map.get(sec_id_k, 1),
-                    section_heading=sec_display_heading_map.get(sec_id_k, sec_id_k),
-                    paragraph_index=p_idx_k,
-                    sentences=tuple(current_sents),
-                )
-            )
-
-    for sec, p_idx, s_idx, sent, s_notes in selected_rows:
-        key = (sec.section_id, p_idx)
-        if key != current_key:
-            _flush_para()
-            current_key = key
-            current_sents = []
-
-        def _render_narr(span: MarkerSpan, _pos_index: int = span_offset) -> str:
-            return render_span_text(
-                span,
-                pos_index=_pos_index,
-                plugin=plugin,
-                plan=plan,
-                records_by_id=records_by_id,
-            )
-
-        prose_text = _clean_prose_text(sent.text, render_narrative=_render_narr)
-        display_text, citation_summary, citations, span_offset = _format_sentence_citations(
-            sent,
-            plugin=plugin,
-            plan=plan,
-            records_by_id=records_by_id,
-            use_localized=use_localized,
-            span_offset=span_offset,
-            pdf_page_maps_by_id=pdf_page_maps_by_id,
-            pdf_total_pages_by_id=pdf_total_pages_by_id,
-        )
-        current_sents.append(
-            DraftSentenceView(
-                section_id=sec.section_id,
-                section_index=sec_index_map.get(sec.section_id, 1),
-                section_heading=sec_display_heading_map.get(sec.section_id, sec.section_id),
-                sentence_id=sent.sentence_id,
-                paragraph_index=p_idx,
-                sentence_index=s_idx,
-                prose_text=scrub_opt(prose_text),
-                display_text=scrub_opt(display_text),
-                citation_summary=scrub_opt(citation_summary),
-                citations=citations,
-                origin=sent.origin,
-                notes=s_notes,
-                raw_text=scrub_opt(sent.text, allow_multiline_ws=False),
-            )
-        )
-    _flush_para()
-
-    verdict = snapshot.verdict
-    verdict_is_current = verdict is not None and verdict.ir_sha256 == manuscript.ir_sha256
-    has_open_tickets = (
-        verdict_is_current
-        and verdict is not None
-        and any(t.status == "open" for t in verdict.revision_tickets)
-    )
-    review_state: DraftReviewState
-    if (
-        total_note_count > 0
-        or (verdict_is_current and verdict is not None and not verdict.passed)
-        or has_open_tickets
-    ):
-        review_state = "flagged"
-    elif verdict_is_current and verdict is not None and verdict.passed:
-        review_state = "clear"
-    else:
-        review_state = "unreviewed"
-
-    payload = build_draft_view(
-        active_essay_id=seq_id,
-        essay_title=scrub_opt(essay_title),
-        essay_title_subtitle=scrub_opt(essay_title_subtitle),
-        referencing_style=referencing_style,
-        phase=snapshot.phase,
-        ui_language=ui_lang,
-        read_only=read_only,
-        ir_sha256=manuscript.ir_sha256,
-        total_word_count=total_word_count,
-        selected_section_id=selected_section_id,
-        selected_section_word_count=selected_section_word_count,
-        review_state=review_state,
-        draft_approved_for_compile=snapshot.draft_approved,
-        total_note_count=total_note_count,
-        reviewer_note_count=reviewer_note_count,
-        decision_note_count=decision_note_count,
-        filter_mode=filter_mode,
-        query=clean_query,
-        truncated=truncated,
-        sections=section_summaries,
-        paragraphs=paragraphs_out,
-        advisories=[scrub_opt(a) for a in advisories if a and a.strip()],
-    )
-    summary = (
-        f"Loaded draft for {seq_id} ({total_word_count:,} body words, "
-        f"{len(section_summaries)} sections, review: {review_state})."
-    )
-    return DraftState(
-        payload=payload,
-        payload_dict=payload.to_dict(),
-        summary=summary,
-        active_essay_id=payload.active_essay_id,
-        phase=payload.phase,
     )
 
 
@@ -941,7 +332,7 @@ def edit_draft_sentence(
     ref_style = (
         snapshot.contract.referencing_style if snapshot.contract is not None else "harvard_ctr"
     )
-    all_ms_spans = _collect_manuscript_spans(manuscript)
+    all_ms_spans = collect_manuscript_spans(manuscript)
     target_unit: SentenceUnit | None = None
     rebuilt_saved_text = ""
     updated_sections: list[SectionIR] = []
@@ -1031,7 +422,6 @@ def edit_draft_sentence(
         phase=phase,
     )
 
-    # Fast deterministic citation check on the saved sentence.
     advisories: list[str] = []
     source_records = (
         [
