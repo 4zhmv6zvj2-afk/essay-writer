@@ -815,3 +815,64 @@ def test_existing_archived_sequence_without_evidence_map_previews_cleanly(
     assert sc["data"]["compiled"] is True
     assert sc["data"]["version_archived"] is True
     assert "evidence_map_path" not in sc["data"]["compiled_deliverables"]
+
+
+def test_resolve_verified_relative_pdf_path_rejects_control_bidi_and_outside_root_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.compiler import resolve_verified_relative_pdf_path
+
+    _root, seq_id, folder, _store = _setup_ready_sequence(
+        tmp_path, monkeypatch, module="URB7017", number=1
+    )
+    valid_pdf = folder / "sources" / "smith-2023.pdf"
+    valid_bytes = valid_pdf.read_bytes()
+    valid_sha = hashlib.sha256(valid_bytes).hexdigest()
+
+    valid_rec = EvidenceRecord(
+        source_id="S1",
+        title="Valid",
+        authors=("Smith, J.",),
+        year="2023",
+        locator="sources/smith-2023.pdf",
+        file_sha256=valid_sha,
+    )
+    assert (
+        resolve_verified_relative_pdf_path(seq_id, valid_rec, seq_dir=folder)
+        == "sources/smith-2023.pdf"
+    )
+
+    outside_pdf = tmp_path / "outside.pdf"
+    outside_pdf.write_bytes(valid_bytes)
+
+    bidi_name = "smith-\u202e2023.pdf"
+    bidi_pdf = folder / "sources" / bidi_name
+    bidi_pdf.write_bytes(valid_bytes)
+
+    bad_locators = (
+        str(outside_pdf),
+        "~/outside.pdf",
+        "sources\\smith-2023.pdf",
+        "sources/smith-2023.pdf#page=1",
+        "sources/smith-2023.pdf?raw=1",
+        "sources/smith-2023.pdf\x00.pdf",
+        "sources/../sources/smith-2023.pdf",
+        "sources/.hidden.pdf",
+        f"sources/{bidi_name}",
+        "sources/ctrl\x1fname.pdf",
+        "https://example.com/smith.pdf",
+    )
+    for bad_locator in bad_locators:
+        rec = EvidenceRecord(
+            source_id="S9",
+            title="Unsafe",
+            authors=("Smith, J.",),
+            year="2023",
+            locator=bad_locator,
+            file_sha256=valid_sha,
+        )
+        assert resolve_verified_relative_pdf_path(seq_id, rec, seq_dir=folder) is None
+
+    sym_seq_dir = tmp_path / "linked-seq"
+    os.symlink(folder, sym_seq_dir, target_is_directory=True)
+    assert resolve_verified_relative_pdf_path(seq_id, valid_rec, seq_dir=sym_seq_dir) is None

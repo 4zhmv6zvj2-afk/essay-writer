@@ -911,6 +911,125 @@ class TestManuscriptCodec:
         assert ir_again == ir
         assert ir_again.ir_sha256 == ir.ir_sha256
 
+    def test_pack_to_manuscript_visual_coercion_seed_notes_and_round_trip(self) -> None:
+        pack = {
+            "assessment": "Fallback Assessment Title",
+            "sections": [
+                {
+                    "section_id": "sec-intro",
+                    "heading": "Introduction",
+                    "body": "Public transit pricing alters peak mode share [@S1, p. 4].",
+                    "visuals": [
+                        {
+                            "visual_id": "tbl-inline",
+                            "kind": "invalid_kind",
+                            "headers": ["Metric", "Value"],
+                            "rows": [["Bus share", "24%"]],
+                            "caption": "Baseline corridor summary.",
+                            "source_note": "Source: [@S1, p. 4].",
+                        }
+                    ],
+                },
+                {
+                    "section_id": "sec-results",
+                    "heading": "Results",
+                    "body": "Ridership rose after off-peak caps [@S2, p. 9].",
+                },
+            ],
+            "tables": [
+                {
+                    "visual_id": "tbl-inline",
+                    "section_id": "sec-intro",
+                    "label": "Duplicate Should Be Skipped",
+                },
+                {
+                    "visual_id": "tbl-extra",
+                    "after_section": "results",
+                    "label": "Table 2. Fare revenue by zone",
+                    "label_citations": [{"source_id": "S2", "page": "9"}],
+                    "headers": ["Zone", "Revenue"],
+                    "rows": [["Outer", "1.2M"]],
+                    "caption": "Annual fare revenue.",
+                    "source_note": "Source: [@S2, p. 9].",
+                },
+            ],
+            "figures": [
+                {
+                    "visual_id": "fig-chart",
+                    "kind": "not_a_real_kind",
+                    "title": "Off-peak ridership trend [@S2, p. 10]",
+                    "number": 3,
+                    "chart_type": "line",
+                    "x_label": "Quarter",
+                    "y_label": "Trips (k)",
+                    "headers": ["Quarter", "Trips"],
+                    "rows": [["Q1", "110"], ["Q2", "134"]],
+                    "caption": "Quarterly trip growth.",
+                    "source_note": "Source: [@S2, p. 10].",
+                }
+            ],
+            "seed_notes": [
+                {
+                    "note_id": "seed-1",
+                    "section_id": "sec-results",
+                    "kind": "rough_sentence",
+                    "raw_text": "Outer town buses gained evening riders [@S2].",
+                    "citation_ids": ["S2"],
+                }
+            ],
+        }
+
+        ir = pack_to_manuscript("MOD2001-1", pack, revision=3)
+        assert ir.title == "Fallback Assessment Title"
+        assert len(ir.seed_notes) == 1
+        assert ir.seed_notes[0].note_id == "seed-1"
+        assert ir.seed_notes[0].section_id == "sec-results"
+        assert ir.seed_notes[0].citation_ids == ("S2",)
+
+        override_seed = StudentSeedNote(
+            note_id="seed-override",
+            section_id="sec-intro",
+            kind="rough_sentence",
+            raw_text="Public transit pricing alters peak mode share [@S1, p. 4].",
+            citation_ids=("S1",),
+        )
+        ir_override = pack_to_manuscript("MOD2001-1", pack, revision=3, seed_notes=(override_seed,))
+        assert ir_override.seed_notes == (override_seed,)
+        assert ir_override.sections[0].paragraphs[0][0].source_note_id == "seed-override"
+
+        intro_visuals = ir.sections[0].visuals
+        assert len(intro_visuals) == 1
+        assert intro_visuals[0].visual_id == "tbl-inline"
+        assert intro_visuals[0].kind == "table"
+        assert intro_visuals[0].label == "Table 1"
+        assert intro_visuals[0].caption == "Baseline corridor summary."
+        assert intro_visuals[0].source_note == "Source: [@S1, p. 4]."
+
+        results_visuals = ir.sections[1].visuals
+        assert [v.visual_id for v in results_visuals] == ["tbl-extra", "fig-chart"]
+        assert results_visuals[0].label_citations == (CitationAnchor(source_id="S2", page="9"),)
+        chart = results_visuals[1]
+        assert chart.kind == "figure"
+        assert chart.label == "Figure 3. Off-peak ridership trend [@S2, p. 10]"
+        assert chart.chart_type == "line"
+        assert chart.x_label == "Quarter"
+        assert chart.y_label == "Trips (k)"
+        assert chart.label_citations == (
+            CitationAnchor(source_id="S2", page="10", raw_marker="[@S2, p. 10]"),
+        )
+
+        round_tripped = pack_to_manuscript("MOD2001-1", manuscript_to_pack(ir), revision=3)
+        assert round_tripped == ir
+        assert round_tripped.ir_sha256 == ir.ir_sha256
+
+        empty_sec_ir = pack_to_manuscript(
+            "MOD2001-2",
+            {"title": "Visual Only", "figures": [{"title": "Standalone", "number": 1}]},
+        )
+        assert len(empty_sec_ir.sections) == 1
+        assert empty_sec_ir.sections[0].section_id == "sec-1"
+        assert empty_sec_ir.sections[0].visuals[0].label == "Figure 1. Standalone"
+
 
 class TestEvidenceAndCoverExtensions:
     def test_evidence_record_harvard_metadata_roundtrip_and_backward_compat(self) -> None:
