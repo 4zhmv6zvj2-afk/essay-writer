@@ -4,14 +4,10 @@ text of this essay contains it. Sample reference-list lines are not sources.
 
 from __future__ import annotations
 
-import re
-import unicodedata
+from pathlib import Path
 from typing import Any
 
-from essay_writer.brief.programme import PAID_RESOLVERS
-from essay_writer.citations.camp_cite_adapter import page_value_kind
 from essay_writer.citations.citation_grounding import (
-    author_kept,
     lookup_page_covers,
     page_span_printed,
     pdf_from_source,
@@ -19,294 +15,33 @@ from essay_writer.citations.citation_grounding import (
     quote_refusal,
 )
 from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
-from essay_writer.citations.textutil import fold_name, span_in_gathered_text
-from essay_writer.research.resolvers import RESOLVER_FILLABLE
-from essay_writer.research.saved_sources import (
-    abstract_lookup_fields,
-    list_written,
-    raw_saved_entries,
-    same_lookup_value,
-    saved_source_id,
+from essay_writer.citations.source_author_match import (
+    norm_personal_piece as _norm_personal_piece,
 )
-from essay_writer.research.search_state import verified_doi_lookup_field
-from essay_writer.research.sources import (
-    ABSTRACT_KEPT,
-    BIBLIO_FIELDS,
-    FILE,
-    FILE_BIBLIO_FIELDS,
-    LOOKUP,
-    LOOKUP_KEPT,
-    canonical_doi,
-    is_organisation_name,
-    is_retracted_source,
-    mint_source_id,
-    split_natural_person,
-    structured_authors,
+from essay_writer.citations.source_claim_fields import (
+    as_text,
+    build_gather_text_context,
+    lookup_kept,
+    paid_resolver,
+    reconcile_saved_short_id,
+    resolve_source_id,
+    verify_biblio_and_quote,
 )
+from essay_writer.citations.textutil import span_in_gathered_text
+from essay_writer.research.sources import BIBLIO_FIELDS, is_retracted_source
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import locator_target
-from essay_writer.workspace.state import load_state, research_index
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
 
-
-def _as_text(value: object) -> str | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
+_SAMPLE_ORIGINS = frozenset({"sample", "samples", "reference-list"})
+_VALID_ORIGINS = frozenset({"upload", "brief", "kb1"})
 
 
-def _paid(raw: dict[str, Any]) -> str | None:
-    for key in ("resolver", "via", "provider", "api", "database"):
-        text = _as_text(raw.get(key))
-        if not text:
-            continue
-        lowered = text.casefold()
-        for name in PAID_RESOLVERS:
-            if name in lowered:
-                return name
-    return None
-
-
-_LOOKUP_KEPT = LOOKUP_KEPT
-_ABSTRACT_KEPT = ABSTRACT_KEPT
-_LOOKUP_AUTOFILL = frozenset({"container", "volume", "issue", "pages"})
-
-
-_BV_SUFFIX = re.compile(r"\b(?:b\.\s*v\.?|bv\.?)(?![a-z0-9])")
-
-
-def _norm_personal_piece(value: str) -> str:
-    return (
-        unicodedata.normalize("NFC", fold_name(value))
-        .strip()
-        .rstrip(".")
-        .strip()
-        .casefold()
-        .replace("i\u0307", "i")
-    )
-
-
-def _norm_bv_text(value: str) -> str:
-    collapsed = (
-        re.sub(r"\s+", " ", unicodedata.normalize("NFC", fold_name(value))).strip().casefold()
-    )
-    return _BV_SUFFIX.sub("bv", collapsed)
-
-
-def _doi_in_gathered_text(raw_doi: str, folded: str, no_space_folded: str) -> bool:
-    canon = canonical_doi(raw_doi)
-    if not canon:
-        return raw_doi.casefold() in folded
-    if canon in folded:
-        return True
-    compact = re.sub(r"\s+", "", canon)
-    return bool(compact) and compact in no_space_folded
-
-
-def _fold_for_author_match(text: str) -> str:
-    collapsed = re.sub(r"\s+", " ", text)
-    return (
-        unicodedata.normalize("NFC", fold_name(collapsed))
-        .replace("\u2011", "-")
-        .replace("\u0130", "I")
-        .replace("i\u0307", "i")
-    )
-
-
-def _surname_pattern(surname: str, *, require_cap: bool) -> str:
-    if not require_cap:
-        return rf"(?i:{re.escape(surname)})"
-    parts = surname.split()
-    if not parts:
-        return rf"(?i:{re.escape(surname)})"
-    last = parts[-1]
-    last_pat = f"{re.escape(last[0].upper())}(?i:{re.escape(last[1:])})"
-    if len(parts) == 1:
-        return last_pat
-    prefix = " ".join(parts[:-1])
-    return rf"(?i:{re.escape(prefix)}\s+){last_pat}"
-
-
-def _given_sequence_pattern(tokens: list[str], *, inverted: bool) -> str:
-    pieces: list[str] = []
-    last_idx = len(tokens) - 1
-    for idx, tok in enumerate(tokens):
-        is_last = idx == last_idx
-        if len(tok) == 1:
-            upper = re.escape(tok.upper())
-            if is_last and inverted:
-                pieces.append(rf"{upper}(?:\.|[^\W\d_]*)")
-            else:
-                pieces.append(rf"(?:{upper}\.[\s\-]*|{upper}[^\W\d_]*[\s\-]+)")
-        else:
-            escaped = re.escape(tok)
-            if is_last and inverted:
-                pieces.append(rf"(?i:{escaped})")
-            else:
-                pieces.append(rf"(?i:{escaped})[\s\-]+")
-    return "".join(pieces)
-
-
-def _person_in_gathered_text(given: list[str], surname: str, collapsed_text: str) -> bool:
-    if not given or not surname:
-        return False
-    initials_only = all(len(tok) == 1 for tok in given)
-    surname_pat = _surname_pattern(surname, require_cap=initials_only)
-    given_first = _given_sequence_pattern(given, inverted=False)
-    middle = r"(?:(?!(?i:and)\b)[^\W\d_]+\.?[\s\-]+){0,1}" if len(given) == 1 else ""
-    natural_pat = rf"(?<![^\W\d_]){given_first}{middle}{surname_pat}(?![^\W\d_])"
-    if re.search(natural_pat, collapsed_text) is not None:
-        return True
-    given_inv = _given_sequence_pattern(given, inverted=True)
-    inverted_pat = rf"(?<![^\W\d_]){surname_pat},\s*{given_inv}(?![^\W\d_])"
-    return re.search(inverted_pat, collapsed_text) is not None
-
-
-def _multi_author_in_gathered_text(claimed: str, collapsed_text: str) -> bool:
-    people = _parse_personal_authors(claimed)
-    if not people:
-        return False
-    return all(
-        _person_in_gathered_text(given, surname, collapsed_text) for given, surname in people
-    )
-
-
-def _tokenize_given(given: str) -> list[str]:
-    cleaned = _norm_personal_piece(given)
-    if not cleaned:
-        return []
-    tokens: list[str] = []
-    for raw_part in re.split(r"[\s.\-]+", cleaned):
-        part = raw_part.strip(",;:")
-        if not part:
-            continue
-        if not any(ch.isalpha() for ch in part):
-            return []
-        tokens.append(part)
-    return tokens
-
-
-def _personal_pair(family_raw: str, given_raw: str) -> tuple[list[str], str] | None:
-    if is_organisation_name(f"{family_raw}, {given_raw}") or is_organisation_name(family_raw):
-        return None
-    surname = _norm_personal_piece(family_raw)
-    given = _tokenize_given(given_raw)
-    if not surname or not given or not any(ch.isalpha() for ch in surname):
-        return None
-    return given, surname
-
-
-def _parse_personal_authors(raw: str) -> list[tuple[list[str], str]] | None:
-    text = raw.strip()
-    if not text:
-        return None
-    if ";" in text:
-        normalized = "; ".join(
-            re.sub(r"^(?:and|&)\s+", "", part.strip(), flags=re.IGNORECASE)
-            for part in text.split(";")
-            if part.strip()
-        )
-    else:
-        normalized = text
-    parsed = structured_authors(normalized)
-    if not parsed or any(item.get("et_al") is True for item in parsed):
-        return None
-    people: list[tuple[list[str], str]] = []
-    for item in parsed:
-        if item.get("organisation"):
-            return None
-        family = item.get("family")
-        given = item.get("given")
-        if not isinstance(family, str) or not isinstance(given, str):
-            return None
-        if len(parsed) == 1 and ";" not in normalized:
-            left_nat = split_natural_person(family)
-            right_nat = split_natural_person(given)
-            if left_nat is not None and right_nat is not None:
-                for nat_family, nat_given in (left_nat, right_nat):
-                    person = _personal_pair(nat_family, nat_given)
-                    if person is None:
-                        return None
-                    people.append(person)
-                continue
-        person = _personal_pair(family, given)
-        if person is None:
-            return None
-        people.append(person)
-    return people or None
-
-
-def _given_token_compatible(left: str, right: str) -> bool:
-    if left == right:
-        return True
-    if len(left) == 1 and right.startswith(left):
-        return True
-    return len(right) == 1 and left.startswith(right)
-
-
-def _reconcilable_personal_author(claimed: str, remembered: str) -> bool:
-    """True when claimed and remembered name the same personal authors in order
-    with exact (case-insensitive, accent-aware) surnames and compatible
-    given-name/initial abbreviations or expansions."""
-    left = _parse_personal_authors(claimed)
-    right = _parse_personal_authors(remembered)
-    if left is None or right is None or len(left) != len(right):
-        return False
-    for (left_given, left_surname), (right_given, right_surname) in zip(left, right, strict=True):
-        if left_surname != right_surname:
-            return False
-        short, long = (
-            (left_given, right_given)
-            if len(left_given) <= len(right_given)
-            else (right_given, left_given)
-        )
-        if not short:
-            return False
-        if not all(_given_token_compatible(a, b) for a, b in zip(short, long, strict=False)):
-            return False
-    return True
-
-
-def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> str | None:
-    """Stored lookup author for a canonical DOI that is verified in the gathered text."""
-
-    return verified_doi_lookup_field(essay_id, raw_doi, folded_text, "author")
-
-
-def lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
-    """Fields already marked lookup on the stored source.
-
-    The stored research record is the provenance. A pack that repeats those
-    values is not the writer typing them. A different value still has to be
-    in the gathered file.
-    """
-    allowed, _digests = research_index(load_state(essay_id))
-    prior = allowed.get(locator.strip().replace("\\", "/"))
-    if not isinstance(prior, dict):
-        return {}
-    provenance = prior.get("field_sources")
-    if not isinstance(provenance, dict):
-        return {}
-    kept: dict[str, str] = {}
-    for field in _LOOKUP_KEPT:
-        if provenance.get(field) != LOOKUP:
-            continue
-        value = prior.get(field)
-        if isinstance(value, str) and value.strip():
-            kept[field] = value.strip()
-    return kept
-
-
-def gather_source(
-    essay_id: str, raw: object, index: int
-) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
-    label = f"sources[{index}]"
+def _validate_intake_metadata(
+    raw: object, label: str
+) -> tuple[tuple[dict[str, Any], str] | None, list[dict[str, str]]]:
     if not isinstance(raw, dict):
         return None, [
             {
@@ -315,14 +50,13 @@ def gather_source(
             }
         ]
     origin = raw.get("origin")
-    if origin in {"sample", "samples", "reference-list"}:
+    if origin in _SAMPLE_ORIGINS:
         return None, [
             {
                 "code": "not-in-sources",
                 "reason": f"{label} uses a sample reference list. Those lines were not gathered.",
             }
         ]
-
     if is_retracted_source(raw):
         return None, [
             {
@@ -333,7 +67,7 @@ def gather_source(
                 ),
             }
         ]
-    paid = _paid(raw)
+    paid = paid_resolver(raw)
     if paid:
         return None, [
             {
@@ -343,7 +77,7 @@ def gather_source(
         ]
     locator = raw.get("locator")
     if not isinstance(locator, str) or not locator.strip():
-        claimed = [field for field in CLAIM_FIELDS if _as_text(raw.get(field))]
+        claimed = [field for field in CLAIM_FIELDS if as_text(raw.get(field))]
         if claimed:
             return None, [
                 {
@@ -355,6 +89,24 @@ def gather_source(
                 }
             ]
         return None, [{"code": "not-in-sources", "reason": f"{label} has no gathered locator"}]
+    return (raw, locator), []
+
+
+def _origin_mismatch_reason(origin: object, kind: str) -> str | None:
+    if origin not in _VALID_ORIGINS:
+        return "origin must be upload, brief, or kb1."
+    if origin == "kb1" and kind not in {"kb1", "kb1-file"}:
+        return "origin kb1 does not match the locator"
+    if origin == "upload" and kind != "upload":
+        return "origin upload does not match the locator"
+    if origin == "brief" and kind != "brief":
+        return "origin brief does not match the locator"
+    return None
+
+
+def _resolve_locator_file(
+    essay_id: str, origin: object, locator: str, label: str
+) -> tuple[Path | None, list[dict[str, str]]]:
     try:
         kind, path = locator_target(essay_id, locator)
     except ValueError as exc:
@@ -374,40 +126,10 @@ def gather_source(
                 }
             ]
         return None, [{"code": "not-in-sources", "reason": f"{label}: {reason}"}]
-    if origin not in {"upload", "brief", "kb1"}:
-        return None, [
-            {
-                "code": "not-in-sources",
-                "reason": f"{label} origin must be upload, brief, or kb1.",
-            }
-        ]
-    if origin == "kb1" and kind not in {"kb1", "kb1-file"}:
-        return None, [
-            {"code": "not-in-sources", "reason": f"{label} origin kb1 does not match the locator"}
-        ]
-    if origin == "upload" and kind != "upload":
-        return None, [
-            {
-                "code": "not-in-sources",
-                "reason": f"{label} origin upload does not match the locator",
-            }
-        ]
-    if origin == "brief" and kind != "brief":
-        return None, [
-            {"code": "not-in-sources", "reason": f"{label} origin brief does not match the locator"}
-        ]
-
-    if kind == "kb1-file":
-        if path is None:
-            raise RuntimeError(f"{label} has a kb1-file locator with no path")
-        if not path.is_file():
-            return None, [
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} KB1 note is not a file on disk: {locator}",
-                }
-            ]
-    elif kind == "kb1":
+    mismatch = _origin_mismatch_reason(origin, kind)
+    if mismatch is not None:
+        return None, [{"code": "not-in-sources", "reason": f"{label} {mismatch}"}]
+    if kind == "kb1":
         return None, [
             {
                 "code": "not-in-sources",
@@ -417,17 +139,20 @@ def gather_source(
                 ),
             }
         ]
-    else:
-        if path is None:
-            raise RuntimeError(f"{label} has a {kind} locator with no path")
-        if not path.is_file():
-            return None, [
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} locator is not a file on disk: {locator}",
-                }
-            ]
+    if path is None:
+        raise RuntimeError(f"{label} has a {kind} locator with no path")
+    if not path.is_file():
+        if kind == "kb1-file":
+            reason = f"{label} KB1 note is not a file on disk: {locator}"
+        else:
+            reason = f"{label} locator is not a file on disk: {locator}"
+        return None, [{"code": "not-in-sources", "reason": reason}]
+    return path, []
 
+
+def _open_gathered_file(
+    essay_id: str, path: Path, label: str
+) -> tuple[tuple[str, Any, str] | None, list[dict[str, str]]]:
     opened = None
     try:
         if path.suffix.lower() == ".pdf":
@@ -440,313 +165,47 @@ def gather_source(
         sha = file_sha256(path)
     except ValueError as exc:
         return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
-    issues: list[dict[str, str]] = []
+    return (text, opened, sha), []
+
+
+def gather_source(
+    essay_id: str, raw: object, index: int
+) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    label = f"sources[{index}]"
+    validated, meta_issues = _validate_intake_metadata(raw, label)
+    if validated is None:
+        return None, meta_issues
+    raw_dict, locator = validated
+    origin = raw_dict.get("origin")
+    path, path_issues = _resolve_locator_file(essay_id, origin, locator, label)
+    if path is None:
+        return None, path_issues
+    opened_bundle, read_issues = _open_gathered_file(essay_id, path, label)
+    if opened_bundle is None:
+        return None, read_issues
+    text, opened, sha = opened_bundle
+
+    locator_key = locator.strip().replace("\\", "/")
     kept: dict[str, Any] = {
-        "id": _as_text(raw.get("id")) or "",
+        "id": as_text(raw_dict.get("id")) or "",
         "origin": origin,
-        "locator": locator.strip().replace("\\", "/"),
+        "locator": locator_key,
         "gathered": True,
         "sha256": sha,
     }
-    locator_key = locator.strip().replace("\\", "/")
-    raw_short_id = _as_text(raw.get("short_id"))
-    written_list = False
-    canon_entry: dict[str, Any] | None = None
-    conflicting_id_owner = False
-    if essay_id:
-        written_list = list_written(essay_id)
-        if written_list:
-            folded_loc = locator_key.casefold()
-            for entry in raw_saved_entries(essay_id):
-                raw_entry: object = entry
-                if not isinstance(raw_entry, dict):
-                    continue
-                ent_loc = str(entry.get("locator") or "").strip().replace("\\", "/")
-                if ent_loc.casefold() == folded_loc and canon_entry is None:
-                    canon_entry = entry
-                raw_id = kept["id"]
-                ent_id = str(entry.get("source_id") or entry.get("id") or "").strip()
-                if raw_id and ent_id == raw_id and ent_loc and ent_loc.casefold() != folded_loc:
-                    conflicting_id_owner = True
-    if written_list:
-        canon_short = _as_text(canon_entry.get("short_id")) if canon_entry is not None else None
-        if canon_short:
-            if raw_short_id and raw_short_id != canon_short:
-                issues.append(
-                    {
-                        "code": "not-in-sources",
-                        "reason": f"{label} short_id {raw_short_id!r} does not match saved sources.json.",
-                    }
-                )
-            kept["short_id"] = canon_short
-        elif raw_short_id:
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} short_id {raw_short_id!r} is not on saved sources.json.",
-                }
-            )
-    elif raw_short_id:
-        kept["short_id"] = raw_short_id
-    folded = unicodedata.normalize("NFC", text).casefold()
-    no_space_folded = re.sub(r"\s+", "", folded)
-    bv_folded = _norm_bv_text(text)
-    collapsed_author_text = _fold_for_author_match(text)
-    field_sources: dict[str, str] = {}
-
-    abstract_kept = abstract_lookup_fields(essay_id, locator_key)
-    remembered_lookup = lookup_kept(essay_id, locator)
-    raw_doi = _as_text(raw.get("doi"))
-    remembered_doi = remembered_lookup.get("doi") or abstract_kept.get("doi")
-    doi_conflict = bool(
-        raw_doi and remembered_doi and canonical_doi(raw_doi) != canonical_doi(remembered_doi)
+    conflicting_id_owner, issues = reconcile_saved_short_id(
+        essay_id, locator_key, kept, raw_dict, label
     )
-    doi_author = (
-        None
-        if ("author" in remembered_lookup or "author" in abstract_kept or doi_conflict)
-        else _doi_lookup_author(essay_id, raw_doi, folded)
-    )
-    for field in BIBLIO_FIELDS:
-        text_value = _as_text(raw.get(field))
-        if field in remembered_lookup:
-            remembered = remembered_lookup[field]
-        elif field in abstract_kept:
-            remembered = abstract_kept[field]
-        else:
-            remembered = None
-        if field in _ABSTRACT_KEPT and remembered:
-            # A matching look-up author, year, title, or DOI stays, including on a
-            # kept PDF. A different claimed value refuses the source.
-            if text_value is None or same_lookup_value(field, text_value, remembered):
-                kept[field] = remembered
-                field_sources[field] = LOOKUP
-                continue
-            if (
-                field == "author"
-                and not doi_conflict
-                and _reconcilable_personal_author(text_value, remembered)
-            ):
-                kept[field] = remembered
-                field_sources[field] = LOOKUP
-                continue
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        f"{label} {field} {text_value!r} does not match "
-                        f"the looked-up value {remembered!r}."
-                    ),
-                }
-            )
-            continue
-        if text_value is None:
-            if field in _LOOKUP_AUTOFILL and remembered:
-                if field == "pages" and page_value_kind(remembered) == "article":
-                    kept["article_number"] = remembered
-                    field_sources["article_number"] = LOOKUP
-                else:
-                    kept[field] = remembered
-                    field_sources[field] = LOOKUP
-            continue
-        if field == "author" and doi_author:
-            if same_lookup_value("author", text_value, doi_author) or _reconcilable_personal_author(
-                text_value, doi_author
-            ):
-                kept["author"] = doi_author
-                field_sources["author"] = LOOKUP
-                continue
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        f"{label} author {text_value!r} does not match "
-                        f"the looked-up value {doi_author!r}."
-                    ),
-                }
-            )
-            continue
-        if field == "author" and opened is not None:
-            corrected = author_kept(text_value, opened)
-            if corrected:
-                kept["author"] = corrected
-                field_sources[field] = FILE
-                continue
-        if field == "pages":
-            kind = page_value_kind(text_value)
-            from_lookup = bool(remembered and same_lookup_value("pages", text_value, remembered))
-            if kind == "article" and from_lookup and remembered:
-                kept["article_number"] = remembered
-                field_sources["article_number"] = LOOKUP
-                continue
-            if opened is not None:
-                printed = page_span_printed(text_value, opened.printed_pages)
-                if kind in {"range", "page"} and (from_lookup or printed):
-                    # A matching look-up keeps its page, including a lone
-                    # page. A page the file does not print and no look-up
-                    # marks stays blank rather than being kept on a guess.
-                    kept["pages"] = remembered if from_lookup and remembered else text_value
-                    field_sources[field] = LOOKUP if from_lookup else FILE
-                    continue
-                if printed:
-                    kept["pages"] = text_value
-                    field_sources[field] = FILE
-                continue
-        if remembered and same_lookup_value(field, text_value, remembered):
-            kept[field] = remembered
-            field_sources[field] = LOOKUP
-            continue
-        if field == "title":
-            normalized_title = re.sub(r"\s+", " ", text_value).strip()
-            if not span_in_gathered_text(normalized_title, text, casefold=True):
-                issues.append(
-                    {
-                        "code": "not-in-sources",
-                        "reason": (
-                            f"{label} {field} {text_value!r} is not in the gathered text. "
-                            "Leave it out rather than inventing it."
-                        ),
-                    }
-                )
-                continue
-            kept[field] = normalized_title
-            field_sources[field] = FILE
-            continue
-        if field in {"container", "publisher"}:
-            normalized_val = re.sub(r"\s+", " ", text_value).strip()
-            matched_field = span_in_gathered_text(normalized_val, text, casefold=True)
-            if not matched_field and field == "publisher":
-                bv_val = _norm_bv_text(normalized_val)
-                matched_field = bool(bv_val) and bv_val in bv_folded
-            if not matched_field:
-                issues.append(
-                    {
-                        "code": "not-in-sources",
-                        "reason": (
-                            f"{label} {field} {text_value!r} is not in the gathered text. "
-                            "Leave it out rather than inventing it."
-                        ),
-                    }
-                )
-                continue
-            kept[field] = normalized_val
-            if field in FILE_BIBLIO_FIELDS or field in RESOLVER_FILLABLE:
-                field_sources[field] = FILE
-            continue
-        if field == "doi":
-            if not _doi_in_gathered_text(text_value, folded, no_space_folded):
-                issues.append(
-                    {
-                        "code": "not-in-sources",
-                        "reason": (
-                            f"{label} {field} {text_value!r} is not in the gathered text. "
-                            "Leave it out rather than inventing it."
-                        ),
-                    }
-                )
-                continue
-            kept[field] = text_value
-            if field in FILE_BIBLIO_FIELDS or field in RESOLVER_FILLABLE:
-                field_sources[field] = FILE
-            continue
-        if field == "author":
-            normalized_author = re.sub(r"\s+", " ", text_value).strip()
-            if not span_in_gathered_text(
-                normalized_author, text, casefold=True
-            ) and not _multi_author_in_gathered_text(normalized_author, collapsed_author_text):
-                issues.append(
-                    {
-                        "code": "not-in-sources",
-                        "reason": (
-                            f"{label} {field} {text_value!r} is not in the gathered text. "
-                            "Leave it out rather than inventing it."
-                        ),
-                    }
-                )
-                continue
-            kept[field] = normalized_author
-            field_sources[field] = FILE
-            continue
-        if text_value.casefold() not in folded:
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        f"{label} {field} {text_value!r} is not in the gathered text. "
-                        "Leave it out rather than inventing it."
-                    ),
-                }
-            )
-            continue
-        kept[field] = text_value
-        if field in FILE_BIBLIO_FIELDS or field in RESOLVER_FILLABLE:
-            field_sources[field] = FILE
-    if opened is not None and opened.article_number:
-        claimed_article = _as_text(raw.get("article_number"))
-        if claimed_article is None or claimed_article == opened.article_number:
-            kept["article_number"] = opened.article_number
-        elif claimed_article.casefold() not in folded:
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        f"{label} article number {claimed_article!r} is not in the gathered text. "
-                        "Leave it out rather than inventing it."
-                    ),
-                }
-            )
-    quote = _as_text(raw.get("quote"))
-    if quote is not None:
-        missing = quote_refusal(not span_in_gathered_text(quote, text), opened)
-        if missing:
-            issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
-        else:
-            kept["quote"] = quote
+    ctx = build_gather_text_context(essay_id, locator, locator_key, raw_dict, text, opened)
+    field_sources, field_issues = verify_biblio_and_quote(raw_dict, label, ctx, kept)
+    issues.extend(field_issues)
     if field_sources:
         kept["field_sources"] = field_sources
     if issues:
         return None, issues
-
-    saved = saved_source_id(essay_id, kept["locator"])
-    if saved:
-        if kept["id"] and kept["id"] != saved and conflicting_id_owner:
-            return None, [
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} id {kept['id']!r} belongs to another saved source.",
-                }
-            ]
-        kept["id"] = saved
-    else:
-        if conflicting_id_owner:
-            return None, [
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} id {kept['id']!r} belongs to another saved source.",
-                }
-            ]
-        if essay_id and kept["id"]:
-            research_state = load_state(essay_id).get("research") or {}
-            folded_loc = kept["locator"].casefold()
-            for depth in ("summary", "full"):
-                depth_rec = research_state.get(depth)
-                if not isinstance(depth_rec, dict):
-                    continue
-                for rrow in depth_rec.get("sources") or ():
-                    if not isinstance(rrow, dict):
-                        continue
-                    rloc = _as_text(rrow.get("locator")) or ""
-                    if (
-                        _as_text(rrow.get("id")) == kept["id"]
-                        and rloc
-                        and rloc.replace("\\", "/").casefold() != folded_loc
-                    ):
-                        return None, [
-                            {
-                                "code": "not-in-sources",
-                                "reason": f"{label} id {kept['id']!r} belongs to another gathered source.",
-                            }
-                        ]
-        kept["id"] = mint_source_id(kept) or ("loc:" + kept["locator"].casefold())
+    id_issues = resolve_source_id(essay_id, kept, label, conflicting_id_owner=conflicting_id_owner)
+    if id_issues:
+        return None, id_issues
     return kept, []
 
 
@@ -765,10 +224,8 @@ def gather_sources(
         issues.extend(source_issues)
         if source is None:
             continue
-        supplied = _as_text(raw.get("id")) if isinstance(raw, dict) else ""
+        supplied = as_text(raw.get("id")) if isinstance(raw, dict) else ""
         if source["id"] in seen:
-            # The same work assigned the same id. It is not stored twice.
-            # A caller that sent one id for two records is still refused.
             if not supplied:
                 continue
             issues.append(
@@ -783,9 +240,9 @@ def gather_sources(
 def _ungathered_reason(source: dict[str, Any], essay_id: str | None = None) -> str | None:
     """Why this source cannot support a claim. None when the file was gathered."""
     origin = source.get("origin")
-    if origin in {"sample", "samples", "reference-list"}:
+    if origin in _SAMPLE_ORIGINS:
         return "uses a sample reference list. Those lines were not gathered."
-    paid = _paid(source)
+    paid = paid_resolver(source)
     if paid:
         return f"names the paid resolver {paid}."
     locator = source.get("locator")
@@ -799,19 +256,93 @@ def _ungathered_reason(source: dict[str, Any], essay_id: str | None = None) -> s
         kind, path = locator_target(essay, locator)
     except ValueError as exc:
         return str(exc)
-    if origin not in {"upload", "brief", "kb1"}:
-        return "origin must be upload, brief, or kb1."
-    if origin == "upload" and kind != "upload":
-        return "origin upload does not match the locator."
-    if origin == "brief" and kind != "brief":
-        return "origin brief does not match the locator."
-    if origin == "kb1" and kind not in {"kb1", "kb1-file"}:
-        return "origin kb1 does not match the locator."
+    mismatch = _origin_mismatch_reason(origin, kind)
+    if mismatch is not None:
+        return mismatch if mismatch.endswith(".") else f"{mismatch}."
     if kind == "kb1" or path is None or not path.is_file():
         if origin == "kb1" or kind == "kb1-file":
             return "KB1 note is not a file on disk."
         return "locator is not a file on disk."
     return None
+
+
+def _check_claim_page(
+    label: str,
+    source: dict[str, Any],
+    page: object,
+    text: str,
+    opened: Any,
+    essay_id: str | None,
+) -> dict[str, str] | None:
+    page_text = str(page).strip()
+    printed = (
+        opened.printed_pages if opened is not None else printed_pages_for(source, essay_id or None)
+    )
+    if printed is not None:
+        allowed = bool(page_text) and (
+            page_span_printed(page_text, printed)
+            or (not printed and lookup_page_covers(source, page_text))
+        )
+    else:
+        allowed = bool(page_text) and page_text.casefold() in text.casefold()
+    if allowed:
+        return None
+    reason = (
+        f"{label} page is not printed in the opened file. Omit the page."
+        if printed is not None
+        else f"{label} page is not in the gathered text. Omit the page."
+    )
+    return {"code": "not-in-sources", "reason": reason}
+
+
+def _check_single_claim(
+    label: str,
+    claim: object,
+    by_id: dict[Any, dict[str, Any]],
+    texts: dict[str, str],
+    opened_cache: dict[str, Any],
+    essay_id: str | None,
+) -> list[dict[str, str]]:
+    if not isinstance(claim, dict):
+        return [
+            {
+                "code": "not-in-sources",
+                "reason": "Part of the gathered source was not sent in a form I can read.",
+            }
+        ]
+    source = by_id.get(claim.get("source_id"))
+    if source is None:
+        return [
+            {
+                "code": "not-in-sources",
+                "reason": f"{label} cites a source that was not gathered.",
+            }
+        ]
+    refused = _ungathered_reason(source, essay_id)
+    if refused:
+        code = "cross-essay" if refused == "cross-essay" else "not-in-sources"
+        return [{"code": code, "reason": f"{label} {refused}"}]
+    locator_key = str(source.get("locator") or "")
+    text = texts.get(locator_key, "")
+    if locator_key not in opened_cache:
+        path = pdf_from_source(source, essay_id or None)
+        opened_cache[locator_key] = (
+            open_for_citation(path, essay_id or None) if path is not None else None
+        )
+    opened = opened_cache[locator_key]
+    quote = claim.get("quote")
+    haystack = opened.text if opened is not None else text
+    quote_missing = not isinstance(quote, str) or not span_in_gathered_text(quote, haystack)
+    issues: list[dict[str, str]] = []
+    missing = quote_refusal(quote_missing, opened)
+    if missing:
+        issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
+    page = claim.get("page")
+    if page is not None:
+        page_issue = _check_claim_page(label, source, page, text, opened, essay_id)
+        if page_issue is not None:
+            issues.append(page_issue)
+    return issues
 
 
 def check_claims(
@@ -828,69 +359,9 @@ def check_claims(
     opened_cache: dict[str, Any] = {}
     issues: list[dict[str, str]] = []
     for index, claim in enumerate(claims):
-        label = f"claims[{index}]"
-        if not isinstance(claim, dict):
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": "Part of the gathered source was not sent in a form I can read.",
-                }
-            )
-            continue
-        source = by_id.get(claim.get("source_id"))
-        if source is None:
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": f"{label} cites a source that was not gathered.",
-                }
-            )
-            continue
-        refused = _ungathered_reason(source, essay_id)
-        if refused:
-            code = "cross-essay" if refused == "cross-essay" else "not-in-sources"
-            issues.append({"code": code, "reason": f"{label} {refused}"})
-            continue
-        locator_key = str(source.get("locator") or "")
-        text = texts.get(locator_key, "")
-        if locator_key not in opened_cache:
-            path = pdf_from_source(source, essay_id or None)
-            opened_cache[locator_key] = (
-                open_for_citation(path, essay_id or None) if path is not None else None
-            )
-        opened = opened_cache[locator_key]
-        quote = claim.get("quote")
-        if opened is not None:
-            quote_missing = not isinstance(quote, str) or not span_in_gathered_text(
-                quote, opened.text
-            )
-        else:
-            quote_missing = not isinstance(quote, str) or not span_in_gathered_text(quote, text)
-        missing = quote_refusal(quote_missing, opened)
-        if missing:
-            issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
-        page = claim.get("page")
-        if page is not None:
-            page_text = str(page).strip()
-            printed = (
-                opened.printed_pages
-                if opened is not None
-                else printed_pages_for(source, essay_id or None)
-            )
-            if printed is not None:
-                allowed = bool(page_text) and (
-                    page_span_printed(page_text, printed)
-                    or (not printed and lookup_page_covers(source, page_text))
-                )
-            else:
-                allowed = bool(page_text) and page_text.casefold() in text.casefold()
-            if not allowed:
-                reason = (
-                    f"{label} page is not printed in the opened file. Omit the page."
-                    if printed is not None
-                    else f"{label} page is not in the gathered text. Omit the page."
-                )
-                issues.append({"code": "not-in-sources", "reason": reason})
+        issues.extend(
+            _check_single_claim(f"claims[{index}]", claim, by_id, texts, opened_cache, essay_id)
+        )
     return issues
 
 
@@ -901,3 +372,16 @@ def load_text_for(source: dict[str, Any], essay_id: str | None = None) -> str:
     if path is None:
         return str(source.get("excerpt") or "")
     return read_gathered_text(path, target_id)
+
+
+__all__ = [
+    "CLAIM_FIELDS",
+    "_norm_personal_piece",
+    "check_claims",
+    "gather_source",
+    "gather_sources",
+    "load_text_for",
+    "lookup_kept",
+    "open_for_citation",
+    "read_gathered_text",
+]

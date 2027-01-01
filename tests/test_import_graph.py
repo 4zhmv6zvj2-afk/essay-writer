@@ -1894,6 +1894,10 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
                 if (
                     rel
                     in (
+                        "_sources_card_codec.py",
+                        "_sources_codec.py",
+                        "_sources_types.py",
+                        "_sources_usage.py",
                         "sources_model.py",
                         "activity_model.py",
                         "activity_text.py",
