@@ -264,7 +264,7 @@ def test_debug_log_helpers_support_bundle_and_export(
 ) -> None:
     """debug_log helpers write support bundles and export sequence logs."""
     del workspace
-    from essay_writer.diagnostics import debug_log
+    from essay_writer.diagnostics import debug_log, operator_event
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
@@ -274,10 +274,14 @@ def test_debug_log_helpers_support_bundle_and_export(
 
     # Exercise essay_debug_export manifest/zip/health-ids with a real pack.json and sequence log.
     (work_dir(seq) / "pack.json").write_text('{"essay_id": "' + seq + '"}\n', encoding="utf-8")
-    debug_log.note_call(
-        "essay_project",
-        {"essay_id": seq, "pack_path": f"Essay-writer/{ESSAY}/versions/1/pack.json"},
-        result={"ok": True, "essay_id": seq},
+    operator_event.emit(
+        {
+            "t": "",
+            "tool": "essay_project",
+            "essay_id": seq,
+            "phase": "read",
+            "ok": True,
+        }
     )
     monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: "abcdef123456")
     exported = debug_log.essay_debug_export()

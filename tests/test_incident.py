@@ -17,10 +17,8 @@ from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle
 from essay_writer.diagnostics.incident import (
     ALLOWED_MESSAGES,
     FILENAME,
-    call_frame,
     incident_path,
     note,
-    note_exception,
     rotated_path,
 )
 from essay_writer.server import main
@@ -77,24 +75,21 @@ def test_a_refusal_is_recorded_with_debug_off(workspace, monkeypatch) -> None:
     assert reason not in incident_path().read_text(encoding="utf-8")
 
 
-def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypatch) -> None:
+def test_note_keeps_allowlisted_message_and_drops_freeform_message(workspace, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_BUILD", "build-p910")
-    from essay_writer.diagnostics import incident
-
     incident._CACHE.pop("build", None)
     try:
-
-        def handler(essay_id: str, stage: str) -> None:
-            raise RuntimeError(f"{ESSAY} {EMAIL} {SECRET}")
-
-        with pytest.raises(RuntimeError, match="fisheries"):
-            with call_frame("essay_health", {"essay_id": "MOD1004AA-1", "stage": "3"}):
-                try:
-                    handler("MOD1004AA-1", "3")
-                except RuntimeError as exc:
-                    note_exception(exc)
-                    raise
+        note(
+            "unhandled",
+            severity="error",
+            disposition="refuse",
+            tool="essay_health",
+            step="3",
+            exc="RuntimeError",
+            message=f"{ESSAY} {EMAIL} {SECRET}",
+            sequence="MOD1004AA-1",
+        )
         row = _rows()[-1]
         text = incident_path().read_text(encoding="utf-8")
         assert row["code"] == "unhandled"
@@ -107,53 +102,22 @@ def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypat
         assert ESSAY not in text
         assert EMAIL not in text
         assert SECRET not in text
+
+        allowed = next(iter(ALLOWED_MESSAGES))
+        note(
+            "platform-block",
+            severity="error",
+            disposition="refuse",
+            tool="essay_health",
+            exc="RuntimeError",
+            message=allowed,
+        )
+        row2 = _rows()[-1]
+        assert row2["exc"] == "RuntimeError"
+        assert row2["code"] == "platform-block"
+        assert row2["message"] == allowed
     finally:
         incident._CACHE.clear()
-
-
-def test_an_allowlisted_exception_message_is_kept(workspace) -> None:
-    message = next(iter(ALLOWED_MESSAGES))
-
-    def handler() -> None:
-        raise RuntimeError(message)
-
-    with pytest.raises(RuntimeError, match="Windows"):
-        with call_frame("essay_health", {}):
-            try:
-                handler()
-            except RuntimeError as exc:
-                note_exception(exc)
-                raise
-    row = _rows()[-1]
-    assert row["exc"] == "RuntimeError"
-    assert row["code"] == "unhandled"
-    assert row["message"] == message
-
-
-def test_the_same_code_is_one_line_per_call(workspace) -> None:
-    def handler() -> dict:
-        note(
-            "page-cursor-repeat",
-            severity="warn",
-            disposition="fallback",
-            tool="read",
-            step="page",
-        )
-        note(
-            "page-cursor-repeat",
-            severity="warn",
-            disposition="fallback",
-            tool="read",
-            step="page",
-        )
-        return {"ok": True, "kept": "answer"}
-
-    with call_frame("essay_search", {}):
-        assert handler()["kept"] == "answer"
-    assert len(_rows()) == 1
-    with call_frame("essay_search", {}):
-        handler()
-    assert len(_rows()) == 2
 
 
 def test_the_two_hundredth_line_rotates(workspace) -> None:
@@ -252,17 +216,16 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
             tool="read",
             step="json",
         )
-
-        def handler(essay_id: str, stage: str) -> None:
-            raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
-
-        with pytest.raises(RuntimeError):
-            with call_frame("essay_draft_render_word", {"essay_id": "MOD1004AA-1", "stage": "4"}):
-                try:
-                    handler("MOD1004AA-1", "4")
-                except RuntimeError as exc:
-                    note_exception(exc)
-                    raise
+        note(
+            "unhandled",
+            severity="error",
+            disposition="refuse",
+            tool="essay_draft_render_word",
+            step="4",
+            exc="RuntimeError",
+            message=f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt",
+            sequence="MOD1004AA-1",
+        )
         state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
         state.parent.mkdir(parents=True)
         body = f'{{"look": "{ESSAY}"}}\n'.encode()
@@ -448,7 +411,6 @@ def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) 
         assert stat.S_IMODE(dest.stat().st_mode) == 0o600
 
     long_seq = "MOD1004AA-" + ("9" * 200)
-    assert incident._sequence({"essay_id": long_seq}) == ""
     assert incident._kept_sequence(long_seq) == ""
     assert incident._kept_sequence("MOD1004AA-1") == "MOD1004AA-1"
 

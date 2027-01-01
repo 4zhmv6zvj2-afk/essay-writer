@@ -42,9 +42,6 @@ ENTRY_POINT_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
         ("src/essay_writer/citations/textutil.py", "same_author_initials"),
         ("src/essay_writer/decisions/audit_cache.py", "reset_audit_cache_for_tests"),
         ("src/essay_writer/install/python_bootstrap.py", "bootstrap"),
-        ("src/essay_writer/install/python_bootstrap.py", "provision"),
-        ("src/essay_writer/install/python_bootstrap.py", "venv_python"),
-        ("src/essay_writer/research/safe_url.py", "validate_url"),
         ("src/essay_writer/server.py", "main"),
     }
 )

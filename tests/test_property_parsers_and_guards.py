@@ -87,7 +87,7 @@ def test_safe_url_rejects_non_http_schemes(scheme: str, tail: str) -> None:
     url = f"{scheme}://{tail}" if scheme else tail
     assume(not url.strip().casefold().startswith(("http:", "https:")))
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url(url)
+        safe_url._checked_url(url)
 
 
 @_FAST

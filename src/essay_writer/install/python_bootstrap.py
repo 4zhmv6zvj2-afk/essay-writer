@@ -45,7 +45,7 @@ REQUIREMENTS_FILE = "requirements-runtime.txt"
 # requirements-build.txt and requirements-runtime.txt are the only dependency
 # inputs: the core installs them with ``--require-hashes`` before the project
 # and then uses ``--no-deps --no-build-isolation``. A copy without either
-# file is refused by ``_guarded_run`` and ``provision`` instead of falling back
+# file is refused by ``_guarded_run`` instead of falling back
 # to an unpinned ``pip install -e .``.
 _SPEC = _core.BootstrapSpec(
     app="essay-writer",
@@ -67,25 +67,6 @@ def _missing_requirement_file(root: Path) -> str | None:
         if not (Path(root) / filename).is_file():
             return filename
     return None
-
-
-def _requirements_missing(root: Path) -> bool:
-    return _missing_requirement_file(root) is not None
-
-
-def _missing_requirements_report(root: Path) -> dict[str, Any]:
-    """Fail-closed report: a missing requirements file means no install at all."""
-    missing = _missing_requirement_file(root) or REQUIREMENTS_FILE
-    return {
-        "ok": False,
-        "installed": False,
-        "app": _SPEC.app,
-        "reason": "requirements_missing",
-        "detail": (
-            f"{missing} is missing from {Path(root)}, so no hash-pinned "
-            "runtime install can run. The unpinned fallback is refused."
-        ),
-    }
 
 
 def _guarded_run(run: Runner) -> Runner:
@@ -123,24 +104,6 @@ def run_command(command: list[str], cwd: Path, env: dict[str, str], timeout: int
 
 def interpreter_version(exe: str | Path) -> tuple[int, int, int] | None:
     return _core.interpreter_version(exe)
-
-
-def venv_python(root: Path) -> Path:
-    return _core.venv_python(root)
-
-
-def provision(
-    root: Path,
-    *,
-    uv: str | None = None,
-    run: Runner = run_command,
-    probe: Probe = interpreter_version,
-) -> dict[str, Any]:
-    """Provision the pinned interpreter. Refuses a copy without the requirements file."""
-    root = Path(root)
-    if _requirements_missing(root):
-        return _missing_requirements_report(root)
-    return _core.provision(root, _SPEC, uv=uv, run=_guarded_run(run), probe=probe)
 
 
 def bootstrap(

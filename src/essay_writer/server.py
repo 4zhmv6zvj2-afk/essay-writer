@@ -9,8 +9,6 @@ from typing import Any
 
 from essay_writer import __version__
 
-__all__ = ["build_vnext_review_server", "build_vnext_server", "first_run_request", "main"]
-
 _FIRST_RUN_FLAGS = frozenset(
     {
         "--install-upload",
@@ -71,16 +69,6 @@ def _resolve_server_symbol(name: str) -> Any:
     if name in globals():
         return globals()[name]
     return __getattr__(name)
-
-
-def build_vnext_server() -> Any:
-    """Build the 7-tool stateless writer MCP server (6 essay workflow tools + standalone camp_cite)."""
-    return _resolve_server_symbol("build_vnext_writer_server")()
-
-
-def build_vnext_review_server() -> Any:
-    """Build the 1-tool isolated reviewer MCP server (read-only inspection, verdict-only writes)."""
-    return _resolve_server_symbol("build_vnext_reviewer_server")()
 
 
 def first_run_request(args: list[str]) -> bool:

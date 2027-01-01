@@ -105,7 +105,7 @@ def test_public_https_url_is_opened_and_the_body_is_read(monkeypatch):
 )
 def test_non_public_addresses_are_refused(url):
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url(url)
+        safe_url._checked_url(url)[0]
 
 
 @pytest.mark.parametrize(
@@ -125,7 +125,7 @@ def test_non_public_addresses_are_refused(url):
 )
 def test_only_plain_public_http_urls_are_allowed(url):
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url(url)
+        safe_url._checked_url(url)[0]
 
 
 def test_every_resolved_address_must_be_public(monkeypatch):
@@ -135,7 +135,7 @@ def test_every_resolved_address_must_be_public(monkeypatch):
         lambda host, port, clock=None: [PUBLIC_V4, "10.0.0.7"],
     )
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://rebind.example.org/paper.pdf")
+        safe_url._checked_url("https://rebind.example.org/paper.pdf")[0]
 
 
 def test_a_host_that_does_not_resolve_is_refused(monkeypatch):
@@ -144,7 +144,7 @@ def test_a_host_that_does_not_resolve_is_refused(monkeypatch):
 
     monkeypatch.setattr(safe_url.socket, "getaddrinfo", no_answer)
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://nowhere.invalid/paper.pdf")
+        safe_url._checked_url("https://nowhere.invalid/paper.pdf")[0]
 
 
 def test_declared_content_length_over_the_cap_raises_before_reading(monkeypatch, workspace):
@@ -277,7 +277,8 @@ def test_trusted_egress_can_come_from_the_setup_secret(monkeypatch):
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
     assert (
-        safe_url.validate_url("https://api.openalex.org/works") == "https://api.openalex.org/works"
+        safe_url._checked_url("https://api.openalex.org/works")[0]
+        == "https://api.openalex.org/works"
     )
 
 
@@ -285,7 +286,7 @@ def test_trusted_egress_does_not_allow_another_private_range(monkeypatch):
     monkeypatch.setenv(safe_url.TRUSTED_EGRESS_ENV, "198.18.0.0/15")
     monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, clock=None: ["10.0.0.1"])
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://api.openalex.org/works")
+        safe_url._checked_url("https://api.openalex.org/works")[0]
 
 
 def test_unset_trusted_egress_refuses_the_fake_ip_and_names_the_setting(monkeypatch):
@@ -295,7 +296,7 @@ def test_unset_trusted_egress_refuses_the_fake_ip_and_names_the_setting(monkeypa
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
     with pytest.raises(safe_url.BlockedURL) as caught:
-        safe_url.validate_url("https://api.openalex.org/works")
+        safe_url._checked_url("https://api.openalex.org/works")[0]
     assert "198.18.0.0/15" in str(caught.value)
     assert safe_url.TRUSTED_EGRESS_ENV in str(caught.value)
     assert "Other ranges are not accepted" in str(caught.value)
@@ -307,7 +308,8 @@ def test_a_host_address_inside_the_fake_ip_range_is_trusted(monkeypatch):
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
     assert (
-        safe_url.validate_url("https://api.openalex.org/works") == "https://api.openalex.org/works"
+        safe_url._checked_url("https://api.openalex.org/works")[0]
+        == "https://api.openalex.org/works"
     )
 
 
@@ -317,12 +319,13 @@ def test_a_mapped_fake_ip_is_trusted_and_names_the_setting_when_it_is_not(monkey
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["::ffff:198.18.0.1"]
     )
     assert (
-        safe_url.validate_url("https://api.openalex.org/works") == "https://api.openalex.org/works"
+        safe_url._checked_url("https://api.openalex.org/works")[0]
+        == "https://api.openalex.org/works"
     )
     monkeypatch.setenv(safe_url.TRUSTED_EGRESS_ENV, "")
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     with pytest.raises(safe_url.BlockedURL) as caught:
-        safe_url.validate_url("https://api.openalex.org/works")
+        safe_url._checked_url("https://api.openalex.org/works")[0]
     assert "198.18.0.0/15" in str(caught.value)
 
 
@@ -347,12 +350,12 @@ def test_trusted_egress_rejects_a_network_outside_the_fake_ip_range(monkeypatch,
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://api.openalex.org/works")
+        safe_url._checked_url("https://api.openalex.org/works")[0]
     monkeypatch.setattr(
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["169.254.169.254"]
     )
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://api.openalex.org/works")
+        safe_url._checked_url("https://api.openalex.org/works")[0]
 
 
 def test_the_private_opener_carries_the_guarded_redirect_handler(monkeypatch):
@@ -641,7 +644,9 @@ def test_a_url_with_a_query_email_is_not_userinfo(monkeypatch):
     _public_dns(monkeypatch)
     raw = FakeRaw(b"{}")
     seen = _fake_open(monkeypatch, raw)
-    clean = safe_url.validate_url("https://api.unpaywall.org/v2/10.1%2Fx?email=reader@example.org")
+    clean = safe_url._checked_url("https://api.unpaywall.org/v2/10.1%2Fx?email=reader@example.org")[
+        0
+    ]
     assert clean == "https://api.unpaywall.org/v2/10.1%2Fx?email=reader@example.org"
     with safe_url.open_url(clean, max_bytes=1024):
         pass
@@ -659,11 +664,11 @@ def test_a_url_with_a_query_email_is_not_userinfo(monkeypatch):
 )
 def test_nat64_non_public_ipv4_targets_are_blocked(url: str) -> None:
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url(url)
+        safe_url._checked_url(url)[0]
 
 
 def test_nat64_public_ipv4_target_is_allowed() -> None:
-    cleaned = safe_url.validate_url("http://[64:ff9b::93.184.216.34]/paper.pdf")
+    cleaned = safe_url._checked_url("http://[64:ff9b::93.184.216.34]/paper.pdf")[0]
     assert cleaned == "http://[64:ff9b::93.184.216.34]/paper.pdf"
 
 
@@ -806,7 +811,7 @@ def test_deprecated_ipv6_site_local_is_blocked() -> None:
     assert safe_url._public_address("fec0::1") is False
     assert safe_url._public_address("feff::1") is False
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("http://[fec0::1]/secret")
+        safe_url._checked_url("http://[fec0::1]/secret")[0]
 
 
 def test_http_to_https_upgrade_redirect_allowed_while_downgrade_blocked(
@@ -1560,7 +1565,7 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
         "http://①②⑦。⓪。⓪。①/",
     ):
         with pytest.raises(safe_url.BlockedURL):
-            safe_url.validate_url(bad_ip_url)
+            safe_url._checked_url(bad_ip_url)[0]
     assert dns_called is False
 
     # 2. HTTP method CRLF injection and raw Location control chars blocked

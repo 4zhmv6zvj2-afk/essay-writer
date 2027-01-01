@@ -14,9 +14,8 @@ from essay_writer.diagnostics.debug_log import (
     FERRY_FILENAME,
     SNAPSHOT_FILENAME,
     essay_debug_export,
-    note_call,
 )
-from essay_writer.diagnostics.operator_event import handoff_outcome
+from essay_writer.diagnostics.operator_event import emit, handoff_outcome
 from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
@@ -47,7 +46,7 @@ def test_ac5_debug_export_zips_present_logs(workspace, monkeypatch, capsys):
     """AC5. With debug on, one export packs debug.log, ml-events.jsonl, and the land snapshot."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: LAND)
-    note_call("essay_system", {"action": "health"}, result={"ok": True, "alive": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
 

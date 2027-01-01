@@ -382,7 +382,7 @@ def test_security_vectors_url_guards(monkeypatch: pytest.MonkeyPatch) -> None:
         hostname, port, _target = transport._validate_url(req)
         resolved = transport._resolve_public_ip(hostname, port)
         assert _is_public_ip(resolved) is True, url
-        assert safe_url.validate_url(url) == url
+        assert safe_url._checked_url(url)[0] == url
 
     for url in blocked_urls:
         strict_req = TransportRequest(
@@ -414,7 +414,7 @@ def test_security_vectors_url_guards(monkeypatch: pytest.MonkeyPatch) -> None:
 
         if parsed.scheme.casefold() != "http":
             with pytest.raises(safe_url.BlockedURL):
-                safe_url.validate_url(url)
+                safe_url._checked_url(url)
 
 
 def test_security_vectors_redaction() -> None:

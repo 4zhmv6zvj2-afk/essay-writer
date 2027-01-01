@@ -1,4 +1,4 @@
-"""Opt-in operator run-log export, wipe, support bundle, and call logging.
+"""Opt-in operator run-log export, wipe, and support bundle.
 
 Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
 ``diagnostics/vnext_health.py`` with strictly downward dependencies.
@@ -22,14 +22,12 @@ from essay_writer.diagnostics.debug_export import health_land_snapshot as _healt
 from essay_writer.diagnostics.debug_export import zip_matches as _zip_matches
 from essay_writer.diagnostics.log_io import read_bytes_nofollow
 from essay_writer.diagnostics.redaction import (
-    DEBUG_WIPE_TOOL,
     FERRY_ZIP_TIP,
     LOG_FILENAME,
     LOG_ROTATED_FILENAME,
     ML_EVENTS_FILENAME,
     ML_EVENTS_ROTATED_FILENAME,
     OPERATOR_LOG_FILENAMES,
-    debug_enabled,
     debug_log_path,
     ferry_tip_sha,
     ml_events_path,
@@ -321,42 +319,4 @@ def support_bundle() -> dict[str, Any]:
     )
 
 
-def note_call(
-    tool: str,
-    arguments: dict[str, Any] | None = None,
-    result: Any = None,
-    error: BaseException | None = None,
-) -> None:
-    """Append one operator record when the log is on.
-
-    Never raises into the door. essay_debug_wipe writes nothing, so a wipe
-    does not recreate either file.
-    """
-    if tool == DEBUG_WIPE_TOOL:
-        return
-    if not debug_enabled():
-        return
-    args = arguments if isinstance(arguments, dict) else {}
-    try:
-        operator_event.note_events(tool, args, result=result, error=error)
-    except Exception:
-        return
-
-
-__all__ = [
-    "CHAT_PASTE_CEILING",
-    "COLLIDING_EXPORT_REASON",
-    "EMPTY_EXPORT_REASON",
-    "EXPORT_FILENAME",
-    "FERRY_FILENAME",
-    "INCOMPLETE_EXPORT_REASON",
-    "SNAPSHOT_FILENAME",
-    "debug_log_wipe_speech",
-    "essay_debug_export",
-    "essay_debug_wipe",
-    "note_call",
-    "operator_log_paths",
-    "scrub",
-    "support_bundle",
-    "wipe_operator_log_files",
-]
+__all__ = ["essay_debug_wipe"]

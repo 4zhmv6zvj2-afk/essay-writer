@@ -776,7 +776,7 @@ def test_vnext_upload_unassigned_refuses_symlinked_loose_dir_without_copy_or_unl
 
 
 def test_cold_start_version_and_reviewer_server_skip_heavy_imports() -> None:
-    """`essay-writer --version` and `build_vnext_review_server()` stay fast without loading PDF/DOCX stacks."""
+    """`essay-writer --version` and `build_vnext_reviewer_server()` stay fast without loading PDF/DOCX stacks."""
     import json
     import os
     import subprocess
@@ -830,8 +830,8 @@ def test_cold_start_version_and_reviewer_server_skip_heavy_imports() -> None:
             "-c",
             (
                 "import json, sys\n"
-                "from essay_writer.server import build_vnext_review_server\n"
-                "srv = build_vnext_review_server()\n"
+                "from essay_writer.server import build_vnext_reviewer_server\n"
+                "srv = build_vnext_reviewer_server()\n"
                 "assert srv.name == 'essay-reviewer'\n"
                 "forbidden = (\n"
                 "    'pypdfium2',\n"
@@ -857,5 +857,5 @@ def test_cold_start_version_and_reviewer_server_skip_heavy_imports() -> None:
     assert reviewer_probe.returncode == 0, reviewer_probe.stderr
     reviewer_stats = json.loads(reviewer_probe.stdout)
     assert reviewer_stats["heavy"] == [], (
-        f"build_vnext_review_server loaded heavy/writer modules: {reviewer_stats}"
+        f"build_vnext_reviewer_server loaded heavy/writer modules: {reviewer_stats}"
     )

@@ -250,28 +250,11 @@ def test_update_http_helpers_and_operator_event_helpers(
     assert update._version_from_release_href("https://example.org/no-tag") is None
 
     # operator_event helpers
-    assert operator_event._failed_gate(None) is None
-    assert (
-        operator_event._failed_gate({"gates": [{"passed": False, "name": "word-band"}]})
-        == "word-band"
-    )
-    assert operator_event._failed_gate({"gates": [{"passed": False, "gate": 4}]}) == "4"
-    assert (
-        operator_event._failed_gate({"plagiarism": {"passed": False, "code": "copied"}}) == "copied"
-    )
-    assert operator_event._failed_gate({"before_word": [{"code": "brief-gap"}]}) == "brief-gap"
     assert operator_event.handoff_outcome(None) == "refused"
     assert operator_event.handoff_outcome({"rebuilt": True}) == "rebuilt"
     assert operator_event.handoff_outcome({"ok": True, "copied": True}) == "copy_only"
     assert operator_event.handoff_outcome({"ok": False, "copied": False}) == "refused"
     assert operator_event._map_refuse_reason("mac-not-mounted") == "unmounted"
-
-    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    seq = open_sequence()
-    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
-    out_docx.parent.mkdir(parents=True, exist_ok=True)
-    out_docx.write_bytes(b"PK\x03\x04sample")
-    assert operator_event._sequence_sha(seq) is not None
 
 
 def test_papers_to_download_plan_text_titles_and_argument_overlap(workspace: Path) -> None:

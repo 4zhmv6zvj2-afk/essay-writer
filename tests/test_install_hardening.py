@@ -743,13 +743,27 @@ def test_the_checksum_omit_notice_is_one_constant_used_at_every_site(tmp_path, m
     assert "does not list this zip" in result["upload_note"]
 
 
-def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
+def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path, capsys):
     """The bootstrap has no unpinned fallback: a missing requirements file stops the install."""
     from essay_writer.install import python_bootstrap as boot
 
-    report = boot.provision(tmp_path, run=lambda *a, **k: {"returncode": 0})
+    commands: list[list[str]] = []
+    code = boot.bootstrap(
+        ["--install-python"],
+        tmp_path,
+        exec_fn=lambda *_a: 0,
+        run=lambda cmd, *_a: (
+            commands.append(list(cmd)) or {"returncode": 0, "stdout": "", "stderr": ""}
+        ),
+        uv="/fake/uv",
+        current=(3, 11, 13),
+        probe=lambda _exe: (3, 15, 2),
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 5
     assert report["ok"] is False
-    assert report["reason"] == "requirements_missing"
+    assert report["reason"] == "build_requirements_failed"
+    assert commands == []
     assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
 

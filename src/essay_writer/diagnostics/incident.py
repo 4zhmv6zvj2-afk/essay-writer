@@ -7,7 +7,6 @@ path, or a secret. Debug logs stay on their own opt-in stream.
 
 from __future__ import annotations
 
-import contextvars
 import hashlib
 import json
 import os
@@ -15,8 +14,7 @@ import re
 import tempfile
 import threading
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,7 +38,6 @@ from essay_writer.workspace.paths import (
 )
 
 FILENAME = "incident.jsonl"
-__all__ = ["note_exception"]
 ROTATED_NAME = "incident.jsonl.1"
 BUNDLE_NAME = "support.zip"
 DEFAULT_DOORS: tuple[str, ...] = (
@@ -58,29 +55,15 @@ MAX_BYTES = log_io.DEFAULT_MAX_BYTES
 # Exact exception text only. A free-form message is dropped. Redaction does
 # not make essay or prompt text safe to store.
 ALLOWED_MESSAGES = frozenset({"Windows is not supported."})
-UNHANDLED = "unhandled"
 
 _SEVERITY = frozenset({"warn", "info", "error"})
 _DISPOSITION = frozenset({"retry", "fallback", "refuse"})
 _CODE = re.compile(r"^[a-z][a-z0-9_]*(?:-[a-z0-9_]+)*$")
 _TOKEN = re.compile(r"^[a-z0-9._-]+$")
 _STEP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
-_STAGE = re.compile(r"^(?:[0-9]{1,2}|annotated-bibliography|critical-review)$")
 _CLASS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, str] = {}
-_FRAME: contextvars.ContextVar[_Frame | None] = contextvars.ContextVar(
-    "essay_writer_incident_frame",
-    default=None,
-)
-
-
-class _Frame:
-    def __init__(self, tool: str, sequence: str, stage: str) -> None:
-        self.tool = tool
-        self.sequence = sequence
-        self.stage = stage
-        self.seen: set[tuple[str, str]] = set()
 
 
 def incident_path() -> Path:
@@ -100,18 +83,6 @@ def _incident_target(path: Path | None = None) -> tuple[Path, log_io.LogTarget]:
     )
 
 
-@contextmanager
-def call_frame(tool: str, arguments: Mapping[str, Any] | None) -> Iterator[None]:
-    """One door call. The same code is written once inside this frame."""
-    args = dict(arguments) if isinstance(arguments, Mapping) else {}
-    frame = _Frame(tool if _TOKEN.fullmatch(tool) else "", _sequence(args), _stage_of(args))
-    token = _FRAME.set(frame)
-    try:
-        yield
-    finally:
-        _FRAME.reset(token)
-
-
 def note(
     code: str,
     *,
@@ -129,12 +100,9 @@ def note(
             return
         if not isinstance(code, str) or _CODE.fullmatch(code) is None:
             return
-        frame = _FRAME.get()
-        tool = _token(tool) or (frame.tool if frame is not None else "")
-        step = _step(step) or (frame.stage if frame is not None else "")
-        sequence = _kept_sequence(sequence) or (frame.sequence if frame is not None else "")
-        if frame is not None and (code, sequence) in frame.seen:
-            return
+        tool = _token(tool)
+        step = _step(step)
+        sequence = _kept_sequence(sequence)
         if message not in ALLOWED_MESSAGES:
             message = ""
         if not isinstance(exc, str) or _CLASS.fullmatch(exc) is None:
@@ -153,25 +121,7 @@ def note(
             "tool": tool,
         }
         line = json.dumps(payload, sort_keys=True) + "\n"
-        wrote = _commit(line, code, tool, sequence, dedupe_file=frame is None)
-        if wrote and frame is not None:
-            frame.seen.add((code, sequence))
-    except Exception:
-        return
-
-
-def note_exception(exc: BaseException) -> None:
-    """Record the class and a stable code. The message is stored only when allowlisted."""
-    try:
-        raw = str(exc)
-        name = type(exc).__name__
-        note(
-            UNHANDLED,
-            severity="error",
-            disposition="refuse",
-            exc=name if _CLASS.fullmatch(name) else "Exception",
-            message=raw if raw in ALLOWED_MESSAGES else "",
-        )
+        _commit(line, code, tool, sequence, dedupe_file=True)
     except Exception:
         return
 
@@ -451,20 +401,6 @@ def _prompt_digest() -> str:
 _MAX_SEQUENCE_LEN = 64
 
 
-def _sequence(arguments: dict[str, Any]) -> str:
-
-    for key in ("version_id", "essay_id"):
-        value = arguments.get(key)
-        if not isinstance(value, str):
-            continue
-        text = value.strip()
-        if len(text) <= _MAX_SEQUENCE_LEN and (
-            SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text)
-        ):
-            return text
-    return ""
-
-
 def _kept_sequence(value: str) -> str:
 
     raw_value: object = value
@@ -473,14 +409,6 @@ def _kept_sequence(value: str) -> str:
     text = value.strip()
     if len(text) <= _MAX_SEQUENCE_LEN and (SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text)):
         return text
-    return ""
-
-
-def _stage_of(arguments: dict[str, Any]) -> str:
-    for key in ("stage", "phase"):
-        value = arguments.get(key)
-        if isinstance(value, str) and _STAGE.fullmatch(value.strip()):
-            return value.strip()
     return ""
 
 
