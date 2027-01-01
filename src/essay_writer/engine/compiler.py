@@ -280,11 +280,8 @@ def _render_findings_docx(
     )
 
     add_heading(document, "Rubric Evaluation", level=2, size=14)
-    rubric_rows: Sequence[RubricRow] = (
-        verdict.rubric_rows
-        if verdict.rubric_rows
-        else (contract.rubric_criteria if contract is not None else ())
-    )
+    fallback_rows: Sequence[RubricRow] = contract.rubric_criteria if contract is not None else ()
+    rubric_rows: Sequence[RubricRow] = verdict.rubric_rows or fallback_rows
     if rubric_rows:
         for row in rubric_rows:
             desc = f": {row.top_band_description}" if row.top_band_description else ""

@@ -37,7 +37,7 @@ def optional_int(
     if val is None:
         return None
     if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
-        kind = "positive" if minimum == 1 else "non-negative" if minimum == 0 else f">= {minimum}"
+        kind = {1: "positive", 0: "non-negative"}.get(minimum, f">= {minimum}")
         raise ValueError(f"{key} must be a {kind} integer.")
     return min(val, maximum) if maximum is not None else val
 

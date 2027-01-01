@@ -284,15 +284,12 @@ def format_writer_source_line(
         entry, authors, gathered, note_support=note_support, load_gathered=load_gathered
     )
     stored = entry.get("printed_pages")
-    printed = (
-        load_printed_pages()
-        if load_printed_pages is not None
-        else (
-            format_printed_pages(stored)
-            if isinstance(stored, (list, tuple)) and stored
-            else "no printed pages"
-        )
-    )
+    if load_printed_pages is not None:
+        printed = load_printed_pages()
+    elif isinstance(stored, (list, tuple)) and stored:
+        printed = format_printed_pages(stored)
+    else:
+        printed = "no printed pages"
     return f"{short_id} · {label} · {author_count_label(authors)} · {supports} · {printed}"
 
 

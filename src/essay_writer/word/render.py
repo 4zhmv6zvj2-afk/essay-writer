@@ -1013,7 +1013,7 @@ def _render_visual_table(
     strict_markers: bool = True,
 ) -> None:
     """Render a styled python-docx table with optional bold header row and cell citation support."""
-    cols = len(headers) if headers else (len(rows[0]) if rows else 0)
+    cols = len(headers or (rows[0] if rows else ()))
     total_rows = (1 if headers else 0) + (len(rows) if rows else 0)
     if cols <= 0 or total_rows <= 0:
         return

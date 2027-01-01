@@ -1276,15 +1276,12 @@ class DecisionRuntime:
             }
             if type(sentinel_flagged) is bool:
                 cache_entry["sentinel_flagged"] = sentinel_flagged
-            used_fp = (
-                used_cred_fp_holder[-1]
-                if used_cred_fp_holder
-                else (
-                    primary_cred_fp
-                    if provider_used == primary_provider and primary_cred_fp
-                    else self._credentials.credential_fingerprint(provider_used, tenant=eff_tenant)
-                )
-            )
+            if used_cred_fp_holder:
+                used_fp = used_cred_fp_holder[-1]
+            elif provider_used == primary_provider and primary_cred_fp:
+                used_fp = primary_cred_fp
+            else:
+                used_fp = self._credentials.credential_fingerprint(provider_used, tenant=eff_tenant)
             write_key = build_composite_cache_key(
                 spec_id=spec.spec_id,
                 spec_version=f"{spec.schema_version}:{spec.prompt_version}",
