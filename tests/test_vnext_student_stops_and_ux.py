@@ -1042,3 +1042,156 @@ def test_wrapped_vnext_actions_have_no_legacy_preview_fingerprint_confirm_traps(
     )
     assert res_restore_confirm.is_error is False
     assert store.load_latest_manuscript().ir_sha256 == rev1.ir_sha256  # type: ignore[union-attr]
+
+
+def test_stop1_approve_plan_skip_writing_sheet_atomically_unlocks_drafting_and_keeps_gate4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
+        root, module="URB7060", number=1
+    )
+    store.set_meta("drafting_reopen_required", "1")
+    assert store.is_drafting_reopen_required() is True
+
+    res_approve = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "skip_writing_sheet": True},
+    )
+    assert res_approve.is_error is False, res_approve
+    assert res_approve.structured_content is not None
+    assert res_approve.structured_content["phase"] == "MICRO_SHEET_AND_DRAFTING"
+    assert res_approve.structured_content["data"]["plan_approved"] is True
+    assert res_approve.structured_content["data"]["writing_sheet_status"] == "skipped"
+    assert "drafting is unlocked" in res_approve.structured_content["summary"].casefold()
+    assert store.is_plan_approved() is True
+    assert store.get_writing_sheet_status() == "skipped"
+    assert store.is_drafting_reopen_required() is False
+
+    event_types = [ev["event_type"] for ev in store.list_provenance()]
+    assert "plan_approved" in event_types
+    assert event_types.count("writing_sheet_skipped") == 1
+
+    res_reapprove_skipped = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "skip_writing_sheet": True},
+    )
+    assert res_reapprove_skipped.is_error is False, res_reapprove_skipped
+    assert store.get_writing_sheet_status() == "skipped"
+    assert [ev["event_type"] for ev in store.list_provenance()].count("writing_sheet_skipped") == 1
+
+    res_slice = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": seq_id})
+    assert res_slice.is_error is False, res_slice
+    assert res_slice.structured_content is not None
+    assert res_slice.structured_content["data"]["section_slice"]["section_id"] == "sec-1"
+
+    assert store.load_profile() is None
+    robotic_prose = (
+        "Furthermore, municipal decarbonization underscores infrastructural transformation across metropolitan regions [@S1, p. 12]. "
+        "Moreover, regulatory prioritization serves as a pivotal centralization mechanism for institutional optimization [@S1, p. 13]. "
+        "It is important to note that operational rationalization reflects systemic modernization across regional corridors [@S2, p. 5]. "
+        "It is worth noting that administrative standardization reinforces financialization across suburban jurisdictions [@S2, p. 6]. "
+        "In conclusion, institutional harmonization illustrates comprehensive stabilization across urban transit networks [@S1, p. 12]."
+    )
+    commit_res = commit_section(
+        store,
+        "sec-1",
+        "Introduction",
+        robotic_prose,
+        title="Urban Congestion Pricing",
+    )
+    advisory_codes = {f.code for f in commit_res.gate_report.advisories}
+    assert "stylometry-rlhf-crutches" in advisory_codes
+    assert "stylometry-nominalization-cluster" in advisory_codes
+
+    seq_id2, _f2, store2, _c2, _g2 = _seed_contract_evidence_plan(root, module="URB7060", number=2)
+    res_default = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id2, "skip_writing_sheet": False},
+    )
+    assert res_default.is_error is False, res_default
+    assert res_default.structured_content is not None
+    assert res_default.structured_content["data"]["plan_approved"] is True
+    assert res_default.structured_content["data"]["writing_sheet_status"] == "pending"
+    assert store2.get_writing_sheet_status() == "pending"
+    res_blocked = dispatch_writer_tool(
+        "essay_draft", {"action": "next_section", "essay_id": seq_id2}
+    )
+    assert res_blocked.is_error is True
+    assert res_blocked.structured_content is not None
+    assert res_blocked.structured_content["error_code"] == "writing-sheet-required"
+
+
+def test_approve_plan_skip_writing_sheet_preserves_already_imported_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, contract, graph = _seed_contract_evidence_plan(
+        root, module="URB7061", number=1
+    )
+    store.approve_plan(actor="student")
+    res_imp = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "seed_notes": [
+                {"section_id": "sec-1", "raw_text": "- road fees cut peak queues fast [@S1, p. 12]"}
+            ],
+        },
+    )
+    assert res_imp.is_error is False, res_imp
+    tx_imp = res_imp.structured_content["data"]["tx_id"]  # type: ignore[index]
+    assert (
+        dispatch_writer_tool(
+            "essay_draft", {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_imp}
+        ).is_error
+        is False
+    )
+    assert store.get_writing_sheet_status() == "imported"
+    imported_ms = store.load_latest_manuscript()
+    assert imported_ms is not None and len(imported_ms.seed_notes) == 1
+
+    edited_contract = AssignmentContract(
+        brief_sha256=contract.brief_sha256,
+        rubric_sha256=contract.rubric_sha256,
+        genre=contract.genre,
+        question="Does congestion pricing cut emissions fairly across suburban corridors?",
+        word_band=contract.word_band,
+        cover_spec=contract.cover_spec,
+        required_headings=contract.required_headings,
+        rubric_criteria=contract.rubric_criteria,
+        gather_floor=contract.gather_floor,
+    )
+    store.save_contract(edited_contract, actor="student")
+    assert store.is_plan_approved() is False
+    assert store.get_writing_sheet_status() == "imported"
+
+    res_reapprove = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "skip_writing_sheet": True},
+    )
+    assert res_reapprove.is_error is False, res_reapprove
+    assert res_reapprove.structured_content is not None
+    assert res_reapprove.structured_content["data"]["plan_approved"] is True
+    assert res_reapprove.structured_content["data"]["writing_sheet_status"] == "imported"
+    assert store.is_plan_approved() is True
+    assert store.get_writing_sheet_status() == "imported"
+    after_ms = store.load_latest_manuscript()
+    assert after_ms is not None and len(after_ms.seed_notes) == 1
+    assert not any(ev["event_type"] == "writing_sheet_skipped" for ev in store.list_provenance())
+
+    with store.open_connection() as conn:
+        conn.execute("DELETE FROM meta WHERE key = 'writing_sheet_status'")
+    edited_graph = ClaimGraph(
+        thesis_or_purpose="Updated thesis preserving legacy imported seed notes.",
+        nodes=graph.nodes,
+    )
+    store.save_claim_graph(edited_graph, actor="assistant")
+    assert store.is_plan_approved() is False
+    assert store.get_writing_sheet_status() == "imported"
+
+    store.approve_plan(actor="student", skip_writing_sheet=True)
+    assert store.is_plan_approved() is True
+    assert store.get_writing_sheet_status() == "imported"
+    assert not any(ev["event_type"] == "writing_sheet_skipped" for ev in store.list_provenance())

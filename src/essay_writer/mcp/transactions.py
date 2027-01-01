@@ -19,7 +19,6 @@ from typing import Any, Literal
 from mcp import types
 
 from essay_writer.diagnostics.pack_backup import restore_sequence_backup
-from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.fsm import (
     WorkflowGateError,
     commit_section,
@@ -77,6 +76,7 @@ from essay_writer.mcp.tx_snapshots import (
     PROMOTED_RESULT_KEYS,
     cleanup_delete_preview_ledger,
     execute_approve_draft_payload,
+    execute_approve_plan_payload,
     module_delete_snapshot_sha256,
     scrub_module_delete_resolution,
 )
@@ -117,37 +117,7 @@ def execute_confirmed_payload(
         return res.to_dict()
 
     if kind == "approve_plan":
-        raw_plan_sha = payload.get("plan_sha256")
-        expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
-        current_plan_sha = store.current_plan_sha256()
-        if (
-            not expected_plan_sha
-            or current_plan_sha is None
-            or current_plan_sha != expected_plan_sha
-        ):
-            if tx_id:
-                store.discard_pending_tx(tx_id)
-            raise WorkflowGateError(
-                "plan-approval-required",
-                "Your assignment summary or argument plan changed after this approval preview was created. Review the updated plan and approve again.",
-                next_step="Review the updated plan and request approval again.",
-            )
-
-        plan_sha = store.approve_plan(actor="student")
-        contract = store.load_contract()
-        points = (
-            recommended_writing_sheet_points(contract.word_band.target_words)
-            if contract is not None
-            else None
-        )
-        approved_out: dict[str, Any] = {
-            "plan_approved": True,
-            "plan_approved_sha256": plan_sha,
-            "phase": compute_phase(store).value,
-        }
-        if points is not None:
-            approved_out["recommended_sheet_points"] = points
-        return approved_out
+        return execute_approve_plan_payload(store, payload, tx_id=tx_id)
 
     if kind == "writing_sheet_import":
         return execute_writing_sheet_import(store, payload, tx_id=tx_id)
@@ -540,6 +510,7 @@ def _resolve_db_pending_tx(ctx: _TxContext) -> types.CallToolResult:
             action_kind = resolved_action.action if resolved_action is not None else ""
             if action_kind == "approve_plan":
                 res_data["plan_approved"] = store.is_plan_approved()
+                res_data["writing_sheet_status"] = store.get_writing_sheet_status()
             elif action_kind == "writing_sheet_skip":
                 res_data["writing_sheet_status"] = store.get_writing_sheet_status()
             elif action_kind == "approve_draft":

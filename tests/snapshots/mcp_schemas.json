@@ -1002,6 +1002,9 @@
         "seed_dois": {
           "type": "array"
         },
+        "skip_writing_sheet": {
+          "type": "boolean"
+        },
         "smallerQuestions": {
           "type": "array"
         },

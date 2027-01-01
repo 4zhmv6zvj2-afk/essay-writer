@@ -18,14 +18,17 @@ from essay_writer.store.sequence_codecs import (
     COMPILED_IR_META_KEY,
     DRAFT_APPROVED_MANUAL_DIGEST_KEY,
     DRAFT_APPROVED_META_KEY,
+    DRAFTING_REOPEN_REQUIRED_META_KEY,
     IR_BOUND_PENDING_ACTIONS,
     VALID_VERSION_ARCHIVE_REASONS,
     VERSION_ARCHIVED_AT_META_KEY,
     VERSION_ARCHIVED_IR_META_KEY,
     VERSION_ARCHIVED_META_KEY,
     VERSION_ARCHIVED_REASON_META_KEY,
+    WRITING_SHEET_STATUS_META_KEY,
     ArchivedSequenceError,
     VersionArchiveReason,
+    WritingSheetStatus,
     utc_now_iso,
 )
 from essay_writer.store.sequence_db_schema import lookup_expected_deliverable_sha256
@@ -416,6 +419,44 @@ def latest_manuscript_tx(conn: Any) -> ManuscriptIR | None:
         "SELECT payload_json FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
     ).fetchone()
     return ManuscriptIR.from_dict(json.loads(row[0])) if row is not None else None
+
+
+def writing_sheet_status_tx(conn: Any) -> WritingSheetStatus:
+    """Return writing-sheet status ('pending', 'imported', or 'skipped') on an active connection."""
+    stored = get_meta_tx(conn, WRITING_SHEET_STATUS_META_KEY)
+    if stored == "imported":
+        return "imported"
+    if stored == "skipped":
+        return "skipped"
+    latest = latest_manuscript_tx(conn)
+    if latest is not None and latest.seed_notes:
+        return "imported"
+    return "pending"
+
+
+def write_writing_sheet_status_tx(
+    conn: Any,
+    status: WritingSheetStatus,
+    *,
+    insert_provenance: Callable[..., int],
+    actor: str,
+    summary: str,
+    details: Mapping[str, Any],
+    created_at: str,
+) -> None:
+    """Persist writing-sheet status, clear reopen flag when resolved, and log provenance."""
+    set_meta_tx(conn, WRITING_SHEET_STATUS_META_KEY, status)
+    if status in {"imported", "skipped"}:
+        delete_meta_tx(conn, DRAFTING_REOPEN_REQUIRED_META_KEY)
+    event_type = "writing_sheet_skipped" if status == "skipped" else "writing_sheet_status_updated"
+    insert_provenance(
+        conn,
+        event_type=event_type,
+        actor=actor,
+        summary=summary,
+        details=details,
+        created_at=created_at,
+    )
 
 
 def write_manuscript_row_tx(

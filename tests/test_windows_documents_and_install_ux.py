@@ -514,10 +514,10 @@ def test_antigravity_skill_includes_windows_paths_and_keeps_macos_strings() -> N
         "~/Library/Application Support/EssayWriter/app",
         "~/Library/Application Support/EssayWriter/KB1",
         "~/Documents/Essay Bot",
-        "(Recommended) Open the Word file now",
         "Show in Finder",
     ):
         assert expected in skill, expected
+    assert "(Recommended) Open the Word file now" not in skill
 
 
 def test_check_repo_hygiene_env_var_prefix_allowlist(tmp_path: Path) -> None:

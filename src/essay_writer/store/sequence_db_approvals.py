@@ -136,6 +136,7 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
         *,
         actor: str = "student",
         summary: str = "",
+        skip_writing_sheet: bool = False,
     ) -> str:
         """Bind explicit student Stop 1 approval to the current brief + argument plan."""
         now = _codecs.utc_now_iso()
@@ -163,6 +164,16 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
                 },
                 created_at=now,
             )
+            if skip_writing_sheet and _ops.writing_sheet_status_tx(conn) == "pending":
+                _ops.write_writing_sheet_status_tx(
+                    conn,
+                    "skipped",
+                    insert_provenance=self._insert_provenance,
+                    actor=actor,
+                    summary="Student skipped the Micro Writing Sheet alongside plan approval",
+                    details={"writing_sheet_status": "skipped", "via_approve_plan": True},
+                    created_at=now,
+                )
         return plan_sha
 
     def is_plan_approved(self) -> bool:
@@ -176,17 +187,7 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
     def get_writing_sheet_status(self) -> _codecs.WritingSheetStatus:
         """Return persisted Stop 3 Micro Writing Sheet status ('pending', 'imported', or 'skipped')."""
         with self._read_conn() as conn:
-            if conn is None:
-                return "pending"
-            stored = _ops.get_meta_tx(conn, _codecs.WRITING_SHEET_STATUS_META_KEY)
-            if stored == "imported":
-                return "imported"
-            if stored == "skipped":
-                return "skipped"
-            latest = _ops.latest_manuscript_tx(conn)
-            if latest is not None and latest.seed_notes:
-                return "imported"
-            return "pending"
+            return _ops.writing_sheet_status_tx(conn) if conn is not None else "pending"
 
     def set_writing_sheet_status(
         self,
@@ -202,21 +203,16 @@ class SequenceApprovalsMixin(_ops.StoreSessionBase):
                 f"{sorted(_codecs.VALID_WRITING_SHEET_STATUSES)}, got {status!r}"
             )
         now = _codecs.utc_now_iso()
-        event_type = (
-            "writing_sheet_skipped" if status == "skipped" else "writing_sheet_status_updated"
-        )
         default_summary = (
             "Student explicitly skipped the Micro Writing Sheet"
             if status == "skipped"
             else f"Updated Micro Writing Sheet status to {status}"
         )
         with self._write_tx() as conn:
-            _ops.set_meta_tx(conn, _codecs.WRITING_SHEET_STATUS_META_KEY, status)
-            if status in {"imported", "skipped"}:
-                _ops.delete_meta_tx(conn, _codecs.DRAFTING_REOPEN_REQUIRED_META_KEY)
-            self._insert_provenance(
+            _ops.write_writing_sheet_status_tx(
                 conn,
-                event_type=event_type,
+                status,
+                insert_provenance=self._insert_provenance,
                 actor=actor,
                 summary=summary or default_summary,
                 details={"writing_sheet_status": status},

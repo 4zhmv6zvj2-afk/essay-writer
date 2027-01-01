@@ -1604,3 +1604,172 @@ def test_sanitize_popup_line_and_delete_popup_body_strip_ansi_cf_bidi_and_tags()
             for bad in ("\x1b", "[31m", "[0m", "\u202e", "\u2061", "\u180e", "\U000e0020", "\x07"):
                 assert bad not in text
         assert "Linetwo" in body
+
+
+def test_stop1_staged_and_live_elicitation_approve_plan_skip_writing_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp.tx_durability import restore_pending_tx_if_recoverable
+
+    root = setup_workspace(tmp_path, monkeypatch)
+
+    seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7095", number=1)
+    res_stage = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "approve_plan",
+            "essay_id": seq_id,
+            "skip_writing_sheet": True,
+            "stage_preview": True,
+        },
+    )
+    assert res_stage.is_error is False, res_stage
+    sc_stage = _assert_output_schema("essay_research", res_stage)
+    assert sc_stage["data"]["staged"] is True
+    tx_id = sc_stage["data"]["tx_id"]
+    pending = store.load_pending_tx(tx_id)
+    assert pending is not None
+    assert pending.payload.get("skip_writing_sheet") is True
+    assert store.is_plan_approved() is False
+    assert store.get_writing_sheet_status() == "pending"
+
+    res_confirm = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+    )
+    assert res_confirm.is_error is False, res_confirm
+    sc_confirm = _assert_output_schema("essay_draft", res_confirm)
+    assert sc_confirm["data"]["plan_approved"] is True
+    assert sc_confirm["data"]["writing_sheet_status"] == "skipped"
+    assert store.is_plan_approved() is True
+    assert store.get_writing_sheet_status() == "skipped"
+    assert (
+        dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": seq_id}).is_error
+        is False
+    )
+
+    seq_id2, _f2, store2, _c2, _g2 = _seed_project(root, module="URB7095", number=2)
+    caps = {"elicitation": {"form": {}}}
+
+    async def _run_elicit() -> None:
+        sess_decline = _FakeElicitSession(response=types.ElicitResult(action="decline"))
+        res_dec = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_id2, "skip_writing_sheet": True},
+            client_capabilities=caps,
+            session=sess_decline,
+        )
+        assert res_dec.is_error is False
+        sc_dec = _assert_output_schema("essay_research", res_dec)
+        assert sc_dec["data"]["decision"] == "discard"
+        assert sc_dec["data"]["plan_approved"] is False
+        assert sc_dec["data"]["writing_sheet_status"] == "pending"
+        assert store2.is_plan_approved() is False
+        assert store2.get_writing_sheet_status() == "pending"
+        assert store2.list_pending_tx() == []
+
+        sess_confirm = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        res_ok = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_id2, "skip_writing_sheet": True},
+            client_capabilities=caps,
+            session=sess_confirm,
+        )
+        assert res_ok.is_error is False
+        sc_ok = _assert_output_schema("essay_research", res_ok)
+        assert sc_ok["data"]["elicitation_resolved"] is True
+        assert sc_ok["data"]["plan_approved"] is True
+        assert sc_ok["data"]["writing_sheet_status"] == "skipped"
+        assert store2.is_plan_approved() is True
+        assert store2.get_writing_sheet_status() == "skipped"
+        assert (
+            dispatch_writer_tool(
+                "essay_draft", {"action": "next_section", "essay_id": seq_id2}
+            ).is_error
+            is False
+        )
+
+    anyio.run(_run_elicit)
+
+    seq_id3, _f3, store3, contract3, graph3 = _seed_project(root, module="URB7095", number=3)
+    res_stale_stage1 = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "approve_plan",
+            "essay_id": seq_id3,
+            "skip_writing_sheet": True,
+            "stage_preview": True,
+        },
+    )
+    assert res_stale_stage1.is_error is False
+    tx_stale1 = res_stale_stage1.structured_content["data"]["tx_id"]  # type: ignore[index]
+    store3.save_claim_graph(
+        ClaimGraph(thesis_or_purpose="Edited thesis invalidating staged skip", nodes=graph3.nodes),
+        actor="assistant",
+    )
+    res_stale_confirm1 = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id3, "tx_id": tx_stale1},
+    )
+    assert res_stale_confirm1.is_error is True
+    assert res_stale_confirm1.structured_content is not None
+    assert res_stale_confirm1.structured_content["error_code"] == "plan-approval-required"
+    assert store3.is_plan_approved() is False
+    assert store3.get_writing_sheet_status() == "pending"
+
+    res_stale_stage2 = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "approve_plan",
+            "essay_id": seq_id3,
+            "skip_writing_sheet": True,
+            "stage_preview": True,
+        },
+    )
+    assert res_stale_stage2.is_error is False
+    tx_stale2 = res_stale_stage2.structured_content["data"]["tx_id"]  # type: ignore[index]
+    store3.save_contract(
+        AssignmentContract(
+            brief_sha256=contract3.brief_sha256,
+            rubric_sha256=contract3.rubric_sha256,
+            genre=contract3.genre,
+            question="Edited contract question invalidating staged skip?",
+            word_band=contract3.word_band,
+            cover_spec=contract3.cover_spec,
+            required_headings=contract3.required_headings,
+            rubric_criteria=contract3.rubric_criteria,
+            gather_floor=contract3.gather_floor,
+        ),
+        actor="student",
+    )
+    res_stale_confirm2 = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id3, "tx_id": tx_stale2},
+    )
+    assert res_stale_confirm2.is_error is True
+    assert res_stale_confirm2.structured_content is not None
+    assert res_stale_confirm2.structured_content["error_code"] == "plan-approval-required"
+    assert store3.is_plan_approved() is False
+    assert store3.get_writing_sheet_status() == "pending"
+
+    skip_pending = PendingAction(
+        tx_id="tx-recover-skip",
+        action="approve_plan",
+        summary="Approve and skip",
+        diff_preview="",
+        base_ir_sha256="",
+        payload={"kind": "approve_plan", "skip_writing_sheet": True},
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    store3.approve_plan(actor="student", skip_writing_sheet=False)
+    assert store3.is_plan_approved() is True
+    assert store3.get_writing_sheet_status() == "pending"
+    restore_pending_tx_if_recoverable(store3, [skip_pending], RuntimeError("transient"))
+    assert store3.load_pending_tx("tx-recover-skip") is not None
+
+    store3.discard_pending_tx("tx-recover-skip")
+    store3.set_writing_sheet_status("skipped", actor="student")
+    restore_pending_tx_if_recoverable(store3, [skip_pending], RuntimeError("transient"))
+    assert store3.load_pending_tx("tx-recover-skip") is None
