@@ -2335,6 +2335,367 @@ def test_sources_view_ai_use_declaration_sanitization_and_roundtrip() -> None:
     assert empty_stmt_payload.ai_use_declaration is None
 
 
+def test_build_sources_view_localized_fields_and_header_fallbacks() -> None:
+    from essay_ui.sources_model import build_sources_view
+
+    contract = {
+        "question": "English question",
+        "question_localized": "中文問題",
+        "title_localized": "中文標題",
+        "referencing_style": "apa7",
+    }
+    evidence = {
+        "records": [
+            {
+                "source_id": "S1",
+                "title": "English Paper",
+                "translated_title": "中文論文",
+                "summary_localized": "中文摘要",
+                "authors": ["Chan, T."],
+                "year": "2024",
+            }
+        ]
+    }
+    claim_graph = {
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "heading_localized": "第一節",
+                "claim_text": "English claim",
+                "claim_text_localized": "中文論點",
+                "rhetorical_move": "claim",
+                "evidence_refs": [{"source_id": "S1", "page": "12", "quote_or_fact": "Fact"}],
+            }
+        ]
+    }
+    manuscript = {
+        "title": "Manuscript Title",
+        "sections": [{"section_id": "sec-1", "heading": "Section 1", "paragraphs": []}],
+    }
+    projects = [
+        {
+            "essay_id": "LOC1001-1",
+            "module": "LOC1001",
+            "title": "Project Fallback Title",
+            "phase": "EVIDENCE_GRAPH",
+            "version_archived": False,
+            "status_label": "In progress",
+            "read_only": False,
+            "version_archived_reason": "compiled",
+        }
+    ]
+
+    zh_payload = build_sources_view(
+        contract=contract,
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        projects=projects,
+        active_essay_id="LOC1001-1",
+        ui_language="zh-HK",
+    )
+    assert zh_payload.ui_language == "zh-HK"
+    assert zh_payload.essay_title == "中文標題"
+    assert zh_payload.essay_question == "中文問題"
+    assert zh_payload.referencing_style == "apa7"
+    assert zh_payload.referencing_style_label == "APA 7th Edition"
+    assert zh_payload.projects[0].version_archived_reason == "compiled"
+    s1_zh = zh_payload.sources[0]
+    assert s1_zh.translated_title == "中文論文"
+    assert s1_zh.summary_localized == "中文摘要"
+    assert s1_zh.planned_claims[0].section_heading == "第一節"
+    assert s1_zh.planned_claims[0].claim_text == "中文論點"
+
+    en_payload = build_sources_view(
+        contract=contract,
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        projects=projects,
+        active_essay_id="LOC1001-1",
+        ui_language="en",
+    )
+    assert en_payload.essay_title == "Manuscript Title"
+    assert en_payload.essay_question == "English question"
+    s1_en = en_payload.sources[0]
+    assert s1_en.translated_title == ""
+    assert s1_en.summary_localized == ""
+    assert s1_en.planned_claims[0].section_heading == "Section 1"
+    assert s1_en.planned_claims[0].claim_text == "English claim"
+
+    # Without manuscript title or localized title, falls back to active project title.
+    fallback_payload = build_sources_view(
+        projects=projects,
+        active_essay_id="LOC1001-1",
+        ui_language="en",
+    )
+    assert fallback_payload.essay_title == "Project Fallback Title"
+    assert fallback_payload.referencing_style == "harvard_ctr"
+    assert fallback_payload.referencing_style_label == "Harvard (Cite Them Right)"
+
+
+def test_build_sources_view_retracted_vs_missing_pdf_and_full_from_dict_roundtrip() -> None:
+    from types import MappingProxyType
+
+    from essay_ui.sources_model import (
+        SourceCitationDiagnostic,
+        SourceManualCitation,
+        SourcesViewPayload,
+        build_sources_view,
+    )
+
+    valid_uri_s1 = "file:///Users/student/sources/s1.pdf"
+    valid_uri_s2 = "file:///Users/student/sources/s2.pdf"
+    valid_uri_s3 = "file:///Users/student/sources/s3.pdf"
+    sha = "ab" * 32
+    payload = build_sources_view(
+        contract={"question": "Q?", "referencing_style": "harvard_au"},
+        evidence={
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": "Healthy PDF",
+                    "authors": ["Smith, J."],
+                    "year": "2023",
+                    "doi": "10.1000/s1",
+                    "journal": "Journal A",
+                    "locator": "s1.pdf",
+                    "key_findings": ["Finding 1"],
+                    "quotes": ["Quote 1"],
+                    "printed_pages": ["10"],
+                    "title_casing": "sentence",
+                    "source_origin": "crossref",
+                },
+                {
+                    "source_id": "S2",
+                    "title": "Retracted PDF",
+                    "authors": ["Lee, M."],
+                    "year": "2022",
+                    "retracted": True,
+                },
+                {
+                    "source_id": "S3",
+                    "title": "Missing PDF",
+                    "authors": ["Ng, K."],
+                    "year": "2021",
+                },
+            ]
+        },
+        manuscript={
+            "title": "Roundtrip Essay",
+            "revision": 4,
+            "ir_sha256": sha,
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Body",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "p1",
+                                "text": "Cited claim @S1.",
+                                "locked_citations": [{"source_id": "S1", "page": "10"}],
+                            }
+                        ]
+                    ],
+                }
+            ],
+        },
+        review_verdict={"ir_sha256": sha, "passed": True, "claim_support_notes": []},
+        projects=[
+            {
+                "essay_id": "RT1001-1",
+                "module": "RT1001",
+                "title": "Roundtrip Essay",
+                "phase": "VERIFY_AND_REVISE",
+                "version_archived": True,
+                "status_label": "Archived",
+                "read_only": True,
+                "version_archived_reason": "superseded",
+            }
+        ],
+        formatted_references_by_id={"S1": "Smith, J. (2023) Healthy PDF."},
+        pdf_file_uris_by_id={"S1": valid_uri_s1, "S2": valid_uri_s2, "S3": valid_uri_s3},
+        missing_pdf_ids={"S3"},
+        pdf_page_index_maps_by_id={
+            "S1": {"10": 2, "11": 3},
+            "S2": {"1": 1},
+            "S3": {"5": 1},
+        },
+        pdf_total_pages_by_id={"S1": 12, "S2": 8, "S3": 6},
+        title_casing_advisories_by_id={"S1": ["Check proper noun"]},
+        citation_meta_by_id={
+            "S1": {
+                "citation_style_id": "harvard_au",
+                "citation_section_rule_id": "R1",
+                "citation_verdict": "ready",
+                "source_origin": "crossref",
+                "missing_fields": ["issue"],
+                "citation_diagnostics": [
+                    {
+                        "code": "WARN_ISSUE",
+                        "severity": "warning",
+                        "message": "Issue missing",
+                        "location": "ref",
+                        "source_id": "S1",
+                        "suggestion": "Add issue",
+                    }
+                ],
+                "manual_citation": {
+                    "in_text": "(Smith 2023)",
+                    "reference_text": "Smith, J 2023, Healthy PDF.",
+                },
+            }
+        },
+        active_essay_id="RT1001-1",
+        phase="VERIFY_AND_REVISE",
+        read_only=True,
+        ui_language="zh-CN",
+        can_trash_archived=True,
+        trash_scope="version",
+        trash_state_sha256=sha,
+        ai_use_declaration={
+            "essay_id": "RT1001-1",
+            "statement": "Declared use.",
+            "body_words": 500,
+        },
+    )
+
+    by_id = {card.source_id: card for card in payload.sources}
+    assert by_id["S1"].pdf_file_uri == valid_uri_s1
+    assert isinstance(by_id["S1"].pdf_page_index_map, MappingProxyType)
+    assert dict(by_id["S1"].pdf_page_index_map) == {"10": 2, "11": 3}
+    assert by_id["S1"].pdf_total_pages == 12
+    # Retracted suppresses page map & total pages while preserving valid pdf_file_uri.
+    assert by_id["S2"].retracted is True
+    assert by_id["S2"].pdf_file_uri == valid_uri_s2
+    assert dict(by_id["S2"].pdf_page_index_map) == {}
+    assert by_id["S2"].pdf_total_pages is None
+    # Missing PDF suppresses pdf_file_uri, page map, and total pages.
+    assert by_id["S3"].missing_pdf is True
+    assert by_id["S3"].pdf_file_uri is None
+    assert dict(by_id["S3"].pdf_page_index_map) == {}
+    assert by_id["S3"].pdf_total_pages is None
+
+    serialized = payload.to_dict()
+    _assert_no_floats(serialized)
+    rt = SourcesViewPayload.from_dict(serialized)
+    assert rt.schema_version == payload.schema_version
+    assert rt.active_essay_id == "RT1001-1"
+    assert rt.essay_title == "Roundtrip Essay"
+    assert rt.essay_question == "Q?"
+    assert rt.phase == "VERIFY_AND_REVISE"
+    assert rt.referencing_style == "harvard_au"
+    assert rt.referencing_style_label == "Harvard (Australian / UNSW)"
+    assert rt.read_only is True
+    assert rt.review_passed is True
+    assert rt.review_is_current is True
+    assert rt.manuscript_revision == 4
+    assert rt.manuscript_sha_short == "abababab"
+    assert rt.review_sha_short == "abababab"
+    assert rt.ui_language == "zh-CN"
+    assert rt.can_trash_archived is True
+    assert rt.trash_scope == "version"
+    assert rt.trash_state_sha256 == sha
+    assert rt.counts == payload.counts
+    assert rt.projects == payload.projects
+    assert rt.ai_use_declaration == payload.ai_use_declaration
+
+    rt_by_id = {card.source_id: card for card in rt.sources}
+    assert isinstance(rt_by_id["S1"].pdf_page_index_map, MappingProxyType)
+    assert dict(rt_by_id["S1"].pdf_page_index_map) == {"10": 2, "11": 3}
+    assert rt_by_id["S1"].pdf_total_pages == 12
+    assert rt_by_id["S1"].title_casing == "sentence"
+    assert rt_by_id["S1"].title_casing_advisories == ("Check proper noun",)
+    assert rt_by_id["S1"].citation_style_id == "harvard_au"
+    assert rt_by_id["S1"].citation_section_rule_id == "R1"
+    assert rt_by_id["S1"].citation_verdict == "ready"
+    assert rt_by_id["S1"].source_origin == "crossref"
+    assert rt_by_id["S1"].missing_fields == ("issue",)
+    assert rt_by_id["S1"].citation_diagnostics == (
+        SourceCitationDiagnostic(
+            code="WARN_ISSUE",
+            severity="warning",
+            message="Issue missing",
+            location="ref",
+            source_id="S1",
+            suggestion="Add issue",
+        ),
+    )
+    assert rt_by_id["S1"].manual_citation == SourceManualCitation(
+        in_text="(Smith 2023)",
+        reference_text="Smith, J 2023, Healthy PDF.",
+    )
+    assert dict(rt_by_id["S2"].pdf_page_index_map) == {}
+    assert rt_by_id["S2"].pdf_total_pages is None
+    assert rt_by_id["S3"].pdf_file_uri is None
+    assert dict(rt_by_id["S3"].pdf_page_index_map) == {}
+
+
+def test_build_sources_view_visual_and_sentence_marker_dedup_usage() -> None:
+    from essay_ui.sources_model import build_sources_view
+
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": "S1", "title": "First", "authors": ["A"], "year": "2024"},
+                {"source_id": "S2", "title": "Second", "authors": ["B"], "year": "2024"},
+            ]
+        },
+        manuscript={
+            "title": "Visual Usage",
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Analysis",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": "Both @S1 and @S2 appear here.",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "4"},
+                                    {"source_id": "S1", "page": "4"},
+                                ],
+                            }
+                        ]
+                    ],
+                    "visuals": [
+                        {
+                            "visual_id": "fig-1",
+                            "label": "Figure 1",
+                            "caption": "Chart comparing @S1 and @S2.",
+                            "source_note": "Adapted from @S2.",
+                            "label_citations": [{"source_id": "S1", "page": "9"}],
+                        }
+                    ],
+                }
+            ],
+        },
+        active_essay_id="VIS1001-1",
+    )
+    by_id = {c.source_id: c for c in payload.sources}
+
+    # S1: locked in sentence (2 anchors -> count 2, marker skipped) + locked in visual (count 1, marker skipped) = 3
+    assert len(by_id["S1"].draft_sections) == 1
+    assert by_id["S1"].draft_sections[0].citation_count == 3
+    assert by_id["S1"].draft_sections[0].pages == ("4", "9")
+    assert [(c.kind, c.sentence_id, c.page) for c in by_id["S1"].draft_citations] == [
+        ("sentence", "s1", "4"),
+        ("visual", "fig-1", "9"),
+    ]
+
+    # S2: marker in sentence (1) + two markers in visual caption/source_note (2) = 3
+    assert len(by_id["S2"].draft_sections) == 1
+    assert by_id["S2"].draft_sections[0].citation_count == 3
+    assert by_id["S2"].draft_sections[0].pages == ()
+    assert [(c.kind, c.sentence_id, c.text) for c in by_id["S2"].draft_citations] == [
+        ("sentence", "s1", "Both @S1 and @S2 appear here."),
+        ("visual", "fig-1", "Chart comparing @S1 and @S2."),
+    ]
+
+
 def test_sources_view_pdf_page_map_dedup_lru_cache_invalidation_and_size_cap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

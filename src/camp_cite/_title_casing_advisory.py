@@ -5,16 +5,18 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from camp_cite._title_analysis import (
+    HYPHEN_SPLIT_RE,
+    WORD_CHUNK_RE,
+    is_all_caps_title,
+    join_title_subtitle,
+    should_skip_recasing,
+    split_affixes,
+)
 from camp_cite._title_casing_rules import is_common_english_academic_word
 from camp_cite._title_casing_structure import MINOR_WORDS as _MINOR_WORDS
 from camp_cite._title_casing_structure import TITLE_CASE_MINOR as _TITLE_CASE_MINOR
 from camp_cite._title_casing_structure import binomial_species_indices
-from camp_cite.casing import (
-    _HYPHEN_SPLIT,
-    _WORD_CHUNK,
-    _is_all_caps_title,
-    _split_affixes,
-)
 from camp_cite.model import FieldProvenance, SourceCard, TitleCasing
 from camp_cite.proper_nouns import is_geographic_proper_noun
 
@@ -90,10 +92,8 @@ def _is_advisory_skipped(
     return (
         not title
         or not rendered_title
-        or _is_all_caps_title(title)
-        or provenance == FieldProvenance.PARSED_REFERENCE
-        or provenance == "parsed_reference"
-        or title_casing == "sentence"
+        or is_all_caps_title(title)
+        or should_skip_recasing(provenance, title_casing, "sentence")
     )
 
 
@@ -115,10 +115,10 @@ def _collect_uncertain_from_core(
     seen: set[str],
     out: list[str],
 ) -> None:
-    for sub in _HYPHEN_SPLIT.split(core):
-        if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
+    for sub in HYPHEN_SPLIT_RE.split(core):
+        if not sub or HYPHEN_SPLIT_RE.fullmatch(sub) is not None:
             continue
-        _sl, sub_core, _st = _split_affixes(sub)
+        _sl, sub_core, _st = split_affixes(sub)
         if sub_core not in seen and _is_uncertain_lowered_subtoken(sub_core, rendered_words):
             seen.add(sub_core)
             out.append(sub_core)
@@ -292,9 +292,9 @@ def _can_match_lowercased_span(
 
 def _tokenize_words_with_trail(text: str) -> list[tuple[str, str]]:
     tokens: list[tuple[str, str]] = []
-    for chunk in _WORD_CHUNK.split(text):
+    for chunk in WORD_CHUNK_RE.split(text):
         if chunk and not chunk.isspace():
-            _lead, core, trail = _split_affixes(chunk)
+            _lead, core, trail = split_affixes(chunk)
             if core:
                 tokens.append((core, trail))
     return tokens
@@ -366,12 +366,12 @@ def uncertain_lowercased_title_words(
     uncertain: list[str] = []
     is_first = True
     after_boundary = False
-    chunks = _WORD_CHUNK.split(title)
-    _genus_indices, epithet_indices = binomial_species_indices(chunks, _split_affixes)
+    chunks = WORD_CHUNK_RE.split(title)
+    _genus_indices, epithet_indices = binomial_species_indices(chunks, split_affixes)
     for idx, chunk in enumerate(chunks):
         if not chunk or chunk.isspace():
             continue
-        _lead, core, trail = _split_affixes(chunk)
+        _lead, core, trail = split_affixes(chunk)
         if not is_first and not after_boundary and core and idx not in epithet_indices:
             _collect_uncertain_from_core(core, rendered_words, seen, uncertain)
         is_first = False
@@ -383,13 +383,7 @@ def title_casing_advisories(card: SourceCard, rendered_reference_text: str) -> t
     """Return concise student-visible checklist notes when uncertain Title-Case words were lowered."""
     if not rendered_reference_text:
         return ()
-    clean_title = card.title.strip()
-    clean_sub = card.subtitle.strip()
-    if clean_title and clean_sub:
-        sep = " " if clean_title[-1] in ":?!" else ": "
-        full_title = f"{clean_title}{sep}{clean_sub}"
-    else:
-        full_title = clean_title or clean_sub
+    full_title = join_title_subtitle(card.title, card.subtitle)
     if not full_title:
         return ()
     prov = card.field_provenance.get("title")

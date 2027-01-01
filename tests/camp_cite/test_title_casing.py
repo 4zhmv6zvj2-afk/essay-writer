@@ -9,8 +9,10 @@ from camp_cite import (
     PartialDate,
     SourceCard,
     SourceType,
+    format_title,
     generate,
     to_sentence_case,
+    to_title_case,
 )
 
 ALL_STYLES = ("harvard_ctr", "apa7", "harvard_au")
@@ -723,3 +725,189 @@ def test_institutional_advisory_without_the_leading_trim_and_linear_time() -> No
         == ()
     )
     assert time.process_time() - t2 < 2.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("a study of the", "A Study of The"),
+        ("policy: a guide to the future", "Policy: A Guide to the Future"),
+        ("why? an answer! the plan", "Why? An Answer! The Plan"),
+        ("guide\u2014 a start in the field", "Guide\u2014 A Start in the Field"),
+        ("the a to z of post-industrial trade-offs", "The a to Z of Post-Industrial Trade-Offs"),
+        ("the A to Z of A-Z and A\u2013Z guides", "The A to Z of A-Z and A\u2013Z Guides"),
+        (
+            "effects of iPhone and mRNA in stage II and part V",
+            "Effects of iPhone and mRNA in Stage II and Part V",
+        ),
+        ("U.S. policy on COVID-19 and NHS trials", "U.S. Policy on COVID-19 and NHS Trials"),
+        ("NHS AND BBC REPORTS ON URBAN POLICY", "NHS and BBC Reports on Urban Policy"),
+        ("what I know about policy", "What I Know About Policy"),
+    ],
+)
+def test_to_title_case_characterization_rules_and_protection(raw: str, expected: str) -> None:
+    assert to_title_case(raw) == expected
+
+
+def test_format_title_and_to_title_case_skip_guards() -> None:
+    from camp_cite.model import FieldProvenance
+
+    raw = "a study of urban policy: a guide"
+    assert to_title_case(raw, provenance=FieldProvenance.PARSED_REFERENCE) == raw
+    assert to_title_case(raw, provenance="parsed_reference") == raw
+    assert to_title_case(raw, title_casing="title") == raw
+    assert format_title(raw, target_casing="raw") == raw
+    assert format_title(raw, target_casing="title", current_casing="title") == raw
+    assert format_title(raw, target_casing="sentence", current_casing="sentence") == raw
+    assert (
+        format_title(raw, target_casing="sentence", provenance=FieldProvenance.PARSED_REFERENCE)
+        == raw
+    )
+    assert format_title(raw, target_casing="title", provenance="parsed_reference") == raw
+    assert (
+        format_title(
+            "Urban Policy: A Guide",
+            target_casing="sentence",
+            current_casing="raw",
+            capitalize_after_colon=True,
+        )
+        == "Urban policy: A guide"
+    )
+    assert (
+        format_title(
+            "Urban Policy: A Guide",
+            target_casing="sentence",
+            current_casing="raw",
+            capitalize_after_colon=False,
+        )
+        == "Urban policy: a guide"
+    )
+    assert (
+        format_title("a study of policy", target_casing="title", current_casing="raw")
+        == "A Study of Policy"
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "capitalize_after_colon", "expected"),
+    [
+        (
+            "MRNA VACCINES AND IPHONE SENSORS IN PHD RESEARCH",
+            True,
+            "mRNA vaccines and iphone sensors in PHD research",
+        ),
+        ("Policy\u2014Reform in Modern Law", True, "Policy\u2014Reform in modern law"),
+        ("End\u2014 Next Clause Here", True, "End\u2014 Next clause here"),
+        (
+            'Modern Policy and "Bright Futures" Today',
+            True,
+            'Modern policy and "Bright futures" today',
+        ),
+        (
+            "Urban transit pricing in Germany: Post-industrial effects across towns",
+            False,
+            "Urban transit pricing in Germany: post-industrial effects across towns",
+        ),
+        (
+            "Urban transit pricing in Germany: Zargoth effects across towns",
+            False,
+            "Urban transit pricing in Germany: Zargoth effects across towns",
+        ),
+        ("Section 1. Next Sentence Here", True, "Section 1. Next sentence here"),
+        ("Note... Trailing Ellipsis Continues", True, "Note... trailing ellipsis continues"),
+        ("Guide from A to Z on A-Z Policy", True, "Guide from A to Z on A-Z policy"),
+    ],
+)
+def test_to_sentence_case_edge_cases_characterization(
+    raw: str, capitalize_after_colon: bool, expected: str
+) -> None:
+    assert to_sentence_case(raw, capitalize_after_colon=capitalize_after_colon) == expected
+
+
+def test_tokenize_title_for_lean_subtitle_post_colon_hyphen_and_all_caps_characterization() -> None:
+    from camp_cite.styles.harvard_ctr._lean_title import tokenize_title_for_lean
+
+    assert tokenize_title_for_lean("", "") == []
+    assert tokenize_title_for_lean("Why Reform?", "Evidence from London") == [
+        {"kind": "plainWord", "text": "Why"},
+        {"kind": "plainWord", "text": "Reform"},
+        {"kind": "punct", "text": "?"},
+        {"kind": "properNoun", "text": "Evidence"},
+        {"kind": "plainWord", "text": "from"},
+        {"kind": "properNoun", "text": "London"},
+    ]
+    assert tokenize_title_for_lean("Stop Now!", "Action Today") == [
+        {"kind": "plainWord", "text": "Stop"},
+        {"kind": "plainWord", "text": "Now"},
+        {"kind": "punct", "text": "!"},
+        {"kind": "properNoun", "text": "Action"},
+        {"kind": "plainWord", "text": "Today"},
+    ]
+    assert tokenize_title_for_lean("", "Only Subtitle") == [
+        {"kind": "plainWord", "text": "Only"},
+        {"kind": "plainWord", "text": "Subtitle"},
+    ]
+
+    raw_post_colon = tokenize_title_for_lean(
+        "Urban transit pricing in Germany",
+        subtitle="Post-industrial effects",
+        title_casing="raw",
+    )
+    assert {"kind": "plainWord", "text": "post-industrial"} in raw_post_colon
+
+    explicit_post_colon = tokenize_title_for_lean(
+        "Urban transit pricing in Germany",
+        subtitle="Post-industrial effects",
+        title_casing="sentence",
+    )
+    assert {"kind": "properNoun", "text": "Post-industrial"} in explicit_post_colon
+
+    em_dash_tokens = tokenize_title_for_lean("Policy\u2014Reform in Modern Law")
+    assert em_dash_tokens[0] == {"kind": "properNoun", "text": "Policy\u2014Reform"}
+
+    all_caps_stage = tokenize_title_for_lean("RESPONSES TO COVID-19 IN STAGE-2 TRIALS")
+    stage_by_text = {tok["text"]: tok["kind"] for tok in all_caps_stage}
+    assert stage_by_text["COVID-19"] == "properNoun"
+    assert stage_by_text["stage-2"] == "properNoun"
+
+    all_caps_legal = tokenize_title_for_lean(
+        "CLIMATE ACTION ACT 2008 IN THE UK", preserve_legal_casing=True
+    )
+    assert all_caps_legal[0] == {"kind": "plainWord", "text": "CLIMATE"}
+    assert all_caps_legal[-1] == {"kind": "acronym", "text": "UK"}
+
+
+def test_title_casing_seam_has_no_private_casing_reach_ins_or_cross_style_imports() -> None:
+    import ast
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    camp_cite_root = repo_root / "src" / "camp_cite"
+    private_casing_imports: list[tuple[str, str]] = []
+    for path in sorted(camp_cite_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(repo_root).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "camp_cite.casing":
+                for alias in node.names:
+                    if alias.name.startswith("_"):
+                        private_casing_imports.append((rel, alias.name))
+    assert private_casing_imports == []
+
+    lean_title_path = camp_cite_root / "styles" / "harvard_ctr" / "_lean_title.py"
+    lean_tree = ast.parse(
+        lean_title_path.read_text(encoding="utf-8"), filename=str(lean_title_path)
+    )
+    lean_modules = {
+        node.module or ""
+        for node in ast.walk(lean_tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "camp_cite._title_analysis" in lean_modules
+    forbidden_prefixes = (
+        "camp_cite.casing",
+        "camp_cite._title_casing_",
+        "camp_cite.styles.apa7",
+        "camp_cite.styles.harvard_au",
+    )
+    assert not [mod for mod in lean_modules if mod.startswith(forbidden_prefixes)]
