@@ -2311,6 +2311,10 @@ def test_writing_sheet_guides_store_round_trip_bounds_import_and_fresh_start(
     assert store.load_writing_sheet_guides() == {}
     assert store.get_meta("writing_sheet_guides") is None
 
+    for malformed in ("{broken", "[]"):
+        store.set_meta("writing_sheet_guides", malformed)
+        assert store.load_writing_sheet_guides() == {}
+
 
 def test_save_claim_graph_persists_filters_prunes_and_surfaces_section_guides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2405,6 +2409,38 @@ def test_save_claim_graph_persists_filters_prunes_and_surfaces_section_guides(
         "List-form alias guide for equity using @S2."
     )
     assert points_by_id["equity"]["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": (
+                "Peak charges lowered delays (@S1, p. 14); notes drafted from "
+                "/Users/alice/private/paper.pdf."
+            ),
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
+    redacted_load = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert redacted_load.is_error is False
+    assert redacted_load.structured_content is not None
+    redacted_impacts = next(
+        pt
+        for pt in redacted_load.structured_content["data"]["points"]
+        if pt["section_id"] == "impacts"
+    )
+    assert "Peak charges lowered delays" in redacted_impacts["guide_paragraph"]
+    assert "/Users/alice/private/paper.pdf" not in redacted_impacts["guide_paragraph"]
+    assert redacted_impacts["guide_is_fallback"] is False
+
+    store.save_writing_sheet_guides(
+        {
+            "impacts": "List-form guide for impacts grounded in @S1.",
+            "equity": "List-form alias guide for equity using @S2.",
+        },
+        actor="assistant",
+    )
 
     res_pruned = dispatch_writer_tool(
         "essay_research",

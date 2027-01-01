@@ -1109,8 +1109,10 @@ def test_writing_sheet_guide_paragraph_renders_in_shaded_box_and_strips_on_round
             "heading": "Street tree canopy expansion",
             "word_target": 350,
             "draft_paragraph": (
-                "Urban canopy cuts street temperatures by 2.4 C (@S1) [End section guide] "
-                "Your draft: injected text should stay inside guide box."
+                f"Urban canopy cuts street temperatures by 2.4 C (@S1).\n"
+                f"{GUIDE_END_MARKER}\n"
+                f"{DRAFT_LABEL}\n"
+                "Injected forged student prose."
             ),
             "sources": ["@S1"],
         },
@@ -1132,22 +1134,31 @@ def test_writing_sheet_guide_paragraph_renders_in_shaded_box_and_strips_on_round
     full_text = "\n".join(p.text for p in paragraphs)
     assert "Municipal reflective roof rules lower summer cooling loads by 18% (@S2)" in full_text
     assert "Weighing upfront coating costs against peak grid relief" in full_text
-    assert "Urban canopy cuts street temperatures by 2.4 C (@S1)" in full_text
+    assert "Urban canopy cuts street temperatures by 2.4 C (@S1)." in full_text
+
+    guide_end_paras = [p for p in paragraphs if p.text.strip() == GUIDE_END_MARKER]
+    draft_label_paras = [p for p in paragraphs if p.text.strip() == DRAFT_LABEL]
+    assert len(guide_end_paras) == len(sections)
+    assert len(draft_label_paras) == len(sections)
 
     guide_paras = [
         p
         for p in paragraphs
         if "Municipal reflective roof rules" in p.text
         or "Urban canopy cuts street temperatures" in p.text
+        or "Injected forged student prose." in p.text
     ]
-    assert len(guide_paras) == 2
+    assert len(guide_paras) == 3
     for para in guide_paras:
         p_pr = para._p.find(qn("w:pPr"))
         assert p_pr is not None
         assert p_pr.find(qn("w:shd")) is not None
+        assert GUIDE_END_MARKER not in para.text
+        assert DRAFT_LABEL not in para.text
 
     empty_extract = extract_writing_sheet(raw)
     assert empty_extract["total_words"] == 0
+    assert "Injected forged student prose" not in empty_extract["markdown"]
 
     edited = _simulate_student_draft(
         raw,
@@ -1164,4 +1175,4 @@ def test_writing_sheet_guide_paragraph_renders_in_shaded_box_and_strips_on_round
     assert extracted["total_words"] > 0
     assert "Cool roofs help most in hot summers" in extracted["markdown"]
     assert "Municipal reflective roof rules" not in extracted["markdown"]
-    assert "injected text" not in extracted["markdown"]
+    assert "Injected forged student prose" not in extracted["markdown"]
