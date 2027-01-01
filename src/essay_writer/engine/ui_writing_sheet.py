@@ -21,6 +21,7 @@ from essay_ui import (
     WritingSheetViewPayload,
     build_writing_sheet_view,
 )
+from essay_ui.writing_sheet_model import MAX_GOAL_CHARS
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -62,7 +63,6 @@ MAX_UI_NOTE_CHARS: Final[int] = 8_000
 MAX_UI_TOTAL_NOTE_CHARS: Final[int] = 32_000
 MAX_UI_REASON_CHARS: Final[int] = 500
 MAX_UI_SECTION_ID_CHARS: Final[int] = 128
-_MAX_GOAL_CHARS: Final[int] = 280
 _MAX_EXCERPT_CHARS: Final[int] = 500
 _MAX_SOURCES_PER_POINT: Final[int] = 8
 
@@ -130,23 +130,16 @@ def _exact_note_matches_section(note: StudentSeedNote, section_id: str, heading:
 def _build_section_goal(claims: Sequence[ClaimNode], *, use_localized: bool = False) -> str:
     parts: list[str] = []
     for claim in claims:
-        raw_text = (
+        raw = (
             claim.claim_text_localized
             if use_localized and claim.claim_text_localized.strip()
             else claim.claim_text
         )
-        cleaned = " ".join(scrub_ui_text(raw_text, allow_multiline_ws=True).split()).strip()
-        if not cleaned:
-            continue
-        if cleaned[-1] not in ".!?。！？":
-            cleaned = f"{cleaned}."
-        parts.append(cleaned)
-        if len(parts) >= 2:
-            break
-    joined = " ".join(parts)
-    if len(joined) > _MAX_GOAL_CHARS:
-        return f"{joined[: _MAX_GOAL_CHARS - 1].rstrip()}…"
-    return joined
+        cleaned = " ".join(scrub_ui_text(raw, allow_multiline_ws=True).split()).strip()
+        if cleaned:
+            parts.append(cleaned if cleaned[-1] in ".!?。！？" else f"{cleaned}.")
+    joined = " ".join(dict.fromkeys(parts))
+    return f"{joined[: MAX_GOAL_CHARS - 1].rstrip()}…" if len(joined) > MAX_GOAL_CHARS else joined
 
 
 def _build_section_sources(

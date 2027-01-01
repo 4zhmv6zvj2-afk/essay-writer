@@ -25,9 +25,9 @@ _VALID_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skip
 
 MAX_EXCERPT_CHARS: Final[int] = 500
 MAX_SUMMARY_CHARS: Final[int] = 400
-MAX_GOAL_CHARS: Final[int] = 280
-MAX_HEADING_CHARS: Final[int] = 160
-MAX_TITLE_CHARS: Final[int] = 200
+MAX_GOAL_CHARS: Final[int] = 4_000
+MAX_HEADING_CHARS: Final[int] = 600
+MAX_TITLE_CHARS: Final[int] = 600
 MAX_CITATION_CHARS: Final[int] = 120
 MAX_PAGE_CHARS: Final[int] = 40
 MAX_SECTION_ID_CHARS: Final[int] = 128

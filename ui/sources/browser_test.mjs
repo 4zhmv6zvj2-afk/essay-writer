@@ -618,7 +618,7 @@ function makeFixtures() {
         heading: "Cooling Measures",
         heading_subtitle: "",
         target_words: 600,
-        goal: "Explain urban canopy cooling evidence for shaded streets.",
+        goal: "Explain urban canopy cooling evidence for shaded streets across dense commercial corridors. Assess why nocturnal heat retention in asphalt limits vegetation-only interventions and requires complementary cool-pavement design. Compare afternoon canopy cooling with nocturnal heat retention and equity trade-offs across lower-income metropolitan wards.",
         sources: [
           {
             source_id: "S1",
@@ -2417,6 +2417,36 @@ async function checkWritingSheetSkipFlow(cdp, label) {
 }
 
 async function checkWritingSheetSaveFlow(cdp, label) {
+  const goalCheck = await evalValue(
+    cdp,
+    `(() => {
+      const doc = document.getElementById("app-frame").contentDocument;
+      const goalEl = doc.querySelector('.ws-point[data-section-id="sec-1"] .ws-point-goal');
+      if (!goalEl) return { ok: false, reason: "missing .ws-point-goal" };
+      const text = (goalEl.textContent || "").trim();
+      const style = doc.defaultView.getComputedStyle(goalEl);
+      return {
+        ok:
+          text.length > 300 &&
+          text.startsWith("Explain urban canopy cooling evidence") &&
+          text.endsWith("across lower-income metropolitan wards.") &&
+          !text.endsWith("…") &&
+          style.textOverflow !== "ellipsis" &&
+          goalEl.scrollHeight <= goalEl.clientHeight + 2,
+        len: text.length,
+        tail: text.slice(-40),
+        textOverflow: style.textOverflow,
+        scrollHeight: goalEl.scrollHeight,
+        clientHeight: goalEl.clientHeight,
+      };
+    })()`,
+  );
+  assert.equal(
+    goalCheck.ok,
+    true,
+    `${label}: full Writing Sheet goal instruction renders without ellipsis (${JSON.stringify(goalCheck)})`,
+  );
+
   const noteText = "Shaded streets cut afternoon surface heat quickly in dense wards.";
   await evalValue(
     cdp,
