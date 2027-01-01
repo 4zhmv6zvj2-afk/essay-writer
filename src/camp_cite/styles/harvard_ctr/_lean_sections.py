@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from typing import Final
 
-from camp_cite.coerce import FORBIDDEN_CONTROL_RANGE, normalize_source_type, strip_control_and_bidi
+from camp_cite.coerce import normalize_source_type
 from camp_cite.model import SourceCard, SourceType
+from camp_cite.styles._lean_wire_bounds import clean_field_text, sanitize_clean_text
 from camp_cite.styles.harvard_ctr._common import has_journal_cue
 from camp_cite.styles.harvard_ctr._lean_sections_specialist import (
     resolve_specialist_av,
@@ -17,9 +16,8 @@ from camp_cite.styles.harvard_ctr._lean_sections_specialist import (
     resolve_specialist_software,
 )
 
-_FORBIDDEN_CLEAN_TEXT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"[\x00-\x1f{FORBIDDEN_CONTROL_RANGE}]"
-)
+__all__ = ["clean_field_text", "resolve_ctr_section", "sanitize_clean_text"]
+
 _ADVANCE_ONLINE_STATUSES: Final[frozenset[str]] = frozenset(
     {"in_press", "forthcoming", "advance_online"}
 )
@@ -33,21 +31,6 @@ _SIMPLE_TYPE_SECTIONS: Final[dict[SourceType, str]] = {
     SourceType.STANDARD: "G17.1",
     SourceType.DATASET: "G17.3",
 }
-
-
-def sanitize_clean_text(text: str) -> str:
-    """Normalize text to NFC and strip C0, DEL/C1, and BiDi control characters."""
-    if not text:
-        return ""
-    return _FORBIDDEN_CLEAN_TEXT_RE.sub("", unicodedata.normalize("NFC", text))
-
-
-def clean_field_text(text: str) -> str:
-    """Collapse internal whitespace runs after NFC normalization and control stripping."""
-    if not text:
-        return ""
-    collapsed = " ".join(strip_control_and_bidi(text).split())
-    return sanitize_clean_text(collapsed).strip()
 
 
 def _has_other_role(card: SourceCard, role: str) -> bool:

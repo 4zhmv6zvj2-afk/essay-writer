@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, Final
 
 from camp_cite._coerce_ctr import join_non_dropping_particle
@@ -15,10 +14,22 @@ from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
 from camp_cite.styles._author_common import split_cjk_han_full_name
 from camp_cite.styles._field_common import EN_DASH, MONTH_NAMES
+from camp_cite.styles._lean_wire_bounds import (
+    WIRE_MAX_BYTES,
+    WIRE_MAX_DEPTH,
+    WIRE_MAX_ELEMENTS,
+    WIRE_MAX_STRING_LEN,
+    WIRE_MAX_TITLE_CHARS,
+    WIRE_MAX_TOTAL_CLUSTER_ITEMS,
+    LeanWireBoundsError,
+    clean_field_text,
+    is_bce_date,
+    sanitize_clean_text,
+    validate_wire_bounds,
+)
 from camp_cite.styles._style_common import expand_numeric_page_range
 from camp_cite.styles.harvard_ctr._author_text import given_initials
 from camp_cite.styles.harvard_ctr._common import extract_embedded_year
-from camp_cite.styles.harvard_ctr._lean_sections import clean_field_text, sanitize_clean_text
 
 __all__ = [
     "LeanWireBoundsError",
@@ -40,27 +51,12 @@ __all__ = [
     "validate_wire_bounds",
 ]
 
-WIRE_MAX_BYTES: Final[int] = 1_048_576
-WIRE_MAX_DEPTH: Final[int] = 32
-WIRE_MAX_ELEMENTS: Final[int] = 1_024
-WIRE_MAX_STRING_LEN: Final[int] = 16_384
-WIRE_MAX_TITLE_CHARS: Final[int] = 4_096
-WIRE_MAX_TOTAL_CLUSTER_ITEMS: Final[int] = 4_096
 _PART_EDITOR_SECTIONS: Final[frozenset[str]] = frozenset(
     {"G1.6", "G1.7b", "G1.10", "G1.14a", "G1.14b", "G8.2"}
 )
 _OTHER_CONTRIBUTOR_CREATOR_SECTIONS: Final[frozenset[str]] = frozenset(
     {"G21.2", "G22.4", "G22.5", "G22.6", "G22.7"}
 )
-
-
-class LeanWireBoundsError(ValueError):
-    """Raised before invoking ``camp-cite-cli`` when a request exceeds wire bounds."""
-
-    def __init__(self, message: str, *, code: str) -> None:
-        super().__init__(message)
-        self.code = code
-
 
 _KNOWN_LEAN_ROLES: Final[frozenset[str]] = frozenset(
     {"author", "editor", "translator", "compiler", "illustrator", "narrator"}
@@ -70,7 +66,6 @@ _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$
 _UK_DMY_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{1,2})\s++([A-Za-z]+),?\s++(\d{4})$")
 _US_MDY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]+)\s++(\d{1,2}),?\s++(\d{4})$")
 _MY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]+)\s++(\d{4})$")
-_BCE_ERA_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:BCE|BC)\b", re.IGNORECASE)
 _MONTH_MAP: Final[dict[str, int]] = {
     **{m.casefold(): i for i, m in enumerate(MONTH_NAMES, start=1)},
     **{m[:3].casefold(): i for i, m in enumerate(MONTH_NAMES, start=1)},
@@ -238,16 +233,6 @@ def _parse_human_date(raw: str) -> tuple[int, int | None, int | None] | None:
     return None
 
 
-def is_bce_date(date: PartialDate | None, raw_year: str = "") -> bool:
-    """True when a PartialDate or raw year string represents a BCE/BC or non-positive year."""
-    if date is not None:
-        if date.year is not None and date.year <= 0:
-            return True
-        if date.raw and _BCE_ERA_RE.search(date.raw) is not None:
-            return True
-    return bool(raw_year and _BCE_ERA_RE.search(raw_year) is not None)
-
-
 def _resolve_partial_date_parts(date: PartialDate) -> tuple[int | None, int | None, int | None]:
     year, month, day = date.year, date.month, date.day
     raw = date.raw.strip()
@@ -393,93 +378,3 @@ def resolve_record_creators_and_editors(
     if not editors and section.startswith("G22.3"):
         editors = _encode_film_directors(card)
     return creators, editors
-
-
-def _walk_wire_bounds(value: object, depth: int) -> None:
-    if depth > WIRE_MAX_DEPTH:
-        raise LeanWireBoundsError(
-            f"Wire payload nesting depth exceeds limit ({WIRE_MAX_DEPTH}).",
-            code="DEPTH_EXCEEDED",
-        )
-    if isinstance(value, str):
-        if len(value) > WIRE_MAX_STRING_LEN:
-            raise LeanWireBoundsError(
-                f"Wire string length {len(value)} exceeds limit ({WIRE_MAX_STRING_LEN}).",
-                code="STRING_TOO_LONG",
-            )
-        return
-    if isinstance(value, list):
-        if len(value) > WIRE_MAX_ELEMENTS:
-            raise LeanWireBoundsError(
-                f"Wire array length {len(value)} exceeds limit ({WIRE_MAX_ELEMENTS}).",
-                code="COLLECTION_TOO_LARGE",
-            )
-        for elem in value:
-            _walk_wire_bounds(elem, depth + 1)
-        return
-    if isinstance(value, dict):
-        if len(value) > WIRE_MAX_ELEMENTS:
-            raise LeanWireBoundsError(
-                f"Wire object size {len(value)} exceeds limit ({WIRE_MAX_ELEMENTS}).",
-                code="COLLECTION_TOO_LARGE",
-            )
-        for k, v in value.items():
-            if isinstance(k, str) and len(k) > WIRE_MAX_STRING_LEN:
-                raise LeanWireBoundsError(
-                    f"Wire key length {len(k)} exceeds limit ({WIRE_MAX_STRING_LEN}).",
-                    code="STRING_TOO_LONG",
-                )
-            _walk_wire_bounds(v, depth + 1)
-
-
-def _check_title_char_count(title_val: object, key: str) -> None:
-    if isinstance(title_val, str):
-        count = len(title_val)
-    elif isinstance(title_val, list):
-        count = sum(
-            len(tok["text"])
-            for tok in title_val
-            if isinstance(tok, Mapping) and isinstance(tok.get("text"), str)
-        )
-    else:
-        return
-    if count > WIRE_MAX_TITLE_CHARS:
-        raise LeanWireBoundsError(
-            f"Record {key} length {count} exceeds limit ({WIRE_MAX_TITLE_CHARS}).",
-            code="STRING_TOO_LONG",
-        )
-
-
-def _validate_document_semantic_bounds(document: Mapping[str, Any]) -> None:
-    records = document.get("records")
-    if isinstance(records, list):
-        for rec in records:
-            if not isinstance(rec, Mapping):
-                continue
-            for title_key in ("title", "originalTitle", "shortTitle"):
-                _check_title_char_count(rec.get(title_key), title_key)
-    clusters = document.get("clusters")
-    if isinstance(clusters, list):
-        total_items = sum(
-            len(cl["items"])
-            for cl in clusters
-            if isinstance(cl, Mapping) and isinstance(cl.get("items"), list)
-        )
-        if total_items > WIRE_MAX_TOTAL_CLUSTER_ITEMS:
-            raise LeanWireBoundsError(
-                f"Total cluster item count {total_items} exceeds limit ({WIRE_MAX_TOTAL_CLUSTER_ITEMS}).",
-                code="COLLECTION_TOO_LARGE",
-            )
-
-
-def validate_wire_bounds(document: Mapping[str, Any]) -> bytes:
-    """Validate Lean wire bounds and return UTF-8 JSON bytes."""
-    _walk_wire_bounds(document, 1)
-    _validate_document_semantic_bounds(document)
-    encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(encoded) > WIRE_MAX_BYTES:
-        raise LeanWireBoundsError(
-            f"Wire payload size {len(encoded)} bytes exceeds limit ({WIRE_MAX_BYTES}).",
-            code="INPUT_TOO_LARGE",
-        )
-    return encoded
