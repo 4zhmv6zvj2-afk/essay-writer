@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "check_repo_hygiene.py"
 
@@ -84,3 +86,80 @@ def test_secret_prefix_fails(tmp_path: Path) -> None:
     result = _run(repo)
     assert result.returncode == 1
     assert "secret material" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("provider", "parts"),
+    [
+        pytest.param(
+            "anthropic_api03",
+            ("sk", "-ant-", "api03-", "AbCd_Ef12-3456_7890-XyZ1"),
+            id="anthropic_api03",
+        ),
+        pytest.param(
+            "anthropic_admin",
+            ("sk", "-ant-", "admin01-", "AbCd_Ef12-3456_7890-XyZ1"),
+            id="anthropic_admin",
+        ),
+        pytest.param(
+            "openai_project",
+            ("sk", "-proj-", "AbCd_Ef12-3456_7890-XyZ1"),
+            id="openai_project",
+        ),
+        pytest.param(
+            "openai_svcacct",
+            ("sk", "-svcacct-", "AbCd_Ef12-3456_7890-XyZ1"),
+            id="openai_svcacct",
+        ),
+        pytest.param(
+            "openai_standard",
+            ("sk", "-", "AbCdEf123456789012345678"),
+            id="openai_standard",
+        ),
+        pytest.param(
+            "openrouter",
+            ("sk", "-or-v1-", "AbCdEf1234567890"),
+            id="openrouter",
+        ),
+        pytest.param("github_pat", ("gh", "p_", "A" * 24), id="github_pat"),
+        pytest.param(
+            "google_ai",
+            ("AI", "za", "SyAbCdEf1234567890_xyz"),
+            id="google_ai",
+        ),
+    ],
+)
+def test_provider_api_keys_fail(tmp_path: Path, provider: str, parts: tuple[str, ...]) -> None:
+    """Major provider API key prefixes fail repository hygiene."""
+    repo = tmp_path / provider
+    repo.mkdir()
+    _init_repo(repo)
+    fake_key = "".join(parts)
+    _commit_file(repo, "src/leak.py", f"API_KEY = {fake_key!r}\n")
+    result = _run(repo)
+    assert result.returncode == 1, f"{provider} unexpectedly passed: {result.stdout}"
+    assert "src/leak.py:1:" in result.stderr
+    assert "secret material" in result.stderr
+
+
+def test_non_secret_prose_with_key_like_prefixes_passes(tmp_path: Path) -> None:
+    """Documentation placeholders and compound identifiers do not trip secret checks."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_file(
+        repo,
+        "docs/config.md",
+        (
+            "Set ANTHROPIC_API_KEY (starts with sk-ant-...) or OPENAI_API_KEY "
+            "(starts with sk-proj-... or sk-...).\n"
+            "Short examples like sk-ant-placeholder and sk-proj-1234567890abcdef "
+            "are documentation placeholders.\n"
+            "Compound identifiers like task-ant-verification-12345678901234567890 "
+            "and disk-proj-backup-12345678901234567890 are not secrets.\n"
+        ),
+    )
+    result = _run(repo)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert "repository hygiene ok" in result.stdout
