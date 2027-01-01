@@ -288,15 +288,11 @@ def _record_newly_failed_visual_pages(
         return
     resolved_provider_model = mm_provider_for_failed_pages
     if resolved_provider_model is None:
-        fallback_mm_prov = (
-            ctx.provider_pref
-            if ctx.provider_pref in {"google_cloud", "gemini"}
-            else (
-                ctx.expected_mm_primary
-                if ctx.expected_mm_primary in {"google_cloud", "gemini"}
-                else None
-            )
-        )
+        fallback_mm_prov: str | None = None
+        if ctx.provider_pref in {"google_cloud", "gemini"}:
+            fallback_mm_prov = ctx.provider_pref
+        elif ctx.expected_mm_primary in {"google_cloud", "gemini"}:
+            fallback_mm_prov = ctx.expected_mm_primary
         if fallback_mm_prov is not None:
             resolved_provider_model = (
                 fallback_mm_prov,

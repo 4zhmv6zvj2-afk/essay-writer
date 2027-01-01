@@ -378,11 +378,10 @@ def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
     raw_override = ctx.override_stage
     if raw_override is None and not ctx.elicitation_resolved:
         raw_override = ctx.raw_args.get("start_stage")
-    other_stage_display = (
-        raw_override.strip()
-        if isinstance(raw_override, str) and raw_override.strip()
-        else (str(raw_override) if raw_override is not None else "")
-    )
+    if isinstance(raw_override, str) and raw_override.strip():
+        other_stage_display = raw_override.strip()
+    else:
+        other_stage_display = str(raw_override) if raw_override is not None else ""
 
     parsed_override: int | None = None
     if (

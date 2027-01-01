@@ -46,7 +46,7 @@ MAX_NESTED_TERNARIES: int = 0
 
 LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/camp_cite/_engine_check_parse.py", "_extract_citations_from_paragraph"): 37,
-    ("src/camp_cite/_engine_convert_detect.py", "detect_source_style_and_check_mixing"): 87,
+    ("src/camp_cite/_engine_convert_detect.py", "detect_source_style_and_check_mixing"): 83,
     ("src/camp_cite/_engine_convert_match.py", "match_item_to_references"): 65,
     ("src/camp_cite/casing.py", "_is_protected_segment"): 22,
     ("src/camp_cite/casing.py", "to_title_case"): 35,
@@ -113,7 +113,7 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/brief/diary.py", "section_word_plan"): 39,
     ("src/essay_writer/brief/referencing_detect.py", "_collect_brief_style_scan"): 25,
     ("src/essay_writer/brief/referencing_detect.py", "_scan_sentence_style_events"): 53,
-    ("src/essay_writer/brief/referencing_detect.py", "detect_referencing_styles"): 25,
+    ("src/essay_writer/brief/referencing_detect.py", "detect_referencing_styles"): 23,
     ("src/essay_writer/brief/weight_tables.py", "_tabular_weight_row"): 36,
     ("src/essay_writer/brief/weight_tables.py", "tabular_weights_block"): 31,
     ("src/essay_writer/citations/camp_cite_adapter.py", "_extract_rendered_author_and_year"): 24,
@@ -257,7 +257,7 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/engine/roll_forward.py", "prepare_roll_forward_plan"): 21,
     ("src/essay_writer/engine/roll_forward.py", "resolve_roll_forward_parent"): 21,
     ("src/essay_writer/engine/roll_forward.py", "roll_forward_sequence"): 50,
-    ("src/essay_writer/engine/ui_access.py", "discover_projects_readonly"): 35,
+    ("src/essay_writer/engine/ui_access.py", "discover_projects_readonly"): 29,
     ("src/essay_writer/engine/ui_delete_archived.py", "compute_archived_trash_plan"): 30,
     ("src/essay_writer/engine/ui_delete_archived.py", "trash_archived_essay"): 39,
     ("src/essay_writer/engine/ui_draft.py", "_attach_exact_hash_notes"): 30,
@@ -265,7 +265,7 @@ LEGACY_COMPLEX_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/engine/ui_draft.py", "load_draft_state"): 83,
     ("src/essay_writer/engine/ui_draft_free_edit.py", "save_draft_section_free_edit"): 26,
     ("src/essay_writer/engine/ui_draft_markers.py", "reattach_locked_markers"): 28,
-    ("src/essay_writer/engine/ui_sources.py", "_build_decision_checks_dict"): 47,
+    ("src/essay_writer/engine/ui_sources.py", "_build_decision_checks_dict"): 46,
     ("src/essay_writer/engine/ui_sources.py", "_resolve_verified_deliverables"): 28,
     ("src/essay_writer/engine/ui_sources.py", "load_sources_view_state"): 27,
     ("src/essay_writer/engine/ui_writing_sheet.py", "_build_section_sources"): 27,
@@ -478,30 +478,7 @@ LEGACY_LONG_FUNCTIONS: dict[tuple[str, str], int] = {
     ("src/essay_writer/workspace/vnext_projects.py", "vnext_project_delete"): 118,
 }
 
-LEGACY_NESTED_TERNARIES: dict[str, int] = {
-    "src/camp_cite/_engine_convert_detect.py": 1,
-    "src/camp_cite/styles/_parse_ref_common.py": 1,
-    "src/decision_model/runtime.py": 1,
-    "src/essay_ui/draft_model.py": 2,
-    "src/essay_ui/writing_sheet_model.py": 1,
-    "src/essay_writer/brief/referencing_detect.py": 1,
-    "src/essay_writer/decisions/audit_cache.py": 1,
-    "src/essay_writer/decisions/claim_audit_text_lane.py": 1,
-    "src/essay_writer/decisions/claim_audit_visual_lane.py": 1,
-    "src/essay_writer/domain/relevance_scoring.py": 1,
-    "src/essay_writer/domain/source_identity.py": 1,
-    "src/essay_writer/engine/compiler.py": 1,
-    "src/essay_writer/engine/ui_access.py": 2,
-    "src/essay_writer/engine/ui_draft.py": 1,
-    "src/essay_writer/engine/ui_sources.py": 1,
-    "src/essay_writer/mcp/action_helpers.py": 1,
-    "src/essay_writer/mcp/archive_guard.py": 1,
-    "src/essay_writer/mcp/elicitation.py": 1,
-    "src/essay_writer/mcp/transactions.py": 1,
-    "src/essay_writer/research/downloads.py": 1,
-    "src/essay_writer/research/saved_sources_format.py": 1,
-    "src/essay_writer/word/render.py": 1,
-}
+LEGACY_NESTED_TERNARIES: dict[str, int] = {}
 
 
 @dataclass(frozen=True)

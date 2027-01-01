@@ -582,10 +582,12 @@ def _merge_download_state(
         for url in set(disk_attempts) | set(local_attempts)
     }
 
-    def _pick_time(left: str | None, right: str | None, *, latest: bool) -> str | None:
+    def _pick_time(
+        left: str | None, right: str | None, pick: Callable[[datetime, datetime], datetime]
+    ) -> str | None:
         left_dt, right_dt = _parse_time(left), _parse_time(right)
         if left_dt is not None and right_dt is not None:
-            return left if ((left_dt >= right_dt) if latest else (left_dt <= right_dt)) else right
+            return left if pick(left_dt, right_dt) == left_dt else right
         return left or right
 
     if local.get("stopped"):
@@ -600,10 +602,8 @@ def _merge_download_state(
         "seen_urls": sorted(set(disk.get("seen_urls") or ()) | set(local.get("seen_urls") or ())),
         "failures": list(failures_by_url.values()),
         "papers": list(papers_by_url.values()),
-        "started_at": _pick_time(disk.get("started_at"), local.get("started_at"), latest=False),
-        "last_useful_at": _pick_time(
-            disk.get("last_useful_at"), local.get("last_useful_at"), latest=True
-        ),
+        "started_at": _pick_time(disk.get("started_at"), local.get("started_at"), min),
+        "last_useful_at": _pick_time(disk.get("last_useful_at"), local.get("last_useful_at"), max),
         "stopped": stopped,
         "stop_reason": stop_reason,
     }

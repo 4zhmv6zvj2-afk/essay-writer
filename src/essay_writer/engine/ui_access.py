@@ -209,6 +209,12 @@ def read_readonly_sequence[T](
     return run_readonly_safe(_run)
 
 
+def _project_sort_bucket(is_current: bool, is_archived: bool) -> int:
+    if not is_current:
+        return 2
+    return 1 if is_archived else 0
+
+
 def discover_projects_readonly() -> list[DiscoveredProject]:
     """Discover up to ``MAX_UI_PROJECTS`` readable vNext ``sequence.db`` essays without writes."""
     essay_root = workspace_root() / SETUP_DIRNAME
@@ -280,7 +286,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
 
     candidates.sort(
         key=lambda item: (
-            0 if item.is_current and not item.mod_archived else (1 if item.is_current else 2),
+            _project_sort_bucket(item.is_current, item.mod_archived),
             -item.mtime_ns if item.is_current else 0,
             item.seq_id,
         )
@@ -341,9 +347,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
 
     found.sort(
         key=lambda item: (
-            0
-            if item.is_current and not item.is_effectively_archived
-            else (1 if item.is_current else 2),
+            _project_sort_bucket(item.is_current, item.is_effectively_archived),
             -item.mtime_ns if item.is_current else 0,
             item.option.essay_id,
         )

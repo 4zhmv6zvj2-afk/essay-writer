@@ -46,11 +46,11 @@ def resolve_text_lane_batch_profile(
             max_passage_chars_per_batch=GOOGLE_CLOUD_SOLO_PASSAGE_CHARS,
             solo_429_retry_delay_seconds=GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS,
         )
-    mode: Literal["google_ai_studio", "typesafe", "openrouter"] = (
-        "typesafe"
-        if primary == "typesafe"
-        else ("openrouter" if primary == "openrouter" else "google_ai_studio")
-    )
+    mode: Literal["google_ai_studio", "typesafe", "openrouter"] = "google_ai_studio"
+    if primary == "typesafe":
+        mode = "typesafe"
+    elif primary == "openrouter":
+        mode = "openrouter"
     return TextLaneBatchProfile(mode=mode, max_workers=1 if enforce_or_cap else 2)
 
 

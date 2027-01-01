@@ -315,15 +315,12 @@ def format_compile_preview_summary(
 
 def find_archived_delete_target(module: str, norm_ver: str | None) -> str | None:
     """Return the first archived sequence ID matching a delete target, failing closed on errors."""
-    candidates = (
-        (norm_ver,)
-        if norm_ver
-        else (
-            tuple(f"{module}-{num}" for num in _checked_sequence_numbers(module))
-            if essay_id_error(module) is None
-            else ()
-        )
-    )
+    if norm_ver:
+        candidates: tuple[str, ...] = (norm_ver,)
+    elif essay_id_error(module) is None:
+        candidates = tuple(f"{module}-{num}" for num in _checked_sequence_numbers(module))
+    else:
+        candidates = ()
     for cand_id in candidates:
         archived_id, _info = probe_version_archived(cand_id)
         if archived_id is not None:

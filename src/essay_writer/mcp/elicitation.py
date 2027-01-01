@@ -435,11 +435,11 @@ def parse_elicitation_response(response: Any) -> ElicitationOutcome:
         decision_val = raw_decision.strip().casefold() if isinstance(raw_decision, str) else ""
         note_val = str(content.get("note") or "").strip()
         other_stage_val = str(content.get("other_stage") or "").strip()
-        decision: Literal["confirm", "discard"] | None = (
-            "confirm"
-            if decision_val == "confirm"
-            else ("discard" if decision_val == "discard" else None)
-        )
+        decision: Literal["confirm", "discard"] | None = None
+        if decision_val == "confirm":
+            decision = "confirm"
+        elif decision_val == "discard":
+            decision = "discard"
         return ElicitationOutcome(
             attempted=True,
             decision=decision,
