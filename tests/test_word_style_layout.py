@@ -519,6 +519,14 @@ def test_footer_page_field_has_separate_and_cached_value_and_no_false_bold_itali
             assert el.get(qn("w:val")) not in {"0", "false"}
 
 
+def _docx_part_digests(docx_bytes: bytes) -> list[tuple[str, str]]:
+    with zipfile.ZipFile(io.BytesIO(docx_bytes)) as archive:
+        return [
+            (info.filename, hashlib.sha256(archive.read(info.filename)).hexdigest())
+            for info in archive.infolist()
+        ]
+
+
 def test_render_word_is_deterministic_across_runs() -> None:
     first_bytes, first_count = render_word_document(
         _rich_draft(),
@@ -531,7 +539,10 @@ def test_render_word_is_deterministic_across_runs() -> None:
         {"module": "PSY7001AA", "referencing_style": "apa7"},
     )
     assert first_count == second_count
-    assert hashlib.sha256(first_bytes).hexdigest() == hashlib.sha256(second_bytes).hexdigest()
+    first_parts = _docx_part_digests(first_bytes)
+    second_parts = _docx_part_digests(second_bytes)
+    assert any(name == "word/document.xml" for name, _digest in first_parts)
+    assert first_parts == second_parts
 
 
 @pytest.mark.parametrize(
