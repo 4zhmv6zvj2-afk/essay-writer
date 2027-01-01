@@ -13,6 +13,7 @@ from camp_cite.identifiers import normalize_lean_doi, normalize_lean_http_url
 from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
 from camp_cite.names import normalize_surname_case
 from camp_cite.pages import is_roman_numeral, page_label
+from camp_cite.styles._author_common import split_cjk_han_full_name
 from camp_cite.styles._field_common import EN_DASH, MONTH_NAMES
 from camp_cite.styles._style_common import expand_numeric_page_range
 from camp_cite.styles.harvard_ctr._author_text import given_initials
@@ -148,6 +149,14 @@ def encode_contributor_for_lean(
         if suf := clean_field_text(contributor.suffix):
             fixed_person["suffix"] = suf
         return fixed_person
+    if (cjk_name := split_cjk_han_full_name(contributor, clean_fn=clean_field_text)) is not None:
+        return {
+            "kind": "person",
+            "surname": cjk_name,
+            "initials": "",
+            "role": _encode_role(role),
+            "isMononym": True,
+        }
 
     surname = _resolve_person_surname(contributor)
     if not surname:
@@ -179,6 +188,8 @@ def _format_initials_first_person(contributor: Contributor) -> str:
             return ""
         suf = clean_field_text(contributor.suffix)
         return f"{base}, {suf}" if suf else base
+    if (cjk_name := split_cjk_han_full_name(contributor, clean_fn=clean_field_text)) is not None:
+        return cjk_name
     ndp = clean_field_text(contributor.non_dropping_particle)
     dp = clean_field_text(contributor.dropping_particle)
     raw_fam = clean_field_text(contributor.family or contributor.literal)

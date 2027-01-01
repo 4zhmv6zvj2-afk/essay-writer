@@ -213,6 +213,28 @@ ALLOWED_COMPARTMENT_EDGES: dict[str, frozenset[str]] = {
     ),
 }
 
+ALLOWED_COMPARTMENT_SCC_MEMBERS: frozenset[str] = frozenset(
+    {
+        "brief",
+        "citations",
+        "decisions",
+        "diagnostics",
+        "engine",
+        "essay_writer(root)",
+        "install(core)",
+        "install/antigravity_plugin",
+        "install/dsh_plugin",
+        "install/first_run_host",
+        "mcp",
+        "research",
+        "store",
+        "word",
+        "workspace",
+    }
+)
+
+MAX_COMPARTMENT_SCC_INTERNAL_EDGES: int = 85
+
 ALLOWED_HOST_ADAPTER_CALLERS: dict[str, frozenset[str]] = {
     "install/dsh_plugin": frozenset(
         {"essay_writer.install.first_run", "essay_writer.install.update"}
@@ -399,7 +421,88 @@ def _closest_known_module(name: str, known_modules: set[str]) -> str | None:
     return None
 
 
-def _check_matrix_structure() -> list[str]:
+def _compute_non_trivial_sccs(
+    edges: dict[str, frozenset[str]],
+) -> list[frozenset[str]]:
+    nodes = sorted(set(edges).union(*edges.values()))
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[frozenset[str]] = []
+
+    def _strongconnect(node: str) -> None:
+        nonlocal index
+        indices[node] = index
+        lowlink[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for target in sorted(edges.get(node, frozenset())):
+            if target not in indices:
+                _strongconnect(target)
+                lowlink[node] = min(lowlink[node], lowlink[target])
+            elif target in on_stack:
+                lowlink[node] = min(lowlink[node], indices[target])
+        if lowlink[node] == indices[node]:
+            component: set[str] = set()
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.add(member)
+                if member == node:
+                    break
+            if len(component) > 1:
+                sccs.append(frozenset(component))
+
+    for node in nodes:
+        if node not in indices:
+            _strongconnect(node)
+    return sorted(sccs, key=lambda comp: sorted(comp))
+
+
+def _check_compartment_scc_ratchet(*, strict_no_stale: bool) -> list[str]:
+    violations: list[str] = []
+    for member in sorted(ALLOWED_COMPARTMENT_SCC_MEMBERS - KNOWN_COMPARTMENTS):
+        violations.append(f"INVALID COMPARTMENT SCC PIN: unknown compartment {member}")
+    non_trivial_sccs = _compute_non_trivial_sccs(ALLOWED_COMPARTMENT_EDGES)
+    cyclic_members: frozenset[str] = frozenset().union(*non_trivial_sccs)
+    internal_edges = sum(
+        1
+        for scc in non_trivial_sccs
+        for src in scc
+        for dst in ALLOWED_COMPARTMENT_EDGES.get(src, frozenset())
+        if dst in scc
+    )
+    unexpected = sorted(cyclic_members - ALLOWED_COMPARTMENT_SCC_MEMBERS)
+    if unexpected:
+        violations.append(
+            "COMPARTMENT SCC VIOLATION: compartment(s) outside ALLOWED_COMPARTMENT_SCC_MEMBERS "
+            f"entered a cycle: {', '.join(unexpected)}"
+        )
+    if internal_edges > MAX_COMPARTMENT_SCC_INTERNAL_EDGES:
+        violations.append(
+            "COMPARTMENT SCC INTERNAL EDGES VIOLATION: SCC internal edges "
+            f"{internal_edges} exceed ceiling {MAX_COMPARTMENT_SCC_INTERNAL_EDGES}"
+        )
+    if strict_no_stale:
+        removed = sorted(ALLOWED_COMPARTMENT_SCC_MEMBERS - cyclic_members)
+        if removed:
+            violations.append(
+                "STALE COMPARTMENT SCC MEMBERS: removed from cycle: "
+                f"{', '.join(removed)} (shrink ALLOWED_COMPARTMENT_SCC_MEMBERS in tools/check_compartments.py)"
+            )
+        if internal_edges < MAX_COMPARTMENT_SCC_INTERNAL_EDGES:
+            violations.append(
+                "STALE COMPARTMENT SCC INTERNAL EDGES: SCC now has "
+                f"{internal_edges} internal edges (ceiling {MAX_COMPARTMENT_SCC_INTERNAL_EDGES}; "
+                "lower MAX_COMPARTMENT_SCC_INTERNAL_EDGES in tools/check_compartments.py)"
+            )
+    return violations
+
+
+def _check_matrix_structure(*, strict_no_stale: bool = True) -> list[str]:
     violations: list[str] = []
     for src_comp, targets in sorted(ALLOWED_COMPARTMENT_EDGES.items()):
         if src_comp not in KNOWN_COMPARTMENTS:
@@ -419,6 +522,7 @@ def _check_matrix_structure() -> list[str]:
             violations.append(
                 f"HOST QUARANTINE MATRIX VIOLATION: {src_comp} -> {dst_comp} must never be allowed"
             )
+    violations.extend(_check_compartment_scc_ratchet(strict_no_stale=strict_no_stale))
     return violations
 
 
@@ -597,7 +701,7 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
     """Check all compartment border rules under ``root`` and return sorted violations."""
     resolved_root = root.resolve()
     violations: list[str] = []
-    violations.extend(_check_matrix_structure())
+    violations.extend(_check_matrix_structure(strict_no_stale=strict_no_stale))
 
     src_dir = resolved_root / "src"
     modules, packages, discovery_errors = _collect_python_sources(src_dir, resolved_root)

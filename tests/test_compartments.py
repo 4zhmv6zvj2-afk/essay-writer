@@ -417,6 +417,61 @@ def test_orphan_module_guard_flags_unimported_and_allows_imported_submodules(
     assert all("server.py" not in line for line in orphan_hits)
 
 
+def test_compartment_scc_ratchet_blocks_new_cycle_and_leaf_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linter = _load_linter()
+    assert len(linter.ALLOWED_COMPARTMENT_SCC_MEMBERS) == 15
+    assert linter.MAX_COMPARTMENT_SCC_INTERNAL_EDGES == 85
+
+    leaf_cycle = dict(linter.ALLOWED_COMPARTMENT_EDGES)
+    leaf_cycle["camp_cite"] = frozenset({"citations"})
+    monkeypatch.setattr(linter, "ALLOWED_COMPARTMENT_EDGES", leaf_cycle)
+    leaf_violations = linter._check_matrix_structure(strict_no_stale=False)
+    assert any(
+        line.startswith("COMPARTMENT SCC VIOLATION:") and "camp_cite" in line
+        for line in leaf_violations
+    ), leaf_violations
+
+    new_cycle = dict(linter.ALLOWED_COMPARTMENT_EDGES)
+    new_cycle["camp_cite"] = frozenset({"domain"})
+    monkeypatch.setattr(linter, "ALLOWED_COMPARTMENT_EDGES", new_cycle)
+    grow_violations = linter._check_matrix_structure(strict_no_stale=False)
+    assert any(
+        line.startswith("COMPARTMENT SCC VIOLATION:") and "camp_cite" in line and "domain" in line
+        for line in grow_violations
+    ), grow_violations
+
+
+def test_compartment_scc_ratchet_blocks_internal_edge_growth_and_flags_shrink_when_strict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linter = _load_linter()
+
+    assert "brief" not in linter.ALLOWED_COMPARTMENT_EDGES["store"]
+    denser = dict(linter.ALLOWED_COMPARTMENT_EDGES)
+    denser["store"] = denser["store"] | frozenset({"brief"})
+    monkeypatch.setattr(linter, "ALLOWED_COMPARTMENT_EDGES", denser)
+    edge_grow_violations = linter._check_matrix_structure(strict_no_stale=False)
+    assert any(
+        line.startswith("COMPARTMENT SCC INTERNAL EDGES VIOLATION:") and "86" in line
+        for line in edge_grow_violations
+    ), edge_grow_violations
+
+    shrunk = dict(linter.ALLOWED_COMPARTMENT_EDGES)
+    shrunk["install/first_run_host"] = frozenset()
+    monkeypatch.setattr(linter, "ALLOWED_COMPARTMENT_EDGES", shrunk)
+    assert linter._check_matrix_structure(strict_no_stale=False) == []
+    strict_violations = linter._check_matrix_structure(strict_no_stale=True)
+    assert any(
+        line.startswith("STALE COMPARTMENT SCC MEMBERS:") and "install/first_run_host" in line
+        for line in strict_violations
+    ), strict_violations
+    assert any(
+        line.startswith("STALE COMPARTMENT SCC INTERNAL EDGES:") for line in strict_violations
+    ), strict_violations
+
+
 def test_mcp_schema_snapshot_is_current(capsys: pytest.CaptureFixture[str]) -> None:
     schema_tool = REPO / "tools" / "update_schema_snapshot.py"
     spec = importlib.util.spec_from_file_location("update_schema_snapshot", schema_tool)
