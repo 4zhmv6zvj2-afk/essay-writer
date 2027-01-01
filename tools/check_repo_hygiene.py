@@ -29,7 +29,7 @@ ALLOWED_PATH_SEGMENTS = frozenset(
 
 _LOCAL_NOTE_EXACT = frozenset({"NOTES.local", "LOCAL-NOTES.md"})
 _BUCKET_TEST_FILENAME_PATTERN = re.compile(
-    r"^test_(?:pr\d+|wave\d+|tier\d+|leftovers)_|(?:_polish|_fixes|_overnight)\.py$"
+    r"^test_(?:pr\d+|wave\d+|tier\d+|leftovers)(?:_|\.py$)|(?:_polish|_fixes|_overnight)\.py$"
 )
 _PATH_PATTERN = re.compile(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)")
 _WIN_HOME_PATH_PATTERN = re.compile(
