@@ -197,7 +197,8 @@ def detect_platform(
         return "macos-arm64"
     if plat.startswith("linux") and mach in {"x86_64", "amd64"}:
         return "linux-x64"
-    if plat == "win32" and mach in {"amd64", "x86_64"}:
+    if plat == "win32" and mach in {"amd64", "x86_64", "arm64", "aarch64"}:
+        # Lean 4 ships x64 Windows binaries only; Windows 11 ARM64 runs them via Prism emulation.
         return "windows-x64"
     return None
 
@@ -217,7 +218,7 @@ def unsupported_platform_message(
     return (
         f"The verified camp-cite-cli kernel (harvard_ctr, apa7, and harvard_au) is not available "
         f"on {current}. Supported platforms are macOS Apple Silicon (macos-arm64), "
-        f"Linux x86_64 (linux-x64), and Windows x64 (windows-x64)."
+        f"Linux x86_64 (linux-x64), and 64-bit Windows (windows-x64, including Windows ARM64)."
     )
 
 

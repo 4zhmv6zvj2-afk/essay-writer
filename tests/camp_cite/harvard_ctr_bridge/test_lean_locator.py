@@ -105,9 +105,11 @@ def test_lean_manifest_json_structure_and_exact_pins() -> None:
         ("linux", "AMD64", "linux-x64"),
         ("win32", "AMD64", "windows-x64"),
         ("win32", "x86_64", "windows-x64"),
+        ("win32", "ARM64", "windows-x64"),
+        ("win32", "aarch64", "windows-x64"),
         ("darwin", "x86_64", None),
         ("linux", "aarch64", None),
-        ("win32", "ARM64", None),
+        ("win32", "x86", None),
         ("freebsd", "amd64", None),
     ],
 )
@@ -123,7 +125,7 @@ def test_detect_platform_mapping_and_refusals(
     ("sys_version", "expected_machine", "expected_platform"),
     [
         ("3.15.3 (tags/v3.15.3) [MSC v.1944 64 bit (AMD64)]", "amd64", "windows-x64"),
-        ("3.15.3 (tags/v3.15.3) [MSC v.1944 64 bit (ARM64)]", "arm64", None),
+        ("3.15.3 (tags/v3.15.3) [MSC v.1944 64 bit (ARM64)]", "arm64", "windows-x64"),
         ("3.15.3 (tags/v3.15.3) [MSC v.1944 32 bit (Intel)]", "x86", None),
         ("3.15.3 unknown compiler banner", "", None),
     ],
@@ -180,9 +182,9 @@ def test_unsupported_platform_message_uses_windows_sys_version_fallback() -> Non
     msg = unsupported_platform_message(
         "win32",
         "",
-        sys_version="3.15.3 [MSC v.1944 64 bit (ARM64)]",
+        sys_version="3.15.3 [MSC v.1944 32 bit (Intel)]",
     )
-    assert "win32/arm64" in msg
+    assert "win32/x86" in msg
     assert "windows-x64" in msg
 
 
@@ -250,11 +252,20 @@ def test_ensure_camp_cite_cli_recovers_windows_arch_when_platform_machine_empty(
     arm_res = camp_cite_bin.ensure_camp_cite_cli(
         env={"CAMP_CITE_CACHE_DIR": str(tmp_path / "win-arm")},
         sys_platform="win32",
+        opener=lambda _u, _m, _t: _WinResp(),
+    )
+    assert arm_res["ok"] is True
+    assert arm_res["platform"] == "windows-x64"
+
+    monkeypatch.setattr(sys, "version", "3.15.3 [MSC v.1944 32 bit (Intel)]")
+    x86_res = camp_cite_bin.ensure_camp_cite_cli(
+        env={"CAMP_CITE_CACHE_DIR": str(tmp_path / "win-x86")},
+        sys_platform="win32",
         opener=lambda _u, _m, _t: (_ for _ in ()).throw(AssertionError("should not download")),
     )
-    assert arm_res["ok"] is False
-    assert arm_res["status"] == "unsupported"
-    assert "win32/arm64" in arm_res["message"]
+    assert x86_res["ok"] is False
+    assert x86_res["status"] == "unsupported"
+    assert "win32/x86" in x86_res["message"]
 
 
 @pytest.mark.parametrize(

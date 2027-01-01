@@ -106,7 +106,7 @@ def _unsupported_platform_parts(raw_message: str) -> tuple[str, str]:
     next_step = (
         "Build camp-cite-cli from source and set CAMP_CITE_CLI_PATH (with "
         "CAMP_CITE_ALLOW_UNPINNED_CLI=1 for a local build), or run on macOS Apple Silicon "
-        "(macos-arm64), Linux x86_64 (linux-x64), or Windows x64 (windows-x64)."
+        "(macos-arm64), Linux x86_64 (linux-x64), or 64-bit Windows (windows-x64)."
     )
     return summary, next_step
 
