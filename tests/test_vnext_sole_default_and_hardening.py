@@ -782,7 +782,24 @@ def test_cold_start_version_and_reviewer_server_skip_heavy_imports() -> None:
     import subprocess
     import sys
 
-    clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    repo_src = str(Path(__file__).resolve().parents[1] / "src")
+    api_key_vars = {
+        "CONSENSUS_API_KEY",
+        "OPENALEX_API_KEY",
+        "XAI_API_KEY",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TYPESAFE_API_KEY",
+        "GOOGLE_CLOUD_PROJECT",
+        "CLOUDSDK_CONFIG",
+        "ESSAY_WRITER_DECISION_RERANK",
+        "ESSAY_WRITER_DECISION_AUDIT",
+        "ESSAY_WRITER_DECISION_PROVIDER",
+        "ESSAY_WRITER_DECISION_MODEL",
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k not in api_key_vars}
+    clean_env["PYTHONPATH"] = repo_src
 
     version_probe = subprocess.run(
         [

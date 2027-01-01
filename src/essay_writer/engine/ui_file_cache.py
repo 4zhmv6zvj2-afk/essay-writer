@@ -1,8 +1,16 @@
-"""Bounded stat-keyed LRU caches strictly for read-only Companion UI file projections.
+"""Bounded thread-safe LRU caches for Companion UI file verification and PDF page projections.
 
-Never used by write, compile, or gate verification paths. Every lookup runs only
-after live symlink/confinement, ``O_NOFOLLOW``, ``fstat``, ``samestat``, and
-file-magic validation on the open descriptor.
+Maintains two distinct cache classes:
+1. Read-only UI stat-keyed SHA-256 caches (``read_ui_cached_pdf_sha256``,
+   ``verify_ui_deliverable_zip_fd``): strictly for read-only Companion UI
+   projections after live symlink/confinement, ``O_NOFOLLOW``, ``fstat``,
+   ``samestat``, and file-magic validation on the open descriptor. Never used
+   by write, compile, or gate verification paths.
+2. Live-SHA-keyed PDF page-index projection cache
+   (``cached_pdf_page_index_and_total``): keyed on ``(path, dev, ino, mtime_ns,
+   size, actual_sha256, gaps_stat)`` where ``actual_sha256`` is always verified
+   before lookup (live uncached SHA-256 for compile/gate callers, stat-cached UI
+   SHA-256 for UI page maps).
 """
 
 from __future__ import annotations

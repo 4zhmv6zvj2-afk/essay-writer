@@ -74,10 +74,9 @@ from essay_writer.engine.sequence_eval import (
     SequenceEvaluation,
     evaluate_snapshot,
     load_sequence_snapshot,
-    version_archived_readonly_message,
 )
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
-from essay_writer.store.sequence_codecs import utc_now_iso
+from essay_writer.store.sequence_codecs import utc_now_iso, version_archived_readonly_message
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,

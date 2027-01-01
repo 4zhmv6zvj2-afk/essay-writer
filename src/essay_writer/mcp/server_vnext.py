@@ -207,23 +207,21 @@ def _dispatch_writer_tool_inner(
         return _sym("exception_result")(name, action or "unknown", exc, essay_id=essay_id)
 
 
-_ROLL_FORWARD_STAGED_ACTION_NAMES: Final[frozenset[str]] = frozenset(
-    {"roll_forward", "reopen_module_roll_forward"}
-)
-
-_MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
-    ("essay_draft", "commit_section"): frozenset({"commit_section"}),
-    ("essay_draft", "writing_sheet_import"): frozenset({"writing_sheet_import"}),
-    ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
-    ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
-    ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
-    ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
-    ("essay_system", "backups"): frozenset({"restore_backup"}),
-    ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
-    ("essay_project", "create"): _ROLL_FORWARD_STAGED_ACTION_NAMES,
-    ("essay_project", "clone"): _ROLL_FORWARD_STAGED_ACTION_NAMES,
-    ("essay_intake", "upload_file"): _ROLL_FORWARD_STAGED_ACTION_NAMES,
-}
+def _mrtr_allowed_staged_actions() -> dict[tuple[str, str], frozenset[str]]:
+    roll_forward_actions: frozenset[str] = _sym("confirm_mw").ROLL_FORWARD_STAGED_ACTIONS
+    return {
+        ("essay_draft", "commit_section"): frozenset({"commit_section"}),
+        ("essay_draft", "writing_sheet_import"): frozenset({"writing_sheet_import"}),
+        ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
+        ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
+        ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
+        ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
+        ("essay_system", "backups"): frozenset({"restore_backup"}),
+        ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
+        ("essay_project", "create"): roll_forward_actions,
+        ("essay_project", "clone"): roll_forward_actions,
+        ("essay_intake", "upload_file"): roll_forward_actions,
+    }
 
 
 def dispatch_writer_tool(
@@ -335,7 +333,7 @@ def _resolve_mrtr_resumption(
             essay_id=target_id,
         )
 
-    allowed_actions = _MRTR_ALLOWED_STAGED_ACTIONS.get((tool_name, action_name))
+    allowed_actions = _mrtr_allowed_staged_actions().get((tool_name, action_name))
     if allowed_actions is None:
         return _tx_missing(
             "That confirmation cannot be resumed for this action. Start a fresh preview to continue.",
@@ -395,7 +393,7 @@ def _resolve_mrtr_resumption(
                 essay_id = md_module
             elif essay_id is None and delete_module:
                 essay_id = delete_module
-        elif allowed_actions == _ROLL_FORWARD_STAGED_ACTION_NAMES:
+        elif allowed_actions == _sym("confirm_mw").ROLL_FORWARD_STAGED_ACTIONS:
             tx_kind = "roll_forward"
             rf_pending = _sym("confirm_mw").load_roll_forward_action(cleaned_tx_id)
             if rf_pending is not None:

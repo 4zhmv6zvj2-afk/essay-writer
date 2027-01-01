@@ -104,7 +104,8 @@ def _is_review_passing_lightweight(conn: Any, ir_sha256: str) -> bool:
         """
         SELECT passed,
                json_extract(payload_json, '$.passed'),
-               json_extract(payload_json, '$.reviewer_seat'),
+               COALESCE(json_extract(payload_json, '$.reviewer_seat'), 'reviewer'),
+               json_type(payload_json, '$.reviewer_seat'),
                json_extract(payload_json, '$.ir_sha256')
         FROM review_verdicts
         WHERE ir_sha256 = ?
@@ -115,7 +116,10 @@ def _is_review_passing_lightweight(conn: Any, ir_sha256: str) -> bool:
     ).fetchone()
     if row is None or int(row[0]) != 1:
         return False
-    if not bool(row[1]) or str(row[2] or "") != "reviewer" or str(row[3] or "") != ir_sha256:
+    seat_type = row[3]
+    if seat_type not in (None, "text"):
+        return False
+    if not bool(row[1]) or str(row[2]) != "reviewer" or str(row[4] or "") != ir_sha256:
         return False
     return manual_digest_matches_tx(conn, _codecs.REVIEW_MANUAL_CITATIONS_DIGEST_KEY)
 

@@ -302,6 +302,42 @@ def format_version_archived_brief(seq_id: str, reason: str | None) -> str:
     return f"Version {seq_id} is finished and archived."
 
 
+def version_archived_status_label(
+    *,
+    version_archived: bool,
+    version_archived_reason: str | None,
+    module_archived: bool = False,
+) -> str:
+    """Return the canonical status label for an essay version or archived module."""
+    if module_archived:
+        return "Completed (archived)"
+    if version_archived:
+        return (
+            "Saved version" if version_archived_reason == "superseded" else "Completed (archived)"
+        )
+    return "Current"
+
+
+def version_archived_readonly_message(
+    essay_id: str | None,
+    version_archived_reason: str | None,
+) -> str:
+    """Return an honest plain-English read-only message for compiled vs superseded versions."""
+    if version_archived_reason == "superseded":
+        if essay_id:
+            return (
+                f"Version {essay_id} is a read-only saved version because a newer version was "
+                "started. Switch to the current version or start a new version to make changes."
+            )
+        return "This saved essay version is read-only because a newer version was started."
+    if essay_id:
+        return (
+            f"Version {essay_id} is finished and archived so your approved Word file stays "
+            "protected. Start a new version to make changes."
+        )
+    return "This completed essay version is archived and read-only."
+
+
 def sequence_db_path(essay_id: str) -> Path:
     """Return ``work_dir(essay_id) / 'sequence.db'``."""
     return work_dir(essay_id) / SEQUENCE_DB_NAME

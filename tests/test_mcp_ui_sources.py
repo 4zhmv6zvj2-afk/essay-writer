@@ -3129,7 +3129,44 @@ def test_discover_projects_readonly_uses_lightweight_summary_with_exact_phase_pa
     )
     s12.mark_version_archived(ms12.ir_sha256, reason="superseded", superseded_by="DISC112-2")
 
-    all_ids = [f"DISC{n}-1" for n in range(101, 113)]
+    # 13. Legacy passing verdict JSON without explicit `reviewer_seat` (defaults to "reviewer")
+    import sqlite3
+
+    s13 = _seed_store("DISC113-1")
+    c13 = _make_contract(question="Legacy verdict question")
+    e13 = _sample_ev()
+    s13.save_contract(c13)
+    s13.save_evidence(e13)
+    s13.save_claim_graph(_sample_cg())
+    s13.approve_plan()
+    ms13 = s13.save_manuscript(
+        _make_ms(
+            "DISC113-1", c13, e13, section_ids=("sec-1", "sec-2"), title="Legacy Verdict Draft"
+        )
+    )
+    legacy_verdict_json = json.dumps(
+        {
+            "ir_sha256": ms13.ir_sha256,
+            "passed": True,
+            "rubric_rows": [],
+            "craft_findings": [],
+            "revision_tickets": [],
+            "examiner_summary": "Legacy passing verdict without reviewer_seat.",
+        }
+    )
+    conn13 = sqlite3.connect(str(s13.db_path))
+    try:
+        conn13.execute(
+            "INSERT INTO review_verdicts (ir_sha256, passed, payload_json, created_at) "
+            "VALUES (?, 1, ?, '2026-01-01T00:00:00+00:00')",
+            (ms13.ir_sha256, legacy_verdict_json),
+        )
+        conn13.commit()
+    finally:
+        conn13.close()
+    s13.approve_draft_for_compile(ms13.ir_sha256)
+
+    all_ids = [f"DISC{n}-1" for n in range(101, 114)]
     expected: dict[str, tuple[str, str, bool, str | None]] = {}
     for sid in all_ids:
         ro = SequenceStore.open_readonly(sid, db_path=work_dir(sid) / SEQUENCE_DB_NAME)
@@ -3338,3 +3375,114 @@ def test_ui_deliverable_cache_hits_on_unchanged_and_rehashes_on_change_or_symlin
         seq_dir, raw_deliverables, expected_hashes=expected_hashes
     )
     assert res_sym[0]["file_uri"] is None
+
+
+def test_ui_file_cache_lru_eviction_and_mtime_inode_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bounded LRU evicts least-recently-used entries at max=256 and invalidates on mtime/inode changes."""
+    from dataclasses import dataclass
+
+    from essay_writer.engine import ui_file_cache
+
+    @dataclass(frozen=True)
+    class _FakeRead:
+        stat_result: os.stat_result
+        sha256: str | None
+
+    monkeypatch.setattr(ui_file_cache, "_UI_PDF_SHA_CACHE", type(ui_file_cache._UI_PDF_SHA_CACHE)())
+
+    # 1. LRU bound (max=256): insert 257 distinct entries after touching entry 0 -> entry 1 is evicted, entry 0 stays hot.
+    hash_calls: list[str] = []
+    base_file = tmp_path / "base.pdf"
+    base_file.write_bytes(b"%PDF-1.4\nbase")
+    base_stat = base_file.stat()
+
+    def _fake_read_lru(target: Path, *, compute_sha256: bool = False, **_kw: Any) -> _FakeRead:
+        if compute_sha256:
+            hash_calls.append(target.name)
+            return _FakeRead(stat_result=base_stat, sha256=f"sha-{target.name}")
+        return _FakeRead(stat_result=base_stat, sha256=None)
+
+    for idx in range(ui_file_cache._UI_CACHE_MAX):
+        res = ui_file_cache.read_ui_cached_pdf_sha256(
+            tmp_path / f"p{idx}.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+        )
+        assert res is not None and res[1] == f"sha-p{idx}.pdf"
+    assert len(ui_file_cache._UI_PDF_SHA_CACHE) == ui_file_cache._UI_CACHE_MAX
+
+    # Touch p0 so p1 becomes the LRU entry, then insert p256 to trigger eviction.
+    hash_calls.clear()
+    hit0 = ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p0.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hit0 is not None and hit0[1] == "sha-p0.pdf"
+    assert hash_calls == []
+
+    res_new = ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p256.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert res_new is not None and res_new[1] == "sha-p256.pdf"
+    assert len(ui_file_cache._UI_PDF_SHA_CACHE) == ui_file_cache._UI_CACHE_MAX
+    assert hash_calls == ["p256.pdf"]
+
+    # p0 is still cached (no re-hash); p1 was evicted (must re-hash).
+    hash_calls.clear()
+    ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p0.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hash_calls == []
+    ui_file_cache.read_ui_cached_pdf_sha256(
+        tmp_path / "p1.pdf", max_bytes=1024, read_regular_pdf_fn=_fake_read_lru
+    )
+    assert hash_calls == ["p1.pdf"]
+
+    # 2. mtime_ns and inode invalidation on real files with identical byte length.
+    import hashlib
+
+    real_pdf = tmp_path / "mutated.pdf"
+    body_a = b"%PDF-1.4\nAAAA"
+    body_b = b"%PDF-1.4\nBBBB"
+    assert len(body_a) == len(body_b)
+    real_pdf.write_bytes(body_a)
+
+    real_hash_calls = 0
+
+    def _real_read(target: Path, *, compute_sha256: bool = False, **_kw: Any) -> _FakeRead:
+        nonlocal real_hash_calls
+        st = target.stat()
+        if compute_sha256:
+            real_hash_calls += 1
+            return _FakeRead(stat_result=st, sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+        return _FakeRead(stat_result=st, sha256=None)
+
+    first = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert first is not None and first[1] == hashlib.sha256(body_a).hexdigest()
+    assert real_hash_calls == 1
+
+    # Bump mtime_ns alone -> must miss cache and re-hash.
+    st_before = real_pdf.stat()
+    os.utime(real_pdf, ns=(st_before.st_atime_ns, st_before.st_mtime_ns + 5_000_000))
+    second = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert second is not None and real_hash_calls == 2
+
+    # Atomic replace with same size and forced identical mtime_ns -> new inode must miss cache and re-hash.
+    st_mid = real_pdf.stat()
+    replacement = tmp_path / "replacement.pdf"
+    replacement.write_bytes(body_b)
+    os.utime(replacement, ns=(st_mid.st_atime_ns, st_mid.st_mtime_ns))
+    os.replace(replacement, real_pdf)
+    st_after = real_pdf.stat()
+    assert st_after.st_ino != st_mid.st_ino
+    assert st_after.st_size == st_mid.st_size
+    assert st_after.st_mtime_ns == st_mid.st_mtime_ns
+    third = ui_file_cache.read_ui_cached_pdf_sha256(
+        real_pdf, max_bytes=1024, read_regular_pdf_fn=_real_read
+    )
+    assert third is not None and third[1] == hashlib.sha256(body_b).hexdigest()
+    assert real_hash_calls == 3
