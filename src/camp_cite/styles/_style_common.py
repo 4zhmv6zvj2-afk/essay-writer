@@ -18,9 +18,13 @@ from camp_cite.model import (
     CitationCluster,
     CitationItem,
     Contributor,
+    DocumentLayout,
     FieldProvenance,
+    HeadingAlignment,
+    PaperSize,
     SourceCard,
     SourceType,
+    TableStyle,
     TextRun,
 )
 from camp_cite.names import fold_sort_text
@@ -233,4 +237,82 @@ def build_bibliography_layout(
             hanging_indent_inches=float(layout.get("hanging_indent_inches", 0.5)),
             space_after_pt=float(layout.get("space_after_pt", default_space_after_pt)),
         ),
+    )
+
+
+_DEFAULT_DOCUMENT_LAYOUT: Final[DocumentLayout] = DocumentLayout()
+
+
+def _heading_alignment(raw: object, fallback: HeadingAlignment) -> HeadingAlignment:
+    align = raw.strip().casefold() if isinstance(raw, str) else ""
+    if align == "center":
+        return "center"
+    if align == "right":
+        return "right"
+    if align == "left":
+        return "left"
+    return fallback
+
+
+def build_document_layout(
+    style: Mapping[str, Any],
+    *,
+    default: DocumentLayout = _DEFAULT_DOCUMENT_LAYOUT,
+) -> DocumentLayout:
+    """Build ``DocumentLayout`` from style JSON configuration with typed fallbacks."""
+    raw_cfg = style.get("document_layout")
+    cfg = raw_cfg if isinstance(raw_cfg, Mapping) else {}
+    raw_paper = str(cfg.get("paper_size", default.paper_size)).strip().casefold()
+    paper_size: PaperSize = "letter" if raw_paper == "letter" else "a4"
+    raw_table = str(cfg.get("table_style", default.table_style)).strip().casefold()
+    table_style: TableStyle = "grid" if raw_table == "grid" else "academic_rules"
+    raw_font = cfg.get("font_name")
+    font_name = (
+        raw_font.strip() if isinstance(raw_font, str) and raw_font.strip() else default.font_name
+    )
+
+    raw_sizes = cfg.get("heading_sizes_pt")
+    if (
+        isinstance(raw_sizes, Sequence)
+        and not isinstance(raw_sizes, (str, bytes))
+        and len(raw_sizes) >= 3
+    ):
+        heading_sizes_pt = (int(raw_sizes[0]), int(raw_sizes[1]), int(raw_sizes[2]))
+    else:
+        heading_sizes_pt = default.heading_sizes_pt
+
+    raw_aligns = cfg.get("heading_alignments")
+    if (
+        isinstance(raw_aligns, Sequence)
+        and not isinstance(raw_aligns, (str, bytes))
+        and len(raw_aligns) >= 3
+    ):
+        heading_alignments = (
+            _heading_alignment(raw_aligns[0], default.heading_alignments[0]),
+            _heading_alignment(raw_aligns[1], default.heading_alignments[1]),
+            _heading_alignment(raw_aligns[2], default.heading_alignments[2]),
+        )
+    else:
+        heading_alignments = default.heading_alignments
+
+    raw_italics = cfg.get("heading_italics")
+    if (
+        isinstance(raw_italics, Sequence)
+        and not isinstance(raw_italics, (str, bytes))
+        and len(raw_italics) >= 3
+    ):
+        heading_italics = (bool(raw_italics[0]), bool(raw_italics[1]), bool(raw_italics[2]))
+    else:
+        heading_italics = default.heading_italics
+
+    return DocumentLayout(
+        paper_size=paper_size,
+        margin_cm=float(cfg.get("margin_cm", default.margin_cm)),
+        line_spacing=float(cfg.get("line_spacing", default.line_spacing)),
+        font_name=font_name,
+        body_pt=int(cfg.get("body_pt", default.body_pt)),
+        heading_sizes_pt=heading_sizes_pt,
+        heading_alignments=heading_alignments,
+        heading_italics=heading_italics,
+        table_style=table_style,
     )

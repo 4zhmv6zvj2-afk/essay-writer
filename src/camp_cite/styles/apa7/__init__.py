@@ -10,6 +10,7 @@ from camp_cite.model import (
     CheckIssue,
     CitationCluster,
     DocumentCitationPlan,
+    DocumentLayout,
     ParseCandidate,
     ReferenceEntry,
     RenderedCitation,
@@ -19,6 +20,7 @@ from camp_cite.model import (
 )
 from camp_cite.styles._style_common import (
     build_bibliography_layout,
+    build_document_layout,
 )
 from camp_cite.styles._style_common import (
     validate_citation_form as validate_citation_form,
@@ -88,6 +90,20 @@ class Apa7Plugin(BaseStylePlugin):
             default_page_break_before=True,
             default_space_after_pt=0.0,
         )
+        doc_layout = build_document_layout(
+            self._style,
+            default=DocumentLayout(
+                paper_size="letter",
+                margin_cm=2.54,
+                line_spacing=2.0,
+                font_name="Arial",
+                body_pt=11,
+                heading_sizes_pt=(11, 11, 11),
+                heading_alignments=("center", "left", "left"),
+                heading_italics=(False, False, True),
+                table_style="academic_rules",
+            ),
+        )
         self._metadata = StyleMetadata(
             style_id="apa7",
             display_name=str(self._style.get("display_name", "APA 7th Edition")),
@@ -102,6 +118,7 @@ class Apa7Plugin(BaseStylePlugin):
             ),
             default_heading=default_heading,
             bibliography_layout=layout,
+            document_layout=doc_layout,
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=False,

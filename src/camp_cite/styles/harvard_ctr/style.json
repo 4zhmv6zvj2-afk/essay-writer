@@ -8,5 +8,16 @@
   "citation_separator": "; ",
   "page_single": "p.",
   "page_range": "pp.",
-  "missing_year": "no date"
+  "missing_year": "no date",
+  "document_layout": {
+    "paper_size": "a4",
+    "margin_cm": 2.54,
+    "line_spacing": 1.5,
+    "font_name": "Arial",
+    "body_pt": 12,
+    "heading_sizes_pt": [14, 13, 12],
+    "heading_alignments": ["left", "left", "left"],
+    "heading_italics": [false, false, true],
+    "table_style": "academic_rules"
+  }
 }

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from essay_writer.brief import brief_io as essay_brief_io
 from essay_writer.brief.brief_io import clean_label_text as _plain_brief
+from essay_writer.brief.layout_parser import parse_layout_spec
 from essay_writer.brief.programme import STUDENT_KEYS
 from essay_writer.citations.textutil import norm_space
 from essay_writer.workspace.paths import module_code, sequence_number
@@ -364,22 +365,6 @@ _COVER_RESIDUE = re.compile(
     r"module code\s*:|"
     r"assignment title\s*:|"
     r"name\s*:"
-    r")"
-)
-_MARGIN = re.compile(r"(?i)(\d+(?:\.\d+)?)\s*cm\s+margins")
-_PAGE_RIGHT = re.compile(
-    r"(?i)(?:"
-    r"page\s+numbers?.{0,80}?(?:lower|bottom)[\s-]*right"
-    r"|(?:lower|bottom)[\s-]*right.{0,80}?page\s+numbers?"
-    r")"
-)
-_SIZE = re.compile(r"(?i)\bsize\s+12\b")
-_HEADING_LARGER = re.compile(r"(?i)heading[^\n]{0,40}\b(?:14|16|18|larger)\b")
-_JUSTIFY = re.compile(
-    r"(?i)(?:"
-    r"(?:body\s+text|text|paragraphs?|margins?|layout|formatting|pages?|alignment)\b"
-    r"[^\n.!?]{0,40}\b(?:fully\s+|left\s+and\s+right\s+)?justified\b"
-    r"|\b(?:fully\s+)?justif(?:ied|y)\s+(?:(?:the|your|all)\s+)?(?:body\s+)?(?:text|paragraphs?|margins?)\b"
     r")"
 )
 
@@ -1327,20 +1312,7 @@ def with_registration_line(
 
 def layout_spec(text: str) -> dict[str, Any]:
     """Page layout the brief states, for every writing type. Silence leaves the app measurement."""
-    spec: dict[str, Any] = {}
-    if not isinstance(text, str) or not text.strip():
-        return spec
-    margin = _MARGIN.search(text)
-    if margin:
-        spec["margin_cm"] = float(margin.group(1))
-    if _PAGE_RIGHT.search(text):
-        spec["page_number"] = "right"
-    if _SIZE.search(text) and not _HEADING_LARGER.search(text):
-        spec["body_pt"] = 12
-        spec["heading_pt"] = 12
-    if _JUSTIFY.search(text):
-        spec["justify"] = True
-    return spec
+    return parse_layout_spec(text)
 
 
 def blocked_identity_keys_from_record(

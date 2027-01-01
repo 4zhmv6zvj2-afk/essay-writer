@@ -100,12 +100,14 @@ def test_render_word_styled_table_with_headers_rows_and_cell_citations() -> None
         "Observed impact",
         "Evidence",
     ]
+    assert doc.styles["Normal"].font.name == "Arial"
+    assert doc.styles["Normal"].font.size == Pt(11)
     for cell in tbl.rows[0].cells:
         runs = [r for r in cell.paragraphs[0].runs if r.text]
         assert runs
         assert all(r.bold is True for r in runs)
-        assert all(r.font.name == "Arial" for r in runs)
-        assert all(r.font.size == Pt(11) for r in runs)
+        assert all(r.font.name is None for r in runs)
+        assert all(r.font.size is None for r in runs)
     assert tbl.rows[0]._tr.find(f"{qn('w:trPr')}/{qn('w:tblHeader')}") is not None
 
     row1 = [cell.text for cell in tbl.rows[1].cells]
@@ -121,9 +123,9 @@ def test_render_word_styled_table_with_headers_rows_and_cell_citations() -> None
         for cell in row.cells:
             runs = [r for r in cell.paragraphs[0].runs if r.text]
             assert runs
-            assert all(not r.bold for r in runs)
-            assert all(r.font.name == "Arial" for r in runs)
-            assert all(r.font.size == Pt(11) for r in runs)
+            assert all(r.bold is None for r in runs)
+            assert all(r.font.name is None for r in runs)
+            assert all(r.font.size is None for r in runs)
 
     tbl_cites = _extract_citation_instructions(tbl._tbl)
     assert any("doi:10.1000/strait" in instr for instr in tbl_cites)
@@ -226,12 +228,14 @@ def test_render_word_bullet_lists_and_non_bullet_preservation() -> None:
     assert bullets[0].text == "Dual-source critical inputs (Smith, 2020)."
     assert bullets[1].text == "Expand regional buffer stock (Jones, 2021, p. 25)."
     assert bullets[2].text == "Audit tier-two supplier lead times with Smith (2020)."
+    assert doc.styles["List Bullet"].font.name == "Arial"
+    assert doc.styles["List Bullet"].font.size == Pt(12)
     for para in bullets:
         assert para.paragraph_format.line_spacing == 1.5
         runs = [r for r in para.runs if r.text]
         assert runs
-        assert all(r.font.name == "Arial" for r in runs)
-        assert all(r.font.size == Pt(12) for r in runs)
+        assert all(r.font.name is None for r in runs)
+        assert all(r.font.size is None for r in runs)
         assert _extract_citation_instructions(para._p)
 
     headings = [p for p in doc.paragraphs if p.style.name == "Heading 2"]

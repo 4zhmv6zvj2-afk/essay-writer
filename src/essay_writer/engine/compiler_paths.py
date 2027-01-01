@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from essay_writer.brief.assignment_gate import layout_for
 from essay_writer.citations.camp_cite_adapter import (
     evidence_record_to_source_card,
     format_reference_for_style,
@@ -184,6 +185,23 @@ def attach_manual_citations_requirement(
     if manual_citations:
         requirements["manual_citations"] = manual_citations
     return requirements
+
+
+def resolve_compile_page_layout(
+    essay_id: str,
+    contract: AssignmentContract | None,
+) -> dict[str, Any]:
+    """Merge persisted brief ``layout_for(essay_id)`` with contract cover-spec justification."""
+    try:
+        merged = dict(layout_for(essay_id))
+    except (OSError, ValueError):
+        merged = {}
+    if contract is not None:
+        if contract.cover_spec.layout_justified:
+            merged["justify"] = True
+        elif "justify" not in merged:
+            merged["justify"] = False
+    return merged
 
 
 def build_ui_compiled_ai_declaration(

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Pt
 from helpers import (
     harvard_cite,
     harvard_reference_entries,
@@ -352,17 +353,22 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
         RUNS / brief / "Essay-writer" / _module_name(brief) / "versions/1/output/annotation.docx"
     )
     assert doc.styles["Normal"].font.name == step1.styles["Normal"].font.name == "Arial"
-    assert doc.styles["Normal"].font.size == step1.styles["Normal"].font.size
-    for attr in ("page_width", "page_height", "left_margin", "right_margin"):
+    assert doc.styles["Normal"].font.size == step1.styles["Normal"].font.size == Pt(12)
+    assert round(doc.sections[0].page_width.mm, 1) == 210.0
+    assert round(doc.sections[0].page_height.mm, 1) == 297.0
+    for attr in ("left_margin", "right_margin"):
         assert getattr(doc.sections[0], attr) == getattr(step1.sections[0], attr)
     assert "PAGE" in doc.sections[0].footer._element.xml
     assert step1.core_properties.author == step1.core_properties.last_modified_by == ""
     s1_heads = [p for p in step1.paragraphs if p.style.name.startswith("Heading")]
     rw_heads = [p for p in doc.paragraphs if p.style.name.startswith("Heading")]
     assert s1_heads[0].style.name == rw_heads[0].style.name == "Heading 1"
-    assert s1_heads[0].runs[0].font.name == rw_heads[0].runs[0].font.name == "Arial"
-    assert s1_heads[0].runs[0].font.size == rw_heads[0].runs[0].font.size
-    assert bool(s1_heads[0].runs[0].bold) and bool(rw_heads[0].runs[0].bold)
+    h1_style = doc.styles["Heading 1"]
+    assert s1_heads[0].runs[0].font.name == h1_style.font.name == "Arial"
+    assert s1_heads[0].runs[0].font.size == h1_style.font.size == Pt(14)
+    assert bool(s1_heads[0].runs[0].bold) and bool(h1_style.font.bold)
+    assert rw_heads[0].runs[0].font.name is None
+    assert rw_heads[0].runs[0].font.size is None
     accepted = {
         "core_title": (step1.core_properties.title, doc.core_properties.title),
         "cover_page": "Step 1 annotation.docx has no cover page; rendered essay adds cover + page break.",
@@ -838,14 +844,17 @@ def test_render_word_explicit_lean_match_verbatim_while_fallback_keeps_strip_wor
 
     from dataclasses import replace as dc_replace
 
+    from essay_writer.word.document_layout import CoverBreakLatch, resolve_document_layout
+
     ctrl_prepared = dc_replace(prepared, plugin=_CtrlPlugin())
-    word_render._render_span_text(para_ctrl, "A\x00 [@S1] \u202e\x00 [@S1].", ctrl_prepared, 12)
+    word_render._render_span_text(para_ctrl, "A\x00 [@S1] \u202e\x00 [@S1].", ctrl_prepared)
     p_xml = para_ctrl._p.xml
     assert "\x00" not in p_xml and "\u202e" not in p_xml and "\u2066" not in p_xml
     assert all(
         (t.text or "") != "" for r in para_ctrl._p.findall(qn("w:r")) for t in r.findall(qn("w:t"))
     )
 
+    resolved_harvard = resolve_document_layout(ctrl_prepared.plugin.metadata.document_layout)
     bib_doc = Document()
     word_render._render_references_section(
         bib_doc,
@@ -855,8 +864,8 @@ def test_render_word_explicit_lean_match_verbatim_while_fallback_keeps_strip_wor
             "sections": [],
         },
         {"referencing_style": "harvard_ctr"},
-        head_pt=14,
-        body_pt=12,
+        resolved_layout=resolved_harvard,
+        cover_break=CoverBreakLatch(False),
     )
     from lxml import etree
 
@@ -878,8 +887,8 @@ def test_render_word_explicit_lean_match_verbatim_while_fallback_keeps_strip_wor
         ctrl_prepared,
         {"sections": []},
         {"referencing_style": "harvard_ctr"},
-        head_pt=14,
-        body_pt=12,
+        resolved_layout=resolved_harvard,
+        cover_break=CoverBreakLatch(False),
     )
     assert len(auto_bib_doc.paragraphs) == 2
     auto_bib_xml = auto_bib_doc.paragraphs[-1]._p
@@ -1012,10 +1021,12 @@ def test_render_word_instr_text_strips_controls_and_skips_control_only_bib_rows(
                 (TextRun("Smith, A. (2024) Ok."),),
             ]
 
+    from essay_writer.word.document_layout import CoverBreakLatch, resolve_document_layout
+
     dirty = _DirtyInstrPrepared(prepared)
     doc = Document()
     para = doc.add_paragraph()
-    word_render._render_span_text(para, "See [@S1, p. 4].", dirty, 12)  # type: ignore[arg-type]
+    word_render._render_span_text(para, "See [@S1, p. 4].", dirty)  # type: ignore[arg-type]
     instr_nodes = para._p.findall(qn("w:r"))
     instr_texts = [
         el.text or "" for r in instr_nodes if (el := r.find(qn("w:instrText"))) is not None
@@ -1030,7 +1041,7 @@ def test_render_word_instr_text_strips_controls_and_skips_control_only_bib_rows(
         dirty,  # type: ignore[arg-type]
         {"sections": []},
         {"referencing_style": "harvard_ctr"},
-        head_pt=14,
-        body_pt=12,
+        resolved_layout=resolve_document_layout(dirty.plugin.metadata.document_layout),
+        cover_break=CoverBreakLatch(False),
     )
     assert [p.text for p in bib_doc.paragraphs] == ["References", "Smith, A. (2024) Ok."]
