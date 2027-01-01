@@ -63,7 +63,7 @@ def test_old_python_without_consent_stops_before_any_install(tmp_path, capsys):
 
 
 def test_existing_good_venv_is_used_without_a_card(tmp_path):
-    python = boot.venv_python(tmp_path)
+    python = boot._core.venv_python(tmp_path)
     python.parent.mkdir(parents=True)
     python.write_text("#!/bin/sh\n", encoding="utf-8")
     calls = []
@@ -105,7 +105,7 @@ def test_consent_provisions_project_local_python(tmp_path):
         probe=lambda _exe: (3, 15, 2),
     )
     assert code == 0
-    python = str(boot.venv_python(tmp_path))
+    python = str(boot._core.venv_python(tmp_path))
     joined = [" ".join(command) for command in commands]
     assert any("python install 3.15" in line for line in joined)
     assert any("venv .venv --python 3.15" in line for line in joined)
@@ -123,7 +123,7 @@ def test_consent_provisions_project_local_python(tmp_path):
     assert not any(f"pip install --python {python} -e ." in line for line in joined)
     assert any("mcp.server.mcpserver" in line for line in joined)
     assert (tmp_path / ".python-version").read_text(encoding="utf-8") == "3.15\n"
-    assert calls[0][0] == str(boot.venv_python(tmp_path))
+    assert calls[0][0] == str(boot._core.venv_python(tmp_path))
 
 
 def test_consent_without_uv_returns_the_install_tip(tmp_path, monkeypatch, capsys):
@@ -306,7 +306,7 @@ def test_hash_pinned_requirements_install_runs_before_the_project(tmp_path):
         probe=lambda _exe: (3, 15, 2),
     )
     assert code == 0
-    python = str(boot.venv_python(tmp_path))
+    python = str(boot._core.venv_python(tmp_path))
     joined = [" ".join(command) for command in commands]
     requirements = [line for line in joined if "--require-hashes" in line]
     project = [
@@ -359,7 +359,7 @@ def test_missing_requirements_file_fails_closed_without_an_unpinned_install(tmp_
     assert "requirements-runtime.txt" in report["detail"]
     assert commands == []
     joined = [" ".join(command) for command in commands]
-    python = str(boot.venv_python(tmp_path))
+    python = str(boot._core.venv_python(tmp_path))
     assert not any(f"pip install --python {python} --no-deps" in line for line in joined)
     assert not any(f"pip install --python {python} -e ." in line for line in joined)
 
@@ -400,7 +400,7 @@ def test_failed_requirement_hash_install_stops_before_the_project(tmp_path, caps
     report = json.loads(capsys.readouterr().out)
     assert code != 0
     assert report["reason"] == "build_requirements_failed"
-    python = str(boot.venv_python(tmp_path))
+    python = str(boot._core.venv_python(tmp_path))
     assert not any(f"--python {python} --no-deps" in " ".join(command) for command in commands)
 
 
@@ -412,18 +412,30 @@ def test_bootstrap_spec_rejects_requirements_outside_the_project():
         core.BootstrapSpec(app="essay-writer", requirements=("/etc/passwd",))
 
 
-def test_provision_refuses_a_missing_requirements_file(tmp_path):
-    """The adapter refuses before touching uv; the reason is named."""
-    report = boot.provision(tmp_path, run=lambda *_a, **_k: {"returncode": 0})
+def test_bootstrap_refuses_a_missing_requirements_file(tmp_path, capsys):
+    """The adapter refuses when requirements files are absent before running any install command."""
+    commands: list[list[str]] = []
+    code = boot.bootstrap(
+        ["--install-python"],
+        tmp_path,
+        exec_fn=_exec_calls([]),
+        run=_ok_runner(commands),
+        uv="/fake/uv",
+        current=(3, 11, 13),
+        probe=lambda _exe: (3, 15, 2),
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 5
     assert report["ok"] is False
-    assert report["reason"] == "requirements_missing"
+    assert report["reason"] == "build_requirements_failed"
+    assert commands == []
     assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
 
 
 def test_handoff_preserves_double_dash_boundary_across_reexec(tmp_path, monkeypatch):
     """Forwarded args after -- are not re-parsed as bootstrap flags after _exec."""
-    python = boot.venv_python(tmp_path)
+    python = boot._core.venv_python(tmp_path)
     python.parent.mkdir(parents=True)
     python.write_text("#!/bin/sh\n", encoding="utf-8")
     calls = []
@@ -504,13 +516,17 @@ def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation(
         "mcp==1.0.0 --hash=sha256:" + "1" * 64 + "\n", encoding="utf-8"
     )
     commands: list[list[str]] = []
-    report = boot.provision(
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    code = boot.bootstrap(
+        ["--install-python", "--no-reviewer"],
         tmp_path,
-        uv="/fake/uv",
+        exec_fn=_exec_calls(calls),
         run=_ok_runner(commands),
+        uv="/fake/uv",
+        current=(3, 11, 13),
         probe=lambda _exe: (3, 15, 2),
     )
-    assert report["ok"] is True
+    assert code == 0
     venv_commands = [cmd for cmd in commands if cmd[:2] == ["/fake/uv", "venv"]]
     assert venv_commands
     assert all("--seed" not in cmd for cmd in venv_commands)
@@ -582,10 +598,10 @@ def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old
         assert stage1_report["next"] == "./bootstrap.sh --install-python"
 
 
-def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_provision(
+def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_bootstrap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When Stage 1 exports MCP_BOOTSTRAP_UV, provision() resolves and invokes that exact uv."""
+    """When Stage 1 exports MCP_BOOTSTRAP_UV, bootstrap() resolves and invokes that exact uv."""
     staged_uv = tmp_path / "staged-uv" / ("uv.exe" if os.name == "nt" else "uv")
     staged_uv.parent.mkdir(parents=True)
     staged_uv.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -623,7 +639,7 @@ def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_provision(
     )
 
     assert code == 0
-    python = str(boot.venv_python(tmp_path))
+    python = str(boot._core.venv_python(tmp_path))
     assert [str(staged_uv), "--version"] in commands
     assert [str(staged_uv), "python", "install", "3.15"] in commands
     assert [str(staged_uv), "venv", ".venv", "--python", "3.15"] in commands

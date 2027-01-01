@@ -810,7 +810,7 @@ def test_default_provider_models_auto_order_and_openrouter_fallback() -> None:
         DEFAULT_PROVIDER_MODELS,
         DEFAULT_TYPESAFE_MODEL,
     )
-    from decision_model.providers import configured_providers, provider_priority_order
+    from decision_model.providers import configured_providers
     from decision_model.types import AdcAuthorizedUser
 
     assert DEFAULT_GOOGLE_MODEL == "gemini-decision-2"
@@ -822,12 +822,6 @@ def test_default_provider_models_auto_order_and_openrouter_fallback() -> None:
         "microsoft/microsoft-decision-1.1",
     )
     assert DEFAULT_OPENROUTER_MODEL == "perplexity/pplx-decider-v1.3:free"
-    assert provider_priority_order() == (
-        "google_ai_studio",
-        "typesafe",
-        "openrouter",
-        "google_cloud",
-    )
 
     all_broker = StaticCredentialBroker(
         api_keys={

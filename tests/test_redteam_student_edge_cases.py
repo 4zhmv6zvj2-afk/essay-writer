@@ -20,9 +20,6 @@ from essay_writer.brief.assignment_gate import (
 )
 from essay_writer.brief.cover_spec import (
     blocked_identity_keys_from_record,
-    cover_field_rows_from_resolved,
-    print_cover_row,
-    resolve_cover_spec_from_record,
     title_page_spec,
 )
 from essay_writer.brief.diary import entry_count, named_entries
@@ -442,6 +439,8 @@ def test_harvard_year_letters_handle_mixed_initials_and_et_al_collisions() -> No
 
 
 def test_unfilled_programme_cover_ask_prints_blank_label_not_house_placeholders() -> None:
+    from essay_writer.word.render_ooxml import render_cover_lines
+
     brief = (
         "Module code: POL301\n"
         "Cover page must include the title, programme, module code, and word count.\n"
@@ -449,22 +448,11 @@ def test_unfilled_programme_cover_ask_prints_blank_label_not_house_placeholders(
     spec = title_page_spec(brief)
     assert spec["programme"] is True
     record = {"title_page": spec, "module_code": "POL301"}
-    resolved = resolve_cover_spec_from_record(
-        "POL301-1",
-        record,
-        brief,
-        {"title": "Regional Governance"},
-        {"title": "Regional Governance", "word_count": {"counted": 2100}},
-    )
-    rows = cover_field_rows_from_resolved(
-        resolved,
-        {"title": "Regional Governance"},
-        {"title": "Regional Governance", "word_count": {"counted": 2100}},
-        essay=True,
-    )
-    printed = [print_cover_row(row) for row in rows]
+    printed = render_cover_lines("Regional Governance", [], record, 2100)
     joined = "\n".join(printed)
-    assert "Programme:" in printed
+    assert "Regional Governance" in printed
+    assert "POL301" in printed
+    assert "Word count: 2100" in printed
     assert "Teaching partner" not in joined
     assert "Awarding university" not in joined
     assert "Undergraduate programme" not in joined

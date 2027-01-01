@@ -1,6 +1,6 @@
 """A crash before replace leaves the previous state file, and a retry converges.
 
-The public seams are replace_bytes, save_state, and update_state. A failed
+The public seams are replace_bytes and save_state. A failed
 fsync or replace is injected. The expected bytes are literals, not a second
 copy of the writer.
 """
@@ -199,70 +199,6 @@ def test_a_failed_mac_copy_keeps_the_previous_deliverable(tmp_path, monkeypatch)
     assert reply["ok"] is False
     assert previous.read_bytes() == b"PREVIOUS-DELIVERABLE"
     assert list(mac.glob(".essay.docx.*.tmp")) == []
-
-
-def test_update_state_holds_state_lock_and_preserves_sibling_keys(workspace, monkeypatch):
-    from contextlib import contextmanager
-
-    from essay_writer.workspace import state as workspace_state
-
-    seq = open_sequence(ESSAY)
-    initial = load_state(seq)
-    initial["approved_look"] = "keep-me"
-    save_state(seq, initial)
-
-    events: list[str] = []
-    real_lock = workspace_state.state_lock
-    real_load = workspace_state.load_state
-    real_save = workspace_state.save_state
-
-    @contextmanager
-    def tracked_lock(essay_id: str):
-        events.append(f"lock:enter:{essay_id}")
-        with real_lock(essay_id):
-            yield
-        events.append(f"lock:exit:{essay_id}")
-
-    def tracked_load(essay_id: str, *, path=None):
-        events.append(f"load:{essay_id}")
-        return real_load(essay_id, path=path)
-
-    def tracked_save(essay_id: str, record):
-        events.append(f"save:{essay_id}")
-        return real_save(essay_id, record)
-
-    monkeypatch.setattr(workspace_state, "state_lock", tracked_lock)
-    monkeypatch.setattr(workspace_state, "load_state", tracked_load)
-    monkeypatch.setattr(workspace_state, "save_state", tracked_save)
-
-    def _mutate(record: dict) -> None:
-        events.append("mutate")
-        record["shelf"]["copy-1"] = {"title": "Saved"}
-
-    updated = workspace_state.update_state(seq, _mutate)
-    assert updated["shelf"]["copy-1"]["title"] == "Saved"
-    assert updated["approved_look"] == "keep-me"
-    assert events == [
-        f"lock:enter:{seq}",
-        f"load:{seq}",
-        "mutate",
-        f"save:{seq}",
-        f"lock:enter:{seq}",
-        f"lock:exit:{seq}",
-        f"lock:exit:{seq}",
-    ]
-
-    # Returning False from mutator skips writing state.json.
-    events.clear()
-    workspace_state.update_state(seq, lambda _record: False)
-    assert events == [
-        f"lock:enter:{seq}",
-        f"load:{seq}",
-        f"lock:exit:{seq}",
-    ]
-    persisted = real_load(seq)
-    assert persisted["approved_look"] == "keep-me"
-    assert persisted["shelf"]["copy-1"]["title"] == "Saved"
 
 
 def test_file_lock_walks_full_ancestor_chain_for_symlinks(

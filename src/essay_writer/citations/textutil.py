@@ -13,7 +13,6 @@ import unicodedata
 from typing import Any
 
 from camp_cite.names import fold_name as fold_name
-from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.research.sources import family_name
 
 _EMPHASIS = re.compile(r"[*`]+|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])")
@@ -377,17 +376,6 @@ def word_band_from_brief_text(text: str) -> dict[str, Any]:
     if exclude is not None:
         rules["exclude_in_text_citations"] = exclude
     return rules
-
-
-def section_word_band(text: str) -> dict[str, Any]:
-    """Length the brief gives each entry or section. Empty when it gives none."""
-    if not isinstance(text, str) or not text.strip():
-        return {}
-    return _band_from_matches(
-        text,
-        _matches_for(text, _WORD_TOKEN, "section"),
-        _matches_for(text, _STATED_COUNT, "section"),
-    )
 
 
 YEAR = r"\d{4}[a-z]?"
@@ -780,9 +768,3 @@ def same_author_initials(left: str, right: str) -> bool:
         return True
     short, long = sorted((left_initials, right_initials), key=len)
     return long[: len(short)] == short
-
-
-def count_words(text: str, *, exclude_citations: bool) -> int:
-    if exclude_citations:
-        text = mask_markers(text)
-    return len(WORD.findall(text))

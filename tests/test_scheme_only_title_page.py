@@ -1,16 +1,14 @@
-"""Scheme-file-only title-page asks become asked cover rows (AC5)."""
+"""Scheme-file-only title-page asks become asked cover labels (AC5)."""
 
 from helpers import open_sequence
 
-from essay_writer.brief.assignment_gate import (
-    cover_field_rows,
-    remember_registration,
-)
-from essay_writer.brief.cover_spec import print_cover_row, title_page_spec
+from essay_writer.brief.assignment_gate import assignment_requirements
+from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.word.render_ooxml import render_cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
-NUMBER = "445566"
+ADDRESS = "12 Quay Road"
 
 SCHEME_ONLY_TITLE_PAGE = """
 Assignment title: Individual reflective diary
@@ -34,39 +32,20 @@ def _write(text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def _pack(seq: str) -> dict:
-    return {
-        "essay_id": seq,
-        "title": "Individual reflective diary",
-        "referencing": "harvard",
-        "assessment": "Individual reflective diary",
-        "module_title": "Practice module",
-        "sections": [{"heading": "One decision", "body": "A decision with theory."}],
-    }
-
-
-def _report(pack: dict) -> dict:
-    return {
-        "title": pack.get("title"),
-        "word_count": {"counted": 120},
-        "sections": pack.get("sections") or [],
-    }
-
-
 def test_ac5_scheme_only_title_page_ask_is_asked_cover_row(workspace):
-    """AC5. A title-page field named only in the marking table prints as an asked row."""
+    """AC5. A title-page field named only in the marking table is recorded and rendered."""
     _write(SCHEME_ONLY_TITLE_PAGE)
     seq = open_sequence(MODULE)
-    assert remember_registration(seq, NUMBER) == NUMBER
     spec = title_page_spec(SCHEME_ONLY_TITLE_PAGE)
     assert spec["labels"] == ["Student address"]
-    pack = {**_pack(seq), "registration_number": NUMBER}
-    report = _report(pack)
-    rows = cover_field_rows(seq, pack, report, essay=False)
-    custom = [row for row in rows if row.key == "custom"]
-    assert len(custom) == 1
-    assert custom[0].kind == "asked"
-    assert custom[0].label == "Student address"
-    assert custom[0].value == ""
-    assert print_cover_row(custom[0]) == "Student address:"
-    assert any(print_cover_row(row) == "Student address:" for row in rows)
+
+    req = dict(assignment_requirements(seq))
+    assert req["title_page"]["labels"] == ["Student address"]
+    req["title_page_fields"] = {"Student address": ADDRESS}
+    lines = render_cover_lines(
+        "Individual reflective diary",
+        [{"heading": "One decision", "paragraphs": ["A decision with theory."]}],
+        req,
+        120,
+    )
+    assert ADDRESS in lines

@@ -470,16 +470,6 @@ def _checked_url(url: object, clock: Clock | None = None) -> tuple[str, tuple[st
     return clean, addresses
 
 
-def validate_url(url: object) -> str:
-    """Return the URL with its fragment removed, or raise BlockedURL.
-
-    Only http(s), a default port, a host with no userinfo, and a host whose
-    every resolved address is public are allowed.
-    """
-    clean, _addresses = _checked_url(url)
-    return clean
-
-
 def _cap_timeout(value: Any, remaining: float) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return min(float(value), remaining)

@@ -12,7 +12,6 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.brief_checks import before_word
 from essay_writer.word.render import render_word
 from essay_writer.workspace.paths import essay_dir
 
@@ -309,20 +308,6 @@ def test_non_harvard_referencing_style_notice_positive(
     assert expected_style.casefold() in notice.casefold()
     assert "apa 7th edition" in notice.casefold()
 
-    view = before_word(
-        module,
-        [{"heading": "Introduction", "body": "Body text."}],
-        acknowledged_sections=False,
-        acknowledged_contradiction=False,
-        acknowledged_simulation=False,
-        exclude_citations=False,
-    )
-    assert not any(b.get("code") == "referencing-style-notice" for b in view["blockers"])
-    style_notes = [n for n in view["notes"] if n.get("code") == "referencing-style-notice"]
-    assert len(style_notes) == 1
-    assert expected_style.casefold() in str(style_notes[0]["reason"]).casefold()
-    assert "apa 7th edition" in str(style_notes[0]["reason"]).casefold()
-
 
 @pytest.mark.parametrize(
     "brief_text",
@@ -357,17 +342,6 @@ def test_non_harvard_referencing_style_notice_negative(workspace: Path, brief_te
 
     record = read_assignment(module)
     assert "referencing_style_notice" not in record
-
-    view = before_word(
-        module,
-        [{"heading": "Introduction", "body": "Body text."}],
-        acknowledged_sections=False,
-        acknowledged_contradiction=False,
-        acknowledged_simulation=False,
-        exclude_citations=False,
-    )
-    assert not any(n.get("code") == "referencing-style-notice" for n in view["notes"])
-    assert not any(b.get("code") == "referencing-style-notice" for b in view["blockers"])
 
 
 def test_daily_mode_omits_referencing_style_notice(workspace: Path) -> None:

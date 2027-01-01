@@ -95,11 +95,13 @@ def test_lock_key_normalizes_case_and_reenters_on_same_thread(
     assert durable._lock_key(target_lower) == durable._lock_key(target_upper)
     assert seen
 
+    from helpers import is_lock_held
+
     with durable.file_lock(target_lower, allow_host_config=True):
-        assert durable.is_lock_held(target_upper)
+        assert is_lock_held(target_upper)
         with durable.file_lock(target_upper, allow_host_config=True):
-            assert durable.is_lock_held(target_lower)
-    assert not durable.is_lock_held(target_lower)
+            assert is_lock_held(target_lower)
+    assert not is_lock_held(target_lower)
 
 
 def test_binary_round_trip_preserves_crlf_and_ctrl_z(tmp_path: Path) -> None:

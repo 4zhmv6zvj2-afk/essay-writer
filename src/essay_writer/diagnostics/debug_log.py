@@ -1,4 +1,4 @@
-"""Opt-in operator run-log export, wipe, support bundle, and call tracing.
+"""Opt-in operator run-log export, wipe, and support bundle.
 
 Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
 ``diagnostics/vnext_health.py`` with strictly downward dependencies.
@@ -6,11 +6,8 @@ Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
 
 from __future__ import annotations
 
-import functools
-import inspect
 import re
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +22,12 @@ from essay_writer.diagnostics.debug_export import health_land_snapshot as _healt
 from essay_writer.diagnostics.debug_export import zip_matches as _zip_matches
 from essay_writer.diagnostics.log_io import read_bytes_nofollow
 from essay_writer.diagnostics.redaction import (
-    DEBUG_WIPE_TOOL,
     FERRY_ZIP_TIP,
     LOG_FILENAME,
     LOG_ROTATED_FILENAME,
     ML_EVENTS_FILENAME,
     ML_EVENTS_ROTATED_FILENAME,
     OPERATOR_LOG_FILENAMES,
-    debug_enabled,
     debug_log_path,
     ferry_tip_sha,
     ml_events_path,
@@ -324,52 +319,4 @@ def support_bundle() -> dict[str, Any]:
     )
 
 
-def note_call(
-    tool: str,
-    arguments: dict[str, Any] | None = None,
-    result: Any = None,
-    error: BaseException | None = None,
-) -> None:
-    """Append one operator record when the log is on.
-
-    Never raises into the door. essay_debug_wipe writes nothing, so a wipe
-    does not recreate either file.
-    """
-    if tool == DEBUG_WIPE_TOOL:
-        return
-    if not debug_enabled():
-        return
-    args = arguments if isinstance(arguments, dict) else {}
-    try:
-        operator_event.note_events(tool, args, result=result, error=error)
-    except Exception:
-        return
-
-
-def _bound(
-    handler: Callable[..., object], args: tuple[object, ...], kwargs: dict[str, Any]
-) -> dict[str, Any]:
-    try:
-        bound = inspect.signature(handler).bind_partial(*args, **kwargs)
-    except TypeError:
-        return dict(kwargs)
-    return dict(bound.arguments)
-
-
-def traced(tool: str, handler: Callable[..., object]) -> Callable[..., object]:
-    """Call a mounted door and write one line. The original signature stays."""
-
-    @functools.wraps(handler)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        arguments = _bound(handler, args, kwargs)
-        with diagnostics_incident.call_frame(tool, arguments):
-            try:
-                result = handler(*args, **kwargs)
-            except Exception as exc:
-                note_call(tool, arguments, error=exc)
-                diagnostics_incident.note_exception(exc)
-                raise
-            note_call(tool, arguments, result=result)
-            return result
-
-    return wrapper
+__all__ = ["essay_debug_wipe"]

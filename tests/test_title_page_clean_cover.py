@@ -12,15 +12,11 @@ from pathlib import Path
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.brief.assignment_gate import (
-    assignment_requirements,
-    cover_field_rows,
-    cover_lines_from_field_rows,
-    remember_registration,
-)
-from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.brief.assignment_gate import assignment_requirements
+from essay_writer.brief.cover_spec import blocked_identity_keys_from_record, title_page_spec
 from essay_writer.brief.diary import named_entries
 from essay_writer.word.render import render_word
+from essay_writer.word.render_ooxml import render_cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
@@ -161,16 +157,17 @@ def test_instruction_prose_is_not_a_cover_line():
 
 
 def test_ac3_asked_label_stays_empty_and_name_stays_off(workspace):
-    """AC3. Student address is labeled and empty. The banned name is not printed."""
+    """AC3. Student address stays asked, registration stays empty until set, and banned name stays off."""
     _write(BRIEF)
     seq = _kick()
     pack = _pack(seq)
-    lines = cover_lines_from_field_rows(
-        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
-    )
-    assert lines.count("Student address:") == 1
-    assert all(line == "Student address:" for line in lines if "address" in line.casefold())
-    assert "Registration number:" in lines
+    req = dict(assignment_requirements(seq))
+    assert req["title_page"]["labels"] == ["Student address"]
+    assert "student_name" in blocked_identity_keys_from_record(req, pack)
+    sections = [
+        {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in pack["sections"]
+    ]
+    lines = render_cover_lines(ASSIGNMENT, sections, req, 40)
     assert NUMBER not in "\n".join(lines)
     assert NAME not in "\n".join(lines)
     assert not any(line.casefold().startswith("name:") for line in lines)
@@ -186,19 +183,19 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
     assert spec["registration"] is True
     _write(BRIEF)
     seq = _kick()
-    assert remember_registration(seq, NUMBER) == NUMBER
     pack = {**_pack(seq), "registration_number": NUMBER}
-    lines = cover_lines_from_field_rows(
-        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
-    )
-    assert lines[:6] == [
-        MODULE_TITLE,
-        MODULE,
-        ASSIGNMENT,
-        f"Registration number: {NUMBER}",
-        "Word count: 40",
-        "Student address:",
+    req = dict(assignment_requirements(seq))
+    req["registration_number"] = NUMBER
+    req["module"] = MODULE
+    req["module_title"] = MODULE_TITLE
+    sections = [
+        {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in pack["sections"]
     ]
+    lines = render_cover_lines(ASSIGNMENT, sections, req, 40)
+    assert ASSIGNMENT in lines
+    assert f"{MODULE} {MODULE_TITLE}" in lines
+    assert f"Registration number: {NUMBER}" in lines
+    assert "Word count: 40" in lines
     assert lines.count(ASSIGNMENT) == 1
     assert "Draft" not in lines
 
@@ -207,7 +204,6 @@ def test_rendered_word_has_one_cover_block(workspace):
     """AC1. Rendered Word has one cover. The assignment title is on that cover, once."""
     _write(BRIEF)
     seq = _kick()
-    assert remember_registration(seq, NUMBER) == NUMBER
     pack = {**_pack(seq), "registration_number": NUMBER}
     pack["title_page_fields"] = {"Student address": ADDRESS}
     req = dict(assignment_requirements(seq))
@@ -221,9 +217,7 @@ def test_rendered_word_has_one_cover_block(workspace):
     }
     raw = render_word(draft, [], req)
     doc = Document(io.BytesIO(raw))
-    lines = cover_lines_from_field_rows(
-        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
-    )
+    lines = render_cover_lines(ASSIGNMENT, draft["sections"], req, 40)
     assert f"Registration number: {NUMBER}" in lines
     assert ADDRESS in lines
     assert NAME not in "\n".join(lines)

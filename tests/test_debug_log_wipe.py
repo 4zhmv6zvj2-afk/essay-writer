@@ -7,11 +7,11 @@ from helpers import open_sequence
 from essay_writer.diagnostics.debug_log import (
     debug_log_wipe_speech,
     essay_debug_wipe,
-    note_call,
     wipe_operator_log_files,
 )
+from essay_writer.diagnostics.operator_event import emit
 from essay_writer.diagnostics.redaction import LOG_FILENAME, ML_EVENTS_FILENAME
-from essay_writer.install.setup import essay_setup, setup_prompt
+from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.mcp.server_vnext import WRITER_TOOL_SPECS, dispatch_writer_tool
 
 PHRASES = (
@@ -33,7 +33,7 @@ def test_debug_log_wipe_speech_matches_clear_synonyms():
 def test_debug_wipe_clears_both_operator_logs_in_one_phrase(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     open_sequence()
-    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     log_path = workspace / LOG_FILENAME
     ml_path = workspace / ML_EVENTS_FILENAME
     assert log_path.is_file()
@@ -71,7 +71,7 @@ def test_wipe_operator_log_files_is_idempotent_when_ml_jsonl_is_missing(workspac
 
 def test_refused_speech_does_not_touch_the_logs(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     log_path = workspace / LOG_FILENAME
     ml_path = workspace / ML_EVENTS_FILENAME
     assert log_path.is_file()
@@ -92,7 +92,7 @@ def test_no_wipe_button_or_settings_toggle(workspace):
     )
     assert preview["ok"] is True
     assert "wipe" not in json.dumps(preview).casefold()
-    assert "wipe" not in setup_prompt().casefold()
+    assert "wipe" not in SETUP_PROMPT.casefold()
 
     system_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_system")
     assert "wipe" not in (system_spec.description or "").casefold()

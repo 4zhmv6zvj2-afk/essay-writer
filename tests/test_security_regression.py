@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from essay_writer.diagnostics.debug_log import EXPORT_FILENAME, essay_debug_export, note_call
+from essay_writer.diagnostics.debug_log import EXPORT_FILENAME, essay_debug_export
+from essay_writer.diagnostics.operator_event import emit
 from essay_writer.diagnostics.redaction import debug_log_path, redact_text
 from essay_writer.research import safe_url
 
@@ -58,7 +59,7 @@ PLANTED = {
 def test_loopback_private_link_local_and_metadata_addresses_are_blocked(url: str) -> None:
     """Loopback, private, link-local, and the metadata address are refused."""
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url(url)
+        safe_url._checked_url(url)
 
 
 def test_trusted_egress_is_honored_only_when_opted_in(monkeypatch) -> None:
@@ -69,14 +70,14 @@ def test_trusted_egress_is_honored_only_when_opted_in(monkeypatch) -> None:
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://api.example.org/works")
+        safe_url._checked_url("https://api.example.org/works")
 
     monkeypatch.setenv(safe_url.TRUSTED_EGRESS_ENV, "198.18.0.0/15")
-    assert safe_url.validate_url("https://api.example.org/works").startswith("https://")
+    assert safe_url._checked_url("https://api.example.org/works")[0].startswith("https://")
 
     monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, clock=None: ["10.0.0.1"])
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://api.example.org/works")
+        safe_url._checked_url("https://api.example.org/works")
 
 
 def _resolve(host: str, port: int, _clock: object = None) -> list[str]:
@@ -188,7 +189,7 @@ def test_a_dns_rebind_is_rejected(monkeypatch) -> None:
         lambda host, port, clock=None: [PUBLIC, "127.0.0.1"],
     )
     with pytest.raises(safe_url.BlockedURL):
-        safe_url.validate_url("https://rebind.example.org/works")
+        safe_url._checked_url("https://rebind.example.org/works")
 
 
 def _planted_log() -> str:
@@ -221,18 +222,22 @@ def test_debug_export_redacts_every_secret_value(workspace, monkeypatch) -> None
 
 
 def test_a_debug_log_line_does_not_print_a_secret_value(workspace, monkeypatch) -> None:
-    """A logged call keeps the field name and drops the value of every secret name."""
+    """A logged event keeps the field name and drops the value of every secret name."""
     assert workspace.is_dir()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    note_call(
-        "essay_setup",
-        dict(PLANTED),
-        result={
-            "ok": False,
-            "refused": "setup",
-            "reason": "echo " + " ".join(PLANTED.values()),
-        },
-    )
+    for env_key in ("CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL"):
+        monkeypatch.setenv(env_key, PLANTED[env_key])
+    for k, v in PLANTED.items():
+        emit(
+            {
+                "t": "",
+                "tool": "essay_setup",
+                "phase": "read",
+                "ok": False,
+                "refused": "setup",
+                "reason": f"{k}={v}",
+            }
+        )
     text = debug_log_path().read_text(encoding="utf-8")
     for value in PLANTED.values():
         assert value not in text

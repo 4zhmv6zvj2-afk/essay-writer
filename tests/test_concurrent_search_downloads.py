@@ -565,7 +565,14 @@ def test_worker_threads_propagate_bound_workspace_root_and_incident_frame(
         with lock:
             observed_roots.append(bound_workspace_root())
             observed_tids.append(threading.get_ident())
-        incident.note("read-retry", severity="info", disposition="retry", tool="read", step="fetch")
+        incident.note(
+            "read-retry",
+            severity="info",
+            disposition="retry",
+            tool="read",
+            step="fetch",
+            sequence=seq,
+        )
         parsed = urlparse(url)
         if (parsed.hostname or "").casefold() == "api.openalex.org":
             query = parse_qs(parsed.query).get("search", [""])[0]
@@ -579,34 +586,33 @@ def test_worker_threads_propagate_bound_workspace_root_and_incident_frame(
     bind_workspace_root(bound_root)
     try:
         monkeypatch.setenv("ESSAY_WRITER_ROOT", str(other_root))
-        with incident.call_frame("essay_search", {"essay_id": seq}):
-            preview = essay_dig(
-                seq,
-                "How do ports shape coastal trade?",
-                "preview",
-                smallerQuestions=["How do tides affect coastal berths?"],
-            )
-            assert preview["ok"] is True
+        preview = essay_dig(
+            seq,
+            "How do ports shape coastal trade?",
+            "preview",
+            smallerQuestions=["How do tides affect coastal berths?"],
+        )
+        assert preview["ok"] is True
 
-            download_roots: list[Path | None] = []
-            download_tids: list[int] = []
+        download_roots: list[Path | None] = []
+        download_tids: list[int] = []
 
-            def fake_fetch(url: str) -> tuple[int, str | None, bytes]:
-                with lock:
-                    download_roots.append(bound_workspace_root())
-                    download_tids.append(threading.get_ident())
-                return 200, "application/pdf", PDF
+        def fake_fetch(url: str) -> tuple[int, str | None, bytes]:
+            with lock:
+                download_roots.append(bound_workspace_root())
+                download_tids.append(threading.get_ident())
+            return 200, "application/pdf", PDF
 
-            dl = run_downloads(
-                seq,
-                [
-                    {"url": "https://h1.example.org/1.pdf", "doi": "10.1/1"},
-                    {"url": "https://h2.example.org/2.pdf", "doi": "10.1/2"},
-                ],
-                fetch=fake_fetch,
-                now=T0,
-            )
-            assert dl["ok"] is True
+        dl = run_downloads(
+            seq,
+            [
+                {"url": "https://h1.example.org/1.pdf", "doi": "10.1/1"},
+                {"url": "https://h2.example.org/2.pdf", "doi": "10.1/2"},
+            ],
+            fetch=fake_fetch,
+            now=T0,
+        )
+        assert dl["ok"] is True
     finally:
         bind_workspace_root(None)
 

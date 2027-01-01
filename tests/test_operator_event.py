@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, support_bundle
+from essay_writer.diagnostics.debug_log import essay_debug_export, support_bundle
 from essay_writer.diagnostics.incident import incident_path, note, rotated_path
 from essay_writer.diagnostics.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
 from essay_writer.diagnostics.redaction import debug_enabled, debug_log_path, ml_events_path
@@ -30,19 +30,21 @@ def _rows(path) -> list[dict]:
 
 def test_debug_on_writes_one_row_and_one_line(workspace, monkeypatch) -> None:
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    note_call(
-        "essay_search",
-        {"step": "read", "query": "chokepoints " + ("Q" * 100)},
-        result={
+    emit(
+        {
+            "t": "",
+            "tool": "essay_search",
+            "phase": "read",
+            "query": "chokepoints " + ("Q" * 100),
             "ok": False,
             "wrote": False,
             "title": "T" * 200,
             "reason": "R" * 200,
             "refused": "setup",
-            "mid_office": "exit",
-            "mid_shell": "Cursor",
-            "mid_stderr": "E" * 200,
-        },
+            "shell": "Cursor",
+            "shell_event": "exit",
+            "stderr": "E" * 200,
+        }
     )
     rows = _rows(ml_events_path())
     assert len(rows) == 1
@@ -66,7 +68,7 @@ def test_debug_off_creates_neither_file(workspace, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     assert debug_enabled() is False
     emit({"t": "", "tool": "essay_health", "phase": "read", "query": SENTINEL})
-    note_call("essay_search", {"query": SENTINEL}, result={"ok": True, "title": SENTINEL})
+    emit({"t": "", "tool": "essay_search", "phase": "read", "query": SENTINEL, "title": SENTINEL})
     assert debug_enabled() is False
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
@@ -285,19 +287,21 @@ def test_export_redacts_a_home_path_and_a_secret(workspace, monkeypatch) -> None
 
 def test_sentinel_stays_on_the_opt_in_record(workspace, monkeypatch) -> None:
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    note_call(
-        "essay_search",
-        {"step": "read", "query": SENTINEL},
-        result={
+    emit(
+        {
+            "t": "",
+            "tool": "essay_search",
+            "phase": "read",
+            "query": SENTINEL,
             "ok": False,
             "wrote": False,
             "title": SENTINEL,
             "reason": SENTINEL,
             "refused": "setup",
-            "mid_office": "done",
-            "mid_shell": "Build",
-            "mid_stderr": SENTINEL,
-        },
+            "shell": "Build",
+            "shell_event": "done",
+            "stderr": SENTINEL,
+        }
     )
     refuse("sentinel-check", SENTINEL, next="Try this step again in plain text.")
     for index in range(MAX_LINES):

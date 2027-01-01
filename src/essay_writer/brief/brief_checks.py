@@ -1,26 +1,15 @@
-"""Brief checks shown before Word.
-
-Section lengths, contradictions, and simulation events are read from the
-brief file. Nothing here invents a budget, a rubric, or a simulation.
-"""
+"""Brief word-count checks, genre metadata, and decorative-citation detection."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
 
-from essay_writer.brief.assignment_gate import (
-    mark_scheme_text,
-    referencing_style_notice,
-)
 from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.brief.brief_io import module_brief_text
-from essay_writer.brief.referencing_detect import detect_referencing_styles
 from essay_writer.citations.textutil import (
     WORD,
-    count_words,
     is_component_word_sentence,
-    norm_space,
     sentences,
     word_band_from_brief_text,
 )
@@ -60,23 +49,6 @@ def brief_file_genre(essay_id: str) -> str | None:
     return genre_from_brief_text(module_brief_text(essay_id))
 
 
-SAFE_DEFAULT = "The safe default is the task headings and the rubric that was used."
-
-_BUDGET_CUE = re.compile(
-    r"(?i)(section budgets?|word budgets?|recommended shape and word budgets?)\s*:\s*"
-)
-_SKIP_LABELS = frozenset(
-    {
-        "total",
-        "limit",
-        "overall",
-        "maximum",
-        "minimum",
-        "word count",
-        "words",
-        "word",
-    }
-)
 _GENERAL = re.compile(
     r"(?i)\b(?:"
     r"it is (?:widely |generally |often )?(?:known|accepted|argued|important|clear)"
@@ -104,66 +76,6 @@ _QUANTITATIVE_DATA = re.compile(
     r"hours?|minutes?|days?|months?|years?|million|billion|thousand|fold)\b"
     r"|[£$€¥]\s*\d+|\bn\s*=\s*\d+\b)"
 )
-_SIMULATION = re.compile(r"(?i)\bsimulation events?\b|\bsimulation\b")
-_GROUP = re.compile(r"(?i)\bgroup (?:assessment|coursework|project|report|assignment)\b")
-_INDIVIDUAL_WORK = re.compile(
-    r"(?i)(?:"
-    r"\bindividual\s+(?:assessment|coursework|project|report|essay|assignment|submission|work|piece|diary)\b"
-    r"|\b(?:is|are)\s+(?:also\s+)?(?:an?\s+)?individual(?:\s*[.,;!?]|\s*$)"
-    r"|\b(?:assessed|marked|submitted|completed|written)\s+individually\b"
-    r")"
-)
-_TOTAL_100 = re.compile(
-    r"(?i)(?:"
-    r"\|\s*(?:total|overall|sum)\b[^|\n]*\|\s*100\s*%\s*\|?"
-    r"|\b(?:total|overall|sum)\s*+(?:\||:|=|-|is|of)?\s*+100\s*%"
-    r")"
-)
-_COUNTED = re.compile(r"(\d{2,5})\s*(?:words?\b)?")
-_RANGE_FOLLOWS = re.compile(r"^\s*(?:[-–—]|to\s+\d)")
-
-
-def section_budgets(text: str) -> list[dict[str, Any]]:
-    """Section lengths the brief lists. An absent list is empty. Nothing is invented.
-
-    One count closes one listed name. A name that contains "and" stays one name,
-    and a range such as "400-500 words" is left alone rather than read as 400.
-    """
-    if not isinstance(text, str) or not text.strip():
-        return []
-    match = _BUDGET_CUE.search(text)
-    if match is None:
-        return []
-    window = text[match.end() : match.end() + 600]
-    window = window.split("\n\n", 1)[0]
-    window = re.sub(r"(?<=\d),(?=\d{3}\b)", "", window)
-    found: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for piece in re.split(r"[,;]", window):
-        piece = norm_space(piece)
-        if not piece:
-            continue
-        last = 0
-        for counted in _COUNTED.finditer(piece):
-            if _RANGE_FOLLOWS.match(piece[counted.end() :]):
-                last = counted.end()
-                continue
-            label = norm_space(piece[last : counted.start()])
-            label = re.sub(r"(?i)^(?:and|plus)\b\s*", "", label).strip(" .:-")
-            last = counted.end()
-            if not label or label.casefold() in _SKIP_LABELS:
-                continue
-            words = int(counted.group(1))
-            if words <= 0 or label.casefold() in seen:
-                continue
-            seen.add(label.casefold())
-            low = int(words * 0.9)
-            high = int(words * 1.1)
-            found.append({"heading": label, "words": words, "low": low, "high": high})
-    return found
-
-
-_SECTION_NUMBER = re.compile(r"^\s*(?:\d{1,2}(?:\.\d+)*[.)]?\s*)+")
 
 
 _WORD_COUNT = re.compile(r"(?i)(?<![\d,])(\d{1,3}(?:,\d{3}){1,2}|\d{2,5})[ \t]++words?\b")
@@ -382,189 +294,6 @@ def word_total_clash(text: str) -> str | None:
     return None
 
 
-def _heading_key(value: str) -> str:
-    """A heading or a listed section name, without a section number or end mark.
-
-    The brief prints "Introduction 400" and the draft may head it "1. Introduction"
-    or "Introduction:". Those are the same section. Nothing else is dropped.
-    """
-    text = norm_space(value).casefold()
-    text = _SECTION_NUMBER.sub("", text).strip()
-    return text.rstrip(" .:;-–—").strip()
-
-
-def section_budget_issues(
-    essay_id: str,
-    sections: list[dict[str, str]],
-    *,
-    acknowledged: bool,
-    exclude_citations: bool,
-) -> tuple[list[dict[str, Any]], list[dict[str, object]]]:
-    """Block or warn when a listed section length is missed. No list means no check.
-
-    A section budget printed in the mark scheme file counts the same as one in
-    the brief. The brief is read first, and the scheme fills in only when the
-    brief prints no list at all.
-    """
-
-    budgets = section_budgets(module_brief_text(essay_id))
-    if not budgets:
-        budgets = section_budgets(mark_scheme_text(essay_id))
-    rows: list[dict[str, Any]] = []
-    issues: list[dict[str, object]] = []
-    if not budgets:
-        return rows, issues
-    by_heading = {_heading_key(section.get("heading", "")): section for section in sections}
-    for budget in budgets:
-        key = _heading_key(str(budget["heading"]))
-        section = by_heading.get(key)
-        counted = 0
-        if section is not None:
-            counted = count_words(section.get("body", ""), exclude_citations=exclude_citations)
-        inside = section is not None and budget["low"] <= counted <= budget["high"]
-        row = {
-            "heading": budget["heading"],
-            "words": budget["words"],
-            "low": budget["low"],
-            "high": budget["high"],
-            "counted": counted,
-            "inside": inside,
-            "missing": section is None,
-        }
-        rows.append(row)
-        if inside:
-            continue
-        if section is None:
-            reason = (
-                f"The brief lists a word budget for {budget['heading']} "
-                f"({budget['low']}–{budget['high']}). That section is missing."
-            )
-        else:
-            reason = (
-                f"The brief lists a word budget for {budget['heading']} "
-                f"({budget['low']}–{budget['high']}). This section has {counted} words. "
-                "Fix the draft, or set section_words_acknowledged true only after a person accepts it."
-            )
-        issues.append({"code": "section-budget", "reason": reason, "warn": acknowledged})
-    return rows, issues
-
-
-def _has_harvard_apa_clash(text: str) -> bool:
-    """True when the brief has conflicting Harvard and APA directives (not a valid choice)."""
-    detection = detect_referencing_styles(text)
-    supported = set(detection.get("supported_styles") or ())
-    has_harvard = bool(supported & {"harvard_ctr", "harvard_au"})
-    has_apa = "apa7" in supported
-    return has_harvard and has_apa and bool(detection.get("style_conflict"))
-
-
-def brief_contradictions(text: str) -> list[str]:
-    """Contradictions the brief states. The safe default is not chosen from the clash."""
-    if not isinstance(text, str) or not text.strip():
-        return []
-    found: list[str] = []
-    if _GROUP.search(text) and _INDIVIDUAL_WORK.search(text):
-        found.append("The brief says the work is both a group assessment and individual.")
-    without_band_ranges = re.sub(r"\b\d{1,3}\s*[-–—]\s*100\s*%", " ", text)
-    without_totals = _TOTAL_100.sub(" ", without_band_ranges)
-    if re.search(r"(?<!\d)50\s*%", without_totals) and re.search(r"(?<!\d)100\s*%", without_totals):
-        found.append("The brief states both 50% and 100%.")
-    if _has_harvard_apa_clash(text):
-        found.append('The brief names both Harvard and APA ("Harvard/APA" when written that way).')
-    outcomes = re.search(
-        r"(?is)learning outcomes?\s*:?\s*(.+?)(?:\n\s*\n|rubric\b|section budgets?\b|$)",
-        text,
-    )
-    rubric = re.search(r"(?is)\brubric\s*:?\s*(.+?)(?:\n\s*\n|section budgets?\b|$)", text)
-    if outcomes and rubric:
-        left = _topic_words(outcomes.group(1))
-        right = _topic_words(rubric.group(1))
-        if left and right and not (left & right):
-            found.append(
-                "Learning outcomes and the rubric do not describe the same task. "
-                "The rubric that was used is the one to satisfy."
-            )
-    return found
-
-
-def _topic_words(chunk: str) -> set[str]:
-    stop = {
-        "learning",
-        "outcome",
-        "outcomes",
-        "rubric",
-        "criteria",
-        "criterion",
-        "marks",
-        "weight",
-        "section",
-        "should",
-        "which",
-        "their",
-        "about",
-        "using",
-        "include",
-        "these",
-        "those",
-        "there",
-        "where",
-        "would",
-        "could",
-    }
-    return {
-        word.casefold()
-        for word in re.findall(r"[A-Za-z]{5,}", chunk)
-        if word.casefold() not in stop
-    }
-
-
-def simulation_in_brief(text: str) -> bool:
-    return bool(isinstance(text, str) and re.search(r"(?i)simulation events?", text))
-
-
-def _corpus(parts: list[str]) -> str:
-    return " ".join(_flat(part) for part in parts if isinstance(part, str))
-
-
-def _flat(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
-
-
-def invented_simulation(
-    sections: list[dict[str, str]],
-    brief: str,
-    gathered: list[str],
-) -> list[dict[str, object]]:
-    """Return [] when the brief does not name simulation events; otherwise flag ungrounded simulation sentences.
-
-    Simulation sentences are flagged only when the brief names simulation events
-    and the sentence is not grounded in the brief or gathered files.
-    """
-    if not simulation_in_brief(brief):
-        return []
-    corpus = _corpus([brief, *gathered])
-    issues: list[dict[str, object]] = []
-    for section in sections:
-        for sentence in sentences(section.get("body", "")):
-            if not _SIMULATION.search(sentence):
-                continue
-            flat = _flat(sentence)
-            if len(flat) >= 12 and flat in corpus:
-                continue
-            if len(flat) < 12 and flat and flat in corpus:
-                continue
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        "Do not invent simulation content. The brief names simulation events, "
-                        "and this sentence is not in the brief or a gathered file."
-                    ),
-                }
-            )
-    return issues
-
-
 def decorative_citations(text: str, *, in_conclusion: bool = False) -> list[str]:
     """Marker-style parked citations: a citation on a general sentence, or a citation alone."""
     if not isinstance(text, str) or not text.strip():
@@ -596,66 +325,3 @@ def decorative_citations(text: str, *, in_conclusion: bool = False) -> list[str]
         if has_core_general or (has_echo_or_research and not is_grounded_conclusion):
             parked.append(sentence)
     return parked
-
-
-def before_word(
-    essay_id: str,
-    sections: list[dict[str, str]],
-    *,
-    acknowledged_sections: bool,
-    acknowledged_contradiction: bool,
-    acknowledged_simulation: bool,
-    exclude_citations: bool,
-    gathered: list[str] | None = None,
-) -> dict[str, Any]:
-    """Checks a person must see before Word confirm."""
-    brief = module_brief_text(essay_id)
-    scheme = mark_scheme_text(essay_id)
-    rows, budget_issues = section_budget_issues(
-        essay_id,
-        sections,
-        acknowledged=acknowledged_sections,
-        exclude_citations=exclude_citations,
-    )
-    clashes = brief_contradictions(brief)
-    word_clash = word_total_clash(brief)
-    style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
-    noticed = simulation_in_brief(brief)
-    blockers: list[dict[str, object]] = []
-    notes: list[dict[str, object]] = []
-    for item in budget_issues:
-        target = notes if item.get("warn") else blockers
-        target.append({"code": str(item["code"]), "reason": str(item["reason"])})
-    safe = SAFE_DEFAULT if clashes else None
-    if clashes:
-        reason = "The brief contradicts itself. " + " ".join(clashes) + " " + SAFE_DEFAULT
-        item = {"code": "brief-contradiction", "reason": reason}
-        if acknowledged_contradiction:
-            notes.append(item)
-        else:
-            blockers.append(item)
-    simulation: dict[str, Any] = {"noticed": noticed}
-    if noticed:
-        reason = (
-            "The brief names simulation events. Notice only. "
-            "Do not invent a simulation the materials do not contain."
-        )
-        simulation["reason"] = reason
-        item = {"code": "simulation-events", "reason": reason}
-        if acknowledged_simulation:
-            notes.append(item)
-        else:
-            blockers.append(item)
-    if word_clash:
-        notes.append({"code": "brief-word-clash", "reason": word_clash})
-    if style_notice:
-        notes.append({"code": "referencing-style-notice", "reason": style_notice})
-    blockers.extend(invented_simulation(sections, brief, gathered or []))
-    return {
-        "section_budgets": rows,
-        "brief_contradictions": clashes,
-        "safe_default": safe,
-        "simulation_events": simulation,
-        "blockers": blockers,
-        "notes": notes,
-    }

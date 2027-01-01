@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer.brief import brief_checks, cover_spec
 from essay_writer.citations import annotation_prose, pdf_metadata
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.diagnostics import operator_event
@@ -159,17 +158,6 @@ def test_research_batch_refuse_and_min_sources_reply_parsing() -> None:
     assert min_sources._reply_strings(123) == []
 
 
-def test_brief_checks_topic_words_and_simulation() -> None:
-    """brief_checks extracts topic words and detects simulation briefs."""
-    topics = brief_checks._topic_words(
-        "Learning outcomes require analysing maritime decarbonisation."
-    )
-    assert "maritime" in topics and "decarbonisation" in topics
-    assert "learning" not in topics
-    assert brief_checks.simulation_in_brief("Discuss the simulation events in week 4.") is True
-    assert brief_checks.simulation_in_brief("Evaluate port strategy.") is False
-
-
 def test_uncovered_citation_markers_annotation_prose_and_cite_open_author_normalization() -> None:
     """uncovered_citation_markers, annotation_prose, and cite_open author normalization."""
     sources = [{"source_id": "S1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}]
@@ -262,28 +250,11 @@ def test_update_http_helpers_and_operator_event_helpers(
     assert update._version_from_release_href("https://example.org/no-tag") is None
 
     # operator_event helpers
-    assert operator_event._failed_gate(None) is None
-    assert (
-        operator_event._failed_gate({"gates": [{"passed": False, "name": "word-band"}]})
-        == "word-band"
-    )
-    assert operator_event._failed_gate({"gates": [{"passed": False, "gate": 4}]}) == "4"
-    assert (
-        operator_event._failed_gate({"plagiarism": {"passed": False, "code": "copied"}}) == "copied"
-    )
-    assert operator_event._failed_gate({"before_word": [{"code": "brief-gap"}]}) == "brief-gap"
     assert operator_event.handoff_outcome(None) == "refused"
     assert operator_event.handoff_outcome({"rebuilt": True}) == "rebuilt"
     assert operator_event.handoff_outcome({"ok": True, "copied": True}) == "copy_only"
     assert operator_event.handoff_outcome({"ok": False, "copied": False}) == "refused"
     assert operator_event._map_refuse_reason("mac-not-mounted") == "unmounted"
-
-    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    seq = open_sequence()
-    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
-    out_docx.parent.mkdir(parents=True, exist_ok=True)
-    out_docx.write_bytes(b"PK\x03\x04sample")
-    assert operator_event._sequence_sha(seq) is not None
 
 
 def test_papers_to_download_plan_text_titles_and_argument_overlap(workspace: Path) -> None:
@@ -391,13 +362,27 @@ def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.Mon
 
 
 def test_cover_spec_registration_line() -> None:
-    """cover_spec emits a registration line only when requested and supplied."""
-    assert (
-        cover_spec.registration_cover_line({"registration": False}, {"student_number": "123"})
-        is None
+    """render_cover_lines emits a registration line only when requested and supplied."""
+    from essay_writer.word.render_ooxml import render_cover_lines
+
+    no_reg = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": False}, "student_number": "123"},
+        100,
     )
-    assert cover_spec.registration_cover_line({"registration": True}, {}) is None
-    assert (
-        cover_spec.registration_cover_line({"registration": True}, {"student_number": "998877"})
-        == "Registration number: 998877"
+    assert not any("Registration number:" in line for line in no_reg)
+    missing_val = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": True}},
+        100,
     )
+    assert not any("Registration number:" in line for line in missing_val)
+    with_val = render_cover_lines(
+        "Corridor Risk",
+        [],
+        {"title_page": {"registration": True}, "student_number": "998877"},
+        100,
+    )
+    assert "Registration number: 998877" in with_val

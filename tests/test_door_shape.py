@@ -108,8 +108,9 @@ def test_industry_change_needs_a_fresh_draft(workspace):
 def test_packs_refusal_uses_local_reference_sets_and_research_save_locks_state_outside_ship_4a(
     workspace, monkeypatch
 ):
+    from helpers import is_lock_held
+
     from essay_writer.research import research as research_mod
-    from essay_writer.workspace.durable import is_lock_held
     from essay_writer.workspace.state import load_state, save_state, state_lock, state_lock_path
 
     write_upload(workspace)

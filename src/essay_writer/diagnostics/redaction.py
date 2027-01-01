@@ -1,4 +1,4 @@
-"""Leaf diagnostics configuration, secret redaction, cover-audit, and land metadata.
+"""Leaf diagnostics configuration, secret redaction, and land metadata.
 
 Sits cleanly below ``diagnostics/operator_event.py``, ``diagnostics/vnext_health.py``,
 and ``diagnostics/debug_log.py`` so telemetry, health, and redaction never form
@@ -17,9 +17,7 @@ import threading
 import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
-from essay_writer.brief.programme import PROGRAMME
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir, workspace_root
 from essay_writer.workspace.setup_store import candidate_secret_files
@@ -551,30 +549,6 @@ def redact_bytes(payload: bytes) -> bytes:
     return scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
 
 
-def secret_values(arguments: dict[str, Any]) -> list[str]:
-    """Collect explicit secret-named argument values alongside stored secrets."""
-    found: list[str] = []
-
-    def walk(key: object, value: object) -> None:
-        if isinstance(value, dict):
-            for child_key, child in value.items():
-                walk(child_key, child)
-            return
-        if isinstance(value, list):
-            for child in value:
-                walk(key, child)
-            return
-        if isinstance(key, str) and key.casefold() in _SECRET_NAMES and isinstance(value, str):
-            text = value.strip()
-            if len(text) >= 4:
-                found.append(text)
-
-    for key, value in arguments.items():
-        walk(key, value)
-    found.extend(stored_secret_values())
-    return found
-
-
 def ferry_tip_sha() -> str:
     """Stable id for the zip-for-ferry tip. PR bodies cite this."""
     return hashlib.sha256(FERRY_ZIP_TIP.encode("utf-8")).hexdigest()[:12]
@@ -653,38 +627,3 @@ def known_land() -> str | None:
     if isinstance(found, str) and found.strip() and found.casefold() != "unknown":
         return found.strip()
     return None
-
-
-def cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int]:
-    """Structured cover-line presence flags for operator logs."""
-    if not isinstance(cover, list):
-        return {
-            "cover_n": 0,
-            "cover_sequence_id": 0,
-            "cover_title_line": 0,
-            "cover_counted_words": 0,
-        }
-    programme = {str(value).casefold() for value in PROGRAMME.values()}
-    has_sequence = 1 if essay_id in cover else 0
-    has_title = 0
-    has_counted = 0
-    for line in cover:
-        text = line.strip()
-        if not text:
-            continue
-        if text.startswith(("Word count:", "Counted words:")):
-            has_counted = 1
-        if text == essay_id:
-            has_sequence = 1
-        if text.casefold() not in programme and not text.startswith(
-            ("Word count:", "Counted words:")
-        ):
-            if text not in {"Conclusion: noted", "Conclusion: open — not a settled finding"}:
-                if not text.startswith("Registration number:") and ":" not in text[-3:]:
-                    has_title = 1
-    return {
-        "cover_n": len(cover),
-        "cover_sequence_id": has_sequence,
-        "cover_title_line": has_title,
-        "cover_counted_words": has_counted,
-    }

@@ -1,9 +1,8 @@
 """Cover-label crumbs: mark-scheme band words are not title-page fields.
 
 AC1: Consistent and clear / exact / sound-class crumbs are not kept cover labels.
-AC2: PBS-style diary with polluted stored labels does not miss consistent when
-registration is set.
-AC3: A real brief field (Student address) stays required when empty.
+AC2: PBS-style diary with polluted stored labels scrubs band crumbs cleanly.
+AC3: A real brief field (Student address) stays required and prints when supplied.
 
 : assignment_requirements and cover_label_kept are shared; Grok Bot and
 Grok Build delegate to assignment_gate.assignment_requirements.
@@ -13,16 +12,14 @@ from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    cover_field_rows,
     read_assignment,
-    remember_registration,
 )
 from essay_writer.brief.cover_spec import (
     cover_label_kept,
-    print_cover_row,
     scrub_title_page_labels,
     title_page_spec,
 )
+from essay_writer.word.render_ooxml import render_cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
@@ -58,34 +55,22 @@ def _write(text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def _pack(seq: str) -> dict:
-    return {
-        "essay_id": seq,
-        "title": "Individual reflective diary",
-        "referencing": "harvard",
-        "assessment": "Individual reflective diary",
-        "module_title": MODULE_TITLE,
-        "sections": [{"heading": "One decision", "body": "A decision with theory."}],
-    }
-
-
-def _report(pack: dict) -> dict:
-    return {
-        "title": pack.get("title"),
-        "word_count": {"counted": 120},
-        "sections": pack.get("sections") or [],
-    }
-
-
 def test_cover_prints_asked_custom_label_not_band_crumbs(workspace):
-    """AC1. Student address is an empty asked row; Consistent band crumbs stay off the cover."""
+    """AC1. Student address is kept as a title-page label; Consistent band crumbs stay off."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
-    pack = _pack(seq)
-    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
-    lines = [print_cover_row(row) for row in rows]
-    assert "Student address:" in lines
+    req = dict(assignment_requirements(seq))
+    assert req["title_page"]["labels"] == ["Student address"]
+    req["title_page_fields"] = {"Student address": "12 Quay Road", "Consistent": "Band crumb"}
+    lines = render_cover_lines(
+        "Individual reflective diary",
+        [{"heading": "One decision", "paragraphs": ["A decision with theory."]}],
+        req,
+        120,
+    )
+    assert "12 Quay Road" in lines
     assert all("consistent" not in line.casefold() for line in lines)
+    assert all("band crumb" not in line.casefold() for line in lines)
 
 
 def test_band_crumbs_are_not_kept_cover_labels():
@@ -96,11 +81,10 @@ def test_band_crumbs_are_not_kept_cover_labels():
     assert title_page_spec(BRIEF)["labels"] == ["Student address"]
 
 
-def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
-    """AC2. Stored Consistent crumb does not block when registration is set."""
+def test_polluted_assignment_labels_scrub_on_read(workspace):
+    """AC2. Stored Consistent/clear/exact/sound crumbs scrub out while Student address stays."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
-    assert remember_registration(seq, NUMBER) == NUMBER
     record = read_assignment(seq)
     page = dict(record["title_page"])
     page["labels"] = list(page.get("labels") or []) + [
@@ -109,40 +93,40 @@ def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
         "exact",
         "sound",
     ]
-    dirty = dict(record)
-    dirty["title_page"] = page
-    monkeypatch.setattr(
-        "essay_writer.brief.assignment_gate.read_assignment",
-        lambda _essay_id: dirty,
-    )
     scrubbed = scrub_title_page_labels(page, BRIEF)
-    assert "Consistent" not in scrubbed["labels"]
-    assert scrubbed["labels"] == ["Student address"]
-    pack = {**_pack(seq), "registration_number": NUMBER}
-    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
-    missing = [row.label for row in rows if row.kind == "asked" and not row.value]
-    lowered = [item.casefold() for item in missing]
+    lowered = [item.casefold() for item in scrubbed["labels"]]
     assert "consistent" not in lowered
     assert "clear" not in lowered
     assert "exact" not in lowered
     assert "sound" not in lowered
-    assert "student address" in lowered
+    assert scrubbed["labels"] == ["Student address"]
 
 
 def test_ac3_real_cover_field_still_required_when_empty(workspace):
-    """AC3. Student address stays missing until a value is stored."""
+    """AC3. Student address stays on title_page labels and renders once a value is supplied."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
-    assert remember_registration(seq, NUMBER) == NUMBER
-    pack = {**_pack(seq), "registration_number": NUMBER}
-    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
-    missing = [row.label for row in rows if row.kind == "asked" and not row.value]
-    assert "student address" in [item.casefold() for item in missing]
-    filled = dict(pack)
+    req = dict(assignment_requirements(seq))
+    req["registration_number"] = NUMBER
+    assert req["title_page"]["labels"] == ["Student address"]
+    empty_lines = render_cover_lines(
+        "Individual reflective diary",
+        [{"heading": "One decision", "paragraphs": ["A decision with theory."]}],
+        req,
+        120,
+    )
+    assert f"Registration number: {NUMBER}" in empty_lines
+    assert "12 Quay Road" not in empty_lines
+
+    filled = dict(req)
     filled["title_page_fields"] = {"Student address": "12 Quay Road"}
-    filled_rows = cover_field_rows(seq, filled, _report(filled), essay=False)
-    filled_missing = [row.label for row in filled_rows if row.kind == "asked" and not row.value]
-    assert "student address" not in [item.casefold() for item in filled_missing]
+    filled_lines = render_cover_lines(
+        "Individual reflective diary",
+        [{"heading": "One decision", "paragraphs": ["A decision with theory."]}],
+        filled,
+        120,
+    )
+    assert "12 Quay Road" in filled_lines
 
 
 def test_build_and_cursor_share_scrubbed_assignment_requirements(workspace):

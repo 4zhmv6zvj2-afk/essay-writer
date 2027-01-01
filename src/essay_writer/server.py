@@ -71,16 +71,6 @@ def _resolve_server_symbol(name: str) -> Any:
     return __getattr__(name)
 
 
-def build_vnext_server() -> Any:
-    """Build the 7-tool stateless writer MCP server (6 essay workflow tools + standalone camp_cite)."""
-    return _resolve_server_symbol("build_vnext_writer_server")()
-
-
-def build_vnext_review_server() -> Any:
-    """Build the 1-tool isolated reviewer MCP server (read-only inspection, verdict-only writes)."""
-    return _resolve_server_symbol("build_vnext_reviewer_server")()
-
-
 def first_run_request(args: list[str]) -> bool:
     """True when this process should install, attach MCP, or copy a deliverable.
 

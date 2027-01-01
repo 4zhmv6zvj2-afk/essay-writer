@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 
 from essay_writer.citations import textutil
+from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.word import render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,7 +51,7 @@ def test_prose_citation_reader_and_word_lists_are_deleted():
 
     assert not (ROOT / "tools" / "convert_old_draft.py").exists()
     assert not (ROOT / "tests" / "test_narrative_policy_b.py").exists()
-    assert textutil.count_words("Smith (2020) [@S1]", exclude_citations=True) == 2
+    assert len(textutil.WORD.findall(mask_markers("Smith (2020) [@S1]"))) == 2
 
 
 def test_word_plain_citations_checks(tmp_path: Path):

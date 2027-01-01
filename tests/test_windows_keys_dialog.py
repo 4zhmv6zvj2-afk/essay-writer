@@ -590,6 +590,74 @@ def test_win_encoded_command_lengths_under_createprocess_limit() -> None:
         assert len(" ".join(argv)) < 20_000, f"{name} argv={len(' '.join(argv))}"
 
 
+def _build_selftest_script() -> str:
+    """Build a headless self-test script exercising the real WinForms builders without ShowDialog."""
+    items_ps = keys_dialog_win._picker_items_literal({"openalex": True})
+    winforms_helpers = (
+        keys_dialog_win._PS_PICKER_HELPER
+        + keys_dialog_win._PS_INPUT_HELPER
+        + keys_dialog_win._PS_CONSENSUS_PLAN_HELPER
+    )
+    lines: list[str] = [
+        keys_dialog_win._PS_PREAMBLE,
+        keys_dialog_win._PS_LOAD_WINFORMS,
+        winforms_helpers,
+        f"$items = {items_ps}",
+        "$out = [ordered]@{ status = 'ok' }",
+        "$p1 = New-EwPickerForm -Items $items",
+        "try {",
+        "    if ($p1.AutoScaleMode -ne [System.Windows.Forms.AutoScaleMode]::Dpi) { throw 'bad AutoScaleMode' }",
+        "    if (-not $p1.TopMost) { throw 'TopMost must be true' }",
+        "    if ($p1.StartPosition -ne [System.Windows.Forms.FormStartPosition]::CenterScreen) { throw 'bad StartPosition' }",
+        "    $p1.Tag.ListBox.SetItemChecked(0, $true)",
+        "    & $p1.Tag.OnSave $p1",
+        "    $out['picker_single'] = $p1.Tag.Result",
+        "} finally { $p1.Dispose() }",
+        "$p2 = New-EwPickerForm -Items $items",
+        "try {",
+        "    $p2.Tag.ListBox.SetItemChecked(0, $true)",
+        "    $p2.Tag.ListBox.SetItemChecked(2, $true)",
+        "    & $p2.Tag.OnSave $p2",
+        "    $out['picker_multi'] = $p2.Tag.Result",
+        "} finally { $p2.Dispose() }",
+        "$p3 = New-EwPickerForm -Items $items",
+        "try {",
+        "    & $p3.Tag.OnCancel $p3",
+        "    $out['picker_cancel'] = $p3.Tag.Result",
+        "} finally { $p3.Dispose() }",
+    ]
+    for choice_id, _label in keys_dialog_win.PICKER_ITEMS:
+        title, prompt, use_mask = keys_dialog_win._INPUT_SPECS[choice_id]
+        mask_ps = "$true" if use_mask else "$false"
+        sample_val = "student@example.org" if choice_id == "unpaywall" else "selftest-placeholder"
+        lines.extend(
+            [
+                f"$useMask = {mask_ps}",
+                f"$f_{choice_id} = New-EwInputForm -Title {keys_dialog_win._ps_single_quote(title)} "
+                f"-Prompt {keys_dialog_win._ps_single_quote(prompt)} -useMask $useMask",
+                "try {",
+                f"    $f_{choice_id}.Tag.InputBox.Text = {keys_dialog_win._ps_single_quote(sample_val)}",
+                f"    & $f_{choice_id}.Tag.OnSave $f_{choice_id}",
+                f"    $out['input_{choice_id}'] = [ordered]@{{ "
+                f"masked = [bool]$f_{choice_id}.Tag.InputBox.UseSystemPasswordChar; "
+                f"result = $f_{choice_id}.Tag.Result }}",
+                f"}} finally {{ $f_{choice_id}.Dispose() }}",
+            ]
+        )
+    lines.extend(
+        [
+            "$pf = New-EwConsensusPlanForm",
+            "try { & $pf.Tag.OnFree $pf; $out['plan_free'] = $pf.Tag.Result } finally { $pf.Dispose() }",
+            "$pp = New-EwConsensusPlanForm",
+            "try { & $pp.Tag.OnPaid $pp; $out['plan_paid'] = $pp.Tag.Result } finally { $pp.Dispose() }",
+            "$pc = New-EwConsensusPlanForm",
+            "try { & $pc.Tag.OnCancel $pc; $out['plan_cancel'] = $pc.Tag.Result } finally { $pc.Dispose() }",
+            "Emit-EwJson $out",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def _all_generated_scripts() -> dict[str, str]:
     scripts: dict[str, str] = {
         "picker_empty": keys_dialog_win.build_picker_script({}),
@@ -597,7 +665,7 @@ def _all_generated_scripts() -> dict[str, str]:
             {"openalex": True, "consensus": True, "openrouter": True}
         ),
         "consensus_plan": keys_dialog_win.build_consensus_plan_script(),
-        "selftest": keys_dialog_win.build_selftest_script(),
+        "selftest": _build_selftest_script(),
     }
     for choice in VALID_KEY_CHOICES:
         scripts[f"input_{choice}"] = keys_dialog_win.build_input_script(choice)
@@ -661,7 +729,7 @@ def test_windows_live_winforms_selftest_roundtrip(tmp_path: Path) -> None:
     env = keys_dialog_win.build_child_env()
     assert all(k.casefold() != "psmodulepath" for k in env)
     script_file = tmp_path / "selftest.ps1"
-    script_file.write_text(keys_dialog_win.build_selftest_script(), encoding="utf-8")
+    script_file.write_text(_build_selftest_script(), encoding="utf-8")
     completed = subprocess.run(
         [
             str(ps_exe),

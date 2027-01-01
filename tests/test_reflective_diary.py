@@ -7,7 +7,6 @@ from helpers import ESSAY, harvard_cite, open_sequence, pack
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    cover_field_rows,
     layout_for,
     read_assignment,
 )
@@ -15,13 +14,10 @@ from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.brief.cover_spec import (
     blocked_identity_keys_from_record,
     module_id_from_brief,
-    print_cover_row,
 )
-from essay_writer.brief.diary import (
-    diary_signals,
-    section_word_plan,
-)
+from essay_writer.brief.diary import diary_signals, named_entries
 from essay_writer.citations.textutil import word_band_from_brief_text
+from essay_writer.word.render_ooxml import render_cover_lines
 from essay_writer.workspace.paths import essay_dir, essay_id_error
 
 REPO = Path(__file__).resolve().parents[1]
@@ -197,51 +193,18 @@ def test_ac3_aim_and_assignment_task_are_the_ask(workspace):
 
 
 def test_ac4_total_and_section_words_and_a_silent_plan(workspace):
-    plan = section_word_plan(DIARY_BRIEF)
-    assert plan["total"]["limit"] == 2000
-    assert plan["total"]["min"] == 1800
-    assert plan["total"]["max"] == 2200
-    assert plan["clash"] is None
-    assert plan["plan_not_brief_rule"] is False
-    assert [row["name"] for row in plan["sections"]] == [
+    assert named_entries(DIARY_BRIEF) == [
         "North occasion",
         "South occasion",
         "East occasion",
         "West occasion",
     ]
-    assert all(row["from_brief"] is True for row in plan["sections"])
-    assert all(row["limit"] == 500 for row in plan["sections"])
     assert word_band_from_brief_text(DIARY_BRIEF)["limit"] == 2000
     assert word_band_from_brief_text(DIARY_BRIEF)["min"] == 1800
+    assert word_band_from_brief_text(DIARY_BRIEF)["max"] == 2200
 
     _write_brief(DIARY, DIARY_BRIEF)
     assert assignment_requirements(DIARY)["word_band"]["limit"] == 2000
-
-    clash = section_word_plan(
-        "Assignment title: Individual reflective diary\n"
-        "Write four entries. Each entry names one decision and analyses it with theory.\n"
-        "One entry for each occasion: North occasion, South occasion, East occasion, and West occasion.\n"
-        "Each entry is about 800 words.\n"
-        "The whole diary is 2,000 words.\n"
-    )
-    assert clash["clash"]
-    assert clash["total"]["limit"] == 2000
-    assert clash["sections"][0]["limit"] == 800
-    assert "do not add up" in clash["clash"].casefold()
-
-    silent = (
-        "Assignment title: Individual reflective diary\n"
-        "Write two entries. Each entry names one decision and analyses it with theory.\n"
-        "One entry for each occasion: North occasion and South occasion.\n"
-        "The whole diary is 2,000 words, plus or minus 10%.\n"
-    )
-    planned = section_word_plan(silent)
-    assert planned["plan_not_brief_rule"] is True
-    assert planned["clash"] is None
-    assert len(planned["sections"]) == 2
-    assert all(row["from_brief"] is False for row in planned["sections"])
-    assert sum(row["limit"] for row in planned["sections"]) == 2000
-    assert "rule the brief wrote" not in str(planned["sections"])
 
     essay_band = word_band_from_brief_text("Word count: 800 words (720 to 880).\n")
     assert essay_band["min"] == 720
@@ -283,16 +246,14 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
         {"heading": "North occasion", "body": "One decision, with theory."},
         {"heading": "South occasion", "body": "A later decision, with theory."},
     ]
-    report = {
-        "title": "Individual reflective diary",
-        "word_count": {"counted": 40, "stated": 2000},
-        "sections": body["sections"],
-        "figures": [],
-        "tables": [],
-        "sources": [],
-    }
-    rows = cover_field_rows(seq, body, report, essay=False)
-    joined = "\n".join(print_cover_row(row) for row in rows)
+    req = dict(assignment_requirements(seq))
+    req["module"] = DIARY
+    req["module_title"] = "Practice module"
+    req["registration_number"] = "445566"
+    sections = [
+        {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in body["sections"]
+    ]
+    joined = "\n".join(render_cover_lines("Individual reflective diary", sections, req, 40))
     assert "Practice module" in joined
     assert DIARY in joined
     assert "Individual reflective diary" in joined
@@ -305,8 +266,11 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     named = dict(body)
     named["student_name"] = "Ada Example"
     assert "student_name" in blocked_identity_keys_from_record(read_assignment(seq), named)
-    named_rows = cover_field_rows(seq, named, report, essay=False)
-    named_lines = "\n".join(print_cover_row(row) for row in named_rows)
+    named_req = dict(req)
+    named_req["student_name"] = "Ada Example"
+    named_lines = "\n".join(
+        render_cover_lines("Individual reflective diary", sections, named_req, 40)
+    )
     assert "Ada Example" not in named_lines
     assert "Registration number: 445566" in named_lines
 
@@ -343,11 +307,9 @@ def test_ac7_harvard_et_al_ignores_a_spell_all_authors_line():
     assert "invent-forbid" not in (guide).casefold()
 
 
-def test_diary_caps_entry_count_and_word_plan() -> None:
+def test_diary_caps_entry_count() -> None:
     brief = "Diary brief with 9999999 entries of 200 words each."
     assert diary.entry_count(brief) == diary.MAX_DIARY_ENTRIES
-    plan = diary.section_word_plan(brief, part_count=50000)
-    assert len(plan["sections"]) == diary.MAX_DIARY_ENTRIES
 
 
 def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_reflective_prose(

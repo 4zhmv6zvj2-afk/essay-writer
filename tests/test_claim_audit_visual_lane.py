@@ -573,45 +573,51 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
 
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             seq_id,
             low_ms,
             evidence=catalog,
             verified_pdf_paths=pdf_paths,
-            page_index_maps=idx_maps,
+            page_visual_metrics=idx_maps,
             cache_dir=seq_folder,
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert render_calls == [] and posted_bodies == []
 
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             seq_id,
             high_ms,
             evidence=catalog,
             verified_pdf_paths=pdf_paths,
-            page_index_maps=idx_maps,
+            page_visual_metrics=idx_maps,
             cache_dir=seq_folder,
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert render_calls == [] and posted_bodies == []
 
     post_mode["status"] = 429
     outcomes_429: list[str] = []
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             seq_id,
             low_ms,
             evidence=catalog,
             verified_pdf_paths=pdf_paths,
-            page_index_maps=idx_maps,
+            page_visual_metrics=idx_maps,
             cache_dir=seq_folder,
             outcomes_out=outcomes_429,
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert "rate_limited" in outcomes_429
     assert not (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).exists()
@@ -619,15 +625,19 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     post_mode["status"] = 200
     render_calls.clear()
     posted_bodies.clear()
-    verdicts = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=seq_folder,
+    verdicts = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=seq_folder,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
-    assert verdicts is not None
+    assert verdicts
     assert len(posted_bodies) == 1
     assert len(render_calls) == 3
 
@@ -674,13 +684,17 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
 
     render_calls.clear()
     posted_bodies.clear()
-    verdicts_cached = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=seq_folder,
+    verdicts_cached = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=seq_folder,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
     assert verdicts_cached == verdicts
     assert render_calls == []
@@ -699,13 +713,17 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
             ),
         )
     )
-    verdicts_rehashed = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=updated_catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=seq_folder,
+    verdicts_rehashed = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=updated_catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=seq_folder,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
     assert verdicts_rehashed == verdicts
     assert len(posted_bodies) == 1
@@ -729,13 +747,17 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
     render_calls.clear()
     posted_bodies.clear()
-    verdicts_gcp = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=seq_folder,
+    verdicts_gcp = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=seq_folder,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
     assert verdicts_gcp == verdicts
     assert len(posted_bodies) == 1
@@ -750,21 +772,29 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     audit_cache.reset_audit_cache_for_tests()
     render_calls.clear()
     posted_bodies.clear()
-    s1 = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=sym_dir,
+    s1 = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=sym_dir,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
-    s2 = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=sym_dir,
+    s2 = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=sym_dir,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
     assert s1 == s2 == verdicts
     assert len(posted_bodies) == 1
@@ -774,15 +804,17 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     audit_cache.reset_audit_cache_for_tests()
     posted_bodies.clear()
     assert (
-        claim_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_grounding(
             seq_id,
             low_ms,
             evidence=catalog,
             verified_pdf_paths=pdf_paths,
-            page_index_maps=idx_maps,
+            page_visual_metrics=idx_maps,
             cache_dir=tmp_path / "mm_oversized",
-        )
-        is None
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
+        == {}
     )
     assert posted_bodies == []
     monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", spy_extract)
@@ -792,23 +824,31 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     audit_cache.reset_audit_cache_for_tests()
     render_calls.clear()
     posted_bodies.clear()
-    a1 = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=arch_dir,
-        is_archived=True,
+    a1 = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=arch_dir,
+            is_archived=True,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
-    a2 = claim_audit.audit_draft_claims_multimodal(
-        seq_id,
-        low_ms,
-        evidence=catalog,
-        verified_pdf_paths=pdf_paths,
-        page_index_maps=idx_maps,
-        cache_dir=arch_dir,
-        is_archived=True,
+    a2 = dict(
+        claim_audit.audit_draft_grounding(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_visual_metrics=idx_maps,
+            cache_dir=arch_dir,
+            is_archived=True,
+            enable_visual_lane=True,
+            enable_text_lane=False,
+        ).verdicts
     )
     assert a1 == a2 == verdicts
     assert len(posted_bodies) == 1

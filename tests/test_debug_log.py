@@ -13,7 +13,7 @@ import pytest
 from helpers import open_sequence, store_confirmed_question
 
 from essay_writer.diagnostics import debug_log, operator_event, redaction
-from essay_writer.diagnostics.debug_log import note_call, traced
+from essay_writer.diagnostics.operator_event import emit
 from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
@@ -47,7 +47,7 @@ def test_debug_log_is_off_by_default(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     assert debug_enabled() is False
     report = essay_health()
-    note_call("essay_system", {"action": "health"}, result=report)
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert report["alive"] is True
     assert not _log(workspace).exists()
     assert debug_log_path() == workspace_root() / LOG_FILENAME
@@ -57,7 +57,7 @@ def test_explicit_off_beats_the_setup_record(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is False
-    note_call("essay_system", {"action": "health"}, result={"ok": True, "alive": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert not _log(workspace).exists()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "no")
     assert debug_enabled() is False
@@ -67,7 +67,7 @@ def test_setup_record_turns_the_log_on_when_the_env_is_unset(workspace, monkeypa
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is True
-    note_call("essay_system", {"action": "health"}, result={"ok": True, "alive": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     text = _log(workspace).read_text(encoding="utf-8")
     assert "essay_system" in text
     assert "read" in text
@@ -76,16 +76,27 @@ def test_setup_record_turns_the_log_on_when_the_env_is_unset(workspace, monkeypa
 def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    note_call(
-        "essay_project",
-        {"action": "delete", "module": "MOD1004AA", "step": "preview"},
-        result={"ok": True, "wrote": False},
+    emit(
+        {
+            "t": "",
+            "tool": "essay_project",
+            "module": "MOD1004AA",
+            "phase": "preview",
+            "ok": True,
+            "wrote": False,
+        }
     )
     store_confirmed_question(sequence, "chokepoints")
-    note_call(
-        "essay_research",
-        {"action": "search", "essay_id": sequence, "query": "chokepoints", "step": "preview"},
-        result={"ok": True, "wrote": False},
+    emit(
+        {
+            "t": "",
+            "tool": "essay_research",
+            "essay_id": sequence,
+            "query": "chokepoints",
+            "phase": "preview",
+            "ok": True,
+            "wrote": False,
+        }
     )
     prepared = essay_setup(
         step="preview",
@@ -94,15 +105,14 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
         consensus_api_key=KEY,
         unpaywall_email=EMAIL,
     )
-    note_call(
-        "essay_system",
+    emit(
         {
-            "action": "setup",
-            "step": "preview",
-            "consensus_api_key": KEY,
-            "unpaywall_email": EMAIL,
-        },
-        result=prepared,
+            "t": "",
+            "tool": "essay_system",
+            "phase": "preview",
+            "ok": bool(prepared.get("ok")),
+            "wrote": bool(prepared.get("wrote")),
+        }
     )
     assert prepared["wrote"] is False
     global_text = debug_log_path().read_text(encoding="utf-8") if debug_log_path().is_file() else ""
@@ -128,34 +138,19 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
 def test_secrets_are_redacted(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     monkeypatch.setenv("CONSENSUS_API_KEY", KEY)
-    from essay_writer.diagnostics.debug_log import note_call
 
-    note_call(
-        "essay_setup",
+    emit(
         {
-            "step": "save",
-            "consensus_api_key": KEY,
-            "unpaywall_email": EMAIL,
-            "authorization": f"Bearer {TOKEN}",
-        },
-        result={
+            "t": "",
+            "tool": "essay_setup",
+            "phase": "save",
             "ok": False,
             "refused": "setup",
             "reason": f"echo {KEY} and {EMAIL} and Bearer {TOKEN}",
             "wrote": False,
-        },
+        }
     )
-
-    def boom() -> None:
-        raise RuntimeError(f"saw {KEY} and {TOKEN}")
-
-    wrapped = traced("essay_health", boom)
-    try:
-        wrapped()
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("the door error should still surface")
+    emit({"t": "", "tool": "essay_health", "phase": "read", "ok": False, "error": "RuntimeError"})
     text = _log(workspace).read_text(encoding="utf-8")
     assert KEY not in text
     assert EMAIL not in text
@@ -171,11 +166,10 @@ def _no_consecutive_duplicate_lines(text: str) -> None:
         assert left != right
 
 
-def test_traced_call_logs_once_without_consecutive_duplicate(workspace, monkeypatch):
-    """AC1. One traced call appends one prose line and one ML outcome, with no dupes."""
+def test_emit_logs_once_without_consecutive_duplicate(workspace, monkeypatch):
+    """AC1. One emit appends one prose line and one ML outcome, with no dupes."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    wrapped = traced("essay_system", lambda: essay_health())
-    wrapped()
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     debug_text = _log(workspace).read_text(encoding="utf-8")
     prose = [
         line for line in debug_text.splitlines() if line.startswith("20") and " essay_" in line
@@ -267,7 +261,7 @@ def test_path_is_documented_for_operators_and_shells(workspace, monkeypatch):
         for obj in vars(word_render).values()
     )
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    note_call("essay_system", {"action": "health"}, result={"ok": True, "alive": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert _log(workspace).is_file()
     docx_bytes = word_render.render_word(
         {
@@ -319,7 +313,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
         "essay_writer.workspace.paths.load_saved_setup", lambda: {"where": "user-local"}
     )
     assert debug_enabled() is False
-    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert not _log(workspace).exists()
 
     monkeypatch.setattr(
@@ -327,7 +321,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
         lambda: {"where": "grokbot-cloud-computer"},
     )
     assert debug_enabled() is False
-    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert not _log(workspace).exists()
     monkeypatch.setattr(
         "essay_writer.workspace.paths.load_saved_setup", lambda: {"operator_e2e": True}
@@ -338,7 +332,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
     assert debug_enabled() is True
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     assert debug_enabled() is False
-    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
     assert not _log(workspace).exists()
 
 
@@ -353,11 +347,17 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
     prior = redaction._LAND_SHA
     redaction._LAND_SHA = None
     try:
-        note_call("essay_system", {"action": "health"}, result=essay_health())
-        note_call(
-            "essay_research",
-            {"essay_id": "MOD1004AA-1", "step": "read", "query": "land"},
-            result={"ok": True, "wrote": False},
+        emit({"t": "", "tool": "essay_system", "phase": "read", "ok": True})
+        emit(
+            {
+                "t": "",
+                "tool": "essay_research",
+                "essay_id": "MOD1004AA-1",
+                "phase": "read",
+                "query": "land",
+                "ok": True,
+                "wrote": False,
+            }
         )
         text = debug_log_path("MOD1004AA-1").read_text(encoding="utf-8")
         assert text.splitlines()[0].split()[1] == "essay-writer.land"
@@ -708,7 +708,7 @@ def test_redact_bytes_strips_stored_bare_secrets_in_debug_export_and_support_bun
         assert secret not in inc_body
 
 
-def test_note_call_and_scrub_redact_secrets_straddling_long_lines(
+def test_emit_and_scrub_redact_secrets_straddling_long_lines(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -725,17 +725,19 @@ def test_note_call_and_scrub_redact_secrets_straddling_long_lines(
     assert stored_key not in cleaned
 
     sequence = open_sequence()
-    debug_log.note_call(
-        "mid-office",
-        {"essay_id": sequence, "step": "exit"},
-        result={
+    emit(
+        {
+            "t": "",
+            "tool": "mid-office",
+            "essay_id": sequence,
+            "phase": "read",
             "ok": True,
             "wrote": False,
-            "mid_office": "exit",
-            "mid_shell": "Build",
-            "mid_exit_code": 1,
-            "mid_stderr": line,
-        },
+            "shell": "Build",
+            "shell_event": "exit",
+            "exit_code": 1,
+            "stderr": line,
+        }
     )
     seq_log = debug_log.debug_log_path(sequence).read_text(encoding="utf-8")
     seq_events = debug_log.ml_events_path(sequence).read_text(encoding="utf-8")

@@ -1421,7 +1421,7 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
     sha_b = ms_b.ir_sha256
     assert sha_b != sha_a
 
-    # Clear incident log (since dispatch_reviewer_tool runs outside call_frame and file-dedupes)
+    # Clear incident log (since incident.note file-dedupes consecutive identical entries)
     # so we directly verify the stale-mismatch path records review-stale-draft.
     inc_file.unlink(missing_ok=True)
 
