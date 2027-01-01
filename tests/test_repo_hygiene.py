@@ -199,18 +199,19 @@ def test_bucket_test_filename_still_scans_file_contents(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)
+    rel = (Path("tests") / f"test_{'pr7'}_leak.py").as_posix()
     bad_path = "/" + "Users/jdoe/private"
     fake_token = "ghp_" + "A" * 24
     _commit_file(
         repo,
-        "tests/test_pr7_leak.py",
+        rel,
         f"PATH = {bad_path!r}\nTOKEN = {fake_token!r}\n",
     )
     result = _run(repo)
     assert result.returncode == 1
-    assert "tests/test_pr7_leak.py: chronological/bucket test filename" in result.stderr
-    assert "tests/test_pr7_leak.py:1: real home or volume path" in result.stderr
-    assert "tests/test_pr7_leak.py:2: secret material" in result.stderr
+    assert f"{rel}: chronological/bucket test filename" in result.stderr
+    assert f"{rel}:1: real home or volume path" in result.stderr
+    assert f"{rel}:2: secret material" in result.stderr
 
 
 def test_feature_aligned_test_filenames_pass(tmp_path: Path) -> None:
