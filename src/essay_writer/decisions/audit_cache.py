@@ -743,24 +743,23 @@ def questions_digest(
     input_text: str,
     questions: Sequence[decision_client.DecisionQuestion],
 ) -> str:
-    return sha256_canonical(
-        {
-            "input": input_text,
-            "questions": [
-                {
-                    "id": q.question_id,
-                    "kind": q.kind,
-                    "instructions": q.instructions,
-                    "criteria": dict(q.criteria)
-                    if isinstance(q.criteria, Mapping)
-                    else list(q.criteria)
-                    if q.criteria is not None
-                    else None,
-                }
-                for q in questions
-            ],
-        }
-    )
+    serialized: list[dict[str, object]] = []
+    for q in questions:
+        if isinstance(q.criteria, Mapping):
+            criteria: object = dict(q.criteria)
+        elif q.criteria is not None:
+            criteria = list(q.criteria)
+        else:
+            criteria = None
+        serialized.append(
+            {
+                "id": q.question_id,
+                "kind": q.kind,
+                "instructions": q.instructions,
+                "criteria": criteria,
+            }
+        )
+    return sha256_canonical({"input": input_text, "questions": serialized})
 
 
 def contract_digest(contract: AssignmentContract | None) -> str:

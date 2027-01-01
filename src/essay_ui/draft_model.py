@@ -27,6 +27,8 @@ _VALID_NOTE_KINDS: Final[frozenset[str]] = frozenset({"reviewer", "decision_mode
 _VALID_SEVERITIES: Final[frozenset[str]] = frozenset({"blocker", "advisory"})
 _VALID_REVIEW_STATES: Final[frozenset[str]] = frozenset({"unreviewed", "flagged", "clear"})
 _VALID_FILTER_MODES: Final[frozenset[str]] = frozenset({"section", "flagged", "search"})
+_REVIEW_STATE_MAP: Final[dict[str, DraftReviewState]] = {"flagged": "flagged", "clear": "clear"}
+_FILTER_MODE_MAP: Final[dict[str, DraftFilterMode]] = {"flagged": "flagged", "search": "search"}
 
 MAX_ID_CHARS: Final[int] = 128
 MAX_SOURCE_ID_CHARS: Final[int] = 40
@@ -364,16 +366,12 @@ def build_draft_view(
         total_word_count=_non_neg_int(total_word_count),
         selected_section_id=clean_optional_text(selected_section_id, max_chars=MAX_ID_CHARS),
         selected_section_word_count=_non_neg_int(selected_section_word_count),
-        review_state=(
-            "flagged" if r_state == "flagged" else "clear" if r_state == "clear" else "unreviewed"
-        ),
+        review_state=_REVIEW_STATE_MAP.get(r_state, "unreviewed"),
         draft_approved_for_compile=bool(draft_approved_for_compile),
         total_note_count=_non_neg_int(total_note_count),
         reviewer_note_count=_non_neg_int(reviewer_note_count),
         decision_note_count=_non_neg_int(decision_note_count),
-        filter_mode=(
-            "flagged" if f_mode == "flagged" else "search" if f_mode == "search" else "section"
-        ),
+        filter_mode=_FILTER_MODE_MAP.get(f_mode, "section"),
         query=clean_text(query, max_chars=MAX_QUERY_CHARS),
         truncated=bool(truncated),
         sections=tuple(clean_sections),

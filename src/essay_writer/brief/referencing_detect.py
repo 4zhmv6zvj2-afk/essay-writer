@@ -903,14 +903,11 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
     else:
         bare_harvard_target = "harvard_ctr"
 
+    harvard_targets = {"explicit_ctr": "harvard_ctr", "explicit_au": "harvard_au"}
     sent_supported: dict[int, set[str]] = {}
     for sent_idx, kind, payload in ordered_events:
         if kind == "harvard":
-            resolved = (
-                "harvard_ctr"
-                if payload == "explicit_ctr"
-                else ("harvard_au" if payload == "explicit_au" else bare_harvard_target)
-            )
+            resolved = harvard_targets.get(payload, bare_harvard_target)
             _add_supported(resolved)
             sent_supported.setdefault(sent_idx, set()).add(resolved)
         else:

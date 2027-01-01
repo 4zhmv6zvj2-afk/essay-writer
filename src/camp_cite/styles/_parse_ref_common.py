@@ -181,11 +181,9 @@ def build_reference_candidate(
     """Tag parsed provenance on ``card`` and wrap it into a ``ParseCandidate``."""
     tagged = tag_parsed_provenance(card)
     warn_tuple = tuple(warnings)
-    conf: Literal["high", "medium", "low"] = (
-        "high"
-        if force_high_confidence
-        else ("medium" if (warn_tuple or tagged.source_type == SourceType.OTHER) else "high")
-    )
+    conf: Literal["high", "medium", "low"] = "high"
+    if not force_high_confidence and (warn_tuple or tagged.source_type == SourceType.OTHER):
+        conf = "medium"
     raw_stripped = raw_line.strip()
     return ParseCandidate(
         raw_text=raw_stripped,
