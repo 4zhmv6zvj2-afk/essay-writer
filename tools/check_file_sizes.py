@@ -36,7 +36,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/decision_model/types.py": 640,
     "src/essay_ui/activity_model.py": 1193,
     "src/essay_ui/evidence_map.py": 592,
-    "src/essay_ui/sources_model.py": 1088,
     "src/essay_writer/brief/assignment_gate.py": 1349,
     "src/essay_writer/brief/brief_checks.py": 599,
     "src/essay_writer/brief/cover_spec.py": 1206,
