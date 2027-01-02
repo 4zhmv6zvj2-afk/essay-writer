@@ -110,7 +110,7 @@ ALLOWED_COMPARTMENT_EDGES: dict[str, frozenset[str]] = {
         {"citations", "decision_model", "diagnostics", "domain", "research", "workspace"}
     ),
     "diagnostics": frozenset(
-        {"brief", "decisions", "essay_writer(root)", "research", "store", "workspace"}
+        {"brief", "decisions", "domain", "essay_writer(root)", "research", "store", "workspace"}
     ),
     "domain": frozenset({"camp_cite"}),
     "engine": frozenset(

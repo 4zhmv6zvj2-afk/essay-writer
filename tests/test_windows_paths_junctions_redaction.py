@@ -240,6 +240,67 @@ def test_is_allowed_os_link_posix_only_allows_macos_root_links(
     assert durable.is_allowed_os_link(Path("/Users/student/Documents")) is False
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX root links use PosixPath semantics; checked on macOS/Linux",
+)
+@pytest.mark.parametrize(
+    ("raw_path", "expected"),
+    [
+        ("/var", True),
+        ("/tmp", True),
+        ("/etc", True),
+        ("/Users/student", False),
+        ("var", False),
+    ],
+)
+def test_standalone_is_allowed_os_link_posix_parity(
+    monkeypatch: pytest.MonkeyPatch, raw_path: str, expected: bool
+) -> None:
+    from decision_model import cache as dm_cache
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    candidate = Path(raw_path)
+    dm_allowed = dm_cache._is_allowed_os_link(candidate)
+    ui_allowed = ui_resources._is_allowed_os_link(candidate)
+    assert dm_allowed is expected
+    assert ui_allowed is expected
+    assert dm_allowed == ui_allowed
+
+
+@pytest.mark.parametrize(
+    ("raw_path", "expected"),
+    [
+        ("C:/Users", True),
+        ("C:/Users/student", True),
+        ("C:/Users/student/Documents", True),
+        ("C:/Users/student/OneDrive", True),
+        ("C:/Users/student/OneDrive - Uni", True),
+        ("C:/Users/student/OneDriveEvil", False),
+        ("D:/Users", False),
+        ("D:/CorpOneDrive", True),
+        ("Users/student", False),
+    ],
+)
+def test_standalone_is_allowed_os_link_windows_parity(
+    monkeypatch: pytest.MonkeyPatch, raw_path: str, expected: bool
+) -> None:
+    from decision_model import cache as dm_cache
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(Path, "home", lambda: Path("C:/Users/student"))
+    monkeypatch.setenv("SystemDrive", "C:")
+    monkeypatch.delenv("OneDrive", raising=False)
+    monkeypatch.setenv("OneDriveCommercial", r"D:\CorpOneDrive")
+    monkeypatch.delenv("OneDriveConsumer", raising=False)
+    candidate = Path(raw_path)
+    dm_allowed = dm_cache._is_allowed_os_link(candidate)
+    ui_allowed = ui_resources._is_allowed_os_link(candidate)
+    assert dm_allowed is expected
+    assert ui_allowed is expected
+    assert dm_allowed == ui_allowed
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Real mklink /J test runs on Windows")
 def test_real_windows_junctions_refused_and_profile_ancestor_allowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

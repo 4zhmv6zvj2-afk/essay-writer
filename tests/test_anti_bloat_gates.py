@@ -79,8 +79,15 @@ def test_live_repo_passes_strict_duplicates_and_dead_code_ratchets() -> None:
     dup_mod = _load_tool("_essay_writer_check_duplicates", "check_duplicates.py")
     dead_mod = _load_tool("_essay_writer_check_dead_code", "check_dead_code.py")
 
-    assert dup_mod.LEGACY_DUPLICATE_GROUPS
-    assert len(dup_mod.LEGACY_DUPLICATE_GROUPS) <= 25
+    assert dup_mod.LEGACY_DUPLICATE_GROUPS == frozenset()
+    assert dup_mod.INTENTIONAL_STANDALONE_DUPLICATES == frozenset(
+        {
+            (
+                ("src/decision_model/cache.py", "_is_allowed_os_link"),
+                ("src/essay_ui/resources.py", "_is_allowed_os_link"),
+            ),
+        }
+    )
     assert dup_mod.check_duplicates(REPO, strict_no_stale=True) == []
 
     assert dead_mod.LEGACY_UNUSED_SYMBOLS == frozenset()
@@ -111,6 +118,59 @@ def test_duplicates_whole_function_docstring_allowlist_and_stale(tmp_path: Path)
     assert (
         mod.check_duplicates(repo, legacy_groups=(group, stale_group), strict_no_stale=False) == []
     )
+
+
+def test_duplicates_intentional_standalone_allowlist_stale_and_overlap(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_duplicates", "check_duplicates.py")
+    repo = tmp_path / "repo"
+    _write_text(repo / "src" / "pkg" / "one.py", f"def first(value):\n{_six_stmt_body('One')}\n")
+    _write_text(repo / "src" / "pkg" / "two.py", f"def second(value):\n{_six_stmt_body('Two')}\n")
+
+    group = (("src/pkg/one.py", "first"), ("src/pkg/two.py", "second"))
+    assert (
+        mod.check_duplicates(
+            repo,
+            legacy_groups=(),
+            intentional_groups=(group,),
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    stale_group = (("src/pkg/gone_a.py", "alpha"), ("src/pkg/gone_b.py", "beta"))
+    stale = mod.check_duplicates(
+        repo,
+        legacy_groups=(),
+        intentional_groups=(group, stale_group),
+        strict_no_stale=True,
+    )
+    assert len(stale) == 1
+    assert stale[0].startswith(
+        "STALE INTENTIONAL DUPLICATE: src/pkg/gone_a.py (alpha) <-> src/pkg/gone_b.py (beta)"
+    )
+    assert "INTENTIONAL_STANDALONE_DUPLICATES" in stale[0]
+    assert (
+        mod.check_duplicates(
+            repo,
+            legacy_groups=(),
+            intentional_groups=(group, stale_group),
+            strict_no_stale=False,
+        )
+        == []
+    )
+
+    overlap = mod.check_duplicates(
+        repo,
+        legacy_groups=(group,),
+        intentional_groups=(group,),
+        strict_no_stale=True,
+    )
+    assert len(overlap) == 1
+    assert overlap[0].startswith(
+        "DUPLICATE ALLOWLIST OVERLAP: src/pkg/one.py (first) <-> src/pkg/two.py (second)"
+    )
+    assert "LEGACY_DUPLICATE_GROUPS" in overlap[0]
+    assert "INTENTIONAL_STANDALONE_DUPLICATES" in overlap[0]
 
 
 def test_duplicates_rolling_window_detected(tmp_path: Path) -> None:
@@ -155,8 +215,7 @@ def test_duplicates_symlink_syntax_error_and_cli(
     assert mod.main(["--root", str(REPO)]) == 0
     ok_out = capsys.readouterr()
     assert (
-        f"duplicates ok ({len(mod.LEGACY_DUPLICATE_GROUPS)} legacy duplicate groups, 0 new)"
-        in ok_out.out
+        "duplicates ok (0 legacy duplicate groups, 1 intentional standalone, 0 new)" in ok_out.out
     )
     assert ok_out.err == ""
 

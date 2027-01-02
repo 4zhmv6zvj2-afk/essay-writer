@@ -4,7 +4,9 @@ New non-excluded Python files under ``src/`` must stay at or below
 ``MAX_LINES`` (450) non-blank lines (comments count toward the limit; blank
 lines are excluded). Existing oversized modules are pinned to their exact
 current non-blank line counts in ``LEGACY_FILE_CEILINGS`` as a strict
-downward-only per-file ratchet; stale per-file ceilings must be lowered or
+downward-only per-file ratchet, while cohesive schema/IR definition modules are
+separately capped in ``COHESIVE_SCHEMA_FILES`` with the same strict
+non-growth/non-stale rules; stale ceilings in either table must be lowered or
 removed in the same change. Total non-excluded ``src/`` Python non-blank lines
 are bounded by ``MAX_TOTAL_SRC_LINES`` as an upper circuit-breaker ceiling
 (no stale-downward error when below the ceiling; raising requires explicit
@@ -23,6 +25,11 @@ MAX_LINES: int = 450
 MAX_TOTAL_SRC_LINES: int = 162_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
+COHESIVE_SCHEMA_FILES: dict[str, int] = {
+    "src/decision_model/types.py": 640,
+    "src/essay_writer/domain/ir.py": 1367,
+}
+
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/docx_io.py": 1404,
     "src/camp_cite/engine.py": 1631,
@@ -33,7 +40,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/decision_model/cache.py": 824,
     "src/decision_model/providers.py": 634,
     "src/decision_model/runtime.py": 1320,
-    "src/decision_model/types.py": 640,
     "src/essay_ui/activity_model.py": 1193,
     "src/essay_ui/evidence_map.py": 592,
     "src/essay_writer/brief/assignment_gate.py": 1275,
@@ -47,10 +53,9 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/decisions/adapter.py": 730,
     "src/essay_writer/decisions/audit_cache.py": 742,
     "src/essay_writer/decisions/plan_audit.py": 585,
-    "src/essay_writer/diagnostics/redaction.py": 563,
+    "src/essay_writer/diagnostics/redaction.py": 460,
     "src/essay_writer/domain/claim_audit.py": 1160,
     "src/essay_writer/domain/consistency.py": 1314,
-    "src/essay_writer/domain/ir.py": 1367,
     "src/essay_writer/domain/stylometry.py": 1244,
     "src/essay_writer/engine/add_pdf.py": 615,
     "src/essay_writer/engine/evidence_verify.py": 1198,
@@ -183,18 +188,59 @@ def collect_src_python_files(
     return files, violations
 
 
+def _check_pinned_file_ceiling(
+    rel: str,
+    line_count: int,
+    ceiling: int,
+    *,
+    max_lines: int,
+    strict_no_stale: bool,
+    kind_label: str,
+    table_name: str,
+    growth_hint: str,
+) -> list[str]:
+    if ceiling <= max_lines:
+        return [
+            f"INVALID {kind_label} CEILING: {rel} (ceiling {ceiling} <= {max_lines}; "
+            f"remove it from {table_name} in tools/check_file_sizes.py)"
+        ]
+    if line_count > ceiling:
+        return [
+            f"OVERSIZED {kind_label} FILE: {rel} has {line_count} lines "
+            f"(ceiling {ceiling}; grew by {line_count - ceiling}). {growth_hint}"
+        ]
+    if strict_no_stale and line_count < ceiling:
+        if line_count <= max_lines:
+            return [
+                f"STALE {kind_label} CEILING: {rel} now has {line_count} lines "
+                f"(<= {max_lines}). Remove its entry from {table_name} "
+                "in tools/check_file_sizes.py."
+            ]
+        return [
+            f"STALE {kind_label} CEILING: {rel} now has {line_count} lines "
+            f"(ceiling {ceiling}). Lower {table_name}[{rel!r}] to "
+            f"{line_count} in tools/check_file_sizes.py."
+        ]
+    return []
+
+
 def _check_file_sizes_with_total(
     root: Path,
     *,
     max_lines: int = MAX_LINES,
     legacy_ceilings: Mapping[str, int] | None = None,
+    cohesive_ceilings: Mapping[str, int] | None = None,
     max_total_lines: int | None = None,
     strict_no_stale: bool = True,
 ) -> tuple[list[str], int]:
     ceilings = LEGACY_FILE_CEILINGS if legacy_ceilings is None else legacy_ceilings
+    if cohesive_ceilings is None:
+        cohesive = COHESIVE_SCHEMA_FILES if legacy_ceilings is None else {}
+    else:
+        cohesive = cohesive_ceilings
     effective_total_ceiling = (
         MAX_TOTAL_SRC_LINES
-        if (max_total_lines is None and legacy_ceilings is None)
+        if (max_total_lines is None and legacy_ceilings is None and cohesive_ceilings is None)
         else max_total_lines
     )
     files, violations = collect_src_python_files(root)
@@ -207,6 +253,14 @@ def _check_file_sizes_with_total(
     ):
         return violations, 0
 
+    overlap = set(ceilings) & set(cohesive)
+    for rel in sorted(overlap):
+        violations.append(
+            f"CEILING TABLE OVERLAP: {rel} appears in both LEGACY_FILE_CEILINGS "
+            "and COHESIVE_SCHEMA_FILES in tools/check_file_sizes.py. "
+            "Keep it in only one table."
+        )
+
     seen: set[str] = set()
     total_lines = 0
 
@@ -215,32 +269,34 @@ def _check_file_sizes_with_total(
         total_lines += line_count
         seen.add(rel)
 
+        if rel in overlap:
+            continue
         if rel in ceilings:
-            ceiling = ceilings[rel]
-            if ceiling <= max_lines:
-                violations.append(
-                    f"INVALID LEGACY CEILING: {rel} (ceiling {ceiling} <= {max_lines}; "
-                    "remove it from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py)"
+            violations.extend(
+                _check_pinned_file_ceiling(
+                    rel,
+                    line_count,
+                    ceilings[rel],
+                    max_lines=max_lines,
+                    strict_no_stale=strict_no_stale,
+                    kind_label="LEGACY",
+                    table_name="LEGACY_FILE_CEILINGS",
+                    growth_hint="Extract new logic into a focused sibling module instead of growing a legacy file.",
                 )
-            elif line_count > ceiling:
-                violations.append(
-                    f"OVERSIZED LEGACY FILE: {rel} has {line_count} lines "
-                    f"(ceiling {ceiling}; grew by {line_count - ceiling}). "
-                    "Extract new logic into a focused sibling module instead of growing a legacy file."
+            )
+        elif rel in cohesive:
+            violations.extend(
+                _check_pinned_file_ceiling(
+                    rel,
+                    line_count,
+                    cohesive[rel],
+                    max_lines=max_lines,
+                    strict_no_stale=strict_no_stale,
+                    kind_label="COHESIVE SCHEMA",
+                    table_name="COHESIVE_SCHEMA_FILES",
+                    growth_hint="Keep cohesive schema growth bounded or ask for explicit maintainer approval.",
                 )
-            elif strict_no_stale and line_count < ceiling:
-                if line_count <= max_lines:
-                    violations.append(
-                        f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
-                        f"(<= {max_lines}). Remove its entry from LEGACY_FILE_CEILINGS "
-                        "in tools/check_file_sizes.py."
-                    )
-                else:
-                    violations.append(
-                        f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
-                        f"(ceiling {ceiling}). Lower LEGACY_FILE_CEILINGS[{rel!r}] to "
-                        f"{line_count} in tools/check_file_sizes.py."
-                    )
+            )
         elif line_count > max_lines:
             violations.append(
                 f"FILE TOO LARGE: {rel} has {line_count} lines (max {max_lines}). "
@@ -249,10 +305,16 @@ def _check_file_sizes_with_total(
 
     if strict_no_stale:
         for rel in sorted(ceilings):
-            if rel not in seen:
+            if rel not in seen and rel not in overlap:
                 violations.append(
                     f"STALE LEGACY CEILING: {rel} does not match an active non-excluded src/ file. "
                     "Remove its entry from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py."
+                )
+        for rel in sorted(cohesive):
+            if rel not in seen and rel not in overlap:
+                violations.append(
+                    f"STALE COHESIVE SCHEMA CEILING: {rel} does not match an active non-excluded src/ file. "
+                    "Remove its entry from COHESIVE_SCHEMA_FILES in tools/check_file_sizes.py."
                 )
 
     if effective_total_ceiling is not None and total_lines > effective_total_ceiling:
@@ -271,6 +333,7 @@ def check_file_sizes(
     *,
     max_lines: int = MAX_LINES,
     legacy_ceilings: Mapping[str, int] | None = None,
+    cohesive_ceilings: Mapping[str, int] | None = None,
     max_total_lines: int | None = None,
     strict_no_stale: bool = True,
 ) -> list[str]:
@@ -279,6 +342,7 @@ def check_file_sizes(
         root,
         max_lines=max_lines,
         legacy_ceilings=legacy_ceilings,
+        cohesive_ceilings=cohesive_ceilings,
         max_total_lines=max_total_lines,
         strict_no_stale=strict_no_stale,
     )
@@ -301,7 +365,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     sys.stdout.write(
         f"file sizes ok ({total_lines}/{MAX_TOTAL_SRC_LINES} total lines, "
-        f"max {MAX_LINES} lines/file, {len(LEGACY_FILE_CEILINGS)} legacy ceilings)\n"
+        f"max {MAX_LINES} lines/file, {len(LEGACY_FILE_CEILINGS)} legacy ceilings, "
+        f"{len(COHESIVE_SCHEMA_FILES)} cohesive schema files)\n"
     )
     return 0
 
