@@ -38,6 +38,13 @@ def test_live_repo_passes_strict_file_size_ratchet() -> None:
     assert mod.LEGACY_FILE_CEILINGS
     assert list(mod.LEGACY_FILE_CEILINGS) == sorted(mod.LEGACY_FILE_CEILINGS)
     assert all(ceiling > mod.MAX_LINES for ceiling in mod.LEGACY_FILE_CEILINGS.values())
+    assert mod.COHESIVE_SCHEMA_FILES == {
+        "src/decision_model/types.py": 640,
+        "src/essay_writer/domain/ir.py": 1367,
+    }
+    assert list(mod.COHESIVE_SCHEMA_FILES) == sorted(mod.COHESIVE_SCHEMA_FILES)
+    assert all(ceiling > mod.MAX_LINES for ceiling in mod.COHESIVE_SCHEMA_FILES.values())
+    assert set(mod.LEGACY_FILE_CEILINGS).isdisjoint(mod.COHESIVE_SCHEMA_FILES)
     assert mod.check_file_sizes(REPO, strict_no_stale=True) == []
 
 
@@ -207,6 +214,110 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
     assert invalid[0].startswith("INVALID LEGACY CEILING: src/pkg/legacy.py (ceiling 450 <= 450;")
 
 
+def test_cohesive_schema_file_ratchet_and_overlap(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
+    repo = tmp_path / "repo"
+    schema_path = repo / "src" / "pkg" / "schema.py"
+    _write_lines(schema_path, 640)
+
+    assert (
+        mod.check_file_sizes(
+            repo,
+            legacy_ceilings={},
+            cohesive_ceilings={"src/pkg/schema.py": 640},
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    overlap = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={"src/pkg/schema.py": 640},
+        cohesive_ceilings={"src/pkg/schema.py": 640},
+        strict_no_stale=True,
+    )
+    assert len(overlap) == 1
+    assert overlap[0].startswith("CEILING TABLE OVERLAP: src/pkg/schema.py")
+    assert "LEGACY_FILE_CEILINGS" in overlap[0]
+    assert "COHESIVE_SCHEMA_FILES" in overlap[0]
+
+    _write_lines(schema_path, 641)
+    grew = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        cohesive_ceilings={"src/pkg/schema.py": 640},
+        strict_no_stale=True,
+    )
+    assert len(grew) == 1
+    assert grew[0].startswith(
+        "OVERSIZED COHESIVE SCHEMA FILE: src/pkg/schema.py has 641 lines (ceiling 640; grew by 1)."
+    )
+
+    _write_lines(schema_path, 639)
+    shrunk = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        cohesive_ceilings={"src/pkg/schema.py": 640},
+        strict_no_stale=True,
+    )
+    assert len(shrunk) == 1
+    assert shrunk[0].startswith(
+        "STALE COHESIVE SCHEMA CEILING: src/pkg/schema.py now has 639 lines"
+    )
+    assert "COHESIVE_SCHEMA_FILES['src/pkg/schema.py']" in shrunk[0]
+    assert "to 639" in shrunk[0]
+    assert (
+        mod.check_file_sizes(
+            repo,
+            legacy_ceilings={},
+            cohesive_ceilings={"src/pkg/schema.py": 640},
+            strict_no_stale=False,
+        )
+        == []
+    )
+
+    _write_lines(schema_path, 450)
+    under_limit = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        cohesive_ceilings={"src/pkg/schema.py": 640},
+        strict_no_stale=True,
+    )
+    assert len(under_limit) == 1
+    assert under_limit[0].startswith(
+        "STALE COHESIVE SCHEMA CEILING: src/pkg/schema.py now has 450 lines (<= 450)."
+    )
+    assert "COHESIVE_SCHEMA_FILES" in under_limit[0]
+
+    missing = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        cohesive_ceilings={
+            "src/pkg/schema.py": 640,
+            "src/pkg/deleted_schema.py": 520,
+        },
+        strict_no_stale=True,
+    )
+    assert any(
+        line.startswith(
+            "STALE COHESIVE SCHEMA CEILING: src/pkg/deleted_schema.py does not match an active non-excluded src/ file."
+        )
+        for line in missing
+    )
+
+    _write_lines(schema_path, 440)
+    invalid = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        cohesive_ceilings={"src/pkg/schema.py": 450},
+        strict_no_stale=True,
+    )
+    assert len(invalid) == 1
+    assert invalid[0].startswith(
+        "INVALID COHESIVE SCHEMA CEILING: src/pkg/schema.py (ceiling 450 <= 450;"
+    )
+
+
 def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path) -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
 
@@ -297,6 +408,7 @@ def test_cli_pass_and_fail_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixt
     captured_ok = capsys.readouterr()
     assert "file sizes ok" in captured_ok.out
     assert f"/{mod.MAX_TOTAL_SRC_LINES} total lines" in captured_ok.out
+    assert "2 cohesive schema files" in captured_ok.out
     assert captured_ok.err == ""
 
     bad_root = tmp_path / "bad"

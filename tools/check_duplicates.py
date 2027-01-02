@@ -1,9 +1,11 @@
 """Enforce a downward-only AST duplicate-code ratchet across ``src/`` Python modules.
 
 Detects identical normalized AST function bodies and rolling statement windows
-across non-excluded ``src/`` Python files. Existing duplicate groups are pinned
-in ``LEGACY_DUPLICATE_GROUPS`` so they can shrink but never grow, and resolved
-entries must be removed in the same change.
+across non-excluded ``src/`` Python files. Technical-debt duplicate groups live
+in ``LEGACY_DUPLICATE_GROUPS`` (downward-only ratchet), while intentional
+standalone-package duplicates (where compartment boundaries forbid cross-package
+imports) live in ``INTENTIONAL_STANDALONE_DUPLICATES``; resolved entries in
+either table must be removed in the same change.
 """
 
 from __future__ import annotations
@@ -42,18 +44,16 @@ MIN_FUNC_LINES: int = 12
 WINDOW_STATEMENTS: int = 8
 MIN_WINDOW_LINES: int = 15
 
-LEGACY_DUPLICATE_GROUPS: frozenset[tuple[tuple[str, str], ...]] = frozenset(
+INTENTIONAL_STANDALONE_DUPLICATES: frozenset[tuple[tuple[str, str], ...]] = frozenset(
     {
         (
             ("src/decision_model/cache.py", "_is_allowed_os_link"),
             ("src/essay_ui/resources.py", "_is_allowed_os_link"),
         ),
-        (
-            ("src/essay_writer/diagnostics/redaction.py", "_fold_for_email_scan"),
-            ("src/essay_writer/domain/stylometry_cleaning.py", "_fold_for_email_scan"),
-        ),
     }
 )
+
+LEGACY_DUPLICATE_GROUPS: frozenset[tuple[tuple[str, str], ...]] = frozenset()
 
 
 def _strip_docstring(stmts: list[ast.stmt]) -> list[ast.stmt]:
@@ -95,10 +95,19 @@ def check_duplicates(
     root: Path,
     *,
     legacy_groups: Collection[tuple[tuple[str, str], ...]] | None = None,
+    intentional_groups: Collection[tuple[tuple[str, str], ...]] | None = None,
     strict_no_stale: bool = True,
 ) -> list[str]:
     """Return human-readable violations for duplicated normalized AST blocks under ``src/``."""
-    allowlist = frozenset(LEGACY_DUPLICATE_GROUPS if legacy_groups is None else legacy_groups)
+    active_legacy = frozenset(LEGACY_DUPLICATE_GROUPS if legacy_groups is None else legacy_groups)
+    if intentional_groups is None:
+        active_intentional = (
+            frozenset(INTENTIONAL_STANDALONE_DUPLICATES) if legacy_groups is None else frozenset()
+        )
+    else:
+        active_intentional = frozenset(intentional_groups)
+    allowlist = active_legacy | active_intentional
+
     files, violations = _file_sizes.collect_src_python_files(root)
     if (
         not files
@@ -108,6 +117,14 @@ def check_duplicates(
         )
     ):
         return violations
+
+    for group in sorted(active_legacy & active_intentional):
+        formatted = _format_group(group)
+        violations.append(
+            f"DUPLICATE ALLOWLIST OVERLAP: {formatted} appears in both "
+            "LEGACY_DUPLICATE_GROUPS and INTENTIONAL_STANDALONE_DUPLICATES in "
+            "tools/check_duplicates.py. Keep it in only one table."
+        )
 
     func_buckets: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
     window_buckets: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
@@ -165,12 +182,19 @@ def check_duplicates(
             )
 
     if strict_no_stale:
-        for group in sorted(allowlist):
+        for group in sorted(active_legacy):
             if group not in discovered:
                 formatted = _format_group(group)
                 violations.append(
                     f"STALE DUPLICATE ALLOWLIST: {formatted} no longer duplicates code. "
                     "Remove it from LEGACY_DUPLICATE_GROUPS in tools/check_duplicates.py."
+                )
+        for group in sorted(active_intentional):
+            if group not in discovered:
+                formatted = _format_group(group)
+                violations.append(
+                    f"STALE INTENTIONAL DUPLICATE: {formatted} no longer duplicates code. "
+                    "Remove it from INTENTIONAL_STANDALONE_DUPLICATES in tools/check_duplicates.py."
                 )
 
     return violations
@@ -191,7 +215,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"{line}\n")
         return 1
     sys.stdout.write(
-        f"duplicates ok ({len(LEGACY_DUPLICATE_GROUPS)} legacy duplicate groups, 0 new)\n"
+        f"duplicates ok ({len(LEGACY_DUPLICATE_GROUPS)} legacy duplicate groups, "
+        f"{len(INTENTIONAL_STANDALONE_DUPLICATES)} intentional standalone, 0 new)\n"
     )
     return 0
 
